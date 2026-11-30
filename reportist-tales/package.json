@@ -1,0 +1,26 @@
+{
+  "name": "reportist-tales",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5178",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --noEmit",
+    "test": "node --test ../packages/dialogue-engine/src/protocol.test.mjs",
+    "preview": "vite preview --port 5178"
+  },
+  "dependencies": {
+    "@seedtick/dialogue-engine": "file:../packages/dialogue-engine",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.4"
+  }
+}

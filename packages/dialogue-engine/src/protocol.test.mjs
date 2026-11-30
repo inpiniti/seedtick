@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildTranscript,
+  parseSceneplay,
+  resolveActors,
+  stepDurationMs,
+} from './protocol.ts';
+
+const SCRIPT = `
+TITLE|논어 · 학이편
+SCENE|큰 나무 아래|봄날 오전
+LINE|공자|학이시습지 불역열호
+ROLE|penguin|공자
+ROLE|fox|자로
+BEAT|all|gather|제자들이 모여 앉는다
+LINE|공자|유붕자원방래 불역락호
+LINE|자로|스승의 말씀을 듣고 고개를 끄덕인다
+SOURCE|논어 학이편 1
+SUMMARY|배움과 벗, 그리고 흔들리지 않는 마음.
+`.trim();
+
+test('역할이 뒤에 나와도 LINE 화자를 해석한다', () => {
+  const play = parseSceneplay(SCRIPT);
+  assert.ok(play);
+  assert.equal(play.title, '논어 · 학이편');
+  assert.equal(play.place, '큰 나무 아래');
+  assert.equal(play.time, '봄날 오전');
+  assert.deepEqual(play.roles, { 공자: 'penguin', 자로: 'fox' });
+  assert.equal(play.steps.length, 4);
+  assert.equal(play.steps[0].kind, 'line');
+  assert.equal(play.steps[0].speaker, 'penguin');
+  assert.equal(play.steps[1].kind, 'beat');
+  assert.equal(play.steps[1].anchor, 'gather');
+  assert.equal(play.steps[2].role, '공자');
+  assert.equal(play.source, '논어 학이편 1');
+  assert.ok(play.notice.includes('재구성'));
+});
+
+test('알 수 없는 화자의 LINE과 깨진 BEAT는 무시한다', () => {
+  const play = parseSceneplay(`${SCRIPT}\nLINE|모르는이|지어낸 말\nBEAT|all|없는자리|이동`);
+  assert.ok(play);
+  assert.equal(play.steps.length, 5);
+  assert.equal(play.steps[1].anchor, 'gather', '기존 BEAT는 그대로 유지된다');
+});
+
+test('잘못된 앵커는 center로 보정한다', () => {
+  const play = parseSceneplay(`${SCRIPT}\nBEAT|모르는이|없는자리|이동`);
+  assert.ok(play);
+  assert.equal(play.steps.at(-1).anchor, 'center');
+});
+
+test('필수 항목이 없으면 null', () => {
+  assert.equal(parseSceneplay(SCRIPT.replace(/^SOURCE\|.*$/m, '')), null);
+  assert.equal(
+    parseSceneplay('TITLE|제목\nROLE|penguin|공자\nROLE|fox|자로\nLINE|공자|한 줄\nSOURCE|출처'),
+    null,
+    '대사가 2줄 미만이면 거부'
+  );
+  assert.equal(
+    parseSceneplay('TITLE|제목\nROLE|penguin|공자\nLINE|공자|한 줄\nLINE|공자|두 줄\nSOURCE|출처'),
+    null,
+    '역할이 2개 미만이면 거부'
+  );
+});
+
+test('대사 tiempo과 출연자 해석', () => {
+  const play = parseSceneplay(SCRIPT);
+  assert.ok(play);
+  assert.equal(stepDurationMs(play.steps[0]), 6100);
+  assert.equal(stepDurationMs(play.steps[1]), 2200);
+  assert.deepEqual(resolveActors(play, 'all'), ['penguin', 'fox']);
+  assert.deepEqual(resolveActors(play, '자로'), ['fox']);
+  assert.equal(buildTranscript(play).length, 3);
+});
