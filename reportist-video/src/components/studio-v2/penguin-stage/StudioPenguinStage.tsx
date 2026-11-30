@@ -28,12 +28,12 @@ import {
   type AnimalSpecies,
 } from './species.ts';
 import {
-  requestAnimalLine,
-  requestDiscussionBriefing,
-  requestDiscussionTopic,
+  fetchEpisodePool,
+  pickNextEpisode,
+  type AnimalEpisode,
   type DiscussionBriefing,
   type DiscussionEntry,
-} from '../../../services/animalChatService.ts';
+} from '../../../services/animalEpisodeService.ts';
 import type {
   Footprint,
   Palette,
@@ -88,23 +88,19 @@ interface LoopControl {
   stop(): void;
 }
 
-interface DiscussionState {
-  topic: string;
-  context?: string;
-  briefing: DiscussionBriefing | null;
-  memberIds: number[];
-  turns: number;
+/** 사전 생성 에피소드의 재생 상태. LLM 호출 없이 대본을 순차적으로 띄운다. */
+interface EpisodePlaybackState {
+  episode: AnimalEpisode;
+  cursor: number;
   history: DiscussionEntry[];
-  repeatCount: number;
   ended: boolean;
 }
 
-/** effect 재실행·리마운트에서도 진행 중인 토론이 사라지지 않도록 모듈에 보관한다. */
-let activeDiscussion: DiscussionState | null = null;
+/** effect 재실행·리마운트에서도 진행 중인 에피소드 위치가 사라지지 않도록 모듈에 보관한다. */
+let activePlayback: EpisodePlaybackState | null = null;
 
-/** 기술적 안전 상한. 이 값에 도달해도 주제를 바꾸지 않고 요약 후 멈춘다. */
-const DISCUSSION_TURN_CAP = 24;
-const REPEAT_LIMIT = 2;
+/** "다른 주제로" 연타 방지용 쿨다운(ms). */
+const ADVANCE_COOLDOWN_MS = 300;
 
 /** 한 화면에 남길 최근 발언 수와 최근순 강조값. 오래된 말풍선일수록 연하게 그린다. */
 const MAX_VISIBLE_BUBBLES = 5;
@@ -121,38 +117,6 @@ function refreshBubbleOpacities(agents: StageAgent[]): void {
     }
     agent.bubble = { ...bubble, opacity: BUBBLE_OPACITIES[index] ?? 0.3 };
   });
-}
-
-function normalizeLine(text: string): string {
-  return text.replace(/\s+/g, '').slice(0, 12);
-}
-
-function lastSpeakerIdOf(members: StageAgent[], entry: DiscussionEntry | undefined): number | null {
-  if (!entry) return null;
-  return members.find((member) => member.species === entry.speaker)?.id ?? null;
-}
-
-/** 앞선 발언에서 이름이 언급되면 그 동물이, 아니면 최근 덜 말한 동물이 이어받는다. */
-function chooseNextSpeaker(
-  members: StageAgent[],
-  history: DiscussionEntry[],
-  lastSpeakerId: number | null
-): StageAgent {
-  const last = history[history.length - 1];
-  if (last) {
-    const mentioned = members.find(
-      (member) =>
-        last.text.includes(ANIMAL_LABELS[member.species]) && member.id !== lastSpeakerId
-    );
-    if (mentioned) return mentioned;
-  }
-  const candidates = members.filter((member) => member.id !== lastSpeakerId);
-  const pool = candidates.length > 0 ? candidates : members;
-  const countFor = (member: StageAgent): number =>
-    history.filter((entry) => entry.speaker === member.species).length;
-  const min = Math.min(...pool.map(countFor));
-  const least = pool.filter((member) => countFor(member) === min);
-  return least[Math.floor(Math.random() * least.length)] ?? pool[0] ?? members[0]!;
 }
 
 const TAU = Math.PI * 2;
@@ -196,14 +160,14 @@ export const StudioPenguinStage = forwardRef<
   const reducedMotionRef = useRef(false);
   const loopControlRef = useRef<LoopControl | null>(null);
   const remeasureRef = useRef<() => void>(() => undefined);
-  const chatInFlightRef = useRef(false);
-  const chatAbortRef = useRef<AbortController | null>(null);
+  const playbackLoadingRef = useRef(false);
+  const lastEpisodeIdRef = useRef<string | null>(null);
   const { ui } = useI18n();
   const [transcript, setTranscript] = useState<DiscussionEntry[]>([]);
   const [briefing, setBriefing] = useState<DiscussionBriefing | null>(null);
-  // 모듈에 남아 있는 토론을 리마운트 뒤에도 그대로 표시한다.
-  const [topic, setTopic] = useState(() => activeDiscussion?.topic ?? '');
-  const [topicContext, setTopicContext] = useState(() => activeDiscussion?.context ?? '');
+  // 모듈에 남아 있는 에피소드를 리마운트 뒤에도 그대로 표시한다.
+  const [topic, setTopic] = useState(() => activePlayback?.episode.topic ?? '');
+  const [topicContext, setTopicContext] = useState(() => activePlayback?.episode.context ?? '');
   const [showTranscript, setShowTranscript] = useState(false);
   const advanceRef = useRef<() => void>(() => undefined);
 
@@ -439,6 +403,7 @@ export const StudioPenguinStage = forwardRef<
     const TURN_GAP_MS = 500;
 
     let nextTurnAt = 0;
+    let lastAdvanceAt = 0;
     let pendingSpeech: { agentId: number; text: string; mbti: string } | null = null;
     let advanceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -455,30 +420,34 @@ export const StudioPenguinStage = forwardRef<
       }, delayMs);
     };
 
-    const finishDiscussion = (reason: string): void => {
-      const current = activeDiscussion;
+    /** 요약 말풍선을 띄운 뒤 다음 에피소드로 넘어간다. 내보내기 중이면 끝날 때까지 미룬다. */
+    const finishEpisode = (): void => {
+      const current = activePlayback;
       if (!current || current.ended) return;
       current.ended = true;
       const last = current.history[current.history.length - 1];
-      const summary = last
-        ? `${reason}. ${ANIMAL_LABELS[last.speaker]} 말처럼 ${last.text}`
-        : `${reason}. 잠시 쉬어가자.`;
-      pendingSpeech = { agentId: current.memberIds[0] ?? 0, text: summary, mbti: '정리' };
-      // 요약 말풍선을 보여준 뒤 아직 토론하지 않은 주제로 자동 전환한다.
+      const summary = current.episode.summaryLine ||
+        (last ? `${ANIMAL_LABELS[last.speaker]} 말처럼 ${last.text} 이야기했어.` : '오늘도 재밌게 이야기했어.');
+      pendingSpeech = {
+        agentId: agentsRef.current[0]?.id ?? 0,
+        text: summary.slice(0, 90),
+        mbti: '정리',
+      };
+      // 요약 말풍선을 보여준 뒤 다음 에피소드로 자동 전환한다.
       scheduleAdvance(TURN_DISPLAY_MS + TURN_GAP_MS + 600);
     };
 
-    /** 토론을 끝내고 주제를 비운다. 다음 턴에서 안 토론한 새 주제를 요청한다. */
+    /** 에피소드를 비운다. 네트워크 취소 대기 없이 다음 프레임에서 즉시 다음 편을 시작한다. */
     const advanceTopic = (): void => {
+      const now = performance.now();
+      if (now - lastAdvanceAt < ADVANCE_COOLDOWN_MS) return;
+      lastAdvanceAt = now;
       if (advanceTimer !== null) {
         clearTimeout(advanceTimer);
         advanceTimer = null;
       }
-      chatAbortRef.current?.abort();
-      chatAbortRef.current = null;
-      chatInFlightRef.current = false;
       pendingSpeech = null;
-      activeDiscussion = null;
+      activePlayback = null;
       for (const agent of agentsRef.current) agent.bubble = undefined;
       setTranscript([]);
       setBriefing(null);
@@ -488,113 +457,58 @@ export const StudioPenguinStage = forwardRef<
     };
     advanceRef.current = advanceTopic;
 
-    const startConversationTurn = (now: number): void => {
+    /** 최초 1회만 Supabase에서 풀을 가져와 다음 편을 고른다. (이후 메모리 히트 0ms) */
+    const loadNextEpisode = (): void => {
+      if (playbackLoadingRef.current || activePlayback) return;
+      playbackLoadingRef.current = true;
+      void (async () => {
+        try {
+          const pool = await fetchEpisodePool();
+          const episode = pickNextEpisode(pool, lastEpisodeIdRef.current);
+          if (!episode || agentsRef.current.length < 2) return;
+          lastEpisodeIdRef.current = episode.id;
+          setTopic(episode.topic);
+          setTopicContext(episode.context ?? '');
+          setBriefing(episode.briefing);
+          setTranscript([]);
+          activePlayback = { episode, cursor: 0, history: [], ended: false };
+          // 다음 프레임에서 첫 대사를 0ms로 재생한다.
+          nextTurnAt = 0;
+        } catch {
+          // 다음 프레임에서 다시 시도한다.
+        } finally {
+          playbackLoadingRef.current = false;
+        }
+      })();
+    };
+
+    /** 완성 대본을 6.1초 간격으로 한 줄씩 띄운다. LLM 호출은 없다. */
+    const stepEpisodePlayback = (now: number): void => {
       const agents = agentsRef.current;
-      if (
-        agents.length < 2 ||
-        chatInFlightRef.current ||
-        pendingSpeech ||
-        now < nextTurnAt ||
-        activeDiscussion?.ended
-      ) {
+      if (agents.length < 2 || pendingSpeech || now < nextTurnAt) return;
+      if (!activePlayback) {
+        loadNextEpisode();
+        return;
+      }
+      const current = activePlayback;
+      if (current.ended) return;
+      if (current.cursor >= current.episode.lines.length) {
+        finishEpisode();
         return;
       }
 
-      void (async () => {
-        chatInFlightRef.current = true;
-        const controller = new AbortController();
-        chatAbortRef.current = controller;
-        try {
-          if (!activeDiscussion) {
-            const members = [...agents];
-            for (let i = members.length - 1; i > 0; i -= 1) {
-              const j = Math.floor(Math.random() * (i + 1));
-              [members[i], members[j]] = [members[j], members[i]];
-            }
-            const topicInfo = await requestDiscussionTopic(controller.signal);
-            if (controller.signal.aborted) return;
-            setTopic(topicInfo.topic);
-            setTopicContext(topicInfo.context ?? '');
-            setTranscript([]);
-            setBriefing(null);
-            const prepared = await requestDiscussionBriefing(
-              topicInfo.topic,
-              topicInfo.context,
-              controller.signal,
-              topicInfo.keyword
-            );
-            if (controller.signal.aborted) return;
-            activeDiscussion = {
-              topic: topicInfo.topic,
-              context: topicInfo.context,
-              briefing: prepared,
-              memberIds: members.map((member) => member.id),
-              turns: 0,
-              history: [],
-              repeatCount: 0,
-              ended: false,
-            };
-            setBriefing(prepared);
-          }
+      const line = current.episode.lines[current.cursor];
+      current.cursor += 1;
+      const target =
+        agents.find((agent) => agent.species === line.speaker) ??
+        agents[current.cursor % agents.length] ??
+        agents[0];
+      if (!target) return;
 
-          const current = activeDiscussion;
-          if (!current || current.ended) return;
-          if (current.turns >= DISCUSSION_TURN_CAP) {
-            finishDiscussion('충분히 이야기했어');
-            return;
-          }
-
-          const members = current.memberIds
-            .map((id) => agents.find((agent) => agent.id === id))
-            .filter((agent): agent is (typeof agents)[number] => Boolean(agent));
-          if (members.length < 2) {
-            activeDiscussion = null;
-            return;
-          }
-
-          const lastEntry = current.history[current.history.length - 1];
-          const lastSpeakerId = lastSpeakerIdOf(members, lastEntry);
-          const speaker = chooseNextSpeaker(members, current.history, lastSpeakerId);
-          const listener = members[(members.indexOf(speaker) + 1) % members.length] ?? speaker;
-
-          const speech = await requestAnimalLine({
-            speaker: speaker.species,
-            listener: listener.species,
-            previousText: lastEntry?.text,
-            previousSpeaker: lastEntry?.speaker,
-            topic: current.topic,
-            topicContext: current.context,
-            briefing: current.briefing ?? undefined,
-            turnIndex: current.turns,
-            history: current.history,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted || exportingRef.current) return;
-
-          pendingSpeech = {
-            agentId: speaker.id,
-            text: speech.text,
-            mbti: ANIMAL_MBTI[speaker.species],
-          };
-          current.turns += 1;
-          current.history.push({ speaker: speaker.species, text: speech.text });
-          if (current.history.length > 8) current.history.shift();
-          setTranscript([...current.history]);
-
-          const recent = current.history.slice(-3).map((entry) => normalizeLine(entry.text));
-          if (current.turns >= 4 && new Set(recent).size <= 1) {
-            current.repeatCount += 1;
-            if (current.repeatCount >= REPEAT_LIMIT) finishDiscussion('같은 이야기가 반복돼');
-          } else {
-            current.repeatCount = 0;
-          }
-        } catch {
-          // 실패 시 다음 프레임에서 다시 시도한다.
-        } finally {
-          if (chatAbortRef.current === controller) chatAbortRef.current = null;
-          chatInFlightRef.current = false;
-        }
-      })();
+      pendingSpeech = { agentId: target.id, text: line.text, mbti: ANIMAL_MBTI[target.species] };
+      current.history.push(line);
+      if (current.history.length > 20) current.history.shift();
+      setTranscript([...current.history]);
     };
 
     let raf = 0;
@@ -702,8 +616,8 @@ export const StudioPenguinStage = forwardRef<
         pendingSpeech = null;
       }
       // 한 발언이 표시된 뒤 짧게 호흡을 두고 다음 대사를 띄운다.
-      if (!chatInFlightRef.current && !pendingSpeech && now >= nextTurnAt) {
-        startConversationTurn(now);
+      if (!pendingSpeech && now >= nextTurnAt) {
+        stepEpisodePlayback(now);
       }
 
       stepParticles(particlesRef.current, dt, grid.width, grid.height, reducedMotionRef.current);
@@ -738,10 +652,7 @@ export const StudioPenguinStage = forwardRef<
       running = false;
       if (raf !== 0) cancelAnimationFrame(raf);
       raf = 0;
-      chatAbortRef.current?.abort();
-      chatAbortRef.current = null;
-      chatInFlightRef.current = false;
-      pendingSpeech = null;
+      // LLM 요청이 없으므로 취소할 게 없다. 대기 중인 대사는 복귀 후 그대로 띄운다.
     }
 
     loopControlRef.current = { schedule, stop };

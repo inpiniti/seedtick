@@ -3,7 +3,6 @@
 // 게이트웨이에서만 뉴스 검색을 수행해 검색 키·출처를 브라우저에 노출하지 않는다.
 // 모든 동물이 같은 자료를 공유하도록 주제별로 30분 캐시한다.
 
-import { proxyService } from '../proxy/ProxyService.ts';
 import {
   filterSafeCandidates,
   isSafeTopicText,
@@ -38,7 +37,6 @@ interface CacheEntry {
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const SEARCH_TIMEOUT_MS = 5000;
-const LLM_TIMEOUT_MS = 12_000;
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
@@ -109,10 +107,6 @@ function normalizeTopic(topic: string): string {
   return topic.toLowerCase().replace(/\s+/g, '').slice(0, 240);
 }
 
-function trim(value: unknown, max: number): string {
-  return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '';
-}
-
 export class DiscussionPrepService {
   private cache = new Map<string, CacheEntry>();
   private inFlight = new Map<string, Promise<DiscussionPrepPayload>>();
@@ -177,104 +171,7 @@ export class DiscussionPrepService {
     return [];
   }
 
-  /** 검색 결과와 RSS 문맥을 근거로 배경·사실·쟁점을 정리한다. 근거 없이 단정하지 않는다. */
-  private async curate(
-    topic: string,
-    context: string | undefined,
-    sources: ReturnType<typeof filterSafeCandidates>
-  ): Promise<DiscussionBriefing | null> {
-    const numbered = sources
-      .map((item, index) => `${index + 1}. [${item.keyword}] ${item.headline}\n   ${item.url}`)
-      .join('\n');
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
-    try {
-      const result = await Promise.race([
-        proxyService.chat(
-          {
-            messages: [
-              {
-                role: 'system',
-                content:
-                  '너는 아기 동물 토론방의 자료 조사원이다. 주제와 아래 검색 결과만 근거로 삼아 ' +
-                  '순수 JSON 객체 하나만 출력한다. 형식: {"background":"주제 배경 2~3문장",' +
-                  '"facts":[{"claim":"확인된 사실 한 줄","source":"출처명","url":"링크"}],' +
-                  '"questions":["토론할 쟁점 질문","토론할 쟁점 질문"],' +
-                  '"limitation":"확인하지 못한 부분이나 주의점(없으면 빈 문자열)"}。' +
-                  '검색 결과에 없는 날짜·수치·인물은 만들지 말고, 불확실하면 limitation에 적어라. ' +
-                  'facts는 최대 4개, questions는 최대 3개. 마크다운 코드블록 없이 JSON만 출력해라.',
-              },
-              {
-                role: 'user',
-                content: `토론 주제: ${topic}\n화제 배경: ${context ?? '(없음)'}\n\n검색 결과:\n${numbered || '(검색 결과 없음)'}`,
-              },
-            ],
-            temperature: 0.3,
-            max_tokens: 2000,
-            reasoning_effort: 'none',
-            stream: false,
-          },
-          undefined,
-          { textOnlyModels: true, preferFastNonReasoning: true }
-        ),
-        new Promise<never>((_resolve, reject) => {
-          controller.signal.addEventListener('abort', () => reject(new Error('timeout')), {
-            once: true,
-          });
-        }),
-      ]);
-
-      if ('error' in result) return null;
-      const raw = String(result.choices?.[0]?.message?.content ?? '');
-      const start = raw.indexOf('{');
-      const end = raw.lastIndexOf('}');
-      if (start === -1 || end <= start) return null;
-      const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
-
-      const background = trim(parsed.background, 320);
-      if (background.length < 8) return null;
-
-      const facts: DiscussionFact[] = [];
-      if (Array.isArray(parsed.facts)) {
-        for (const entry of parsed.facts.slice(0, 4)) {
-          if (!entry || typeof entry !== 'object') continue;
-          const rec = entry as Record<string, unknown>;
-          const claim = trim(rec.claim, 140);
-          if (claim.length < 4) continue;
-          const source = trim(rec.source, 40) || '검색 결과';
-          const url = trim(rec.url, 300);
-          const allowed = sources.some((s) => url.length > 0 && s.url === url);
-          facts.push({
-            claim,
-            source,
-            ...(allowed && { url }),
-          });
-        }
-      }
-
-      const questions: string[] = [];
-      if (Array.isArray(parsed.questions)) {
-        for (const entry of parsed.questions.slice(0, 3)) {
-          const question = trim(entry, 100);
-          if (question.length >= 4) questions.push(question);
-        }
-      }
-
-      return {
-        background,
-        facts,
-        questions,
-        limitation: trim(parsed.limitation, 160),
-      };
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** LLM 실패 시 검색 결과만으로 만드는 안전한 최소 자료. */
+  /** 검색 결과만으로 만드는 안전한 최소 자료. (LLM 호출 0회) */
   private deterministic(
     topic: string,
     context: string | undefined,
@@ -304,13 +201,11 @@ export class DiscussionPrepService {
     keyword?: string
   ): Promise<DiscussionPrepPayload> {
     const sources = isSafeTopicText(topic) ? await this.searchNews(topic, context, keyword) : [];
-    const curated =
-      sources.length > 0 || context ? await this.curate(topic, context, sources) : null;
-    const briefing = curated ?? this.deterministic(topic, context, sources);
+    const briefing = this.deterministic(topic, context, sources);
     return {
       topic,
       briefing,
-      source: curated ? 'rss+llm' : sources.length > 0 || context ? 'rss' : 'fallback',
+      source: sources.length > 0 || context ? 'rss' : 'fallback',
       preparedAt: new Date().toISOString(),
     };
   }

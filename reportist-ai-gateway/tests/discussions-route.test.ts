@@ -6,19 +6,6 @@ import {
   type DiscussionPrepPayload,
   buildNewsSearchQuery,
 } from '../src/domain/discussions/DiscussionPrepService.ts';
-import { proxyService } from '../src/domain/proxy/ProxyService.ts';
-import type { ChatResponse } from '../src/domain/types.ts';
-
-function makeChatResponse(content: string): ChatResponse {
-  return {
-    id: 'test-prep',
-    object: 'chat.completion',
-    model: 'test-model',
-    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-  };
-}
-
 describe('buildNewsSearchQuery', () => {
   it('prefers keyword and context tokens instead of conversational sentences', () => {
     const query = buildNewsSearchQuery(
@@ -35,7 +22,7 @@ describe('buildNewsSearchQuery', () => {
 });
 
 describe('POST /v1/discussions/prepare', () => {
-  it('passes keyword to search query and returns curated briefing', async () => {
+  it('returns a deterministic briefing from search headlines without calling the LLM', async () => {
     const requestedUrls: string[] = [];
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
       input: Parameters<typeof fetch>[0]
@@ -54,23 +41,6 @@ describe('POST /v1/discussions/prepare', () => {
       );
     }) as unknown as typeof fetch);
 
-    const chatSpy = spyOn(proxyService, 'chat').mockResolvedValue(
-      makeChatResponse(
-        JSON.stringify({
-          background: '메모리 가격 인상과 공시지원금 축소가 겹쳐 스마트폰 체감 구매가가 올랐다.',
-          facts: [
-            {
-              claim: '삼성·애플 신형폰 할인 혜택이 축소됐다.',
-              source: '한국경제',
-              url: 'https://news.google.com/articles/phone-1',
-            },
-          ],
-          questions: ['지원금이 줄어든 상황에서 최신형과 보급형 중 무엇을 고를까?'],
-          limitation: '',
-        })
-      )
-    );
-
     try {
       const response = await app.handle(
         new Request('http://localhost/v1/discussions/prepare', {
@@ -86,12 +56,12 @@ describe('POST /v1/discussions/prepare', () => {
 
       expect(response.status).toBe(200);
       const json = (await response.json()) as DiscussionPrepPayload;
-      expect(json.source).toBe('rss+llm');
+      expect(json.source).toBe('rss');
       expect(json.briefing.facts).toHaveLength(1);
+      expect(json.briefing.facts[0]?.claim).toContain('삼성·애플 신형폰');
       expect(requestedUrls[0]).toContain(encodeURIComponent('스마트폰'));
     } finally {
       fetchSpy.mockRestore();
-      chatSpy.mockRestore();
     }
   });
 

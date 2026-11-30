@@ -388,39 +388,19 @@ export class TrendsService {
   }
 
   /**
-   * 이미 토론한 주제를 제외한 새 트렌드 배치를 만든다.
-   * 기본 30분 캐시와 분리되어 매번 RSS를 다시 수집하므로 같은 주제가 반복되지 않는다.
+   * 이미 토론한 주제를 제외한 배치를 반환한다.
+   * 기본 30분 캐시된 결과에서 키워드만 메모리 필터링하므로 RSS/LLM 호출이 추가되지 않는다.
    */
   async getTrendsExcluding(excluded: string[]): Promise<TrendsPayload> {
+    const payload = await this.getTrends();
     const excludes = new Set(
       excluded.map((value) => normalizeTopicKey(value)).filter((value) => value.length >= 2)
     );
-    if (excludes.size === 0) return this.getTrends();
-
-    const lists = await Promise.all(RSS_FEEDS.map((feed) => this.fetchFeed(feed)));
-    const merged: RawCandidate[] = [];
-    const maxLen = Math.max(0, ...lists.map((list) => list.length));
-    for (let i = 0; i < maxLen; i += 1) {
-      for (const list of lists) {
-        const candidate = list[i];
-        if (candidate) merged.push(candidate);
-      }
-    }
-
-    const safe = filterSafeCandidates(merged).filter(
-      (candidate) => !matchesExcluded(`${candidate.keyword} ${candidate.headline}`, excludes)
-    );
-    const updatedAt = new Date().toISOString();
-    const curated = safe.length > 0 ? await this.curateWithLLM(safe, excludes) : null;
-    const items = (curated ?? (safe.length > 0 ? buildDeterministicTopics(safe) : [])).filter(
+    if (excludes.size === 0) return payload;
+    const items = payload.items.filter(
       (item) => !matchesExcluded(`${item.keyword} ${item.topic}`, excludes)
     );
-
-    return {
-      items,
-      updatedAt,
-      source: curated ? 'rss+llm' : safe.length > 0 ? 'rss' : 'fallback',
-    };
+    return { ...payload, items };
   }
 
   private async fetchFeed(feed: (typeof RSS_FEEDS)[number]): Promise<RawCandidate[]> {

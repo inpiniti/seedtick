@@ -1,0 +1,42 @@
+name: Generate Animal Discussion Episodes
+
+on:
+  schedule:
+    # KST 08:15, 12:15, 18:15, 22:15 (정각 큐 지연 회피)
+    - cron: '15 23,3,9,13 * * *'
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'Number of episodes to generate'
+        required: false
+        default: '4'
+      dry_run:
+        description: 'Skip Supabase write when true'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: generate-animal-episodes
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate and store episodes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Generate animal episodes
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GATEWAY_BASE_URL: ${{ secrets.GATEWAY_BASE_URL }}
+          GATEWAY_SECRET: ${{ secrets.GATEWAY_SECRET }}
+          EPISODE_COUNT: ${{ github.event.inputs.count || '4' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+        run: node reportist-video/scripts/generate-animal-episodes.mjs

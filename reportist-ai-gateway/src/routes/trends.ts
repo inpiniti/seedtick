@@ -11,12 +11,9 @@ export const trendsRoute = new Elysia().get(
       .map((value) => value.trim())
       .filter(Boolean)
       .slice(0, 40);
-    if (excluded.length > 0) {
-      // 토론 완료 주제를 제외한 배치는 요청마다 달라지므로 CDN 캐시를 쓰지 않는다.
-      set.headers['cache-control'] = 'no-store';
-      return trendsService.getTrendsExcluding(excluded);
-    }
-    const payload = await trendsService.getTrends();
+    // exclude는 이미 캐시된 배치에서 메모리 필터링만 한다. (매 요청마다 RSS+LLM을
+    // 다시 부르지 않도록 해 구버전 탭이 남아있어도 공용 쿼터가 새지 않게 한다.)
+    const payload = await trendsService.getTrendsExcluding(excluded);
     set.headers['cache-control'] =
       payload.source === 'rss+llm'
         ? 'public, s-maxage=1800, stale-while-revalidate=3600'
@@ -41,7 +38,7 @@ export const trendsRoute = new Elysia().get(
     detail: {
       summary: 'Trending topics',
       description:
-        '실시간 한국 화제 목록을 반환합니다. exclude=키워드1,키워드2 로 이미 토론한 주제를 제외한 새 배치를 요청할 수 있습니다. 기본 30분 캐시, 인증 불필요.',
+        '실시간 한국 화제 목록을 반환합니다. exclude=키워드1,키워드2 로 이미 토론한 주제를 제외할 수 있습니다. 캐시된 배치에서 필터링하므로 추가 LLM 호출 없이 30분 캐시가 적용됩니다. 인증 불필요.',
       tags: ['Trends'],
     },
   }
