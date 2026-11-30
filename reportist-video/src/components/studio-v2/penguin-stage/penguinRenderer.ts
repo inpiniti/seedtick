@@ -1,4 +1,4 @@
-import { placeBubble, type BubbleBox } from './bubblePlacement.ts';
+import { placeBubble, type BubbleBox, type BubbleTailSide } from './bubblePlacement.ts';
 import { FOOTPRINT_LIFETIME } from './penguinPhysics.ts';
 import { drawSnowGround, getSceneryProps, type SceneryDrawable } from './snowScenery.ts';
 import { PERSPECTIVE_Y } from './stageStyle.ts';
@@ -343,6 +343,61 @@ function wrapBubbleText(
   return lines;
 }
 
+/**
+ * 몸체(둥근 사각형)와 꼬리를 하나의 외곽선으로 이어 그린다.
+ * 두 도형을 따로 stroke 하면 꼬리 밑면에 이음선이 남아 붙여 놓은 듯 보이므로,
+ * 꼬리가 붙는 변의 직선 구간을 꼬리 삼각형으로 대체해 한 번에 fill/stroke 한다.
+ */
+function traceBubblePath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tail: BubbleTailSide,
+  anchorX: number,
+  anchorY: number
+): void {
+  const r = 8;
+  const tip = 6;
+  const half = 4;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  if (tail === 'top') {
+    const tx = clamp(anchorX, x + r + half, x + w - r - half);
+    ctx.lineTo(tx - half, y);
+    ctx.lineTo(tx, y - tip);
+    ctx.lineTo(tx + half, y);
+  }
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  if (tail === 'right') {
+    const ty = clamp(anchorY - 22, y + r + half, y + h - r - half);
+    ctx.lineTo(x + w, ty - half);
+    ctx.lineTo(x + w + tip, ty);
+    ctx.lineTo(x + w, ty + half);
+  }
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  if (tail === 'bottom') {
+    const tx = clamp(anchorX, x + r + half, x + w - r - half);
+    ctx.lineTo(tx + half, y + h);
+    ctx.lineTo(tx, y + h + tip);
+    ctx.lineTo(tx - half, y + h);
+  }
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  if (tail === 'left') {
+    const ty = clamp(anchorY - 22, y + r + half, y + h - r - half);
+    ctx.lineTo(x, ty + half);
+    ctx.lineTo(x - tip, ty);
+    ctx.lineTo(x, ty - half);
+  }
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
 /** 개체 위치에 따라 위/아래/좌/우로 열리는 말풍선. 오버레이·다른 풍선과 겹치지 않게 배치한다. */
 function drawBubbles(
   ctx: CanvasRenderingContext2D,
@@ -413,37 +468,8 @@ function drawBubbles(
     ctx.fillStyle = background;
     ctx.strokeStyle = rgba(palette.inkRgb, 0.55);
     ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    // 말하는 개체(머리 위치) 쪽을 가리키는 꼬리. 풍선이 옆으로 이동해도 화자를 가리킨다.
-    ctx.beginPath();
-    if (tail === 'top' || tail === 'bottom') {
-      const tx = clamp(anchorX, x + 8, x + w - 8);
-      if (tail === 'bottom') {
-        ctx.moveTo(tx - 4, y + h - 1);
-        ctx.lineTo(tx, y + h + 6);
-        ctx.lineTo(tx + 4, y + h - 1);
-      } else {
-        ctx.moveTo(tx - 4, y + 1);
-        ctx.lineTo(tx, y - 6);
-        ctx.lineTo(tx + 4, y + 1);
-      }
-    } else {
-      const ty = clamp(anchorY - 22, y + 8, y + h - 8);
-      if (tail === 'left') {
-        ctx.moveTo(x + 1, ty - 4);
-        ctx.lineTo(x - 6, ty);
-        ctx.lineTo(x + 1, ty + 4);
-      } else {
-        ctx.moveTo(x + w - 1, ty - 4);
-        ctx.lineTo(x + w + 6, ty);
-        ctx.lineTo(x + w - 1, ty + 4);
-      }
-    }
-    ctx.closePath();
+    // 말하는 개체(머리 위치) 쪽을 가리키는 꼬리까지 한 외곽선으로 그려 이음선이 보이지 않게 한다.
+    traceBubblePath(ctx, x, y, w, h, tail, anchorX, anchorY);
     ctx.fill();
     ctx.stroke();
 
