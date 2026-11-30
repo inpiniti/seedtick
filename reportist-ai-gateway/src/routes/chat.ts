@@ -1,6 +1,7 @@
 // chat.ts - POST /v1/chat/completions
 
 import { Elysia, t } from 'elysia';
+import { parseOutputLanguage } from '../domain/proxy/OutputLanguageGuard.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { ChatRequest } from '../domain/types.ts';
 
@@ -18,6 +19,8 @@ export const chatRoute = new Elysia().post(
     // 동물 대화처럼 텍스트만 주고받는 요청은 멀티모달 모델/폴백을 쓰지 않는다.
     const textOnlyHeader = headers['x-text-only-models'];
     const textOnlyModels = textOnlyHeader === '1' || textOnlyHeader === 'true';
+    // 다국어 배치가 보내는 출력 언어. 없으면 텍스트 전용 요청은 하위 호환으로 'ko'.
+    const outputLanguage = parseOutputLanguage(headers['x-output-language']);
 
     if (userApiKey && typeof userApiKey === 'string' && userApiKey.trim()) {
       const passConfig = {
@@ -81,6 +84,7 @@ export const chatRoute = new Elysia().post(
         : undefined,
       {
         textOnlyModels,
+        outputLanguage,
         signal: request.signal,
         deadlineMs: 18_000,
       }

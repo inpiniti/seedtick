@@ -4,7 +4,9 @@ import { modelService } from '../src/domain/models/ModelService.ts';
 import {
   extractMessageText,
   hasForeignCjkScript,
+  isExpectedLanguageOutput,
   isKoreanOutput,
+  parseOutputLanguage,
 } from '../src/domain/proxy/OutputLanguageGuard.ts';
 import { ProxyService } from '../src/domain/proxy/ProxyService.ts';
 import type { ChatRequest, ChatResponse } from '../src/domain/types.ts';
@@ -63,6 +65,43 @@ describe('OutputLanguageGuard', () => {
 
   test('빈 choices는 거부한다', () => {
     expect(isKoreanOutput({ ...responseWith(''), choices: [] })).toBe(false);
+  });
+});
+
+describe('다국어 출력 가드', () => {
+  test('any는 언어 검사 없이 통과한다', () => {
+    expect(isExpectedLanguageOutput(responseWith('어떤 언어도 괜찮다 什么都可以'), 'any')).toBe(
+      true
+    );
+    expect(parseOutputLanguage('EN')).toBe('en');
+    expect(parseOutputLanguage('zh-CN')).toBe('any');
+    expect(parseOutputLanguage(undefined)).toBe('any');
+  });
+
+  test('ja는 일본어를 통과시키지만 한글은 거부한다', () => {
+    expect(isExpectedLanguageOutput(responseWith('そうですね、行きましょう。'), 'ja')).toBe(true);
+    expect(isExpectedLanguageOutput(responseWith('그래, 같이 하자!'), 'ja')).toBe(false);
+  });
+
+  test('zh는 중국어를 통과시키지만 한글·가나는 거부한다', () => {
+    expect(isExpectedLanguageOutput(responseWith('我们一起去看雪吧。'), 'zh')).toBe(true);
+    expect(isExpectedLanguageOutput(responseWith('그래, 같이 하자!'), 'zh')).toBe(false);
+    expect(isExpectedLanguageOutput(responseWith('いっしょに雪を見に行こう。'), 'zh')).toBe(false);
+  });
+
+  test('라틴 언어는 현지어를 통과시키고 CJK·한글 혼입을 거부한다', () => {
+    for (const lang of ['en', 'es', 'fr', 'de'] as const) {
+      expect(isExpectedLanguageOutput(responseWith('Hey, let us go together!'), lang)).toBe(true);
+      expect(isExpectedLanguageOutput(responseWith('Hola, vamos juntos!'), lang)).toBe(true);
+      expect(isExpectedLanguageOutput(responseWith('그래, 같이 하자!'), lang)).toBe(false);
+      expect(isExpectedLanguageOutput(responseWith('我们一起去吧。'), lang)).toBe(false);
+      expect(isExpectedLanguageOutput(responseWith('いっしょに行こう。'), lang)).toBe(false);
+    }
+  });
+
+  test('ko는 기존 가드를 그대로 사용한다', () => {
+    expect(isExpectedLanguageOutput(responseWith('좋아, 그럼 우리 직접 해보자!'), 'ko')).toBe(true);
+    expect(isExpectedLanguageOutput(responseWith('我已经结束了。'), 'ko')).toBe(false);
   });
 });
 
@@ -160,6 +199,39 @@ describe('ProxyService 한국어 출력 가드', () => {
     expect(String(result.choices[0]?.message.content)).toContain('我已经结束了');
     // 일반 요청의 시스템 프롬프트는 그대로 유지한다.
     expect(sentRequests[0]?.messages[0]?.content).toBe(mockRequest.messages[0]?.content);
+  });
+
+  test('outputLanguage가 en이면 한국어 규칙을 주입하지 않고 영어 응답을 통과시킨다', async () => {
+    selectSpy.mockResolvedValueOnce({ id: 'en/model-a:free' } as never);
+    const { service, sentRequests } = createService(['Hey, want to grab a snack together?']);
+
+    const result = await service.chat(mockRequest, undefined, {
+      textOnlyModels: true,
+      outputLanguage: 'en',
+      preferFastNonReasoning: true,
+    });
+
+    expect('choices' in result).toBe(true);
+    if (!('choices' in result)) return;
+    expect(result.choices[0]?.message.content).toBe('Hey, want to grab a snack together?');
+    const systemContent = String(sentRequests[0]?.messages[0]?.content ?? '');
+    expect(systemContent).not.toContain('한국어로만 작성');
+    expect(systemContent).toBe(String(mockRequest.messages[0]?.content));
+  });
+
+  test('outputLanguage가 ja면 가나 응답을 통과시키고 한글 응답은 거부한다', async () => {
+    selectSpy.mockResolvedValueOnce({ id: 'ja/model-a:free' } as never);
+    const { service } = createService(['一緒に雪を見に行こう！']);
+
+    const result = await service.chat(mockRequest, undefined, {
+      textOnlyModels: true,
+      outputLanguage: 'ja',
+      preferFastNonReasoning: true,
+    });
+
+    expect('choices' in result).toBe(true);
+    if (!('choices' in result)) return;
+    expect(result.choices[0]?.message.content).toContain('雪');
   });
 
   afterEach(() => {

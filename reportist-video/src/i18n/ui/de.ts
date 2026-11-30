@@ -1,6 +1,12 @@
 // src/i18n/ui/de.ts
 // 새 스튜디오 흐름에서 쓰는 UI 문구의 독일어 번역.
 export const uiDe: Record<string, string> = {
+  '다른 주제로': 'Anderes Thema',
+  '기록 닫기': 'Protokoll schließen',
+  '대화 기록': 'Gespräch',
+  '조사 자료': 'Quellen',
+  '동물들이 이야기를 시작하고 있어요.': 'Die Tiere fangen an zu reden.',
+  '정리': 'Zusammenfassung',
   '주제: {topic}': 'Thema: {topic}',
   '배경: {context}': 'Hintergrund: {context}',
   '영상을 추가하면 미리보기가 나타나요': 'Füge ein Video hinzu, um die Vorschau zu sehen',

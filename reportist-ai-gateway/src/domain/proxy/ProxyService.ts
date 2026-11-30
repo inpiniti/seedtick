@@ -24,7 +24,11 @@ import type {
   UserPassThroughConfig,
 } from '../types.ts';
 import { FALLBACK_CHAIN } from '../types.ts';
-import { extractMessageText, isKoreanOutput } from './OutputLanguageGuard.ts';
+import {
+  type OutputLanguage,
+  extractMessageText,
+  isExpectedLanguageOutput,
+} from './OutputLanguageGuard.ts';
 import { AnthropicAdapter } from './adapters/AnthropicAdapter.ts';
 import { GeminiAdapter } from './adapters/GeminiAdapter.ts';
 import type { ILLMAdapter } from './adapters/ILLMAdapter.ts';
@@ -633,11 +637,11 @@ export class ProxyService {
       apiKeyHash: apiKey.slice(-8),
       httpStatus: 200,
       errorCategory: 'invalid_output_language',
-      errorSnippet: `한국어 출력 가드 거부: ${snippet}`,
+      errorSnippet: `출력 언어 가드 거부: ${snippet}`,
       attemptedAt: new Date().toISOString(),
     });
     console.warn(
-      `[Gateway] 중국어·일본어 문자 감지 → ${provider}:${modelId} 응답 거부, 다음 후보로 전환`
+      `[Gateway] 기대 언어와 다른 문자 감지 → ${provider}:${modelId} 응답 거부, 다음 후보로 전환`
     );
   }
 
@@ -646,6 +650,7 @@ export class ProxyService {
     opencodeKeyOverride?: string,
     options?: {
       textOnlyModels?: boolean;
+      outputLanguage?: OutputLanguage;
       preferFastNonReasoning?: boolean;
       signal?: AbortSignal;
       deadlineMs?: number;
@@ -666,11 +671,12 @@ export class ProxyService {
       },
     });
 
-    // 텍스트 전용 요청은 한국어 출력만 기대한다. 프롬프트를 보강하고 응답 언어도 검증한다.
-    const enforceKoreanOutput = options?.textOnlyModels === true;
-    const effectiveRequest = enforceKoreanOutput
-      ? this.prepareKoreanOutputRequest(request)
-      : request;
+    // 출력 언어 가드: 텍스트 전용 요청의 하위 호환 기본값은 'ko'.
+    // 'ko'일 때만 시스템 프롬프트에 한국어 규칙을 주입하고, 다른 언어에는 절대 넣지 않는다.
+    const outputLanguage = options?.outputLanguage ?? (options?.textOnlyModels ? 'ko' : 'any');
+    const enforceLanguageGuard = outputLanguage !== 'any';
+    const effectiveRequest =
+      outputLanguage === 'ko' ? this.prepareKoreanOutputRequest(request) : request;
 
     const directModel = request.model?.trim();
     if (directModel?.startsWith('opencode/')) {
@@ -680,7 +686,9 @@ export class ProxyService {
         opencodeKeyOverride
       );
       if ('error' in directResult) return directResult;
-      if (!enforceKoreanOutput || isKoreanOutput(directResult)) return directResult;
+      if (!enforceLanguageGuard || isExpectedLanguageOutput(directResult, outputLanguage)) {
+        return directResult;
+      }
       this.recordLanguageRejection(
         attempts,
         'opencode',
@@ -692,7 +700,7 @@ export class ProxyService {
       return {
         error: {
           code: 'GATEWAY_OUTPUT_LANGUAGE_REJECTED',
-          message: `요청 모델 ${directModel}이(가) 한국어가 아닌 문자로 응답했습니다.`,
+          message: `요청 모델 ${directModel}이(가) 기대 언어(${outputLanguage})와 다른 문자로 응답했습니다.`,
           type: 'gateway_error',
           attempts,
         },
@@ -722,7 +730,9 @@ export class ProxyService {
           opencodeKeyOverride
         );
         if (!('error' in opencodeResult)) {
-          if (!enforceKoreanOutput || isKoreanOutput(opencodeResult)) return opencodeResult;
+          if (!enforceLanguageGuard || isExpectedLanguageOutput(opencodeResult, outputLanguage)) {
+            return opencodeResult;
+          }
           this.recordLanguageRejection(
             attempts,
             'opencode',
@@ -779,7 +789,10 @@ export class ProxyService {
             if (isAborted()) break;
 
             if (result.ok && result.response) {
-              if (!enforceKoreanOutput || isKoreanOutput(result.response)) {
+              if (
+                !enforceLanguageGuard ||
+                isExpectedLanguageOutput(result.response, outputLanguage)
+              ) {
                 console.info(`[Gateway] Success: [${provider}] ${targetModel} (키: ${keyMasked})`);
                 return result.response;
               }

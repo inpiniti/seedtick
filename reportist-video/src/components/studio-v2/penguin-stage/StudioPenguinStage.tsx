@@ -21,9 +21,9 @@ import {
 } from './penguinRenderer.ts';
 import { collectSceneryObstacles } from './snowScenery.ts';
 import {
-  ANIMAL_LABELS,
   ANIMAL_MBTI,
   ANIMAL_SPECIES,
+  getAnimalLabel,
   getSpeciesGait,
   type AnimalSpecies,
 } from './species.ts';
@@ -44,6 +44,7 @@ import type {
   Vec2,
 } from './types.ts';
 import { useI18n } from '../../../i18n/index.tsx';
+import type { Locale } from '../../../i18n/types.ts';
 
 /** 버튼·프리뷰·타임라인 위 클릭은 기존 UI 동작을 절대 방해하지 않는다. */
 export const INTERACTIVE_OR_BLOCKED_SELECTOR = [
@@ -91,6 +92,7 @@ interface LoopControl {
 /** 사전 생성 에피소드의 재생 상태. LLM 호출 없이 대본을 순차적으로 띄운다. */
 interface EpisodePlaybackState {
   episode: AnimalEpisode;
+  locale: Locale;
   cursor: number;
   history: DiscussionEntry[];
   ended: boolean;
@@ -162,12 +164,22 @@ export const StudioPenguinStage = forwardRef<
   const remeasureRef = useRef<() => void>(() => undefined);
   const playbackLoadingRef = useRef(false);
   const lastEpisodeIdRef = useRef<string | null>(null);
-  const { ui } = useI18n();
+  const loadGenRef = useRef(0);
+  const resetPlaybackRef = useRef<() => void>(() => undefined);
+  const { locale, ui } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
   const [transcript, setTranscript] = useState<DiscussionEntry[]>([]);
   const [briefing, setBriefing] = useState<DiscussionBriefing | null>(null);
-  // 모듈에 남아 있는 에피소드를 리마운트 뒤에도 그대로 표시한다.
-  const [topic, setTopic] = useState(() => activePlayback?.episode.topic ?? '');
-  const [topicContext, setTopicContext] = useState(() => activePlayback?.episode.context ?? '');
+  // 모듈에 남아 있는 에피소드를 리마운트 뒤에도 그대로 표시한다. (같은 언어일 때만)
+  const [topic, setTopic] = useState(() =>
+    activePlayback?.locale === locale ? activePlayback.episode.topic : ''
+  );
+  const [topicContext, setTopicContext] = useState(() =>
+    activePlayback?.locale === locale ? activePlayback.episode.context : ''
+  );
   const [showTranscript, setShowTranscript] = useState(false);
   const advanceRef = useRef<() => void>(() => undefined);
 
@@ -427,11 +439,13 @@ export const StudioPenguinStage = forwardRef<
       current.ended = true;
       const last = current.history[current.history.length - 1];
       const summary = current.episode.summaryLine ||
-        (last ? `${ANIMAL_LABELS[last.speaker]} 말처럼 ${last.text} 이야기했어.` : '오늘도 재밌게 이야기했어.');
+        (last
+          ? `${getAnimalLabel(last.speaker, localeRef.current)} — ${last.text}`
+          : uiRef.current('동물들이 이야기를 시작하고 있어요.'));
       pendingSpeech = {
         agentId: agentsRef.current[0]?.id ?? 0,
-        text: summary.slice(0, 90),
-        mbti: '정리',
+        text: summary.slice(0, 140),
+        mbti: uiRef.current('정리'),
       };
       // 요약 말풍선을 보여준 뒤 다음 에피소드로 자동 전환한다.
       scheduleAdvance(TURN_DISPLAY_MS + TURN_GAP_MS + 600);
@@ -457,21 +471,43 @@ export const StudioPenguinStage = forwardRef<
     };
     advanceRef.current = advanceTopic;
 
+    /** 언어 전환 시 재생 상태를 즉시 초기화한다. (다음 프레임에서 새 언어 에피소드 로드) */
+    const resetPlayback = (): void => {
+      loadGenRef.current += 1;
+      if (advanceTimer !== null) {
+        clearTimeout(advanceTimer);
+        advanceTimer = null;
+      }
+      pendingSpeech = null;
+      activePlayback = null;
+      for (const agent of agentsRef.current) agent.bubble = undefined;
+      setTranscript([]);
+      setBriefing(null);
+      setTopic('');
+      setTopicContext('');
+      nextTurnAt = 0;
+    };
+    resetPlaybackRef.current = resetPlayback;
+
     /** 최초 1회만 Supabase에서 풀을 가져와 다음 편을 고른다. (이후 메모리 히트 0ms) */
     const loadNextEpisode = (): void => {
       if (playbackLoadingRef.current || activePlayback) return;
       playbackLoadingRef.current = true;
+      const requestLocale = localeRef.current;
+      const requestGen = ++loadGenRef.current;
       void (async () => {
         try {
-          const pool = await fetchEpisodePool();
-          const episode = pickNextEpisode(pool, lastEpisodeIdRef.current);
+          const pool = await fetchEpisodePool(requestLocale);
+          // 빠르게 언어를 연타해도 마지막 선택 언어만 반영한다.
+          if (requestGen !== loadGenRef.current || localeRef.current !== requestLocale) return;
+          const episode = pickNextEpisode(pool, requestLocale, lastEpisodeIdRef.current);
           if (!episode || agentsRef.current.length < 2) return;
           lastEpisodeIdRef.current = episode.id;
           setTopic(episode.topic);
           setTopicContext(episode.context ?? '');
           setBriefing(episode.briefing);
           setTranscript([]);
-          activePlayback = { episode, cursor: 0, history: [], ended: false };
+          activePlayback = { episode, locale: requestLocale, cursor: 0, history: [], ended: false };
           // 다음 프레임에서 첫 대사를 0ms로 재생한다.
           nextTurnAt = 0;
         } catch {
@@ -599,7 +635,7 @@ export const StudioPenguinStage = forwardRef<
         if (target) {
           target.bubble = {
             text: speech.text,
-            header: `${ANIMAL_LABELS[target.species]} · ${speech.mbti}`,
+            header: `${getAnimalLabel(target.species, localeRef.current)} · ${speech.mbti}`,
             bornAt: now,
             durationMs: TURN_DISPLAY_MS,
             persistent: true,
@@ -741,6 +777,17 @@ export const StudioPenguinStage = forwardRef<
     else if (!document.hidden) control.schedule();
   }, [isExporting]);
 
+  // 언어가 바뀌면 새로고침 없이 즉시 해당 언어 에피소드로 교체한다.
+  // 마운트 직후에는 모듈에 복원된 재생 상태를 유지해야 하므로 첫 실행은 건너뛴다.
+  const firstLocaleRef = useRef(true);
+  useEffect(() => {
+    if (firstLocaleRef.current) {
+      firstLocaleRef.current = false;
+      return;
+    }
+    resetPlaybackRef.current();
+  }, [locale]);
+
   return (
     <div className="sv2-stage-shell">
       <canvas ref={canvasRef} className="sv2-penguin-stage" aria-hidden="true" />
@@ -764,21 +811,21 @@ export const StudioPenguinStage = forwardRef<
           className="sv2-discussion-button"
           onClick={() => advanceRef.current()}
         >
-          다른 주제로
+          {ui('다른 주제로')}
         </button>
         <button
           type="button"
           className="sv2-discussion-button"
           onClick={() => setShowTranscript((value) => !value)}
         >
-          {showTranscript ? '기록 닫기' : '대화 기록'}
+          {showTranscript ? ui('기록 닫기') : ui('대화 기록')}
         </button>
       </div>
       {showTranscript && (
         <div className="sv2-transcript" role="log" aria-live="polite">
           {briefing && (
             <div className="sv2-transcript-briefing">
-              <strong>조사 자료</strong>
+              <strong>{ui('조사 자료')}</strong>
               <p>{briefing.background}</p>
               {briefing.facts.map((fact, index) => (
                 <p key={`${fact.source}-${index}`}>
@@ -789,11 +836,11 @@ export const StudioPenguinStage = forwardRef<
             </div>
           )}
           {transcript.length === 0 ? (
-            <p className="sv2-transcript-empty">동물들이 이야기를 시작하고 있어요.</p>
+            <p className="sv2-transcript-empty">{ui('동물들이 이야기를 시작하고 있어요.')}</p>
           ) : (
             transcript.map((entry, index) => (
               <p key={`${index}-${entry.speaker}`}>
-                <strong>{ANIMAL_LABELS[entry.speaker]}</strong> {entry.text}
+                <strong>{getAnimalLabel(entry.speaker, locale)}</strong> {entry.text}
               </p>
             ))
           )}

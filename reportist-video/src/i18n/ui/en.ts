@@ -2,6 +2,12 @@
 // 새 스튜디오 흐름에서 쓰는 UI 문구의 영어 번역.
 // 키는 화면에 남아 있던 한국어 원문(공백 정규화)이며, 기존 dict에 없는 문구만 담는다.
 export const uiEn: Record<string, string> = {
+  '다른 주제로': 'Next topic',
+  '기록 닫기': 'Close transcript',
+  '대화 기록': 'Transcript',
+  '조사 자료': 'Sources',
+  '동물들이 이야기를 시작하고 있어요.': 'The animals are starting to chat.',
+  '정리': 'Wrap-up',
   '주제: {topic}': 'Topic: {topic}',
   '배경: {context}': 'Context: {context}',
   '영상을 추가하면 미리보기가 나타나요': 'Add a video to see the preview',

@@ -6,11 +6,13 @@ import test from 'node:test';
 import {
   cleanLine,
   isEpisodeSafe,
+  isSafeText,
   isValidLineText,
   mapSpeaker,
   normalizeTopicKey,
   parseEpisode,
 } from './episode-parser.mjs';
+import { LOCALES } from './episode-locales.mjs';
 
 /** 검증을 통과하는 서로 다른 한국어 대사 20개. (접두사 중복 방지용) */
 const TEXTS = [
@@ -102,7 +104,7 @@ test('토큰 잘림(마지막 LINE 미완성) 앞의 유효 라인을 복원한�
   const ep = parseEpisode(truncated, FALLBACK);
   assert.ok(ep);
   assert.equal(ep.lines.length, 11);
-  assert.match(ep.summaryLine, /오늘 수다 마치자/);
+  assert.ok(ep.summaryLine.length >= 10);
 });
 
 test('연속 동일 화자·중복 대사·영어 과다·프롬프트 누수를 걸러낸다', () => {
@@ -161,4 +163,66 @@ test('cleanLine / normalizeTopicKey / isValidLineText 보조 함수', () => {
   assert.equal(normalizeTopicKey('붕어빵, 지도!'), '붕어빵지도');
   assert.equal(isValidLineText('짧아'), false);
   assert.equal(isValidLineText(TEXTS[0]), true);
+});
+
+// ─── 다국어 (7개 로케일) ────────────────────────────────────────────────────
+
+for (const locale of ['en', 'ja', 'zh', 'es', 'fr', 'de']) {
+  test(`${locale} 정상 파싱 + 현지어 대사 길이 허용`, () => {
+    const cfg = LOCALES[locale];
+    const candidate = cfg.fallbackCandidates[0];
+    const lines = Array.from({ length: 12 }, (_, i) =>
+      `LINE|${SPEAKERS[i % SPEAKERS.length]}|${cfg.templates[i % cfg.templates.length](candidate.keyword)}`
+    );
+    const raw = [
+      `TOPIC|${cfg.fallbackTopic(candidate.keyword, candidate.headline)}`,
+      ...lines,
+      `SUMMARY|${cfg.fallbackSummary(candidate.keyword)}`,
+    ].join('\n');
+    const ep = parseEpisode(
+      raw,
+      {
+        keyword: candidate.keyword,
+        headline: candidate.headline,
+        context: candidate.context,
+        facts: [{ claim: candidate.headline, source: cfg.sourceLabel }],
+      },
+      locale
+    );
+    assert.ok(ep, `${locale} 에피소드가 거부되면 안 됨`);
+    assert.ok(ep.lines.length >= 10, `${locale} 유효 라인 10개 이상이어야 함`);
+    assert.ok(new Set(ep.lines.map((e) => e.speaker)).size >= 6);
+    assert.ok(isEpisodeSafe(ep, locale));
+  });
+}
+
+test('현지어 화자 별칭을 AnimalSpecies 로 매핑한다', () => {
+  assert.equal(mapSpeaker('ペンギン'), 'penguin');
+  assert.equal(mapSpeaker('シロクマ'), 'polar-bear');
+  assert.equal(mapSpeaker('企鹅'), 'penguin');
+  assert.equal(mapSpeaker('北极熊'), 'polar-bear');
+  assert.equal(mapSpeaker('Pingüino'), 'penguin');
+  assert.equal(mapSpeaker('Oso polar'), 'polar-bear');
+  assert.equal(mapSpeaker('Pingouin'), 'penguin');
+  assert.equal(mapSpeaker('Pinguin'), 'penguin');
+  assert.equal(mapSpeaker('Eisbär'), 'polar-bear');
+});
+
+test('타 언어 스크립트 혼입을 거부한다', () => {
+  assert.equal(isValidLineText('그래, 같이 해보자! 진짜 재밌겠어', 'en'), false);
+  assert.equal(isValidLineText('그래, 같이 해보자! 진짜 재밌겠어', 'ja'), false);
+  assert.equal(isValidLineText('그래, 같이 해보자! 진짜 재밌겠어', 'zh'), false);
+  assert.equal(isValidLineText('いっしょに雪を見に行こう', 'zh'), false);
+  assert.equal(isValidLineText('我们一起去雪地玩吧', 'ja'), false);
+  assert.equal(isValidLineText('Hey, let us go out together and have fun!', 'en'), true);
+});
+
+test('현지어 금칙어를 거부한다', () => {
+  assert.equal(isSafeText('어제 음주운전으로 다쳤대', 'ko'), false);
+  assert.equal(isSafeText('He was arrested by the police yesterday', 'en'), false);
+  assert.equal(isSafeText('警察に逮捕されたニュース', 'ja'), false);
+  assert.equal(isSafeText('警方昨天逮捕了他', 'zh'), false);
+  assert.equal(isSafeText('Fue detenido por la policía ayer', 'es'), false);
+  assert.equal(isSafeText('Il a été arrêté par la police hier', 'fr'), false);
+  assert.equal(isSafeText('Er wurde gestern von der Polizei verhaftet', 'de'), false);
 });

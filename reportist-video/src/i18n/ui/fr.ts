@@ -1,6 +1,12 @@
 // src/i18n/ui/fr.ts
 // 새 스튜디오 흐름에서 쓰는 UI 문구의 프랑스어 번역.
 export const uiFr: Record<string, string> = {
+  '다른 주제로': 'Autre sujet',
+  '기록 닫기': 'Fermer le journal',
+  '대화 기록': 'Conversation',
+  '조사 자료': 'Sources',
+  '동물들이 이야기를 시작하고 있어요.': 'Les animaux commencent à discuter.',
+  '정리': 'Résumé',
   '주제: {topic}': 'Sujet : {topic}',
   '배경: {context}': 'Contexte : {context}',
   '영상을 추가하면 미리보기가 나타나요': "Ajoutez une vidéo pour voir l'aperçu",

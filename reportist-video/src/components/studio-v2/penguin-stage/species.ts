@@ -1,3 +1,5 @@
+import type { Locale } from '../../../i18n/types.ts';
+
 /** 스테이지에 등장할 수 있는 동물 종류. */
 export const ANIMAL_SPECIES = [
   'penguin',
@@ -38,6 +40,52 @@ export const ANIMAL_LABELS: Record<AnimalSpecies, string> = {
   hedgehog: '고슴도치',
   frog: '개구리',
 };
+
+/** 7개 로케일의 동물 이름. 순서는 ANIMAL_SPECIES 와 1:1. */
+export const ANIMAL_LABELS_BY_LOCALE: Record<Locale, Record<AnimalSpecies, string>> = {
+  en: {
+    penguin: 'Penguin', cat: 'Cat', dog: 'Dog', rabbit: 'Rabbit', bear: 'Bear', fox: 'Fox',
+    panda: 'Panda', koala: 'Koala', squirrel: 'Squirrel', raccoon: 'Raccoon',
+    'polar-bear': 'Polar Bear', owl: 'Owl', deer: 'Deer', elephant: 'Elephant',
+    hedgehog: 'Hedgehog', frog: 'Frog',
+  },
+  ko: ANIMAL_LABELS,
+  ja: {
+    penguin: 'ペンギン', cat: '猫', dog: '犬', rabbit: 'うさぎ', bear: 'くま', fox: 'きつね',
+    panda: 'パンダ', koala: 'コアラ', squirrel: 'リス', raccoon: 'アライグマ',
+    'polar-bear': 'シロクマ', owl: 'フクロウ', deer: 'シカ', elephant: 'ゾウ',
+    hedgehog: 'ハリネズミ', frog: 'カエル',
+  },
+  zh: {
+    penguin: '企鹅', cat: '猫', dog: '狗', rabbit: '兔子', bear: '熊', fox: '狐狸',
+    panda: '熊猫', koala: '考拉', squirrel: '松鼠', raccoon: '浣熊',
+    'polar-bear': '北极熊', owl: '猫头鹰', deer: '鹿', elephant: '大象',
+    hedgehog: '刺猬', frog: '青蛙',
+  },
+  es: {
+    penguin: 'Pingüino', cat: 'Gato', dog: 'Perro', rabbit: 'Conejo', bear: 'Oso', fox: 'Zorro',
+    panda: 'Panda', koala: 'Koala', squirrel: 'Ardilla', raccoon: 'Mapache',
+    'polar-bear': 'Oso polar', owl: 'Búho', deer: 'Ciervo', elephant: 'Elefante',
+    hedgehog: 'Erizo', frog: 'Rana',
+  },
+  fr: {
+    penguin: 'Pingouin', cat: 'Chat', dog: 'Chien', rabbit: 'Lapin', bear: 'Ours', fox: 'Renard',
+    panda: 'Panda', koala: 'Koala', squirrel: 'Écureuil', raccoon: 'Raton laveur',
+    'polar-bear': 'Ours polaire', owl: 'Hibou', deer: 'Cerf', elephant: 'Éléphant',
+    hedgehog: 'Hérisson', frog: 'Grenouille',
+  },
+  de: {
+    penguin: 'Pinguin', cat: 'Katze', dog: 'Hund', rabbit: 'Hase', bear: 'Bär', fox: 'Fuchs',
+    panda: 'Panda', koala: 'Koala', squirrel: 'Eichhörnchen', raccoon: 'Waschbär',
+    'polar-bear': 'Eisbär', owl: 'Eule', deer: 'Hirsch', elephant: 'Elefant',
+    hedgehog: 'Igel', frog: 'Frosch',
+  },
+};
+
+/** 현재 로케일의 동물 이름. 번역이 없으면 한국어 라벨로 폴백한다. */
+export function getAnimalLabel(species: AnimalSpecies, locale: Locale): string {
+  return ANIMAL_LABELS_BY_LOCALE[locale]?.[species] ?? ANIMAL_LABELS[species];
+}
 
 /** 동물별 MBTI 성향 — 게이트웨이 /v1/trends 배정표와 1:1 대응. */
 export const ANIMAL_MBTI: Record<AnimalSpecies, string> = {

@@ -2,14 +2,18 @@ name: Generate Animal Discussion Episodes
 
 on:
   schedule:
-    # KST 08:15, 12:15, 18:15, 22:15 (정각 큐 지연 회피)
-    - cron: '15 23,3,9,13 * * *'
+    # UTC 00:15, 12:15 (KST 09:15, 21:15) — 하루 2회, 총 ~32회 LLM 호출/일
+    - cron: '15 0,12 * * *'
   workflow_dispatch:
     inputs:
-      count:
-        description: 'Number of episodes to generate'
+      locale:
+        description: 'Target locale (all or en,ko,ja,zh,es,fr,de)'
         required: false
-        default: '4'
+        default: 'all'
+      count:
+        description: 'Override episodes per locale (leave empty for locale defaults)'
+        required: false
+        default: ''
       dry_run:
         description: 'Skip Supabase write when true'
         required: false
@@ -23,7 +27,7 @@ jobs:
   generate:
     name: Generate and store episodes
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +41,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GATEWAY_BASE_URL: ${{ secrets.GATEWAY_BASE_URL }}
           GATEWAY_SECRET: ${{ secrets.GATEWAY_SECRET }}
-          EPISODE_COUNT: ${{ github.event.inputs.count || '4' }}
+          TARGET_LOCALES: ${{ github.event.inputs.locale || 'all' }}
+          EPISODE_COUNT: ${{ github.event.inputs.count || '' }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: node reportist-video/scripts/generate-animal-episodes.mjs

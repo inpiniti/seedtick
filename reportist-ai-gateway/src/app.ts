@@ -24,6 +24,7 @@ const ALLOWED_HEADERS = [
   'X-User-Base-Url',
   'X-OpenCode-Api-Key',
   'X-Text-Only-Models',
+  'X-Output-Language',
 ];
 
 export const app = new Elysia()

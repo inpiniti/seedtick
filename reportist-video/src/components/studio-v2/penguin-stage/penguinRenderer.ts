@@ -286,13 +286,48 @@ function getBubbleImage(url: string): HTMLImageElement | null {
   return image.complete && image.naturalWidth > 0 ? image : null;
 }
 
-/** 말풍선 텍스트를 줄바꿈만 한다. 끝까지 모두 표시하기 위해 줄 수는 제한하지 않는다. */
+/** 라틴 문자가 주류면 단어 단위, CJK면 글자 단위로 줄바꿈한다. 줄 수는 제한하지 않는다. */
 function wrapBubbleText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number
 ): string[] {
+  const latin = (text.match(/[A-Za-zÀ-ÿ]/g)?.length ?? 0);
+  const cjk = (text.match(/[가-힣ぁ-んァ-ヶ一-龥]/g)?.length ?? 0);
   const lines: string[] = [];
+
+  // 라틴어·영어: 공백 기준 단어 단위로 누적 측정해 단어가 중간에서 잘리지 않게 한다.
+  if (latin > cjk && /\s/.test(text)) {
+    let current = '';
+    for (const word of text.trim().split(/\s+/)) {
+      if (!word) continue;
+      const candidate = current ? `${current} ${word}` : word;
+      if (current && ctx.measureText(candidate).width > maxWidth) {
+        lines.push(current);
+        // 단어 하나가 maxWidth보다 길면에만 글자 단위로 폴백한다.
+        if (ctx.measureText(word).width > maxWidth) {
+          let chunk = '';
+          for (const char of word) {
+            if (chunk && ctx.measureText(chunk + char).width > maxWidth) {
+              lines.push(chunk);
+              chunk = char;
+            } else {
+              chunk += char;
+            }
+          }
+          current = chunk;
+        } else {
+          current = word;
+        }
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) lines.push(current);
+    return lines.map((line) => line.trimStart());
+  }
+
+  // 한국어·일본어·중국어: 기존 글자 단위 줄바꿈 유지.
   let current = '';
   for (const char of text) {
     const candidate = current + char;

@@ -1,6 +1,12 @@
 // src/i18n/ui/es.ts
 // 새 스튜디오 흐름에서 쓰는 UI 문구의 스페인어 번역.
 export const uiEs: Record<string, string> = {
+  '다른 주제로': 'Otro tema',
+  '기록 닫기': 'Cerrar registro',
+  '대화 기록': 'Conversación',
+  '조사 자료': 'Fuentes',
+  '동물들이 이야기를 시작하고 있어요.': 'Los animales están empezando a hablar.',
+  '정리': 'Resumen',
   '주제: {topic}': 'Tema: {topic}',
   '배경: {context}': 'Contexto: {context}',
   '영상을 추가하면 미리보기가 나타나요': 'Añade un vídeo para ver la vista previa',

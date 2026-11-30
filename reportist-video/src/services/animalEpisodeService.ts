@@ -2,13 +2,14 @@
 //
 // 브라우저에서 LLM(/v1/chat/completions), 트렌드(/v1/trends),
 // 브리핑(/v1/discussions/prepare)을 호출하지 않는다. Supabase SELECT는
-// 앱 로드당 1회만 발생하고 이후 30분간 메모리 캐시를 사용한다.
+// 로케일별 최초 1회만 발생하고 이후 30분간 메모리 캐시를 사용한다.
 
 import {
   ANIMAL_SPECIES,
   type AnimalSpecies,
 } from '../components/studio-v2/penguin-stage/species.ts';
-import { SEED_EPISODES } from '../data/animalSeedEpisodes.ts';
+import { getSeedEpisodes } from '../data/animalSeedEpisodes.ts';
+import type { Locale } from '../i18n/types.ts';
 import { supabase } from './supabaseClient.ts';
 
 /** 한 발언. */
@@ -35,6 +36,7 @@ export interface DiscussionBriefing {
 /** 재생 가능한 완성 에피소드 한 편. */
 export interface AnimalEpisode {
   id: string;
+  locale: Locale;
   keyword: string;
   topic: string;
   context: string;
@@ -45,15 +47,18 @@ export interface AnimalEpisode {
 }
 
 const EPISODE_POOL_TTL_MS = 30 * 60 * 1000;
-const SEEN_STORAGE_KEY = 'penguincut_seen_episode_ids_v1';
 const MAX_SEEN_IDS = 80;
 
-let poolCache: AnimalEpisode[] | null = null;
-let poolFetchedAt = 0;
-let poolInFlight: Promise<AnimalEpisode[]> | null = null;
+function seenStorageKey(locale: Locale): string {
+  return `penguincut_seen_episode_ids_v2_${locale}`;
+}
+
+const poolCacheByLocale = new Map<Locale, { pool: AnimalEpisode[]; fetchedAt: number }>();
+const poolInFlightByLocale = new Map<Locale, Promise<AnimalEpisode[]>>();
 
 type RawRow = {
   id?: unknown;
+  locale?: unknown;
   keyword?: unknown;
   topic?: unknown;
   context?: unknown;
@@ -68,7 +73,7 @@ function asText(value: unknown, max = 240): string {
 }
 
 /** 손상된 row는 조용히 제외하고 유효 라인 4개 이상인 에피소드만 남긴다. */
-function normalizeRow(row: RawRow): AnimalEpisode | null {
+function normalizeRow(row: RawRow, locale: Locale): AnimalEpisode | null {
   const id = asText(row.id, 80);
   const topic = asText(row.topic, 240);
   if (!id || topic.length < 4) return null;
@@ -79,7 +84,7 @@ function normalizeRow(row: RawRow): AnimalEpisode | null {
     if (!item || typeof item !== 'object') continue;
     const rec = item as { speaker?: unknown; text?: unknown };
     if (!ANIMAL_SPECIES.includes(rec.speaker as AnimalSpecies)) continue;
-    const text = asText(rec.text, 110);
+    const text = asText(rec.text, 180);
     if (text.length < 4) continue;
     lines.push({ speaker: rec.speaker as AnimalSpecies, text });
   }
@@ -92,11 +97,11 @@ function normalizeRow(row: RawRow): AnimalEpisode | null {
   for (const fact of rawFacts) {
     if (!fact || typeof fact !== 'object') continue;
     const rec = fact as { claim?: unknown; source?: unknown; url?: unknown };
-    const claim = asText(rec.claim, 140);
+    const claim = asText(rec.claim, 180);
     if (!claim) continue;
     facts.push({
       claim,
-      source: asText(rec.source, 40) || 'Google News 검색',
+      source: asText(rec.source, 48) || 'Google News',
       ...(typeof rec.url === 'string' ? { url: rec.url.slice(0, 300) } : {}),
     });
   }
@@ -105,11 +110,12 @@ function normalizeRow(row: RawRow): AnimalEpisode | null {
 
   return {
     id,
+    locale,
     keyword: asText(row.keyword, 24),
     topic,
     context: asText(row.context, 120),
     briefing: {
-      background: asText(rawBriefing.background, 320) || `${topic} 함께 이야기해보자.`.slice(0, 320),
+      background: asText(rawBriefing.background, 320) || `${topic} — ${asText(row.keyword, 24)}`,
       facts,
       questions,
       ...(typeof rawBriefing.limitation === 'string'
@@ -117,57 +123,60 @@ function normalizeRow(row: RawRow): AnimalEpisode | null {
         : {}),
     },
     lines,
-    ...(typeof row.summary_line === 'string' ? { summaryLine: row.summary_line.slice(0, 90) } : {}),
+    ...(typeof row.summary_line === 'string' ? { summaryLine: row.summary_line.slice(0, 140) } : {}),
     createdAt: asText(row.created_at, 40) || new Date().toISOString(),
   };
 }
 
-async function queryPool(liveOnly: boolean): Promise<AnimalEpisode[]> {
+async function queryPool(locale: Locale, liveOnly: boolean): Promise<AnimalEpisode[]> {
   if (!supabase) return [];
   let query = supabase
     .from('animal_episodes')
     .select('id, keyword, topic, context, briefing, lines, summary_line, created_at')
+    .eq('locale', locale)
     .order('created_at', { ascending: false });
   if (liveOnly) query = query.gt('expires_at', new Date().toISOString());
   const { data, error } = await query.limit(liveOnly ? 30 : 20);
   if (error || !Array.isArray(data)) return [];
   return data
-    .map((row) => normalizeRow(row as RawRow))
+    .map((row) => normalizeRow(row as RawRow, locale))
     .filter((episode): episode is AnimalEpisode => episode !== null);
 }
 
 /**
- * 최신 에피소드 풀을 1회만 조회한다. in-flight Promise를 공유해 동시 호출도 SELECT 1건.
- * 만료된 행이 없으면(크론 일시 장애 대비) 아카이브라도 재생하고,
- * Supabase 미설정·에러·빈 결과면 내장 시드 3편으로 폴백한다.
+ * 해당 로케일의 최신 에피소드 풀을 1회만 조회한다.
+ * 만료 행이 없으면 아카이브라도 재생하고, 실패/빈 결과면 해당 언어의 내장 시드로 폴백한다.
  */
-export async function fetchEpisodePool(): Promise<AnimalEpisode[]> {
+export async function fetchEpisodePool(locale: Locale): Promise<AnimalEpisode[]> {
+  const cached = poolCacheByLocale.get(locale);
   const now = performance.now();
-  if (poolCache && now - poolFetchedAt < EPISODE_POOL_TTL_MS) return poolCache;
-  if (poolInFlight) return poolInFlight;
+  if (cached && now - cached.fetchedAt < EPISODE_POOL_TTL_MS) return cached.pool;
 
-  poolInFlight = (async () => {
+  const pending = poolInFlightByLocale.get(locale);
+  if (pending) return pending;
+
+  const task = (async () => {
     let pool: AnimalEpisode[] = [];
     try {
-      pool = await queryPool(true);
-      if (pool.length === 0) pool = await queryPool(false);
+      pool = await queryPool(locale, true);
+      if (pool.length === 0) pool = await queryPool(locale, false);
     } catch {
       pool = [];
     }
-    if (pool.length === 0) pool = SEED_EPISODES;
-    poolCache = pool;
-    poolFetchedAt = performance.now();
+    if (pool.length === 0) pool = getSeedEpisodes(locale);
+    poolCacheByLocale.set(locale, { pool, fetchedAt: performance.now() });
     return pool;
   })().finally(() => {
-    poolInFlight = null;
+    poolInFlightByLocale.delete(locale);
   });
 
-  return poolInFlight;
+  poolInFlightByLocale.set(locale, task);
+  return task;
 }
 
-function readSeen(): string[] {
+function readSeen(locale: Locale): string[] {
   try {
-    const raw = localStorage.getItem(SEEN_STORAGE_KEY);
+    const raw = localStorage.getItem(seenStorageKey(locale));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
   } catch {
@@ -175,14 +184,14 @@ function readSeen(): string[] {
   }
 }
 
-/** 선택 즉시 시청 기록에 남긴다. 최대 80개만 유지한다. */
-export function markEpisodeSeen(id: string): void {
+/** 선택 즉시 로케일별 시청 기록에 남긴다. 최대 80개만 유지한다. */
+export function markEpisodeSeen(id: string, locale: Locale): void {
   if (!id) return;
   try {
-    const seen = readSeen().filter((value) => value !== id);
+    const seen = readSeen(locale).filter((value) => value !== id);
     seen.push(id);
     while (seen.length > MAX_SEEN_IDS) seen.shift();
-    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(seen));
+    localStorage.setItem(seenStorageKey(locale), JSON.stringify(seen));
   } catch {
     // 저장 실패는 재생에 영향을 주지 않는다.
   }
@@ -196,19 +205,22 @@ function randomFrom(items: AnimalEpisode[]): AnimalEpisode | null {
 /**
  * 미시청 최신편 중 하나를 고른다. 전부 봤다면 현재 편만 제외하고 기록을 되돌려 재순환한다.
  */
-export function pickNextEpisode(pool: AnimalEpisode[], lastEpisodeId?: string | null): AnimalEpisode | null {
+export function pickNextEpisode(
+  pool: AnimalEpisode[],
+  locale: Locale,
+  lastEpisodeId?: string | null
+): AnimalEpisode | null {
   if (pool.length === 0) return null;
-  const seen = new Set(readSeen());
+  const seen = new Set(readSeen(locale));
   const unseen = pool.filter((episode) => !seen.has(episode.id));
   let picked: AnimalEpisode | null;
 
   if (unseen.length > 0) {
     picked = randomFrom(unseen.slice(0, 5));
   } else {
-    // 모든 에피소드를 봤으면 기록을 비우고 방금 본 편만 다시 피한다.
     try {
       localStorage.setItem(
-        SEEN_STORAGE_KEY,
+        seenStorageKey(locale),
         JSON.stringify(lastEpisodeId ? [lastEpisodeId] : [])
       );
     } catch {
@@ -218,6 +230,6 @@ export function pickNextEpisode(pool: AnimalEpisode[], lastEpisodeId?: string | 
     picked = randomFrom(recycled.slice(0, 5)) ?? randomFrom(pool.slice(0, 5));
   }
 
-  if (picked) markEpisodeSeen(picked.id);
+  if (picked) markEpisodeSeen(picked.id, locale);
   return picked;
 }
