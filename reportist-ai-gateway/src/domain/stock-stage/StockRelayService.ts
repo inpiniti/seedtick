@@ -17,7 +17,10 @@ import type {
 } from './types.ts';
 
 const FETCH_TIMEOUT_MS = 2500;
-const DEFAULT_ANALYZER_URL = 'http://127.0.0.1:8000';
+const LOCAL_ANALYZER_URL = 'http://127.0.0.1:8000';
+/** Vercel 등 서버리스에서는 localhost Analyzer가 없으므로 배포된 HF Space를 기본으로 쓴다. */
+const DEPLOYED_ANALYZER_URL = 'https://younginpiniti-coin-bridge.hf.space';
+const DEFAULT_ANALYZER_URL = process.env.VERCEL ? DEPLOYED_ANALYZER_URL : LOCAL_ANALYZER_URL;
 const DEEPSEEK_MODEL = 'opencode/deepseek-v4.1-flash-free';
 const HY4_MODEL = 'opencode/hy4-flash-free';
 
