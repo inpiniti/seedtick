@@ -58,6 +58,7 @@ export function createPenguin(x: number, y: number, now: number): PenguinState {
     moveBlend: 0,
     waypoints: [],
     target: null,
+    focusTarget: null,
     lookOffset: 0,
     lookTarget: 0,
     nextIdleAt: now + 2600 + Math.random() * 2600,
@@ -71,6 +72,11 @@ export function createPenguin(x: number, y: number, now: number): PenguinState {
     wanderLastDist: 0,
     isWandering: false,
   };
+}
+
+/** 대화 중 바라볼 상대를 지정한다. 걷는 동안은 진행 방향을, 멈추면 상대를 본다. */
+export function setFocus(state: PenguinState, target: Vec2 | null): void {
+  state.focusTarget = target;
 }
 
 /** 명령 후 다시 배회할 때까지의 유휴 시간을 초기화한다. */
@@ -270,8 +276,21 @@ export function stepPenguin(
       state.x = settled.x;
       state.y = settled.y;
     }
-    // 멈추면 천천히 정면을 돌아보며 서 있다 (급하게 확 돌지 않게 보간).
-    state.heading = shortestAngleLerp(state.heading, Math.PI / 2, dt * 1.6);
+    // 미세 잔류 속도로 발 걷기 위상이 계속 도는 것을 막는다.
+    if (Math.hypot(state.vx, state.vy) < 0.4) {
+      state.vx = 0;
+      state.vy = 0;
+    }
+    // 멈추면 정면(또는 대화 상대)을 부드럽게 바라본다. 상대가 있으면 조금 빠르게 돌아본다.
+    const focus = state.focusTarget;
+    const restHeading = focus
+      ? Math.atan2(focus.y - state.y, focus.x - state.x)
+      : Math.PI / 2; // 상대가 없으면 관객(정면)을 바라본다
+    state.heading = shortestAngleLerp(
+      state.heading,
+      restHeading,
+      focus ? TURN_SPEED * dt : dt * 1.6
+    );
 
     if (now >= state.nextIdleAt) {
       state.nextIdleAt = now + 3000 + Math.random() * 3000;

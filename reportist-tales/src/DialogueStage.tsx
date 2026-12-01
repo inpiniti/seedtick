@@ -17,6 +17,7 @@ import {
   resolveActors,
   resolvePalette,
   setDestination,
+  setFocus,
   stepDurationMs,
   stepParticles,
   stepPenguin,
@@ -44,6 +45,9 @@ const MAX_FOOTPRINTS_PER_AGENT = 18;
 const MAX_VISIBLE_BUBBLES = 5;
 const BUBBLE_OPACITIES = [1, 0.82, 0.64, 0.46, 0.3];
 const NPC_SPEED_SCALE = 0.78;
+/** 무대 지시 후 다음 대사로 넘어가기 전에 배우가 자리를 잡을 때까지 기다리는 상한. */
+const MAX_ARRIVAL_WAIT_MS = 5000;
+const SETTLE_SPEED = 3;
 
 /** BEAT의 앵커를 스테이지 로컬 좌표로 바꾼다. 기존 설원 소품과 겹치지 않는 하단부를 쓴다. */
 function anchorPosition(anchor: AnchorId, width: number, height: number, index: number, total: number): Vec2 {
@@ -67,8 +71,9 @@ function anchorPosition(anchor: AnchorId, width: number, height: number, index: 
     case 'center':
     default:
       return {
-        x: width * 0.5 + (index - (total - 1) / 2) * 32,
-        y: height * 0.69 + (index % 2) * 7,
+        // 최소 분리 거리(30px)보다 충분히 넓게 벌려 도착 후 밀어냄이 남지 않게 한다.
+        x: width * 0.5 + (index - (total - 1) / 2) * 44,
+        y: height * 0.69 + (index % 2) * 8,
       };
   }
 }
@@ -127,8 +132,14 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
 
     const cursorRef = { value: 0 };
     const endedRef = { value: false };
+    /** 0이면 대기 없음. 무대 지시를 적용한 시각 + 최대 대기 시각을 담는다. */
+    const arrivalRef = { until: 0 };
+    /** 현재 발언 중인 배우 id. -1이면 대화 중이 아니다. */
+    const speakingRef = { id: -1 };
     pausedRef.current = false;
     let nextStepAt = 0;
+    /** 일시정지가 시작된 시각. 재생 재개 시 밀린 시간만큼 타이머를 보정한다. */
+    let pausedAt = 0;
 
     setCursor(0);
     setEnded(false);
@@ -198,40 +209,101 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     };
     remeasure();
 
-    const observer = new ResizeObserver(() => remeasure());
+    // 리사이즈가 연속으로 들어오면 격자 재구축을 한 번으로 모은다.
+    let lastMeasureAt = 0;
+    let remeasureTimer = 0;
+    const observer = new ResizeObserver(() => {
+      if (performance.now() - lastMeasureAt < 120) {
+        window.clearTimeout(remeasureTimer);
+        remeasureTimer = window.setTimeout(() => {
+          remeasure();
+          lastMeasureAt = performance.now();
+        }, 120);
+        return;
+      }
+      remeasure();
+      lastMeasureAt = performance.now();
+    });
     observer.observe(host);
 
-    const moveActors = (actor: string, anchor: AnchorId): void => {
+    /** 이동 지시를 적용하고, 길을 찾지 못한 배우가 있으면 true를 돌려 화면에 알린다. */
+    const moveActors = (actor: string, anchor: AnchorId): boolean => {
       const grid = gridRef.current;
-      if (!grid) return;
+      if (!grid) return true;
       const targets = resolveActors(play, actor);
       const now = performance.now();
+      let blocked = false;
+      let moved = 0;
       agentsRef.current
         .filter((agent) => targets.includes(agent.species))
         .forEach((agent, index) => {
           const raw = anchorPosition(anchor, grid.width, grid.height, index, Math.max(targets.length, 1));
           const goal = findNearestWalkable(grid, raw);
           const waypoints = findPath(grid, { x: agent.physics.x, y: agent.physics.y }, goal);
-          if (waypoints.length === 0) return;
-          setDestination(agent.physics, waypoints, goal, now);
-          agent.physics.nextWanderAt = Number.POSITIVE_INFINITY;
-          agent.isWandering = false;
+          if (waypoints.length === 0) {
+            blocked = true;
+            agent.physics.waypoints.length = 0;
+            agent.physics.target = null;
+            return;
+          }
+          const alreadyThere =
+            agent.physics.target !== null &&
+            agent.physics.waypoints.length === 0 &&
+            Math.hypot(agent.physics.target.x - goal.x, agent.physics.target.y - goal.y) < 4;
+          if (!alreadyThere) {
+            setDestination(agent.physics, waypoints, goal, now);
+            agent.physics.nextWanderAt = Number.POSITIVE_INFINITY;
+            agent.isWandering = false;
+            moved += 1;
+          }
         });
+      // 다음 칸은 최소 2.2초 후 + 배우가 도착할 때까지(최대 5초) 기다린다.
+      arrivalRef.until = moved > 0 ? now + MAX_ARRIVAL_WAIT_MS : 0;
       pingRef.current = {
         x: anchorPosition(anchor, grid.width, grid.height, 0, Math.max(targets.length, 1)).x,
         y: anchorPosition(anchor, grid.width, grid.height, 0, Math.max(targets.length, 1)).y,
         bornAt: now,
       };
+      return blocked;
+    };
+
+    /** 대화가 끝나면 모두 정면을 다시 바라보게 한다. */
+    const clearFocus = (): void => {
+      speakingRef.id = -1;
+      for (const agent of agentsRef.current) setFocus(agent.physics, null);
+    };
+
+    /** 배우·발자국·눈을 최초 배치로 되돌린다. 대본 위치까지 함께 리셋한다. */
+    const restoreCast = (): void => {
+      clearFocus();
+      const grid = gridRef.current;
+      if (!grid) return;
+      const now = performance.now();
+      agentsRef.current.forEach((agent, index) => {
+        const raw = anchorPosition('spread', grid.width, grid.height, index, agentsRef.current.length);
+        const point = findNearestWalkable(grid, raw);
+        agent.physics = createPenguin(point.x, point.y, now);
+        agent.physics.heading = Math.PI / 2;
+        agent.physics.nextWanderAt = Number.POSITIVE_INFINITY;
+        agent.isWandering = false;
+        agent.nextWanderAt = Number.POSITIVE_INFINITY;
+        agent.wanderGoal = null;
+        agent.bubble = undefined;
+      });
+      selectedRef.species = cast[0];
+      particlesRef.splice(0, particlesRef.length, ...createParticles(grid.width, grid.height));
     };
 
     const reset = (): void => {
       cursorRef.value = 0;
       endedRef.value = false;
       pausedRef.current = false;
+      pausedAt = 0;
       nextStepAt = 0;
+      arrivalRef.until = 0;
       pingRef.current = null;
-      for (const agent of agentsRef.current) agent.bubble = undefined;
       footprintsRef.clear();
+      restoreCast();
       setCursor(0);
       setEnded(false);
       setPaused(false);
@@ -245,6 +317,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       const step = currentStep(play, { cursor: cursorRef.value, ended: endedRef.value, paused: false });
       if (!step) {
         endedRef.value = true;
+        arrivalRef.until = 0;
         setEnded(true);
         const lead = agentsRef.current[0];
         if (lead) {
@@ -261,6 +334,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       }
 
       if (step.kind === 'line') {
+        arrivalRef.until = 0;
         const target =
           agentsRef.current.find((agent) => agent.species === step.speaker) ?? agentsRef.current[0];
         if (target) {
@@ -272,13 +346,15 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
             persistent: true,
           };
           selectedRef.species = step.speaker;
+          speakingRef.id = target.id;
           refreshBubbleOpacities(agentsRef.current);
         }
         setBeatText('');
         setTranscript((previous) => [...previous, step].slice(-24));
       } else {
-        moveActors(step.actor, step.anchor);
-        setBeatText(step.text);
+        clearFocus();
+        const blocked = moveActors(step.actor, step.anchor);
+        setBeatText(blocked ? `${step.text} · 일부 배우가 이동할 수 없어 장면을 이어갑니다` : step.text);
       }
 
       cursorRef.value += 1;
@@ -289,6 +365,32 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     let raf = 0;
     let running = false;
     let last = 0;
+
+    /** 모든 배우가 목적지에 도착해 거의 멈춘 상태인지. */
+    const agentsSettled = (): boolean =>
+      agentsRef.current.every(
+        (agent) =>
+          agent.physics.waypoints.length === 0 &&
+          Math.hypot(agent.physics.vx, agent.physics.vy) < SETTLE_SPEED
+      );
+
+    /** 정지 중에도 팔레트 변경 등이 반영되도록 같은 장면을 그린다. */
+    const draw = (grid: NavGrid, renderNow: number): void => {
+      renderScene(ctx, {
+        width: grid.width,
+        height: grid.height,
+        now: renderNow,
+        agents: agentsRef.current,
+        footprints: Array.from(footprintsRef.values()).flat(),
+        particles: particlesRef,
+        ping: pingRef.current,
+        palette: paletteRef.current,
+        reducedMotion,
+        selectedSpecies: selectedRef.species,
+        obstacles: domObstaclesRef.current,
+        previewRect: previewRef.current,
+      });
+    };
 
     const frame = (timestamp: number): void => {
       if (!running) return;
@@ -305,9 +407,49 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       if (!grid) return;
       const now = performance.now();
 
-      if (!pausedRef.current && !endedRef.value && now >= nextStepAt) applyStep(now);
+      if (pausedRef.current) {
+        if (pausedAt === 0) pausedAt = now;
+        draw(grid, pausedAt);
+        return;
+      }
+      if (pausedAt > 0) {
+        // 정지한 동안 흐른 시간을 모든 시간 기반 상태에서 빼서 자연스럽게 이어간다.
+        const gap = now - pausedAt;
+        nextStepAt += gap;
+        if (arrivalRef.until > 0) arrivalRef.until += gap;
+        for (const list of footprintsRef.values()) {
+          for (const footprint of list) footprint.bornAt += gap;
+        }
+        if (pingRef.current) pingRef.current.bornAt += gap;
+        for (const agent of agentsRef.current) {
+          if (agent.bubble) agent.bubble.bornAt += gap;
+        }
+        pausedAt = 0;
+      }
+
+      if (!endedRef.value && now >= nextStepAt) {
+        // 최소 지시 시간이 지나도 배우가 걷고 있으면 대사를 조금 미룬다.
+        const waiting = arrivalRef.until > 0;
+        if (!waiting || now >= arrivalRef.until || agentsSettled()) applyStep(now);
+      }
 
       const agents = agentsRef.current;
+      if (speakingRef.id >= 0) {
+        const speaker = agents.find((agent) => agent.id === speakingRef.id);
+        const listeners = speaker ? agents.filter((agent) => agent !== speaker) : [];
+        if (speaker) {
+          const nearest = listeners.reduce<StageAgent | null>((best, listener) => {
+            if (!best) return listener;
+            const distance = (agent: StageAgent): number =>
+              Math.hypot(agent.physics.x - speaker.physics.x, agent.physics.y - speaker.physics.y);
+            return distance(listener) < distance(best) ? listener : best;
+          }, null);
+          if (nearest) setFocus(speaker.physics, { x: nearest.physics.x, y: nearest.physics.y });
+          for (const listener of listeners) {
+            setFocus(listener.physics, { x: speaker.physics.x, y: speaker.physics.y });
+          }
+        }
+      }
       for (const agent of agents) {
         const separation: Vec2 = { x: 0, y: 0 };
         for (const other of agents) {
@@ -347,20 +489,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       stepParticles(particlesRef, dt, grid.width, grid.height, reducedMotion);
       if (pingRef.current && now - pingRef.current.bornAt > 450) pingRef.current = null;
 
-      renderScene(ctx, {
-        width: grid.width,
-        height: grid.height,
-        now,
-        agents,
-        footprints: Array.from(footprintsRef.values()).flat(),
-        particles: particlesRef,
-        ping: pingRef.current,
-        palette: paletteRef.current,
-        reducedMotion,
-        selectedSpecies: selectedRef.species,
-        obstacles: domObstaclesRef.current,
-        previewRect: previewRef.current,
-      });
+      draw(grid, now);
     };
 
     const onVisibility = (): void => {
@@ -377,6 +506,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     return () => {
       running = false;
       cancelAnimationFrame(raf);
+      window.clearTimeout(remeasureTimer);
       observer.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };

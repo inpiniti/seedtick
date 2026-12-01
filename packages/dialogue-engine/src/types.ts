@@ -69,6 +69,8 @@ export interface PenguinState {
   blinkUntil: number;
   /** 착지 순간의 스쿼시&스트레치 임펄스(0~1, 감쇠). */
   squash: number;
+  /** 대화 중 바라볼 상대의 접지점. null이면 정면을 본다. */
+  focusTarget?: Vec2 | null;
   /** 마지막 이동 명령 이후 자동 배회를 시작할 시각(performance.now()). */
   nextWanderAt: number;
   /** 배회 목표에 도착하지 못했을 때 강제로 포기하는 시각. 0이면 감시 비활성. */

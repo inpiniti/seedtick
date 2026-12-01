@@ -5,6 +5,7 @@ import {
   createPenguin,
   reconcilePenguin,
   setDestination,
+  setFocus,
   stepPenguin,
 } from './penguinPhysics.ts';
 
@@ -38,6 +39,30 @@ test('자동 배회 모드에서는 정체 후 빠르게 다시 배회한다', (
   stepPenguin(state, 1 / 60, now + 16, GRID, 'waddle', { x: 0, y: 0 }, 1, true);
 
   assert.ok(state.nextWanderAt > now && state.nextWanderAt < now + 1300);
+});
+
+test('대화 상대를 지정하면 멈춘 뒤 상대를 바라본다', () => {
+  let now = 1000;
+  const state = createPenguin(300, 300, now);
+  state.nextWanderAt = Number.POSITIVE_INFINITY;
+  state.heading = Math.PI / 2;
+
+  setFocus(state, { x: 400, y: 300 });
+  for (let i = 0; i < 90; i += 1) {
+    now += 1000 / 60;
+    stepPenguin(state, 1 / 60, now, GRID, 'waddle', { x: 0, y: 0 }, 1, false);
+  }
+  assert.ok(Math.abs(state.heading) < 0.15, `상대 방향을 봐야 한다: ${state.heading}`);
+
+  setFocus(state, null);
+  for (let i = 0; i < 90; i += 1) {
+    now += 1000 / 60;
+    stepPenguin(state, 1 / 60, now, GRID, 'waddle', { x: 0, y: 0 }, 1, false);
+  }
+  assert.ok(
+    Math.abs(state.heading - Math.PI / 2) < 0.15,
+    `상대가 없으면 정면을 봐야 한다: ${state.heading}`
+  );
 });
 
 test('새 장애물로 재경로하면 정체 감시가 초기화된다', () => {
