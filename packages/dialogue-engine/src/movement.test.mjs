@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildGrid } from './navigationGrid.ts';
 import {
+  computeSeparation,
   createPenguin,
   reconcilePenguin,
   setDestination,
@@ -39,6 +40,37 @@ test('자동 배회 모드에서는 정체 후 빠르게 다시 배회한다', (
   stepPenguin(state, 1 / 60, now + 16, GRID, 'waddle', { x: 0, y: 0 }, 1, true);
 
   assert.ok(state.nextWanderAt > now && state.nextWanderAt < now + 1400);
+});
+
+test('이동 중인 배우는 쉬고 있는 배우를 밀지 않는다', () => {
+  const idle = {
+    id: 0,
+    role: 'a',
+    species: 'penguin',
+    physics: createPenguin(300, 300, 0),
+    isWandering: false,
+    nextWanderAt: Number.POSITIVE_INFINITY,
+    wanderGoal: null,
+  };
+  const moving = {
+    id: 1,
+    role: 'b',
+    species: 'fox',
+    physics: createPenguin(320, 300, 0),
+    isWandering: false,
+    nextWanderAt: Number.POSITIVE_INFINITY,
+    wanderGoal: null,
+  };
+  moving.physics.waypoints = [{ x: 400, y: 300 }];
+  const agents = [idle, moving];
+  const idleBefore = { x: idle.physics.x, y: idle.physics.y };
+  const movingBefore = { x: moving.physics.x, y: moving.physics.y };
+
+  // 쉬고 있는 배우는 이동 중인 상대로부터 분리되지 않는다.
+  assert.deepEqual(computeSeparation(idle, agents, 30, 60), { x: 0, y: 0 });
+  // 순수 함수이므로 누구의 위치도 바뀌지 않는다.
+  assert.deepEqual({ x: idle.physics.x, y: idle.physics.y }, idleBefore);
+  assert.deepEqual({ x: moving.physics.x, y: moving.physics.y }, movingBefore);
 });
 
 test('대화 상대를 지정하면 멈춘 뒤 상대를 바라본다', () => {

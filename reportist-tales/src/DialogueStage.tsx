@@ -7,6 +7,7 @@ import {
   createParticles,
   createPenguin,
   currentStep,
+  computeSeparation,
   findNearestWalkable,
   findPath,
   getAnimalLabel,
@@ -47,6 +48,8 @@ const MAX_FOOTPRINTS_PER_AGENT = 18;
 const MAX_VISIBLE_BUBBLES = 1;
 const BUBBLE_OPACITIES = [1];
 const NPC_SPEED_SCALE = 0.78;
+/** 개체끼리 밀리는 정도. 무대 지시를 방해하지 않게 약하게 둔다. */
+const SEP_PUSH = 60;
 /** 무대 지시 후 다음 대사로 넘어가기 전에 배우가 자리를 잡을 때까지 기다리는 상한. */
 const MAX_ARRIVAL_WAIT_MS = 5000;
 const SETTLE_SPEED = 3;
@@ -462,26 +465,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         }
       }
       for (const agent of agents) {
-        const separation: Vec2 = { x: 0, y: 0 };
-        for (const other of agents) {
-          if (other === agent) continue;
-          let dx = agent.physics.x - other.physics.x;
-          let dy = agent.physics.y - other.physics.y;
-          let distance = Math.hypot(dx, dy);
-          if (distance < MIN_SEPARATION) {
-            if (distance < 0.001) {
-              const angle =
-                ((agent.id - other.id + agents.length) % agents.length) *
-                (TAU / Math.max(agents.length, 1));
-              dx = Math.cos(angle);
-              dy = Math.sin(angle);
-              distance = 1;
-            }
-            const push = (1 - distance / MIN_SEPARATION) * 90;
-            separation.x += (dx / distance) * push;
-            separation.y += (dy / distance) * push;
-          }
-        }
+        // 분리는 자신에게만 적용하는 순수 계산. 이동 중인 배우가 쉬는 배우를 밀지 않는다.
+        const separation: Vec2 = computeSeparation(agent, agents, MIN_SEPARATION, SEP_PUSH);
         const fresh = stepPenguin(
           agent.physics,
           dt,

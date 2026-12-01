@@ -9,7 +9,7 @@ import {
   type NavGrid,
 } from './navigationGrid.ts';
 import type { AnimalGait } from './species.ts';
-import type { Footprint, PenguinState, Vec2 } from './types.ts';
+import type { Footprint, PenguinState, StageAgent, Vec2 } from './types.ts';
 
 /** 보행 속도·가속도. normalize된 dt 기반이라 60Hz/120Hz 모두 동일한 속도다. */
 const MAX_SPEED = 46;
@@ -77,6 +77,48 @@ export function createPenguin(x: number, y: number, now: number): PenguinState {
 /** 대화 중 바라볼 상대를 지정한다. 걷는 동안은 진행 방향을, 멈추면 상대를 본다. */
 export function setFocus(state: PenguinState, target: Vec2 | null): void {
   state.focusTarget = target;
+}
+
+const TAU = Math.PI * 2;
+
+function isMoving(agent: StageAgent): boolean {
+  return agent.physics.waypoints.length > 0 || Math.hypot(agent.physics.vx, agent.physics.vy) > 1;
+}
+
+/**
+ * 개체 겹침을 완화하는 분리 벡터를 계산한다. 순수 함수: 다른 배우를 움직이지 않는다.
+ * - 이동 중인 배우가 쉬고 있는 배우를 밀지 않도록, 쉬는 배우는 이동 중인 상대로부터 분리하지 않는다.
+ * - 반환값은 `agent` 자신에게 더할 벡터뿐이며, `agents` 중 누구의 위치도 바꾸지 않는다.
+ */
+export function computeSeparation(
+  agent: StageAgent,
+  agents: StageAgent[],
+  minSeparation: number,
+  pushStrength: number
+): Vec2 {
+  const separation: Vec2 = { x: 0, y: 0 };
+  for (const other of agents) {
+    if (other === agent) continue;
+    let dx = agent.physics.x - other.physics.x;
+    let dy = agent.physics.y - other.physics.y;
+    let distance = Math.hypot(dx, dy);
+    if (distance >= minSeparation) continue;
+    const otherMoving = isMoving(other);
+    const agentMoving = isMoving(agent);
+    if (otherMoving && !agentMoving) continue;
+    if (distance < 0.001) {
+      const angle =
+        ((agent.id - other.id + agents.length) % agents.length) *
+        (TAU / Math.max(agents.length, 1));
+      dx = Math.cos(angle);
+      dy = Math.sin(angle);
+      distance = 1;
+    }
+    const push = (1 - distance / minSeparation) * pushStrength;
+    separation.x += (dx / distance) * push;
+    separation.y += (dy / distance) * push;
+  }
+  return separation;
 }
 
 /** 명령 후 다시 배회할 때까지의 유휴 시간을 초기화한다. */
@@ -263,10 +305,10 @@ export function stepPenguin(
     state.vy = approach(state.vy, 0, MAX_ACCEL * dt);
     state.x += state.vx * dt;
     state.y += state.vy * dt;
-    // 가만히 서 있어도 겹친 개체와 서서히 떨어진다 (완전히 포개진 채 굳는 것 방지).
+    // 가만히 서 있어도 겹친 개체와 서서히 떨어진다 (완전히 포개진 채 굳는 것 방지). 밀어내는 세기는 약하게.
     if (extraVelocity.x !== 0 || extraVelocity.y !== 0) {
-      state.x += extraVelocity.x * dt * 0.35;
-      state.y += extraVelocity.y * dt * 0.35;
+      state.x += extraVelocity.x * dt * 0.1;
+      state.y += extraVelocity.y * dt * 0.1;
       const settled = ejectFromObstacles(
         { x: state.x, y: state.y },
         grid.obstacles,
@@ -322,7 +364,8 @@ export function stepPenguin(
     // 밀어냄이 목표 반대 방향이어도 최소한 전진은 하도록 강도를 목표 속도에 묶는다.
     // (그렇지 않으면 서로 밀어내느라 웨이포인트에 영구히 닿지 못한다)
     const sepMag = Math.hypot(extraVelocity.x, extraVelocity.y);
-    const sepScale = sepMag > speed * 0.6 ? (speed * 0.6) / sepMag : 1;
+    // 분리 방향으로 밀되, 남을 밀어내는 느낌이 덜 나도록 세기를 약하게 묶는다.
+    const sepScale = sepMag > speed * 0.45 ? (speed * 0.45) / sepMag : 1;
     const desiredVx = (dx / dist) * speed + extraVelocity.x * sepScale;
     const desiredVy = (dy / dist) * speed + extraVelocity.y * sepScale;
 

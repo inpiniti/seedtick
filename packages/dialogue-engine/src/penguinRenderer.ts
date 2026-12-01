@@ -4,6 +4,7 @@ import { drawSnowGround, getSceneryProps, type SceneryDrawable } from './snowSce
 import { PERSPECTIVE_Y } from './stageStyle.ts';
 import {
   getAgentTheme,
+  getAnimalLabel,
   getSpeciesTheme,
   type AnimalSpecies,
   type SpeciesTheme,
@@ -189,6 +190,15 @@ export function renderScene(ctx: CanvasRenderingContext2D, o: RenderOptions): vo
           o.now,
           o.reducedMotion
         );
+        // 배우 하단에 이름표를 둔다. 역할(등장인물) 이름 우선, 없으면 동물 이름.
+        drawNameLabel(
+          c,
+          agent.physics.x,
+          agent.physics.y,
+          agent.role ?? getAnimalLabel(agent.species, 'ko'),
+          o.palette,
+          isSelected
+        );
       },
     });
   }
@@ -243,6 +253,38 @@ function drawAgent(
   } else {
     drawChibiMammal(ctx, state, theme, now, reducedMotion);
   }
+}
+
+/** 배우 발밑에 이름표를 그린다. 너무 긴 이름은 잘라 표시한다. */
+function drawNameLabel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  name: string,
+  palette: Palette,
+  highlight: boolean
+): void {
+  if (!name) return;
+  const label = name.length > 10 ? `${name.slice(0, 9)}…` : name;
+  ctx.save();
+  ctx.font = '700 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const padX = 6;
+  const padY = 2;
+  const labelY = y + 5;
+  const width = ctx.measureText(label).width + padX * 2;
+  const height = 15;
+  const dark = palette.snowBg === '#0e1116';
+  const background = dark ? 'rgba(14, 17, 22, 0.72)' : 'rgba(255, 255, 255, 0.82)';
+  ctx.fillStyle = background;
+  ctx.fillRect(x - width / 2, labelY, width, height);
+  ctx.strokeStyle = highlight ? palette.outline : rgba(palette.inkRgb, 0.25);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x - width / 2, labelY, width, height);
+  ctx.fillStyle = `rgb(${palette.inkRgb})`;
+  ctx.fillText(label, x, labelY + padY);
+  ctx.restore();
 }
 
 /** 선택 개체 발밑에 깔리는 2.5D 이중 타원 링. */
