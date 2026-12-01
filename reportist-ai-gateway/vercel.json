@@ -6,5 +6,8 @@
       "source": "/(.*)",
       "destination": "/api/index"
     }
-  ]
+  ],
+  "env": {
+    "STOCK_ANALYZER_URL": "https://younginpiniti-coin-bridge.hf.space"
+  }
 }
