@@ -2,8 +2,8 @@ name: Generate Animal Discussion Episodes
 
 on:
   schedule:
-    # UTC 00:15, 12:15 (KST 09:15, 21:15) — 하루 2회, 총 ~32회 LLM 호출/일
-    - cron: '15 0,12 * * *'
+    # UTC 00:37, 12:37 (KST 09:37, 21:37) — 정각 큐 혼잡 회피, 하루 2회(~32회 LLM 호출/일)
+    - cron: '37 0,12 * * *'
   workflow_dispatch:
     inputs:
       locale:
