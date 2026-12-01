@@ -36,6 +36,8 @@ export interface LineStep {
   speaker: AnimalSpecies;
   role: string;
   text: string;
+  /** `TO|역할`로 지정한 대화 상대. 없으면 가장 가까운 청자를 바라본다. */
+  addressee?: string;
 }
 
 export type SceneStep = BeatStep | LineStep;
@@ -94,10 +96,12 @@ export function parseSceneplay(raw: string): Sceneplay | null {
   let time = '';
   let source = '';
   let summary = '';
+  /** 바로 뒤 LINE의 수신자. `TO|역할`로 지정한다. */
+  let pendingAddressee = '';
   const roleEntries: Array<{ species: AnimalSpecies; role: string }> = [];
   type RawStep =
     | BeatStep
-    | { kind: 'pending-line'; speaker: string; text: string };
+    | { kind: 'pending-line'; speaker: string; text: string; addressee?: string };
   const timeline: Array<{ index: number; step: RawStep }> = [];
 
   for (const [index, row] of rows.entries()) {
@@ -126,6 +130,9 @@ export function parseSceneplay(raw: string): Sceneplay | null {
       case 'SUMMARY':
         summary ||= parts.join('|').trim();
         break;
+      case 'TO':
+        pendingAddressee = parts[0] ?? '';
+        break;
       case 'BEAT': {
         const actor = parts[0] ?? 'all';
         const text = parts.slice(2).join('|').trim() || parts[1] || '';
@@ -140,7 +147,18 @@ export function parseSceneplay(raw: string): Sceneplay | null {
       case 'LINE': {
         const speaker = parts[0] ?? '';
         const text = parts.slice(1).join('|').trim();
-        if (speaker && text) timeline.push({ index, step: { kind: 'pending-line', speaker, text } });
+        if (speaker && text) {
+          timeline.push({
+            index,
+            step: {
+              kind: 'pending-line',
+              speaker,
+              text,
+              addressee: pendingAddressee || undefined,
+            },
+          });
+          pendingAddressee = '';
+        }
         break;
       }
       default:
@@ -175,7 +193,13 @@ export function parseSceneplay(raw: string): Sceneplay | null {
       ) ??
       Object.keys(roles).find((name) => roles[name] === species) ??
       ANIMAL_LABELS[species];
-    steps.push({ kind: 'line', speaker: species, role, text: pending.text });
+    steps.push({
+      kind: 'line',
+      speaker: species,
+      role,
+      text: pending.text,
+      ...(pending.addressee ? { addressee: pending.addressee } : {}),
+    });
   }
 
   if (steps.filter((step) => step.kind === 'line').length < 2) return null;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGrid } from './navigationGrid.ts';
+import { buildGrid, findPath, withAgentObstacles } from './navigationGrid.ts';
 import {
   computeSeparation,
   createPenguin,
@@ -40,6 +40,23 @@ test('자동 배회 모드에서는 정체 후 빠르게 다시 배회한다', (
   stepPenguin(state, 1 / 60, now + 16, GRID, 'waddle', { x: 0, y: 0 }, 1, true);
 
   assert.ok(state.nextWanderAt > now && state.nextWanderAt < now + 1400);
+});
+
+test('다른 배우를 임시 장애물로 두면 경로가 그 사람을 우회한다', () => {
+  const grid = buildGrid(400, 200, []);
+  const from = { x: 60, y: 100 };
+  const goal = { x: 340, y: 100 };
+  const originalBlocked = new Uint8Array(grid.blocked);
+
+  const detourGrid = withAgentObstacles(grid, [{ x: 200, y: 100 }], 30);
+  const path = findPath(detourGrid, from, goal);
+
+  assert.ok(path.length > 0);
+  assert.ok(
+    path.every((point) => Math.hypot(point.x - 200, point.y - 100) > 25),
+    '웨이포인트가 다른 배우 자리를 지나가면 안 된다'
+  );
+  assert.deepEqual(grid.blocked, originalBlocked, '원본 격자는 바뀌지 않는다');
 });
 
 test('이동 중인 배우는 쉬고 있는 배우를 밀지 않는다', () => {

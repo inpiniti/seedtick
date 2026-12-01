@@ -22,6 +22,7 @@ import {
   stepDurationMs,
   stepParticles,
   stepPenguin,
+  withAgentObstacles,
   type AnchorId,
   type AnimalSpecies,
   type Footprint,
@@ -53,6 +54,8 @@ const SEP_PUSH = 60;
 /** 무대 지시 후 다음 대사로 넘어가기 전에 배우가 자리를 잡을 때까지 기다리는 상한. */
 const MAX_ARRIVAL_WAIT_MS = 5000;
 const SETTLE_SPEED = 3;
+/** 다른 배우를 피해 돌아갈 최소 여백. 좁은 무대에서 경로가 끊기지 않게 18px로 둔다. */
+const AGENT_CLEARANCE = 18;
 
 /** BEAT의 앵커를 스테이지 로컬 좌표로 바꾼다. 기존 설원 소품과 겹치지 않는 하단부를 쓴다. */
 function anchorPosition(anchor: AnchorId, width: number, height: number, index: number, total: number): Vec2 {
@@ -142,8 +145,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     const endedRef = { value: false };
     /** 0이면 대기 없음. 무대 지시를 적용한 시각 + 최대 대기 시각을 담는다. */
     const arrivalRef = { until: 0 };
-    /** 현재 발언 중인 배우 id. -1이면 대화 중이 아니다. */
-    const speakingRef = { id: -1 };
+    /** 현재 발언 중인 배우 id와 `TO`로 지정된 수신자 id. -1이면 미지정. */
+    const speakingRef = { id: -1, addresseeId: -1 };
     pausedRef.current = false;
     let nextStepAt = 0;
     /** 일시정지가 시작된 시각. 재생 재개 시 밀린 시간만큼 타이머를 보정한다. */
@@ -248,7 +251,14 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         .forEach((agent, index) => {
           const raw = anchorPosition(anchor, grid.width, grid.height, index, Math.max(targets.length, 1));
           const goal = findNearestWalkable(grid, raw);
-          const waypoints = findPath(grid, { x: agent.physics.x, y: agent.physics.y }, goal);
+          const from = { x: agent.physics.x, y: agent.physics.y };
+          // 다른 배우를 임시 장애물로 두어 경로가 그냥 통과하지 않게 한다.
+          const others = agentsRef.current
+            .filter((other) => other !== agent)
+            .map((other) => ({ x: other.physics.x, y: other.physics.y }));
+          const localGrid = withAgentObstacles(grid, others, AGENT_CLEARANCE);
+          let waypoints = findPath(localGrid, from, goal);
+          if (waypoints.length === 0) waypoints = findPath(grid, from, goal); // 목적지가 붙어 있으면 직통 허용
           if (waypoints.length === 0) {
             blocked = true;
             agent.physics.waypoints.length = 0;
@@ -279,6 +289,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     /** 대화가 끝나면 모두 정면을 다시 바라보게 한다. */
     const clearFocus = (): void => {
       speakingRef.id = -1;
+      speakingRef.addresseeId = -1;
       selectedRef.species = null;
       for (const agent of agentsRef.current) setFocus(agent.physics, null);
     };
@@ -362,6 +373,11 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
           };
           selectedRef.species = step.speaker;
           speakingRef.id = target.id;
+          speakingRef.addresseeId = step.addressee
+            ? (agentsRef.current.find(
+                (agent) => agent.role === step.addressee || agent.species === step.addressee
+              )?.id ?? -1)
+            : -1;
           refreshBubbleOpacities(agentsRef.current);
         }
         setBeatText('');
@@ -453,12 +469,19 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         const speaker = agents.find((agent) => agent.id === speakingRef.id);
         const listeners = speaker ? agents.filter((agent) => agent !== speaker) : [];
         if (speaker) {
-          const nearest = listeners.reduce<StageAgent | null>((best, listener) => {
-            if (!best) return listener;
-            const distance = (agent: StageAgent): number =>
-              Math.hypot(agent.physics.x - speaker.physics.x, agent.physics.y - speaker.physics.y);
-            return distance(listener) < distance(best) ? listener : best;
-          }, null);
+          // TO로 수신자를 지정하면 그 사람을, 없으면 가장 가까운 청자를 바라본다.
+          const addressed =
+            speakingRef.addresseeId >= 0
+              ? agents.find((agent) => agent.id === speakingRef.addresseeId)
+              : undefined;
+          const nearest =
+            addressed ??
+            listeners.reduce<StageAgent | null>((best, listener) => {
+              if (!best) return listener;
+              const distance = (agent: StageAgent): number =>
+                Math.hypot(agent.physics.x - speaker.physics.x, agent.physics.y - speaker.physics.y);
+              return distance(listener) < distance(best) ? listener : best;
+            }, null);
           if (nearest) setFocus(speaker.physics, { x: nearest.physics.x, y: nearest.physics.y });
           for (const listener of listeners) {
             setFocus(listener.physics, { x: speaker.physics.x, y: speaker.physics.y });

@@ -124,6 +124,40 @@ export function isPointInObstacle(grid: NavGrid, p: Vec2): boolean {
   );
 }
 
+/**
+ * 다른 배우의 현재 위치를 임시 장애물로 표시한 격자를 만든다. 원본(grid)은 바꾸지 않는다.
+ * 배우끼리 뚫고 지나가지 않고 우회하도록 A* 길찾기에 사용한다.
+ */
+export function withAgentObstacles(grid: NavGrid, positions: Vec2[], radius: number): NavGrid {
+  if (positions.length === 0) return grid;
+  const blocked = new Uint8Array(grid.blocked);
+  const obstacles = grid.obstacles.slice();
+  const cols = grid.cols;
+
+  for (const point of positions) {
+    obstacles.push({
+      left: point.x - radius,
+      top: point.y - radius,
+      right: point.x + radius,
+      bottom: point.y + radius,
+    });
+    const minC = clamp(Math.floor((point.x - radius) / CELL), 0, cols - 1);
+    const maxC = clamp(Math.floor((point.x + radius) / CELL), 0, cols - 1);
+    const minR = clamp(Math.floor((point.y - radius) / CELL), 0, grid.rows - 1);
+    const maxR = clamp(Math.floor((point.y + radius) / CELL), 0, grid.rows - 1);
+    for (let r = minR; r <= maxR; r += 1) {
+      for (let c = minC; c <= maxC; c += 1) {
+        const x = (c + 0.5) * CELL;
+        const y = (r + 0.5) * CELL;
+        if (x >= point.x - radius && x <= point.x + radius && y >= point.y - radius && y <= point.y + radius) {
+          blocked[r * cols + c] = 1;
+        }
+      }
+    }
+  }
+  return { ...grid, blocked, obstacles };
+}
+
 /** 경로(현재 위치 → 웨이포인트들)가 새 장애물과 겹치는지 확인한다. */
 export function isPathBlocked(grid: NavGrid, from: Vec2, waypoints: Vec2[]): boolean {
   let prev = from;

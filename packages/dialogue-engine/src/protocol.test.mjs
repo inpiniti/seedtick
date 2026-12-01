@@ -75,6 +75,15 @@ test('대사 tiempo과 출연자 해석', () => {
   assert.equal(buildTranscript(play).length, 3);
 });
 
+test('TO 태그는 바로 뒤 LINE의 수신자가 된다', () => {
+  const play = parseSceneplay(`${SCRIPT}\nTO|자로\nLINE|공자|새 대사`);
+  assert.ok(play);
+  const last = play.steps.at(-1);
+  assert.equal(last.kind, 'line');
+  assert.equal(last.addressee, '자로');
+  assert.equal(play.steps[0].addressee, undefined);
+});
+
 test('무대 지시는 역할별로 해석한다', () => {
   const play = parseSceneplay(`TITLE|역할 테스트
 ROLE|fox|제자
