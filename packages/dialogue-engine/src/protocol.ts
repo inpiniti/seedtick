@@ -192,9 +192,12 @@ export function parseSceneplay(raw: string): Sceneplay | null {
   };
 }
 
-/** 한 줄이 화면에 머무는 시간. 무대 지시는 대사보다 짧게 피고 지나간다. */
+/** 한 줄이 화면에 머무는 시간. 대사는 길이와 문장부호에 맞춰, 무대 지시는 짧게 유지한다. */
 export function stepDurationMs(step: SceneStep): number {
-  return step.kind === 'line' ? 6100 : 2200;
+  if (step.kind === 'beat') return 2200;
+  const characters = (step.text.match(/\S/gu) ?? []).length;
+  const pauses = (step.text.match(/[,.!?…、，。！？]/gu) ?? []).length * 240;
+  return Math.min(10000, Math.max(5000, 3200 + characters * 140 + pauses));
 }
 
 /** 대사만 뽑아 대화 기록 패널에 보여줄 형식으로 만든다. */

@@ -116,7 +116,7 @@ export interface RenderOptions {
   ping: Ping | null;
   palette: Palette;
   reducedMotion: boolean;
-  selectedSpecies: AnimalSpecies;
+  selectedSpecies: AnimalSpecies | null;
   /** 캔버스 위의 DOM 오버레이 영역. 말풍선을 이 밖에 배치한다. */
   obstacles: Rect[];
   /** 중앙 미리보기창 위치. 원형 얼음 웅덩이를 이 아래에 그린다. */
@@ -143,7 +143,9 @@ export function renderScene(ctx: CanvasRenderingContext2D, o: RenderOptions): vo
   if (o.ping) drawPing(ctx, o.ping, o.palette, o.now);
 
   const dark = o.palette.snowBg === '#0e1116';
-  const selected = o.agents.find((agent) => agent.species === o.selectedSpecies);
+  const selected = o.selectedSpecies
+    ? o.agents.find((agent) => agent.species === o.selectedSpecies)
+    : undefined;
   if (selected?.physics.target) {
     ctx.fillStyle = rgba(o.palette.inkRgb, 0.35);
     ctx.beginPath();

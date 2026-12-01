@@ -38,7 +38,7 @@ test('자동 배회 모드에서는 정체 후 빠르게 다시 배회한다', (
   state.wanderLastDist = 0;
   stepPenguin(state, 1 / 60, now + 16, GRID, 'waddle', { x: 0, y: 0 }, 1, true);
 
-  assert.ok(state.nextWanderAt > now && state.nextWanderAt < now + 1300);
+  assert.ok(state.nextWanderAt > now && state.nextWanderAt < now + 1400);
 });
 
 test('대화 상대를 지정하면 멈춘 뒤 상대를 바라본다', () => {

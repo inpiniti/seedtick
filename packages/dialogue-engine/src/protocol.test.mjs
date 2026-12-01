@@ -67,9 +67,22 @@ test('필수 항목이 없으면 null', () => {
 test('대사 tiempo과 출연자 해석', () => {
   const play = parseSceneplay(SCRIPT);
   assert.ok(play);
-  assert.equal(stepDurationMs(play.steps[0]), 6100);
+  assert.equal(stepDurationMs(play.steps[0]), 5000);
   assert.equal(stepDurationMs(play.steps[1]), 2200);
   assert.deepEqual(resolveActors(play, 'all'), ['penguin', 'fox']);
   assert.deepEqual(resolveActors(play, '자로'), ['fox']);
   assert.equal(buildTranscript(play).length, 3);
+});
+
+test('긴 대사는 짧은 대사보다 오래 화면에 남는다', () => {
+  const shortLine = { kind: 'line', speaker: 'penguin', role: '공자', text: '짧은 말' };
+  const longLine = {
+    kind: 'line',
+    speaker: 'penguin',
+    role: '공자',
+    text: '벗이 먼 곳에서 찾아오면 어찌 즐겁지 않겠느냐, 다른 사람이 나를 알아주지 않아도 서운하지 않으면 어찌 군자다우리요',
+  };
+  assert.equal(stepDurationMs(shortLine), 5000);
+  assert.ok(stepDurationMs(longLine) > stepDurationMs(shortLine));
+  assert.ok(stepDurationMs(longLine) <= 10000);
 });

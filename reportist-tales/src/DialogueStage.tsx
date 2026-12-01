@@ -22,6 +22,7 @@ import {
   stepParticles,
   stepPenguin,
   type AnchorId,
+  type AnimalSpecies,
   type Footprint,
   type LineStep,
   type NavGrid,
@@ -42,8 +43,9 @@ interface DialogueStageProps {
 const TAU = Math.PI * 2;
 const MIN_SEPARATION = 30;
 const MAX_FOOTPRINTS_PER_AGENT = 18;
-const MAX_VISIBLE_BUBBLES = 5;
-const BUBBLE_OPACITIES = [1, 0.82, 0.64, 0.46, 0.3];
+// 대화 기록은 아래 패널에 남기고, 무대에는 지금 말하는 사람의 풍선만 둔다.
+const MAX_VISIBLE_BUBBLES = 1;
+const BUBBLE_OPACITIES = [1];
 const NPC_SPEED_SCALE = 0.78;
 /** 무대 지시 후 다음 대사로 넘어가기 전에 배우가 자리를 잡을 때까지 기다리는 상한. */
 const MAX_ARRIVAL_WAIT_MS = 5000;
@@ -128,7 +130,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     const domObstaclesRef: { current: Rect[] } = { current: [] };
     const previewRef: { current: Rect | null } = { current: null };
     const sizeRef = { width: 0, height: 0 };
-    const selectedRef = { species: cast[0] };
+    /** 발언 중인 배우만 강조한다. 대사가 없으면 아무도 선택하지 않는다. */
+    const selectedRef: { species: AnimalSpecies | null } = { species: null };
 
     const cursorRef = { value: 0 };
     const endedRef = { value: false };
@@ -270,6 +273,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     /** 대화가 끝나면 모두 정면을 다시 바라보게 한다. */
     const clearFocus = (): void => {
       speakingRef.id = -1;
+      selectedRef.species = null;
       for (const agent of agentsRef.current) setFocus(agent.physics, null);
     };
 
@@ -290,7 +294,6 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         agent.wanderGoal = null;
         agent.bubble = undefined;
       });
-      selectedRef.species = cast[0];
       particlesRef.splice(0, particlesRef.length, ...createParticles(grid.width, grid.height));
     };
 
@@ -318,7 +321,9 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       if (!step) {
         endedRef.value = true;
         arrivalRef.until = 0;
+        selectedRef.species = null;
         setEnded(true);
+        for (const agent of agentsRef.current) agent.bubble = undefined;
         const lead = agentsRef.current[0];
         if (lead) {
           lead.bubble = {
@@ -338,12 +343,14 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         const target =
           agentsRef.current.find((agent) => agent.species === step.speaker) ?? agentsRef.current[0];
         if (target) {
+          // 새 발언이 시작되면 이전 풍선을 지운다. 대화 기록은 transcript 패널에 남는다.
+          for (const agent of agentsRef.current) agent.bubble = undefined;
           target.bubble = {
             text: step.text,
             header: `${step.role} · ${getAnimalLabel(step.speaker, 'ko')}`,
             bornAt: now,
             durationMs: stepDurationMs(step),
-            persistent: true,
+            persistent: false,
           };
           selectedRef.species = step.speaker;
           speakingRef.id = target.id;
