@@ -114,3 +114,35 @@ class RiskResponse(BaseModel):
     next_earnings: str = ""
     warnings: list[str] = Field(default_factory=list)
     available: bool = True
+
+
+class MoverCandidate(BaseModel):
+    """주도주 후보 종목의 등락·거래대금·재료 점수."""
+
+    symbol: str
+    name: str
+    change_rate: float | None = None
+    turnover: float | None = None
+    has_news: bool = False
+    score: float = 0.0
+    reason: str = ""
+
+
+class TopPick(BaseModel):
+    """종합 점수 1위 주도주."""
+
+    symbol: str
+    name: str
+    market: str
+    change_rate: float | None = None
+    reason: str = ""
+
+
+class HotMoversResponse(BaseModel):
+    """시장별 주도주 탐색 응답."""
+
+    market: str
+    candidates: list[MoverCandidate] = Field(default_factory=list)
+    topPick: TopPick | None = None
+    available: bool = True
+    summary: str = ""

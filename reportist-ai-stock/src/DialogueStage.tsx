@@ -53,6 +53,9 @@ const NPC_SPEED_SCALE = 0.78;
 const SEP_PUSH = 60;
 /** 무대 지시 후 다음 대사로 넘어가기 전에 배우가 자리를 잡을 때까지 기다리는 상한. */
 const MAX_ARRIVAL_WAIT_MS = 5000;
+/** 순차 재생 큐: 한 칸을 적용한 뒤 최소 이 시간은 다음 칸으로 넘어가지 않는다. */
+const LINE_HOLD_MS = 4200;
+const BEAT_HOLD_MS = 900;
 const SETTLE_SPEED = 3;
 /** 다른 배우를 피해 돌아갈 최소 여백. 좁은 무대에서 경로가 끊기지 않게 18px로 둔다. */
 const AGENT_CLEARANCE = 18;
@@ -112,8 +115,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
   const [beatText, setBeatText] = useState('');
   const [transcript, setTranscript] = useState<LineStep[]>([]);
   const [showTranscript, setShowTranscript] = useState(false);
-  /** 라이브 릴레이: 역할이 바뀔 때만 배우를 다시 세우고, 새 대사는 아래 effect가 이어 붙인다. */
-  const [stageEpoch, setStageEpoch] = useState(0);
+  /** 라이브 릴레이: 역할이 바뀔 때만 배우를 다시 세운다. (12명 고정이라 릴레이 중엔 변하지 않는다) */
   const rolesKey = JSON.stringify(play.roles);
   const playRef = useRef(play);
   playRef.current = play;
@@ -121,6 +123,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
   const appliedStepsRef = useRef(0);
   const resetStageRef = useRef<() => void>(() => undefined);
   const finishRef = useRef<() => void>(() => undefined);
+  /** 새 단계가 도착했을 때 대기 중인 무대 루프를 깨우는 함수. */
+  const kickRef = useRef<() => void>(() => undefined);
   const allLines = buildTranscript(play);
   const paletteRef = useRef<Palette>(resolvePalette(dark));
 
@@ -162,9 +166,15 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     /** 일시정지가 시작된 시각. 재생 재개 시 밀린 시간만큼 타이머를 보정한다. */
     let pausedAt = 0;
     let replayTimer = 0;
+    /** '처음부터' 빠른 재생 중에는 RAF가 같은 칸을 중복 적용하지 않는다. */
+    let manualReplay = false;
+
+    kickRef.current = () => {
+      if (endedRef.value || manualReplay) return;
+      if (nextStepAt === Number.POSITIVE_INFINITY) nextStepAt = performance.now();
+    };
 
     appliedStepsRef.current = 0;
-    setStageEpoch((value) => value + 1);
     setCursor(0);
     setEnded(false);
     setPaused(false);
@@ -329,8 +339,14 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
 
     /** 이미 도착한 대본을 처음부터 다시 보여준다. (무대 초기화 버튼) */
     const replayAvailable = (index: number): void => {
-      if (!running || index >= playRef.current.steps.length) return;
+      if (!running || index >= playRef.current.steps.length) {
+        manualReplay = false;
+        kickRef.current();
+        return;
+      }
+      manualReplay = true;
       applyStep(performance.now());
+      nextStepAt = Number.POSITIVE_INFINITY;
       replayTimer = window.setTimeout(() => replayAvailable(index + 1), 240);
     };
 
@@ -428,7 +444,11 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       cursorRef.value += 1;
       appliedStepsRef.current = cursorRef.value;
       setCursor(cursorRef.value);
-      nextStepAt = Number.POSITIVE_INFINITY;
+      // 여러 칸을 한 틱에 덮어쓰지 않는다. 남은 칸이 있으면 한 마리씩 홀드를 두고 넘어간다.
+      nextStepAt =
+        manualReplay || cursorRef.value >= playRef.current.steps.length
+          ? Number.POSITIVE_INFINITY
+          : now + (step.kind === 'line' ? LINE_HOLD_MS : BEAT_HOLD_MS);
     };
     applyStepRef.current = applyStep;
 
@@ -497,10 +517,18 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         pausedAt = 0;
       }
 
-      if (!endedRef.value && now >= nextStepAt) {
+      if (!manualReplay && !endedRef.value && now >= nextStepAt) {
         // 최소 지시 시간이 지나도 배우가 걷고 있으면 대사를 조금 미룬다.
         const waiting = arrivalRef.until > 0;
         if (!waiting || now >= arrivalRef.until || agentsSettled()) applyStep(now);
+      }
+      if (
+        !manualReplay &&
+        !endedRef.value &&
+        cursorRef.value >= playRef.current.steps.length &&
+        playRef.current.steps.length >= 24
+      ) {
+        finish(now);
       }
 
       const agents = agentsRef.current;
@@ -575,7 +603,10 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     // 역할이 바뀔 때만 배우·격자를 다시 세운다. 새 대사는 아래 effect가 이어 붙인다.
   }, [rolesKey]);
 
-  /** 도착한 대사만 순서대로 무대에 반영한다. 이미 보여준 풍선은 다시 건드리지 않는다. */
+  /**
+   * 새 스텝이 도착하면 무대 루프를 깨운다. 동기 루프로 밀린 칸을 한 틱에 적용하지 않고,
+   * 현재 배우가 걸어가 말풍선을 충분히 유지한 뒤 다음 배우가 나가도록 큐처럼 넘긴다.
+   */
   useEffect(() => {
     const total = play.steps.length;
     const applied = appliedStepsRef.current;
@@ -585,12 +616,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       return;
     }
     if (total === applied) return;
-    const now = performance.now();
-    for (let index = applied; index < total; index += 1) {
-      applyStepRef.current(now + (index - applied) * 24);
-    }
-    if (total >= 24 && appliedStepsRef.current >= total) finishRef.current();
-  }, [play.steps.length, stageEpoch]);
+    kickRef.current();
+  }, [play.steps.length]);
 
   useEffect(() => {
     pausedRef.current = paused;

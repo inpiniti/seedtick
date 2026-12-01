@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.domains.stock_tools.models import (
     CatalystsResponse,
+    HotMoversResponse,
     IntradayResponse,
     MarketRegimeResponse,
     RiskResponse,
@@ -36,6 +37,17 @@ def _manifest() -> ToolManifestResponse:
                 name="get_market_regime",
                 endpoint="/api/tools/market/regime",
                 description="국내/해외 주요 지수 등락률로 시장 흐름(상승·하락·보합)을 요약합니다.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "market": {"type": "string", "enum": ["KR", "US"], "default": "KR"}
+                    },
+                },
+            ),
+            ToolDefinition(
+                name="get_hot_movers",
+                endpoint="/api/tools/market/hot-movers",
+                description="등락률·거래대금·뉴스 재료를 종합해 시장별 주도주 후보와 1순위를 알려줍니다.",
                 parameters={
                     "type": "object",
                     "properties": {
@@ -107,6 +119,20 @@ async def resolve_symbol(q: str = Query(..., min_length=1, description="종목�
         return await StockToolsService().resolve(q)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"종목 해석 실패: {e}") from e
+
+
+@router.get(
+    "/market/hot-movers",
+    response_model=HotMoversResponse,
+    summary="시장별 주도주(급등·거래대금·재료) 탐색",
+)
+async def get_hot_movers(
+    market: str = Query("KR", pattern="^(KR|US)$", description="시장 구분 (KR | US)"),
+):
+    try:
+        return await StockToolsService().hot_movers(market)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"주도주 조회 실패: {e}") from e
 
 
 @router.get("/market/regime", response_model=MarketRegimeResponse, summary="국내·해외 시장 시황 요약 조회")

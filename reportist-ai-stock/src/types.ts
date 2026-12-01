@@ -20,6 +20,9 @@ export interface RelayMetaEvent {
   market: Market;
   policy: ModelPolicy;
   total: number;
+  /** 빈 질의/AUTO 요청으로 토끼가 오늘의 주도주를 골랐을 때 게이트웨이가 보낸다. */
+  autoPicked?: boolean;
+  pickReason?: string;
 }
 
 export interface RelayStepEvent {
@@ -64,4 +67,27 @@ export interface SpecialistInfo {
 
 export interface SpecialistsResponse {
   specialists: SpecialistInfo[];
+}
+
+/** GET /v1/stock-stage/movers 응답. */
+export interface MoversResponse {
+  market: string;
+  candidates: Array<{
+    symbol: string;
+    name: string;
+    change_rate: number | null;
+    turnover: number | null;
+    has_news: boolean;
+    score: number;
+    reason: string;
+  }>;
+  topPick: {
+    symbol: string;
+    name: string;
+    market: string;
+    change_rate: number | null;
+    reason: string;
+  } | null;
+  available: boolean;
+  summary: string;
 }

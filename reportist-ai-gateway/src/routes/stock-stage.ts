@@ -22,13 +22,25 @@ export const stockStageRoute = new Elysia()
       tags: ['StockStage'],
     },
   })
+  .get('/v1/stock-stage/movers', ({ query }) => stockRelayService.movers(query.market ?? 'AUTO'), {
+    query: t.Object({
+      market: t.Optional(t.Union([t.Literal('KR'), t.Literal('US'), t.Literal('AUTO')])),
+    }),
+    detail: {
+      summary: '오늘의 주도주 자동 발굴',
+      description:
+        '애널라이저의 핫무버 데이터를 조회해 시장별 주도주 후보와 추천 종목을 반환한다. ' +
+        'market이 없거나 AUTO이면 KR을 기준으로 조회한다.',
+      tags: ['StockStage'],
+    },
+  })
   .post(
     '/v1/stock-stage/relay',
     ({ body }) =>
       new Response(stockRelayService.stream(body as RelayRequest), { headers: SSE_HEADERS }),
     {
       body: t.Object({
-        query: t.String({ minLength: 1 }),
+        query: t.String(),
         market: t.Optional(t.Union([t.Literal('KR'), t.Literal('US'), t.Literal('AUTO')])),
         policy: t.Optional(t.Union([t.Literal('fast'), t.Literal('deep'), t.Literal('auto')])),
         profile: t.Optional(

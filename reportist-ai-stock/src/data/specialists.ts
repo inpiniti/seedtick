@@ -7,9 +7,11 @@ export interface Specialist {
   species: string;
   /** 무대 역할 이름. 엔진의 ROLE/TO 지시에도 그대로 쓴다. */
   label: string;
-  /** 패널에 보여주는 직무 이름. */
+  /** 패널에 보여주는 직무 이름. 게이트웨이의 role과 1:1. */
   role: string;
+  /** 근거로 삼는 저자/서적. 게이트웨이의 book과 1:1. */
   book: string;
+  /** 사용하는 Analyzer 도구. 게이트웨이의 tools와 1:1. */
   tools: string[];
 }
 
@@ -34,105 +36,120 @@ export const VERDICT_LABEL: Record<string, string> = {
   경계: '경계',
 };
 
+/** reportist-ai-gateway/src/domain/stock-stage/specialists.ts 와 같은 순서·내용. */
 export const SPECIALISTS: Specialist[] = [
-  { order: 1, id: 'rabbit', species: 'rabbit', label: '토끼', role: '재료 헌터', book: '재료 발굴 노트', tools: ['news-scan', 'disclosure'] },
-  { order: 2, id: 'dog', species: 'dog', label: '강아지', role: '수급 추적', book: '수급 관찰 일지', tools: ['flow-check', 'investor'] },
-  { order: 3, id: 'owl', species: 'owl', label: '올빼미', role: '차트 해석', book: '차트 해독법', tools: ['candle-read', 'indicator'] },
-  { order: 4, id: 'raccoon', species: 'raccoon', label: '너구리', role: '밸류에이션', book: '가치 계산법', tools: ['peer-compare', 'valuation'] },
-  { order: 5, id: 'cat', species: 'cat', label: '고양이', role: '리스크 감시', book: '리스크 점검표', tools: ['risk-scan', 'alert'] },
-  { order: 6, id: 'fox', species: 'fox', label: '여우', role: '모멘텀', book: '모멘텀 전략', tools: ['momentum', 'volume'] },
-  { order: 7, id: 'squirrel', species: 'squirrel', label: '다람쥐', role: '이벤트 캘린더', book: '이벤트 달력', tools: ['event-calendar', 'earnings-date'] },
-  { order: 8, id: 'koala', species: 'koala', label: '코알라', role: '펀더멘탈', book: '실적 읽기', tools: ['earnings-read', 'fundamental'] },
-  { order: 9, id: 'bear', species: 'bear', label: '곰', role: '거시 환경', book: '거시 나침반', tools: ['macro-rates', 'fx'] },
-  { order: 10, id: 'hedgehog', species: 'hedgehog', label: '고슴도치', role: '역발상', book: '역발상 메모', tools: ['sentiment', 'contrarian'] },
-  { order: 11, id: 'elephant', species: 'elephant', label: '코끼리', role: '자금 관리', book: '자금 관리 원칙', tools: ['position-size', 'risk'] },
-  { order: 12, id: 'penguin', species: 'penguin', label: '펭귄', role: '최종 정리', book: '투자 원칙 12조', tools: ['checklist', 'summary'] },
+  { order: 1, id: 'rabbit', species: 'rabbit', label: '토끼', role: '재료·뉴스·테마 헌터', book: '강창권·홍인기', tools: ['resolve_symbol', 'get_catalysts'] },
+  { order: 2, id: 'dog', species: 'dog', label: '강아지', role: '거래대금·주도주 스캐너', book: '홍인기', tools: ['get_intraday_flow'] },
+  { order: 3, id: 'owl', species: 'owl', label: '올빼미', role: '시황·섹터 풍향계', book: '원정연', tools: ['get_market_regime'] },
+  { order: 4, id: 'raccoon', species: 'raccoon', label: '너구리', role: '장 초반 골든타임 특공대', book: '윤영준', tools: ['get_intraday_flow'] },
+  { order: 5, id: 'cat', species: 'cat', label: '고양이', role: '캔들·차트 공식 분석관', book: '이창원', tools: ['get_technical_levels'] },
+  { order: 6, id: 'fox', species: 'fox', label: '여우', role: '수급·위꼬리 함정 탐정', book: '홍인기·이창원', tools: ['get_intraday_flow'] },
+  { order: 7, id: 'squirrel', species: 'squirrel', label: '다람쥐', role: '눌림목·지지/저항 설계사', book: '이창원·강창권', tools: ['get_technical_levels'] },
+  { order: 8, id: 'koala', species: 'koala', label: '코알라', role: '타임프레임 분류관', book: '강창권', tools: ['get_technical_levels', 'get_catalysts'] },
+  { order: 9, id: 'bear', species: 'bear', label: '곰', role: '재무·공시 지뢰 탐지기', book: '앤드루 아지즈', tools: ['get_fundamental_risks'] },
+  { order: 10, id: 'hedgehog', species: 'hedgehog', label: '고슴도치', role: '손익비·자금관리 매니저', book: '앤드루 아지즈', tools: ['get_technical_levels'] },
+  { order: 11, id: 'elephant', species: 'elephant', label: '코끼리', role: '멘탈·뇌동매매 브레이크', book: '제러드 텐틀러', tools: ['get_intraday_flow'] },
+  { order: 12, id: 'penguin', species: 'penguin', label: '펭귄', role: '원칙 총괄 심판', book: '조훈현·원정연', tools: [] },
 ];
 
-/** 게이트웨이 없이도 무대를 바로 볼 수 있는 샘플 릴레이. */
+/** 게이트웨이 없이도 무대를 바로 볼 수 있는 샘플 릴레이. 분석·학습용 대사만 쓴다. */
 export const DEMO_STEPS: RelayStepEvent[] = [
   {
-    type: 'step', order: 1, animal: '토끼', species: 'rabbit', role: '재료 헌터',
-    book: '재료 발굴 노트', tool: 'news-scan', anchor: 'left', addressee: '',
+    type: 'step', order: 1, animal: '토끼', species: 'rabbit', role: '재료·뉴스·테마 헌터',
+    book: '강창권·홍인기', tool: 'resolve_symbol,get_catalysts', anchor: 'left', addressee: '',
     verdict: '우호', model: 'hy4-flash', elapsedMs: 820,
-    line: 'HBM4 양산 소식이 오늘 공시로 확인됐어요. 재료가 신선하고 시장 반응도 빠릅니다.',
-    handoffNote: '재료는 확인됐어요. 수급이 받쳐주는지 강아지에게 넘겨볼게요.',
+    line: '하이닉스(000660.KS) 재료와 테마를 먼저 확인했어요. 오늘 공시가 신선한지 가려봤습니다.',
+    handoffNote: '재료는 확인됐어요. 거래대금이 받쳐주는지 강아지가 이어서 볼게요.',
   },
   {
-    type: 'step', order: 2, animal: '강아지', species: 'dog', role: '수급 추적',
-    book: '수급 관찰 일지', tool: 'flow-check', anchor: 'right', addressee: '토끼',
+    type: 'step', order: 2, animal: '강아지', species: 'dog', role: '거래대금·주도주 스캐너',
+    book: '홍인기', tool: 'get_intraday_flow', anchor: 'right', addressee: '토끼',
     verdict: '우호', model: 'hy4-flash', elapsedMs: 1140,
-    line: '외국인이 3일 연속 순매수 중이에요. 기관도 오늘 매수 우위로 바통이 이어졌습니다.',
-    handoffNote: '수급은 우호적이에요. 차트가 같은 방향인지 올빼미가 확인해 주세요.',
+    line: '거래대금이 상위권이에요. 회전율과 자금 흐름을 보면 관심이 집중된 종목입니다.',
+    handoffNote: '자금 흐름은 우호적이에요. 시장 톤은 올빼미가 확인해 주세요.',
   },
   {
-    type: 'step', order: 3, animal: '올빼미', species: 'owl', role: '차트 해석',
-    book: '차트 해독법', tool: 'candle-read', anchor: 'front', addressee: '강아지',
+    type: 'step', order: 3, animal: '올빼미', species: 'owl', role: '시황·섹터 풍향계',
+    book: '원정연', tool: 'get_market_regime', anchor: 'front', addressee: '강아지',
     verdict: '중립', model: 'hy4-flash', elapsedMs: 960,
-    line: '일봉은 20일선 위지만 거래량이 조금 줄었어요. 추세는 유지, 속도는 한 박자 늦습니다.',
-    handoffNote: '추세는 살아 있어요. 밸류 부담이 있는지 너구리에게 물어볼게요.',
+    line: '지수는 보합권이고 섹터 온도는 조금 높아요. 개별 종목보다 흐름을 먼저 보게 됩니다.',
+    handoffNote: '시황은 중립이에요. 장 초반 갭은 너구리가 짚어주세요.',
   },
   {
-    type: 'step', order: 4, animal: '너구리', species: 'raccoon', role: '밸류에이션',
-    book: '가치 계산법', tool: 'peer-compare', anchor: 'back', addressee: '올빼미',
+    type: 'step', order: 4, animal: '너구리', species: 'raccoon', role: '장 초반 골든타임 특공대',
+    book: '윤영준', tool: 'get_intraday_flow', anchor: 'back', addressee: '올빼미',
     verdict: '우호', model: 'deepseek-v3.2', elapsedMs: 2310,
-    line: '동종사 대비 PER이 낮은 편이에요. 실적이 받쳐주면 밸류 부담은 크지 않습니다.',
-    handoffNote: '가격 부담은 낮아요. 다만 변동성이 커서 고양이의 점검이 필요해요.',
+    line: '갭 상승 뒤 30분 고가를 지키고 있어요. 초반 골든타임 흐름을 관찰 중입니다.',
+    handoffNote: '초반 흐름은 우호적이에요. 캔들 위치는 고양이가 해석해 주세요.',
   },
   {
-    type: 'step', order: 5, animal: '고양이', species: 'cat', role: '리스크 감시',
-    book: '리스크 점검표', tool: 'risk-scan', anchor: 'left', addressee: '너구리',
-    verdict: '경계', model: 'hy4-flash', elapsedMs: 870,
-    line: '공시 직후 갭이 벌어질 수 있어요. 진입가는 낮춰 잡고 손절선을 먼저 정해두세요.',
-    handoffNote: '리스크는 경계예요. 추격보다 템포 조절이 여우의 몫이에요.',
+    type: 'step', order: 5, animal: '고양이', species: 'cat', role: '캔들·차트 공식 분석관',
+    book: '이창원', tool: 'get_technical_levels', anchor: 'left', addressee: '너구리',
+    verdict: '중립', model: 'hy4-flash', elapsedMs: 870,
+    line: '이평 정렬은 우호적이지만 VWAP 아래에서 등락을 반복해요. 위치를 차분히 읽습니다.',
+    handoffNote: '차트는 중립이에요. 위꼬리 함정은 여우가 살펴봐 주세요.',
   },
   {
-    type: 'step', order: 6, animal: '여우', species: 'fox', role: '모멘텀',
-    book: '모멘텀 전략', tool: 'momentum', anchor: 'right', addressee: '고양이',
-    verdict: '중립', model: 'hy4-flash', elapsedMs: 1050,
-    line: '모멘텀은 아직 살아있지만 과열권에 가까워요. 추격 매수는 한 템포 쉬는 게 좋아요.',
-    handoffNote: '모멘텀은 중립이에요. 다음 이벤트 일정을 다람쥐가 짚어주세요.',
+    type: 'step', order: 6, animal: '여우', species: 'fox', role: '수급·위꼬리 함정 탐정',
+    book: '홍인기·이창원', tool: 'get_intraday_flow', anchor: 'right', addressee: '고양이',
+    verdict: '경계', model: 'hy4-flash', elapsedMs: 1050,
+    line: '상승 후 긴 위꼬리가 보여요. 거래대금과 괴리가 있는지 경계하며 확인합니다.',
+    handoffNote: '함정 신호를 기억해 주세요. 눌림목은 다람쥐가 설계해 주세요.',
   },
   {
-    type: 'step', order: 7, animal: '다람쥐', species: 'squirrel', role: '이벤트 캘린더',
-    book: '이벤트 달력', tool: 'event-calendar', anchor: 'spread', addressee: '여우',
+    type: 'step', order: 7, animal: '다람쥐', species: 'squirrel', role: '눌림목·지지/저항 설계사',
+    book: '이창원·강창권', tool: 'get_technical_levels', anchor: 'spread', addressee: '여우',
     verdict: '우호', model: 'hy4-flash', elapsedMs: 790,
-    line: '다음 주 실적 발표와 주요 고객사 행사가 예정돼 있어요. 이벤트 공백이 짧습니다.',
-    handoffNote: '이벤트가 촘촘해요. 실적 숫자는 코알라가 뜯어봐 주세요.',
+    line: '첫 지지 구간에서 되돌림이 멈췄어요. 위험 대비 보상 비율도 함께 점검합니다.',
+    handoffNote: '지지 반응은 확인됐어요. 타임프레임은 코알라가 나눠주세요.',
   },
   {
-    type: 'step', order: 8, animal: '코알라', species: 'koala', role: '펀더멘탈',
-    book: '실적 읽기', tool: 'earnings-read', anchor: 'center', addressee: '다람쥐',
-    verdict: '우호', model: 'deepseek-v3.2', elapsedMs: 2480,
-    line: '영업이익률이 전분기보다 개선됐어요. 메모리 가격 회복이 실적으로 이어졌습니다.',
-    handoffNote: '기본 체력은 좋아요. 큰 흐름은 곰이 확인해 주시면 좋겠어요.',
+    type: 'step', order: 8, animal: '코알라', species: 'koala', role: '타임프레임 분류관',
+    book: '강창권', tool: 'get_technical_levels,get_catalysts', anchor: 'center', addressee: '다람쥐',
+    verdict: '중립', model: 'deepseek-v3.2', elapsedMs: 2480,
+    line: '일봉 재료이고 분봉 흐름은 짧아요. 어느 타임프레임 관점인지 먼저 구분합니다.',
+    handoffNote: '관점은 분리됐어요. 재무 지뢰는 곰이 확인해 주세요.',
   },
   {
-    type: 'step', order: 9, animal: '곰', species: 'bear', role: '거시 환경',
-    book: '거시 나침반', tool: 'macro-rates', anchor: 'back', addressee: '코알라',
+    type: 'step', order: 9, animal: '곰', species: 'bear', role: '재무·공시 지뢰 탐지기',
+    book: '앤드루 아지즈', tool: 'get_fundamental_risks', anchor: 'back', addressee: '코알라',
     verdict: '중립', model: 'hy4', elapsedMs: 1330,
-    line: '금리 기대는 중립이에요. 달러 강세만 심하지 않으면 수출주에 우호적인 환경입니다.',
-    handoffNote: '거시 변수는 무난해요. 다만 기대가 앞섰는지 고슴도치가 짚어주세요.',
+    line: '부채와 현금 흐름은 무난해요. 다음 실적 발표일까지 공시를 살펴봤습니다.',
+    handoffNote: '재무는 중립이에요. 손익비는 고슴도치가 계산해 주세요.',
   },
   {
-    type: 'step', order: 10, animal: '고슴도치', species: 'hedgehog', role: '역발상',
-    book: '역발상 메모', tool: 'sentiment', anchor: 'front', addressee: '곰',
-    verdict: '경계', model: 'hy4-flash', elapsedMs: 910,
-    line: '호재가 이미 널리 알려졌어요. 기대가 앞서면 되돌림도 빠를 수 있습니다.',
-    handoffNote: '과열 신호를 기억해 주세요. 비중은 코끼리가 정리해 주세요.',
+    type: 'step', order: 10, animal: '고슴도치', species: 'hedgehog', role: '손익비·자금관리 매니저',
+    book: '앤드루 아지즈', tool: 'get_technical_levels', anchor: 'front', addressee: '곰',
+    verdict: '우호', model: 'hy4-flash', elapsedMs: 910,
+    line: '위험 대비 보상 비율은 2대1에 가까워요. 규칙을 먼저 정하는 게 중요합니다.',
+    handoffNote: '비율은 우호적이에요. 멘탈은 코끼리가 지켜주세요.',
   },
   {
-    type: 'step', order: 11, animal: '코끼리', species: 'elephant', role: '자금 관리',
-    book: '자금 관리 원칙', tool: 'position-size', anchor: 'gather', addressee: '고슴도치',
+    type: 'step', order: 11, animal: '코끼리', species: 'elephant', role: '멘탈·뇌동매매 브레이크',
+    book: '제러드 텐틀러', tool: 'get_intraday_flow', anchor: 'gather', addressee: '고슴도치',
     verdict: '중립', model: 'hy4-flash', elapsedMs: 760,
-    line: '한 종목 비중은 10% 이내로 잡아요. 손절 기준을 먼저 정해두면 마음이 편합니다.',
-    handoffNote: '비중 원칙을 지켰어요. 마지막으로 펭귄이 결론을 묶어주세요.',
+    line: '조급한 추격보다 정해둔 규칙을 지키는 게 좋아요. 감정 판단을 잠시 멈춥니다.',
+    handoffNote: '마음은 차분해요. 마지막 원칙은 펭귄이 묶어주세요.',
   },
   {
-    type: 'step', order: 12, animal: '펭귄', species: 'penguin', role: '최종 정리',
-    book: '투자 원칙 12조', tool: 'checklist', anchor: 'center', addressee: '코끼리',
-    verdict: '우호', model: 'hy4', elapsedMs: 1280,
-    line: '재료·수급·차트·원칙이 모두 맞았어요. 관심 후보로 등록하고 내일 시가를 확인해요.',
-    handoffNote: '오늘의 결론: 우호적이지만 비중은 낮게, 실적 발표까지 기다려요.',
+    type: 'step', order: 12, animal: '펭귄', species: 'penguin', role: '원칙 총괄 심판',
+    book: '조훈현·원정연', tool: '', anchor: 'center', addressee: '코끼리',
+    verdict: '중립', model: 'hy4', elapsedMs: 1280,
+    line: '지금은 관찰 구간이에요. 재료·수급·차트를 함께 보고 원칙 3줄로 정리합니다.',
+    handoffNote: '오늘 결론: 우호적이지만 비중은 낮게, 실적 발표까지 기다려요.',
   },
 ];
+
+/** 데모 대사의 종목 이름을 요청한 종목/티커로 바꿔 새 객체를 돌려준다. */
+export function createDemoSteps(query: string, symbol: string): RelayStepEvent[] {
+  const replace = (text: string): string =>
+    text
+      .replaceAll('하이닉스', query || '하이닉스')
+      .replaceAll('000660.KS', symbol || '000660.KS');
+
+  return DEMO_STEPS.map((step) => ({
+    ...step,
+    line: replace(step.line),
+    handoffNote: replace(step.handoffNote),
+  }));
+}

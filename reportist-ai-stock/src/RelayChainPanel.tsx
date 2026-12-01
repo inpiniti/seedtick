@@ -24,6 +24,7 @@ export function RelayChainPanel({ steps, meta, done, running }: RelayChainPanelP
           <div className="ai-panel-title">릴레이 바통</div>
           <div className="ai-panel-sub">
             {meta?.symbol || '종목 대기 중'} · {steps.length}/{total} 완료
+            {meta?.autoPicked ? <span className="ai-badge ai-badge-auto">🐰 토끼 발굴</span> : null}
           </div>
         </div>
         <span className="ai-badge">

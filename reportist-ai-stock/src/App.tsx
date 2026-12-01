@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DialogueStage } from './DialogueStage.tsx';
 import { RelayChainPanel } from './RelayChainPanel.tsx';
-import { DEMO_STEPS, KOREAN_ANIMAL, SPECIALISTS } from './data/specialists.ts';
-import { streamRelay } from './services/relay.ts';
+import { createDemoSteps, KOREAN_ANIMAL, SPECIALISTS } from './data/specialists.ts';
+import { fetchMovers, streamRelay } from './services/relay.ts';
 import { stepsToSceneplay } from './stageToSceneplay.ts';
 import type {
   Market,
   ModelPolicy,
+  MoversResponse,
   RelayDoneEvent,
   RelayMetaEvent,
   RelayStepEvent,
@@ -23,7 +24,8 @@ const DEMO_SUMMARY =
   '재료와 수급은 우호적이지만 공시 직후 변동성이 커요. 비중은 낮게 잡고 실적 발표까지 기다리는 쪽이 안전해요.';
 
 export default function App() {
-  const [query, setQuery] = useState('하이닉스');
+  const [query, setQuery] = useState('');
+  const [movers, setMovers] = useState<MoversResponse | null>(null);
   const [market, setMarket] = useState<Market>('AUTO');
   const [policy, setPolicy] = useState<ModelPolicy>('fast');
   const [profile, setProfile] = useState<TraderProfile>('beginner');
@@ -43,11 +45,19 @@ export default function App() {
 
   useEffect(() => () => { runTokenRef.current += 1; }, []);
 
+  /** 시장이 바뀌면 토끼가 쓸 오늘의 주도주 후보를 미리 받아 둔다. */
+  useEffect(() => {
+    let cancelled = false;
+    fetchMovers(market)
+      .then((data) => { if (!cancelled) setMovers(data); })
+      .catch(() => { if (!cancelled) setMovers(null); });
+    return () => { cancelled = true; };
+  }, [market]);
+
   const play = useMemo(
     () => stepsToSceneplay(steps, meta?.symbol ?? query, meta?.query ?? query),
     [steps, meta, query]
   );
-  const rolesKey = useMemo(() => JSON.stringify(play?.roles ?? {}), [play]);
 
   const clearState = (): void => {
     runTokenRef.current += 1;
@@ -57,9 +67,11 @@ export default function App() {
     setError(null);
   };
 
-  const startRelay = async (): Promise<void> => {
-    const trimmed = query.trim();
-    if (!trimmed || running) return;
+  /** 빈 입력이나 'AUTO'는 1번 토끼가 오늘의 주도주를 골라 시작하는 자율 발굴 모드다. */
+  const startRelay = async (overrideQuery?: string): Promise<void> => {
+    if (running) return;
+    const trimmed = (overrideQuery ?? query).trim();
+    const relayQuery = trimmed || 'AUTO';
     const token = ++runTokenRef.current;
     setRunning(true);
     setSteps([]);
@@ -67,7 +79,7 @@ export default function App() {
     setDone(null);
     setError(null);
 
-    await streamRelay({ query: trimmed, market, policy, profile }, (event) => {
+    await streamRelay({ query: relayQuery, market, policy, profile }, (event) => {
       if (runTokenRef.current !== token) return;
       switch (event.type) {
         case 'meta':
@@ -93,27 +105,35 @@ export default function App() {
 
   const playDemo = async (): Promise<void> => {
     if (running) return;
+    const typed = query.trim();
+    const demoName = typed || movers?.topPick?.name || (market === 'US' ? 'NVDA' : '하이닉스');
+    const demoSymbol =
+      (movers?.candidates ?? []).find((item) => item.name === demoName)?.symbol ??
+      (market === 'US' ? 'NVDA' : '000660.KS');
+    const demoMarket: Market =
+      market === 'AUTO' ? (movers?.market === 'US' ? 'US' : 'KR') : market;
+    const demoSteps = createDemoSteps(demoName, demoSymbol);
     const token = ++runTokenRef.current;
     setRunning(true);
     setSteps([]);
     setMeta({
       type: 'meta',
-      query: '하이닉스',
-      symbol: '000660.KS',
-      market: 'KR',
-      policy: 'fast',
-      total: DEMO_STEPS.length,
+      query: demoName,
+      symbol: demoSymbol,
+      market: demoMarket,
+      policy,
+      total: demoSteps.length,
     });
     setDone(null);
     setError(null);
 
-    for (const step of DEMO_STEPS) {
+    for (const step of demoSteps) {
       await new Promise((resolve) => setTimeout(resolve, 1100));
       if (runTokenRef.current !== token) return;
       setSteps((previous) => [...previous, step]);
     }
     if (runTokenRef.current !== token) return;
-    setDone({ type: 'done', summary: DEMO_SUMMARY, steps: DEMO_STEPS.length });
+    setDone({ type: 'done', summary: DEMO_SUMMARY, steps: demoSteps.length });
     setRunning(false);
   };
 
@@ -134,7 +154,9 @@ export default function App() {
         }을(를) 살펴보는 중...`
     : done
       ? '릴레이가 끝났어요. 바통 기록을 확인해 보세요.'
-      : '종목을 입력하고 릴레이를 시작해 보세요.';
+      : meta?.autoPicked
+        ? `토끼가 오늘의 주도주 ${meta.symbol}을(를) 골랐어요. ${meta.pickReason ?? ''}`
+        : '종목을 비우면 토끼가 오늘의 주도주를 찾아 시작해요.';
 
   return (
     <div className="ai-app">
@@ -166,7 +188,7 @@ export default function App() {
             onKeyDown={(event) => {
               if (event.key === 'Enter') void startRelay();
             }}
-            placeholder="종목명 또는 티커 (예: 하이닉스, 000660, NVDA)"
+            placeholder="비우면 토끼가 주도주 탐색 · 입력 예: 하이닉스, 000660, NVDA"
             aria-label="종목명 또는 티커"
             disabled={running}
           />
@@ -215,9 +237,9 @@ export default function App() {
             type="button"
             className="ai-button ai-button-primary"
             onClick={() => void startRelay()}
-            disabled={running || query.trim().length === 0}
+            disabled={running}
           >
-            {running ? '릴레이 진행 중...' : '릴레이 시작'}
+            {running ? '릴레이 진행 중...' : query.trim() ? '릴레이 시작' : '토끼 추천 시작'}
           </button>
           <button
             type="button"
@@ -236,6 +258,41 @@ export default function App() {
             초기화
           </button>
         </div>
+      </section>
+
+      <section className="ai-picks" aria-label="오늘의 주도주">
+        <button
+          type="button"
+          className="ai-button ai-button-fire"
+          onClick={() => void startRelay('AUTO')}
+          disabled={running}
+          title="종목을 비우고 토끼에게 오늘 거래대금·뉴스가 붙은 주도주를 찾게 합니다"
+        >
+          🔥 토끼에게 오늘 주도주 찾아달라고 하기
+        </button>
+        {(movers?.candidates ?? []).slice(0, 6).map((candidate) => (
+          <button
+            key={candidate.symbol}
+            type="button"
+            className="ai-chip"
+            disabled={running}
+            title={`${candidate.name} · ${candidate.reason}`}
+            onClick={() => {
+              setQuery(candidate.name);
+              void startRelay(candidate.name);
+            }}
+          >
+            <strong>{candidate.name}</strong>
+            <span>
+              {candidate.change_rate === null
+                ? candidate.symbol
+                : `${candidate.change_rate > 0 ? '+' : ''}${candidate.change_rate.toFixed(1)}%`}
+            </span>
+          </button>
+        ))}
+        {!movers?.available ? (
+          <span className="ai-picks-empty">주도주 데이터를 불러오지 못했어요. 직접 입력해 주세요.</span>
+        ) : null}
       </section>
 
       <div className="ai-hint" aria-live="polite">
@@ -257,7 +314,7 @@ export default function App() {
       <main className="ai-layout">
         <section className="ai-stage-wrap" aria-label="동물 무대">
           {play ? (
-            <DialogueStage key={rolesKey} play={play} dark={dark} />
+            <DialogueStage play={play} dark={dark} />
           ) : (
             <div className="ai-empty">
               <div className="ai-empty-mark" aria-hidden="true">12</div>

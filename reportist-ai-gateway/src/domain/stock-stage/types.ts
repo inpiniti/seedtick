@@ -7,10 +7,37 @@ export type Verdict = '우호' | '중립' | '경계';
 export type Anchor = 'center' | 'left' | 'right' | 'front' | 'back' | 'spread' | 'gather';
 
 export interface RelayRequest {
+  // 빈 문자열 또는 'AUTO'는 자동 발굴(오늘의 주도주) 요청을 의미한다.
   query: string;
   market?: Market;
   policy?: ModelPolicy;
   profile?: TraderProfile;
+}
+
+export interface MoversCandidate {
+  symbol: string;
+  name: string;
+  change_rate: number | null;
+  turnover: number | null;
+  has_news: boolean;
+  score: number;
+  reason: string;
+}
+
+export interface MoversTopPick {
+  symbol: string;
+  name: string;
+  market: string;
+  change_rate: number | null;
+  reason: string;
+}
+
+export interface MoversResponse {
+  market: 'KR' | 'US';
+  candidates: MoversCandidate[];
+  topPick: MoversTopPick | null;
+  available: boolean;
+  summary: string;
 }
 
 export interface Specialist {
@@ -47,6 +74,8 @@ export interface RelayMetaEvent {
   market: string;
   policy: ModelPolicy;
   total: number;
+  autoPicked?: boolean;
+  pickReason?: string;
 }
 
 export interface RelayDoneEvent {

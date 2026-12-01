@@ -23,13 +23,16 @@ from app.domains.report.datapack_builder import (
 from app.domains.screener.chart_service import ChartService, normalize_yahoo_ticker
 from app.domains.stock_tools.models import (
     CatalystsResponse,
+    HotMoversResponse,
     IndexQuote,
     IntradayResponse,
     MarketRegimeResponse,
+    MoverCandidate,
     NewsItem,
     RiskResponse,
     SymbolResolution,
     TechnicalsResponse,
+    TopPick,
 )
 
 logger = logging.getLogger("stock_tools")
@@ -59,6 +62,24 @@ _INDEX_SYMBOLS: dict[str, list[tuple[str, str]]] = {
     "KR": [("^KS11", "코스피"), ("^KQ11", "코스닥")],
     "US": [("^GSPC", "S&P500"), ("^IXIC", "나스닥"), ("^DJI", "다우존스")],
 }
+
+# 스크리너 응답이 없을 때 사용하는 작고 결정적인 시드 유니버스
+_US_MOVER_SEEDS = ["NVDA", "TSLA", "AAPL", "MSFT", "AMD", "AMZN", "META", "GOOGL"]
+
+_KR_MOVER_UNIVERSE: list[tuple[str, str]] = [
+    ("000660", "SK하이닉스"),
+    ("005930", "삼성전자"),
+    ("005935", "삼성전자우"),
+    ("005380", "현대차"),
+    ("035420", "NAVER"),
+    ("035720", "카카오"),
+    ("373220", "LG에너지솔루션"),
+    ("000270", "기아"),
+    ("012330", "현대모비스"),
+    ("068270", "셀트리온"),
+    ("051910", "LG화학"),
+    ("006400", "삼성SDI"),
+]
 
 _KEYWORD_STOPWORDS = {
     "the", "a", "an", "of", "in", "on", "for", "to", "with", "and", "is", "are",
@@ -650,3 +671,196 @@ class StockToolsService:
         except Exception as e:
             logger.warning(f"[stock-tools] 해외 시총 조회 실패({target}): {e}")
         return response
+
+    # ── 7. 주도주 탐색 ────────────────────────────────────────────────
+    async def hot_movers(self, market: str) -> HotMoversResponse:
+        """등락·거래대금·뉴스 재료를 종합해 시장별 주도주 후보를 추린다."""
+        market_name = (market or "KR").strip().upper()
+        if market_name not in ("KR", "US"):
+            market_name = "KR"
+
+        def _unavailable() -> HotMoversResponse:
+            return HotMoversResponse(
+                market=market_name,
+                candidates=[],
+                topPick=None,
+                available=False,
+                summary="주도주 데이터를 가져오지 못했습니다.",
+            )
+
+        try:
+            if market_name == "US":
+                rows = await self._fetch_us_mover_rows()
+                if rows:
+                    candidates = [
+                        item
+                        for row in rows
+                        if (item := self._mover_from_screener_row(row)) is not None
+                    ]
+                else:
+                    candidates = await self._fetch_seed_movers(_US_MOVER_SEEDS)
+            else:
+                candidates = await self._fetch_kr_movers()
+        except Exception as e:
+            logger.warning(f"[stock-tools] 주도주 수집 실패(market={market_name}): {e}")
+            return _unavailable()
+
+        # 스크리너의 day_gainers/most_actives 목록이 겹칠 수 있어 심볼 기준으로 중복 제거.
+        seen: set[str] = set()
+        unique: list[MoverCandidate] = []
+        for item in candidates:
+            if item.symbol in seen:
+                continue
+            seen.add(item.symbol)
+            unique.append(item)
+        candidates = unique
+
+        if not candidates:
+            return _unavailable()
+
+        # 뉴스 조회는 등락·거래대금 상위 6개에만 짧게 병렬로 수행한다.
+        leaders = sorted(
+            candidates,
+            key=lambda item: (abs(item.change_rate or 0.0), item.turnover or 0.0),
+            reverse=True,
+        )[:6]
+        news_flags = await asyncio.gather(
+            *(self._has_recent_news(item.symbol) for item in leaders),
+            return_exceptions=True,
+        )
+        for item, flag in zip(leaders, news_flags, strict=True):
+            item.has_news = flag is True
+
+        max_turnover = max((item.turnover or 0.0) for item in candidates)
+        for item in candidates:
+            turnover_score = (
+                min((item.turnover or 0.0) / max_turnover * 5.0, 5.0)
+                if max_turnover > 0
+                else 0.0
+            )
+            item.score = round(
+                abs(item.change_rate or 0.0) + (3.0 if item.has_news else 0.0) + turnover_score,
+                2,
+            )
+            item.reason = _mover_reason(item)
+
+        candidates.sort(key=lambda item: item.score, reverse=True)
+        top = candidates[0]
+        return HotMoversResponse(
+            market=market_name,
+            candidates=candidates[:6],
+            topPick=TopPick(
+                symbol=top.symbol,
+                name=top.name,
+                market=market_name,
+                change_rate=top.change_rate,
+                reason=top.reason,
+            ),
+            summary=f"오늘 거래대금·등락·재료를 종합해 {top.name}을 1순위로 뽑았어요.",
+        )
+
+    async def _fetch_us_mover_rows(self) -> list[dict[str, Any]]:
+        """Yahoo 사전 정의 스크리너(급등주/거래량 상위) 원본 행을 가져온다."""
+        try:
+            async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": UA}) as client:
+                res = await client.get(
+                    f"{Y1}/v1/finance/screener/predefined/saved",
+                    params={"scrIds": "day_gainers,most_actives", "count": 12},
+                    headers={"User-Agent": UA},
+                )
+            if res.status_code != 200:
+                return []
+            payload = res.json()
+        except Exception as e:
+            logger.warning(f"[stock-tools] 미국 주도주 스크리너 실패: {e}")
+            return []
+
+        result = ((payload.get("finance") or {}).get("result") or [{}])[0]
+        rows = result.get("rows") or []
+        return [row for row in rows if isinstance(row, dict)]
+
+    @staticmethod
+    def _mover_from_screener_row(row: dict[str, Any]) -> MoverCandidate | None:
+        symbol = str(row.get("symbol") or "").strip()
+        if not symbol:
+            return None
+        name = str(row.get("shortName") or row.get("longName") or symbol).strip()
+        volume = _as_float(row.get("regularMarketVolume"))
+        price = _as_float(row.get("regularMarketPrice"))
+        turnover = round(volume * price, 2) if volume is not None and price is not None else volume
+        return MoverCandidate(
+            symbol=symbol,
+            name=name,
+            change_rate=_as_float(row.get("percentchange")),
+            turnover=turnover,
+        )
+
+    async def _fetch_seed_movers(self, symbols: list[str]) -> list[MoverCandidate]:
+        """스크리너 실패 시 소규모 시드 유니버스를 5일 봉으로 직접 평가한다."""
+        sem = asyncio.Semaphore(4)
+
+        async def _one(symbol: str) -> MoverCandidate | None:
+            async with sem:
+                try:
+                    raw = await ChartService().fetch_raw_yahoo_chart(symbol, "5d", "1d")
+                except Exception as e:
+                    logger.warning(f"[stock-tools] 주도주 시드 차트 실패({symbol}): {e}")
+                    return None
+            candles, _meta = self._parse_chart(raw)
+            return self._mover_from_candles(symbol, symbol, candles)
+
+        outcomes = await asyncio.gather(*(_one(symbol) for symbol in symbols))
+        return [item for item in outcomes if item is not None]
+
+    async def _fetch_kr_movers(self) -> list[MoverCandidate]:
+        """국내 대표 유니버스 12종목의 5일 봉을 동시성 4로 조회한다."""
+        sem = asyncio.Semaphore(4)
+
+        async def _one(code: str, name: str) -> MoverCandidate | None:
+            async with sem:
+                try:
+                    raw = await ChartService().fetch_raw_yahoo_chart(code, "5d", "1d")
+                except Exception as e:
+                    logger.warning(f"[stock-tools] 국내 주도주 차트 실패({code}): {e}")
+                    return None
+            candles, _meta = self._parse_chart(raw)
+            return self._mover_from_candles(f"{code}.KS", name, candles)
+
+        outcomes = await asyncio.gather(*(_one(code, name) for code, name in _KR_MOVER_UNIVERSE))
+        return [item for item in outcomes if item is not None]
+
+    @staticmethod
+    def _mover_from_candles(
+        symbol: str, name: str, candles: list[dict[str, Any]]
+    ) -> MoverCandidate | None:
+        valid = [bar for bar in candles if bar.get("close") is not None]
+        if len(valid) < 2 or not valid[-2]["close"]:
+            return None
+        prev_close, last_close = valid[-2]["close"], valid[-1]["close"]
+        change = round((last_close - prev_close) / prev_close * 100, 2)
+        turnover = round(last_close * valid[-1]["volume"], 2) if valid[-1].get("volume") else None
+        return MoverCandidate(symbol=symbol, name=name, change_rate=change, turnover=turnover)
+
+    async def _has_recent_news(self, symbol: str) -> bool:
+        """뉴스 존재 여부만 저비용으로 확인한다 (실패하면 False)."""
+        if not symbol:
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=3.0, headers={"User-Agent": UA}) as client:
+                news = await DataPackBuilder()._fetch_yahoo_news(client, symbol)
+            return bool(news)
+        except Exception as e:
+            logger.warning(f"[stock-tools] 주도주 뉴스 확인 실패({symbol}): {e}")
+            return False
+
+
+def _mover_reason(candidate: MoverCandidate) -> str:
+    """등락·재료·거래대금을 한 문장으로 요약."""
+    rate = candidate.change_rate or 0.0
+    direction = "상승" if rate > 0 else "하락" if rate < 0 else "보합"
+    phrase = f"당일 {rate:+.1f}% {direction}"
+    if candidate.has_news:
+        phrase += "에 뉴스 재료가 붙었어요"
+    if candidate.turnover:
+        phrase += ", 거래대금도 활발해요"
+    return phrase + "."

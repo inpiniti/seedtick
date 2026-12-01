@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+import httpx
 import pytest
 
 from app.domains.report.datapack_builder import DataPackBuilder
@@ -313,3 +314,111 @@ async def test_service_returns_unavailable_instead_of_raising(monkeypatch):
     catalysts = await service.catalysts("NVDA")
     assert catalysts.news == []
     assert catalysts.freshness == "재료 없음"
+
+
+@pytest.mark.asyncio
+async def test_hot_movers_us_screener_ranks_by_score(monkeypatch):
+    rows = [
+        {
+            "symbol": "AAA",
+            "shortName": "Alpha",
+            "percentchange": 1.2,
+            "regularMarketVolume": 10_000_000,
+            "regularMarketPrice": 10.0,
+        },
+        {
+            "symbol": "BBB",
+            "shortName": "Beta",
+            "percentchange": 3.5,
+            "regularMarketVolume": 5_000_000,
+            "regularMarketPrice": 20.0,
+        },
+        {
+            "symbol": "CCC",
+            "shortName": "Gamma",
+            "percentchange": 2.0,
+            "regularMarketVolume": 20_000_000,
+            "regularMarketPrice": 30.0,
+        },
+    ]
+
+    class _FakeResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"finance": {"result": [{"rows": rows}]}}
+
+    async def fake_get(self, url, **kwargs):
+        return _FakeResponse()
+
+    async def fake_news(self, client, query):
+        return [{"title": f"{query} 급등"}] if query == "BBB" else []
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(DataPackBuilder, "_fetch_yahoo_news", fake_news)
+
+    result = await StockToolsService().hot_movers("US")
+    assert result.available is True
+    assert result.market == "US"
+    assert [item.symbol for item in result.candidates] == ["BBB", "CCC", "AAA"]
+    scores = [item.score for item in result.candidates]
+    assert scores == sorted(scores, reverse=True)
+    assert result.topPick is not None
+    assert result.topPick.symbol == "BBB"
+    assert result.topPick.name == "Beta"
+    assert result.topPick.market == "US"
+    assert result.candidates[0].has_news is True
+    assert result.candidates[1].has_news is False
+    assert "뉴스 재료" in result.topPick.reason
+    assert "Beta" in result.summary
+
+
+@pytest.mark.asyncio
+async def test_hot_movers_kr_uses_builtin_universe(monkeypatch):
+    async def fake_fetch(self, ticker, range_period="6mo", interval="1d"):
+        code = int(ticker)
+        prev = 100.0 + (code % 7)
+        last = prev * (1.0 + (code % 5) * 0.005)
+        return _chart_payload([prev, last], ticker)
+
+    async def fake_news(self, client, query):
+        return []
+
+    monkeypatch.setattr(ChartService, "fetch_raw_yahoo_chart", fake_fetch)
+    monkeypatch.setattr(DataPackBuilder, "_fetch_yahoo_news", fake_news)
+
+    result = await StockToolsService().hot_movers("kr")
+    assert result.available is True
+    assert result.market == "KR"
+    assert len(result.candidates) == 6
+    assert all(
+        item.symbol.endswith(".KS") and len(item.symbol[:-3]) == 6 and item.symbol[:-3].isdigit()
+        for item in result.candidates
+    )
+    assert result.topPick is not None
+    assert result.topPick.market == "KR"
+    assert result.topPick.change_rate is not None
+
+    unknown = await StockToolsService().hot_movers("JP")
+    assert unknown.market == "KR"
+    assert unknown.available is True
+
+
+@pytest.mark.asyncio
+async def test_hot_movers_unavailable_when_all_fetches_fail(monkeypatch):
+    async def fail_fetch(self, ticker, range_period="6mo", interval="1d"):
+        raise RuntimeError("오프라인")
+
+    async def fail_get(self, url, **kwargs):
+        raise RuntimeError("오프라인")
+
+    monkeypatch.setattr(ChartService, "fetch_raw_yahoo_chart", fail_fetch)
+    monkeypatch.setattr(httpx.AsyncClient, "get", fail_get)
+
+    for market in ("KR", "US"):
+        result = await StockToolsService().hot_movers(market)
+        assert result.available is False
+        assert result.candidates == []
+        assert result.topPick is None
+        assert result.summary == "주도주 데이터를 가져오지 못했습니다."

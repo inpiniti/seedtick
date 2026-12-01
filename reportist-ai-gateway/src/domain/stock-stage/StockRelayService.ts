@@ -8,6 +8,9 @@ import type {
   LlmClient,
   Market,
   ModelPolicy,
+  MoversCandidate,
+  MoversResponse,
+  MoversTopPick,
   RelayEvent,
   RelayRequest,
   Verdict,
@@ -69,6 +72,50 @@ function firstSentence(text: string): string {
 
 function reasoningEffortFor(model: string): 'none' | 'low' {
   return model === HY4_MODEL ? 'none' : 'low';
+}
+
+function parseMoversResponse(value: unknown, market: 'KR' | 'US'): MoversResponse {
+  const record = asRecord(value);
+  const topPickRecord = asRecord(record.topPick);
+  const topSymbol = pickString(topPickRecord, 'symbol');
+  const topName = pickString(topPickRecord, 'name');
+  const topPick: MoversTopPick | null =
+    topSymbol && topName
+      ? {
+          symbol: topSymbol,
+          name: topName,
+          market: pickString(topPickRecord, 'market') ?? market,
+          change_rate:
+            typeof topPickRecord.change_rate === 'number' ? topPickRecord.change_rate : null,
+          reason: pickString(topPickRecord, 'reason') ?? '',
+        }
+      : null;
+  const candidates: MoversCandidate[] = Array.isArray(record.candidates)
+    ? record.candidates.flatMap((entry) => {
+        const candidate = asRecord(entry);
+        const symbol = pickString(candidate, 'symbol');
+        const name = pickString(candidate, 'name');
+        if (!symbol || !name) return [];
+        return [
+          {
+            symbol,
+            name,
+            change_rate: typeof candidate.change_rate === 'number' ? candidate.change_rate : null,
+            turnover: typeof candidate.turnover === 'number' ? candidate.turnover : null,
+            has_news: candidate.has_news === true,
+            score: typeof candidate.score === 'number' ? candidate.score : 0,
+            reason: pickString(candidate, 'reason') ?? '',
+          },
+        ];
+      })
+    : [];
+  return {
+    market,
+    candidates,
+    topPick,
+    available: record.available === true,
+    summary: pickString(record, 'summary') ?? '',
+  };
 }
 
 function profileHint(profile: RelayRequest['profile']): string {
@@ -191,12 +238,59 @@ export class StockRelayService {
     market: Market
   ): Promise<{ resolved: Record<string, unknown>; tools: Record<string, unknown> }> {
     const neededTools = [...new Set(SPECIALISTS.flatMap((specialist) => specialist.tools))];
+    const trimmedQuery = query.trim();
+    const isAuto = !trimmedQuery || trimmedQuery.toUpperCase() === 'AUTO';
+    const moversMarket: 'KR' | 'US' = market === 'US' ? 'US' : 'KR';
     let resolved: Record<string, unknown> = {};
-    try {
-      const resolveUrl = `${this.analyzerBaseUrl}/api/tools/stock/resolve?q=${encodeURIComponent(query)}`;
-      resolved = asRecord(await this.fetchJson(resolveUrl));
-    } catch {
-      resolved = {};
+    let moversPayload: MoversResponse | undefined;
+
+    if (isAuto) {
+      // 빈 질의 또는 AUTO: 애널라이저의 주도주 발굴 결과를 먼저 확인한다.
+      try {
+        const moversUrl = `${this.analyzerBaseUrl}/api/tools/market/hot-movers?market=${moversMarket}`;
+        const parsed = parseMoversResponse(await this.fetchJson(moversUrl), moversMarket);
+        moversPayload = parsed;
+        const topPick = parsed.topPick;
+        if (topPick) {
+          resolved = {
+            query: topPick.name,
+            symbol: topPick.symbol,
+            market: topPick.market,
+            name: topPick.name,
+            available: true,
+            autoPicked: true,
+            pickReason: topPick.reason,
+          };
+        }
+      } catch {
+        moversPayload = undefined;
+      }
+
+      // 발굴 결과가 없으면 대표 종목으로 릴레이를 완성한다.
+      if (!pickString(resolved, 'symbol')) {
+        const fallbackQuery = moversMarket === 'US' ? 'NVDA' : '하이닉스';
+        try {
+          const resolveUrl = `${this.analyzerBaseUrl}/api/tools/stock/resolve?q=${encodeURIComponent(fallbackQuery)}`;
+          resolved = asRecord(await this.fetchJson(resolveUrl));
+        } catch {
+          resolved = {};
+        }
+        resolved = {
+          ...resolved,
+          query: fallbackQuery,
+          autoPicked: true,
+          pickReason: '자동 발굴 결과가 없어 대표 종목으로 시작합니다.',
+        };
+        if (!pickString(resolved, 'symbol')) resolved.symbol = fallbackQuery;
+        if (!pickString(resolved, 'market')) resolved.market = moversMarket;
+      }
+    } else {
+      try {
+        const resolveUrl = `${this.analyzerBaseUrl}/api/tools/stock/resolve?q=${encodeURIComponent(query)}`;
+        resolved = asRecord(await this.fetchJson(resolveUrl));
+      } catch {
+        resolved = {};
+      }
     }
 
     const symbol = pickString(resolved, 'symbol') ?? query;
@@ -209,6 +303,7 @@ export class StockRelayService {
       toolsToFetch.map((tool) => this.fetchJson(this.toolPath(tool, symbol, regimeMarket)))
     );
     const tools: Record<string, unknown> = { resolve_symbol: resolved };
+    if (moversPayload !== undefined) tools.hot_movers = moversPayload;
     toolsToFetch.forEach((tool, index) => {
       const result = settled[index];
       tools[tool] = result?.status === 'fulfilled' ? result.value : null;
@@ -306,6 +401,8 @@ export class StockRelayService {
     const prefetch = await this.prefetch(req.query, req.market ?? 'AUTO');
     const symbol = pickString(prefetch.resolved, 'symbol') ?? req.query;
     const market = pickString(prefetch.resolved, 'market') ?? req.market ?? 'AUTO';
+    const autoPicked = prefetch.resolved.autoPicked === true;
+    const pickReason = pickString(prefetch.resolved, 'pickReason');
 
     yield {
       type: 'meta',
@@ -314,6 +411,8 @@ export class StockRelayService {
       market,
       policy,
       total: SPECIALISTS.length,
+      autoPicked,
+      pickReason,
     };
 
     const relayContext: string[] = [];
@@ -357,7 +456,8 @@ export class StockRelayService {
         elapsedMs: attempt.elapsedMs,
       };
 
-      previousSpeaker = specialist.role;
+      // addressee는 프론트의 TO| 역할 라벨과 맞추기 위해 동물 이름으로 전달한다.
+      previousSpeaker = KOREAN_ANIMAL[specialist.id] ?? specialist.id;
       relayContext.push(parsed.handoffNote);
       if (specialist.order === 12) {
         summary = parsed.summary ?? parsed.handoffNote;
@@ -365,6 +465,23 @@ export class StockRelayService {
     }
 
     yield { type: 'done', summary, steps: SPECIALISTS.length };
+  }
+
+  async movers(market: string): Promise<MoversResponse> {
+    const normalizedMarket: 'KR' | 'US' = market === 'US' ? 'US' : 'KR';
+    const empty = (): MoversResponse => ({
+      market: normalizedMarket,
+      candidates: [],
+      topPick: null,
+      available: false,
+      summary: '주도주 데이터를 가져오지 못했습니다.',
+    });
+    try {
+      const moversUrl = `${this.analyzerBaseUrl}/api/tools/market/hot-movers?market=${normalizedMarket}`;
+      return parseMoversResponse(await this.fetchJson(moversUrl), normalizedMarket);
+    } catch {
+      return empty();
+    }
   }
 
   stream(req: RelayRequest): ReadableStream<Uint8Array> {

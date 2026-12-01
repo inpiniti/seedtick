@@ -1,7 +1,13 @@
-import type { RelayEvent, RelayRequest, SpecialistsResponse } from '../types.ts';
+import type {
+  MoversResponse,
+  RelayEvent,
+  RelayRequest,
+  SpecialistsResponse,
+} from '../types.ts';
 
 const RELAY_PATH = '/v1/stock-stage/relay';
 const SPECIALISTS_PATH = '/v1/stock-stage/specialists';
+const MOVERS_PATH = '/v1/stock-stage/movers';
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : '알 수 없는 오류가 발생했어요.';
@@ -83,4 +89,17 @@ export async function fetchSpecialists(): Promise<SpecialistsResponse> {
     throw new Error(`전문가 명단을 불러오지 못했어요. (${response.status})`);
   }
   return (await response.json()) as SpecialistsResponse;
+}
+
+/** 오늘의 주도주 후보. 자동 발굴 결과를 미리 보여줄 때 쓴다. */
+export async function fetchMovers(
+  market: 'KR' | 'US' | 'AUTO'
+): Promise<MoversResponse> {
+  const response = await fetch(`${MOVERS_PATH}?market=${encodeURIComponent(market)}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) {
+    throw new Error(`주도주 목록을 불러오지 못했어요. (${response.status})`);
+  }
+  return (await response.json()) as MoversResponse;
 }

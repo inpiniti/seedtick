@@ -567,6 +567,66 @@ button {
   background: var(--dt-bg);
 }
 
+.ai-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 12px;
+}
+
+.ai-button-fire {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+
+:root.dark .ai-button-fire {
+  color: #fbbf24;
+}
+
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--dt-line);
+  border-radius: 18px;
+  background: var(--dt-surface);
+  color: var(--dt-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.ai-chip:hover:not(:disabled) {
+  border-color: var(--dt-accent);
+  transform: translateY(-1px);
+}
+
+.ai-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ai-chip span {
+  color: var(--dt-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-picks-empty {
+  color: var(--dt-muted);
+  font-size: 12px;
+}
+
+.ai-badge-auto {
+  margin-left: 6px;
+  border-color: #f59e0b;
+  color: #b45309;
+}
+
 .ai-hint {
   display: flex;
   align-items: center;

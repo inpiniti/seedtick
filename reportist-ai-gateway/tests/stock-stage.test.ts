@@ -91,6 +91,42 @@ function makeFetchImpl(): typeof fetch {
   return impl as unknown as typeof fetch;
 }
 
+const HOT_MOVERS_TOP_PICK = {
+  symbol: '005930.KS',
+  name: '삼성전자',
+  market: 'KR',
+  change_rate: 3.2,
+  reason: '거래대금 급증과 반도체 모멘텀',
+};
+
+function makeAutoFetchImpl(): typeof fetch {
+  const base = makeFetchImpl();
+  const impl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (url.includes('/hot-movers')) {
+      return new Response(
+        JSON.stringify({
+          market: 'KR',
+          candidates: [
+            {
+              ...HOT_MOVERS_TOP_PICK,
+              turnover: 1200000,
+              has_news: true,
+              score: 98,
+            },
+          ],
+          topPick: HOT_MOVERS_TOP_PICK,
+          available: true,
+          summary: '삼성전자가 오늘의 주도주입니다.',
+        }),
+        { status: 200 }
+      );
+    }
+    return base(input, init);
+  };
+  return impl as unknown as typeof fetch;
+}
+
 function stepEvents(events: RelayEvent[]): RelayStepEvent[] {
   return events.filter((event): event is RelayStepEvent => event.type === 'step');
 }
@@ -204,8 +240,31 @@ describe('StockRelayService.relay', () => {
     expect(steps[2]?.anchor).toBe('center');
     expect(steps[11]?.anchor).toBe('center');
     expect(steps[0]?.addressee).toBe('');
-    expect(steps[1]?.addressee).toBe(SPECIALISTS[0]?.role);
+    expect(steps[1]?.addressee).toBe('토끼');
+    expect(steps[11]?.addressee).toBe('코끼리');
     expect(contexts).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it('AUTO 요청이 오늘의 주도주를 자동 발굴해 릴레이를 시작한다', async () => {
+    const llm: LlmClient = () =>
+      Promise.resolve(JSON.stringify({ line: '발언', handoffNote: '메모', verdict: '중립' }));
+    const service = new StockRelayService({
+      llm,
+      fetchImpl: makeAutoFetchImpl(),
+      timeoutMs: 100,
+    });
+    const events = await collect({ query: 'AUTO', market: 'AUTO', policy: 'fast' }, service);
+    const meta = events[0];
+
+    expect(meta?.type).toBe('meta');
+    if (meta?.type === 'meta') {
+      expect(meta.autoPicked).toBe(true);
+      expect(meta.pickReason).toContain('거래대금 급증');
+      expect(meta.symbol).toBe('005930.KS');
+    }
+    expect(stepEvents(events).length).toBe(12);
+    expect(events.length).toBe(14);
+    expect(events[13]).toMatchObject({ type: 'done', steps: 12 });
   });
 
   it('deepseek 타임아웃 후 다음 모델로 넘어가고 세션에서 제외한다', async () => {
@@ -241,6 +300,33 @@ describe('StockRelayService.relay', () => {
     expect(steps.every((step) => step.verdict === '중립' && step.anchor === 'center')).toBe(true);
     expect(steps.every((step) => step.model === 'local-fallback')).toBe(true);
     expect(events[13]).toMatchObject({ type: 'done', steps: 12 });
+  });
+});
+
+describe('StockRelayService.movers', () => {
+  it('fetch 실패 시 안전한 빈 응답을 반환한다', async () => {
+    const service = new StockRelayService({
+      fetchImpl: (() => Promise.reject(new Error('네트워크 오류'))) as unknown as typeof fetch,
+    });
+
+    expect(await service.movers('AUTO')).toEqual({
+      market: 'KR',
+      candidates: [],
+      topPick: null,
+      available: false,
+      summary: '주도주 데이터를 가져오지 못했습니다.',
+    });
+  });
+
+  it('정상 응답에서 주도주 후보와 추천 종목을 반환한다', async () => {
+    const service = new StockRelayService({ fetchImpl: makeAutoFetchImpl() });
+    const result = await service.movers('KR');
+
+    expect(result.market).toBe('KR');
+    expect(result.available).toBe(true);
+    expect(result.candidates.length).toBe(1);
+    expect(result.topPick?.symbol).toBe('005930.KS');
+    expect(result.summary).toContain('주도주');
   });
 });
 
