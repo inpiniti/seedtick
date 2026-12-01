@@ -15,6 +15,7 @@ from app.api.routes.queue import router as queue_router
 from app.api.routes.report import router as report_router
 from app.api.routes.scheduler import router as scheduler_router
 from app.api.routes.screener import router as screener_router
+from app.api.routes.stock_tools import router as stock_tools_router
 from app.config.settings import settings
 from app.domains.error_log.handlers import SupabaseLogHandler
 from app.domains.opencode.sidecar import opencode_sidecar
@@ -78,6 +79,7 @@ app.add_middleware(
 # 라우터 등록
 app.include_router(health_router)
 app.include_router(screener_router)
+app.include_router(stock_tools_router)
 app.include_router(report_router)
 app.include_router(scheduler_router)
 app.include_router(debug_ai_router)

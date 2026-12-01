@@ -1,0 +1,258 @@
+// tests/stock-stage.test.ts - 12동물 주식 릴레이 서비스 테스트
+
+import { describe, expect, it } from 'bun:test';
+import { StockRelayService } from '../src/domain/stock-stage/StockRelayService.ts';
+import {
+  KOREAN_ANIMAL,
+  SPECIALISTS,
+  SPECIALIST_BY_ID,
+} from '../src/domain/stock-stage/specialists.ts';
+import type { LlmClient, RelayEvent, RelayStepEvent } from '../src/domain/stock-stage/types.ts';
+
+const EXPECTED_IDS = [
+  'rabbit',
+  'dog',
+  'owl',
+  'raccoon',
+  'cat',
+  'fox',
+  'squirrel',
+  'koala',
+  'bear',
+  'hedgehog',
+  'elephant',
+  'penguin',
+];
+
+function parseObject(text: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(text);
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function makeFetchImpl(): typeof fetch {
+  const impl = async (input: string | URL | Request): Promise<Response> => {
+    const url = String(input);
+    let payload: unknown = { available: false };
+    if (url.includes('/resolve')) {
+      payload = {
+        query: '삼성전자',
+        symbol: '005930',
+        market: 'KR',
+        name: '삼성전자',
+        current_price: 70000,
+        change_rate: 1.2,
+        available: true,
+        note: '',
+      };
+    } else if (url.includes('/catalysts')) {
+      payload = { symbol: '005930', news: [], keywords: ['반도체'], available: true };
+    } else if (url.includes('/intraday')) {
+      payload = {
+        symbol: '005930',
+        interval: '1m',
+        gap_pct: 0.4,
+        orb: { high: 1, low: 2, range_pct: 1.1, broken_high: true, broken_low: false },
+        rvol: 1.4,
+        turnover: 1000,
+        upper_wick_ratio: 0.2,
+        flow: '유입',
+        candles: [],
+        available: true,
+        note: '',
+      };
+    } else if (url.includes('/regime')) {
+      payload = { market: 'KR', indices: [], tone: '보합', summary: '관망', available: true };
+    } else if (url.includes('/technicals')) {
+      payload = {
+        symbol: '005930',
+        base_candle: '양봉',
+        ma_alignment: '정배열',
+        vwap: 69000,
+        supports: [68000],
+        resistances: [71000],
+        rr: 2.1,
+        last_close: 70000,
+        available: true,
+      };
+    } else if (url.includes('/risk')) {
+      payload = {
+        symbol: '005930',
+        market_cap: 1,
+        operating_income: 2,
+        debt: 3,
+        cash: 4,
+        warnings: [],
+      };
+    }
+    return new Response(JSON.stringify(payload), { status: 200 });
+  };
+  return impl as unknown as typeof fetch;
+}
+
+function stepEvents(events: RelayEvent[]): RelayStepEvent[] {
+  return events.filter((event): event is RelayStepEvent => event.type === 'step');
+}
+
+async function collect(req: Parameters<StockRelayService['relay']>[0], service: StockRelayService) {
+  const events: RelayEvent[] = [];
+  for await (const event of service.relay(req)) {
+    events.push(event);
+  }
+  return events;
+}
+
+async function readStream(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+  }
+  return text;
+}
+
+describe('SPECIALISTS 정의', () => {
+  it('12명이 정해진 순서와 id로 구성된다', () => {
+    expect(SPECIALISTS.length).toBe(12);
+    expect(SPECIALISTS.map((specialist) => specialist.order)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ]);
+    expect(SPECIALISTS.map((specialist) => specialist.id)).toEqual(EXPECTED_IDS);
+    expect(
+      SPECIALISTS.every(
+        (specialist, index) =>
+          specialist.species === specialist.id && specialist.order === index + 1
+      )
+    ).toBe(true);
+    expect(SPECIALISTS[11]?.tools).toEqual([]);
+    expect(SPECIALIST_BY_ID.rabbit?.role).toBe('재료·뉴스·테마 헌터');
+    expect(Object.keys(KOREAN_ANIMAL).length).toBe(12);
+  });
+
+  it('모든 프롬프트가 JSON 규칙과 매매 금지 규칙을 포함한다', () => {
+    for (const specialist of SPECIALISTS) {
+      expect(specialist.systemPrompt).toContain('Strict JSON');
+      expect(specialist.systemPrompt).toContain('140자');
+      expect(specialist.systemPrompt).toContain('금지');
+    }
+    expect(SPECIALISTS[11]?.systemPrompt).toContain('summary');
+  });
+});
+
+describe('StockRelayService.prefetch', () => {
+  it('resolve 결과와 도구 데이터를 수집한다', async () => {
+    const service = new StockRelayService({
+      fetchImpl: makeFetchImpl(),
+      llm: () => Promise.resolve('{}'),
+    });
+    const result = await service.prefetch('삼성전자', 'KR');
+
+    expect(result.resolved.symbol).toBe('005930');
+    expect(result.resolved.market).toBe('KR');
+    expect(result.tools.resolve_symbol).toEqual(expect.objectContaining({ symbol: '005930' }));
+    expect(result.tools.get_catalysts).toEqual(expect.objectContaining({ symbol: '005930' }));
+    expect(result.tools.get_market_regime).toEqual(expect.objectContaining({ market: 'KR' }));
+    expect(result.tools.get_technical_levels).toEqual(expect.objectContaining({ rr: 2.1 }));
+    expect(result.tools.get_fundamental_risks).toEqual(
+      expect.objectContaining({ symbol: '005930' })
+    );
+  });
+});
+
+describe('StockRelayService.relay', () => {
+  it('meta + 12 step + done 이벤트를 순서대로 생성한다', async () => {
+    const contexts: number[] = [];
+    const llm: LlmClient = (call) => {
+      const payload = parseObject(call.messages[1]?.content ?? '{}');
+      const specialist = parseObject(JSON.stringify(payload.specialist ?? {}));
+      const order = typeof specialist.order === 'number' ? specialist.order : 0;
+      const context = payload.relayContext;
+      contexts.push(Array.isArray(context) ? context.length : -1);
+      const verdict = order % 3 === 1 ? '우호' : order % 3 === 2 ? '경계' : '중립';
+      return Promise.resolve(
+        JSON.stringify({
+          line: `${order}번 발언`,
+          handoffNote: `${order}번 인계 메모`,
+          verdict,
+          summary: '원칙 3줄 요약',
+        })
+      );
+    };
+    const service = new StockRelayService({ llm, fetchImpl: makeFetchImpl(), timeoutMs: 100 });
+    const events = await collect({ query: '삼성전자', market: 'KR', policy: 'fast' }, service);
+    const steps = stepEvents(events);
+
+    expect(events.length).toBe(14);
+    expect(events[0]).toMatchObject({
+      type: 'meta',
+      query: '삼성전자',
+      symbol: '005930',
+      market: 'KR',
+      policy: 'fast',
+      total: 12,
+    });
+    expect(events[13]).toMatchObject({ type: 'done', summary: '원칙 3줄 요약', steps: 12 });
+    expect(steps.length).toBe(12);
+    expect(steps[0]?.animal).toBe('토끼');
+    expect(steps[11]?.animal).toBe('펭귄');
+    expect(steps[0]?.anchor).toBe('left');
+    expect(steps[1]?.anchor).toBe('right');
+    expect(steps[2]?.anchor).toBe('center');
+    expect(steps[11]?.anchor).toBe('center');
+    expect(steps[0]?.addressee).toBe('');
+    expect(steps[1]?.addressee).toBe(SPECIALISTS[0]?.role);
+    expect(contexts).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it('deepseek 타임아웃 후 다음 모델로 넘어가고 세션에서 제외한다', async () => {
+    const calls: string[] = [];
+    const llm: LlmClient = (call) => {
+      calls.push(call.model);
+      if (call.model === 'opencode/deepseek-v4.1-flash-free') {
+        return new Promise<string>(() => {});
+      }
+      return Promise.resolve(
+        JSON.stringify({ line: '대체 모델 발언', handoffNote: '대체 근거', verdict: '중립' })
+      );
+    };
+    const service = new StockRelayService({ llm, fetchImpl: makeFetchImpl(), timeoutMs: 20 });
+    const steps = stepEvents(
+      await collect({ query: '삼성전자', market: 'KR', policy: 'deep' }, service)
+    );
+
+    expect(steps.length).toBe(12);
+    expect(steps.every((step) => step.model === 'opencode/hy4-flash-free')).toBe(true);
+    expect(calls.filter((model) => model === 'opencode/deepseek-v4.1-flash-free').length).toBe(1);
+    expect(calls.length).toBe(13);
+  });
+
+  it('모든 LLM이 실패해도 결정론적 대사로 12단계를 완료한다', async () => {
+    const llm: LlmClient = () => Promise.reject(new Error('LLM 실패'));
+    const service = new StockRelayService({ llm, fetchImpl: makeFetchImpl(), timeoutMs: 10 });
+    const events = await collect({ query: '삼성전자', policy: 'fast' }, service);
+    const steps = stepEvents(events);
+
+    expect(steps.length).toBe(12);
+    expect(steps.every((step) => step.line.includes('판단을 보류합니다'))).toBe(true);
+    expect(steps.every((step) => step.verdict === '중립' && step.anchor === 'center')).toBe(true);
+    expect(steps.every((step) => step.model === 'local-fallback')).toBe(true);
+    expect(events[13]).toMatchObject({ type: 'done', steps: 12 });
+  });
+});
+
+describe('StockRelayService.stream', () => {
+  it('SSE 데이터 라인과 [DONE]을 전송한다', async () => {
+    const llm: LlmClient = () =>
+      Promise.resolve(JSON.stringify({ line: '발언', handoffNote: '메모', verdict: '중립' }));
+    const service = new StockRelayService({ llm, fetchImpl: makeFetchImpl(), timeoutMs: 100 });
+    const text = await readStream(service.stream({ query: '삼성전자', policy: 'fast' }));
+
+    expect(text).toContain('data: {');
+    expect(text).toContain('data: [DONE]\n\n');
+    expect(text.match(/data: \{"type":"step"/g)?.length).toBe(12);
+  });
+});
