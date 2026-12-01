@@ -62,9 +62,10 @@ function anchorPosition(anchor: AnchorId, width: number, height: number, index: 
     case 'right':
       return { x: width * 0.74, y: height * 0.67 };
     case 'front':
-      return { x: width * 0.5, y: height * 0.81 };
+      // 여러 명이 같은 앞쪽으로 가도 겹치지 않도록 간격을 둔다.
+      return { x: width * 0.5 + (index - (total - 1) / 2) * 44, y: height * 0.81 + (index % 2) * 8 };
     case 'back':
-      return { x: width * 0.5, y: height * 0.5 };
+      return { x: width * 0.5 + (index - (total - 1) / 2) * 44, y: height * 0.5 + (index % 2) * 8 };
     case 'spread': {
       const angle = (index / Math.max(total, 1)) * TAU - Math.PI / 2;
       return {

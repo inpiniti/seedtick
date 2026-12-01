@@ -86,9 +86,10 @@ function isMoving(agent: StageAgent): boolean {
 }
 
 /**
- * 개체 겹침을 완화하는 분리 벡터를 계산한다. 순수 함수: 다른 배우를 움직이지 않는다.
- * - 이동 중인 배우가 쉬고 있는 배우를 밀지 않도록, 쉬는 배우는 이동 중인 상대로부터 분리하지 않는다.
- * - 반환값은 `agent` 자신에게 더할 벡터뿐이며, `agents` 중 누구의 위치도 바꾸지 않는다.
+ * 개체 겹침을 완화하는 분리 벡터. 순수 함수이며 다른 배우를 움직이지 않는다. **밀어내기 없음.**
+ * - 쉬고 있는(이동 중이 아닌) 배우는 분리로 움직이지 않는다.
+ * - 이동 중인 상대는 세지 않는다. 이동 중인 상대끼리도 서로 밀지 않는다.
+ * - 반환값은 `agent` 자신에게만 더할 벡터이며 `agents` 중 누구의 위치도 바꾸지 않는다.
  */
 export function computeSeparation(
   agent: StageAgent,
@@ -97,15 +98,14 @@ export function computeSeparation(
   pushStrength: number
 ): Vec2 {
   const separation: Vec2 = { x: 0, y: 0 };
+  if (!isMoving(agent)) return separation;
   for (const other of agents) {
     if (other === agent) continue;
     let dx = agent.physics.x - other.physics.x;
     let dy = agent.physics.y - other.physics.y;
     let distance = Math.hypot(dx, dy);
     if (distance >= minSeparation) continue;
-    const otherMoving = isMoving(other);
-    const agentMoving = isMoving(agent);
-    if (otherMoving && !agentMoving) continue;
+    if (isMoving(other)) continue;
     if (distance < 0.001) {
       const angle =
         ((agent.id - other.id + agents.length) % agents.length) *
@@ -305,19 +305,7 @@ export function stepPenguin(
     state.vy = approach(state.vy, 0, MAX_ACCEL * dt);
     state.x += state.vx * dt;
     state.y += state.vy * dt;
-    // 가만히 서 있어도 겹친 개체와 서서히 떨어진다 (완전히 포개진 채 굳는 것 방지). 밀어내는 세기는 약하게.
-    if (extraVelocity.x !== 0 || extraVelocity.y !== 0) {
-      state.x += extraVelocity.x * dt * 0.1;
-      state.y += extraVelocity.y * dt * 0.1;
-      const settled = ejectFromObstacles(
-        { x: state.x, y: state.y },
-        grid.obstacles,
-        grid.width,
-        grid.height
-      );
-      state.x = settled.x;
-      state.y = settled.y;
-    }
+    // 멈춘 배우는 분리(separation)로 움직이지 않는다. 다른 개체와 서로 밀지 않는다.
     // 미세 잔류 속도로 발 걷기 위상이 계속 도는 것을 막는다.
     if (Math.hypot(state.vx, state.vy) < 0.4) {
       state.vx = 0;

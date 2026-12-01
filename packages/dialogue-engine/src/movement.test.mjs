@@ -73,6 +73,23 @@ test('이동 중인 배우는 쉬고 있는 배우를 밀지 않는다', () => {
   assert.deepEqual({ x: moving.physics.x, y: moving.physics.y }, movingBefore);
 });
 
+test('이동 중인 배우끼리는 서로 밀지 않는다', () => {
+  const a = {
+    id: 0, role: 'a', species: 'penguin',
+    physics: createPenguin(300, 300, 0),
+    isWandering: false, nextWanderAt: Number.POSITIVE_INFINITY, wanderGoal: null,
+  };
+  const b = {
+    id: 1, role: 'b', species: 'fox',
+    physics: createPenguin(310, 300, 0),
+    isWandering: false, nextWanderAt: Number.POSITIVE_INFINITY, wanderGoal: null,
+  };
+  a.physics.waypoints = [{ x: 400, y: 300 }];
+  b.physics.waypoints = [{ x: 200, y: 300 }];
+  assert.deepEqual(computeSeparation(a, [a, b], 30, 60), { x: 0, y: 0 });
+  assert.deepEqual(computeSeparation(b, [a, b], 30, 60), { x: 0, y: 0 });
+});
+
 test('대화 상대를 지정하면 멈춘 뒤 상대를 바라본다', () => {
   let now = 1000;
   const state = createPenguin(300, 300, now);
