@@ -8,14 +8,14 @@ import { parseSceneplay, type Sceneplay } from '@seedtick/dialogue-engine';
 
 const ANALECTS = `
 TITLE|논어 · 학이편 — 배움의 기쁨
-SCENE|나무 그늘 아래|봄날 오전
+SCENE|학이편의 기록|봄날 오전
 ROLE|penguin|공자
 ROLE|fox|제자
-BEAT|all|gather|제자들이 나무 그늘에 모여 앉는다
+BEAT|all|gather|공자와 제자가 자리를 잡고 앉는다
 LINE|공자|학을 익히고 때마다 되새기면 어찌 기쁘지 않겠느냐
-BEAT|공자|center|공자가 손을 들어 말을 이어간다
+BEAT|공자|center|공자가 잠시 멈춰 서서 말을 이어간다
 LINE|공자|벗이 먼 곳에서 찾아오면 어찌 즐겁지 않겠느냐
-BEAT|all|spread|제자들이 고개를 끄덕이며 둘러앉는다
+BEAT|all|spread|제자가 공자를 바라보며 자리를 둘러앉는다
 LINE|공자|남이 나를 알아주지 않아도 서운하지 않으면 어찌 군자다우리요
 SOURCE|논어 학이편 1 (논어 1.1)
 SUMMARY|배움·벗·군자, 논어 첫 장의 세 가지 기쁨.
@@ -23,12 +23,12 @@ SUMMARY|배움·벗·군자, 논어 첫 장의 세 가지 기쁨.
 
 const THREE_KINGDOMS = `
 TITLE|삼국지 · 삼고초려 — 세 번째 찾아온 손님
-SCENE|초당 앞 뜰|늦은 봄 오후
+SCENE|초당 앞 뜰 · 설원 무대 재연|늦은 봄 오후
 ROLE|penguin|유비
 ROLE|owl|제갈량
 ROLE|cat|관우
 ROLE|bear|장비
-BEAT|all|spread|세 사람이 초당 앞 뜰에 선다
+BEAT|all|spread|유비·관우·장비 세 사람이 초당 앞 뜰에 선다
 LINE|유비|공명 선생을 뵙고 천하를 논하고 싶습니다
 BEAT|유비|front|유비가 한 걸음 더 앞으로 나아간다
 LINE|제갈량|먼저 형주를, 다음에 익주를 취하십시오

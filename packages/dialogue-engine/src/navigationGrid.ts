@@ -2,7 +2,7 @@ import type { Rect, Vec2 } from './types.ts';
 
 /**
  * 장애물로 취급할 실제 DOM. 호스트 앱이 이 클래스들을 오버레이에 붙이면
- * 배우가 패널 위를 걷지 않는다. (reportist-video의 .sv2-* 셀렉터와 동일한 역할)
+ * 배우가 패널 위를 걷지 않는다. 호스트마다 클래스 접두어가 다르면 이 목록을 확장한다.
  */
 export const OBSTACLE_SELECTORS = [
   '.dt-topbar',

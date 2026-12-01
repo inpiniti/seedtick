@@ -98,6 +98,8 @@ export interface SpeechBubbleData {
 /** 스테이지에 동시에 존재하는 개체 하나. */
 export interface StageAgent {
   id: number;
+  /** 대본의 역할 이름. 같은 동물 배우를 공유해도 역할별로 대사·이동을 구분한다. */
+  role?: string;
   species: AnimalSpecies;
   physics: PenguinState;
   isWandering: boolean;

@@ -14,7 +14,7 @@ import {
   pruneFootprints,
   reconcilePenguin,
   renderScene,
-  resolveActors,
+  resolveActorRoles,
   resolvePalette,
   setDestination,
   setFocus,
@@ -121,7 +121,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     if (!ctx) return;
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const cast = Array.from(new Set(Object.values(play.roles)));
+    /** 역할 이름 → 동물 배우. unique species가 아니라 역할마다 배우를 하나 둔다. */
+    const cast = Object.entries(play.roles);
     const agentsRef: { current: StageAgent[] } = { current: [] };
     const gridRef: { current: NavGrid | null } = { current: null };
     const footprintsRef = new Map<number, Footprint[]>();
@@ -181,7 +182,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
 
       if (agentsRef.current.length === 0) {
         const now = performance.now();
-        agentsRef.current = cast.map((species, index) => {
+        agentsRef.current = cast.map(([role, species], index) => {
           const raw = anchorPosition('spread', width, height, index, cast.length);
           const point = findNearestWalkable(grid, raw);
           const physics = createPenguin(point.x, point.y, now);
@@ -190,6 +191,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
           physics.nextWanderAt = Number.POSITIVE_INFINITY;
           return {
             id: index,
+            role,
             species,
             physics,
             isWandering: false,
@@ -233,12 +235,12 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     const moveActors = (actor: string, anchor: AnchorId): boolean => {
       const grid = gridRef.current;
       if (!grid) return true;
-      const targets = resolveActors(play, actor);
+      const targets = resolveActorRoles(play, actor);
       const now = performance.now();
       let blocked = false;
       let moved = 0;
       agentsRef.current
-        .filter((agent) => targets.includes(agent.species))
+        .filter((agent) => targets.includes(agent.role ?? ''))
         .forEach((agent, index) => {
           const raw = anchorPosition(anchor, grid.width, grid.height, index, Math.max(targets.length, 1));
           const goal = findNearestWalkable(grid, raw);
@@ -340,8 +342,10 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
 
       if (step.kind === 'line') {
         arrivalRef.until = 0;
+        // 역할을 먼저 찾고, 없으면 같은 동물 배우로 폴백한다. 엉뚱한 배우에게 돌리지 않는다.
         const target =
-          agentsRef.current.find((agent) => agent.species === step.speaker) ?? agentsRef.current[0];
+          agentsRef.current.find((agent) => agent.role === step.role) ??
+          agentsRef.current.find((agent) => agent.species === step.speaker);
         if (target) {
           // 새 발언이 시작되면 이전 풍선을 지운다. 대화 기록은 transcript 패널에 남는다.
           for (const agent of agentsRef.current) agent.bubble = undefined;
@@ -466,7 +470,9 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
           let distance = Math.hypot(dx, dy);
           if (distance < MIN_SEPARATION) {
             if (distance < 0.001) {
-              const angle = ((agent.id - other.id + cast.length) % cast.length) * (TAU / Math.max(cast.length, 1));
+              const angle =
+                ((agent.id - other.id + agents.length) % agents.length) *
+                (TAU / Math.max(agents.length, 1));
               dx = Math.cos(angle);
               dy = Math.sin(angle);
               distance = 1;

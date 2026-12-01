@@ -213,3 +213,20 @@ export function resolveActors(play: Sceneplay, actor: string): AnimalSpecies[] {
   const species = resolveSpeaker(actor, new Map(Object.entries(play.roles).map(([k, v]) => [normalize(k), v])));
   return species ? [species] : [];
 }
+
+/**
+ * BEAT의 actor가 가리키는 역할 이름 목록. 같은 동물 배우를 쓰는 역할도 따로 움직인다.
+ * 역할 이름 → 동물 id → 같은 동물을 맡은 모든 역할 순으로 해석한다.
+ */
+export function resolveActorRoles(play: Sceneplay, actor: string): string[] {
+  const roles = Object.keys(play.roles);
+  const key = normalize(actor);
+  if (!actor || key === 'all') return roles;
+  const byName = roles.find((name) => name === actor.trim() || normalize(name) === key);
+  if (byName) return [byName];
+  const species = resolveSpeaker(
+    actor,
+    new Map(roles.map((role) => [normalize(role), play.roles[role] as AnimalSpecies]))
+  );
+  return species ? roles.filter((role) => play.roles[role] === species) : [];
+}

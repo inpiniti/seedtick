@@ -4,6 +4,7 @@ import {
   buildTranscript,
   parseSceneplay,
   resolveActors,
+  resolveActorRoles,
   stepDurationMs,
 } from './protocol.ts';
 
@@ -72,6 +73,22 @@ test('대사 tiempo과 출연자 해석', () => {
   assert.deepEqual(resolveActors(play, 'all'), ['penguin', 'fox']);
   assert.deepEqual(resolveActors(play, '자로'), ['fox']);
   assert.equal(buildTranscript(play).length, 3);
+});
+
+test('무대 지시는 역할별로 해석한다', () => {
+  const play = parseSceneplay(`TITLE|역할 테스트
+ROLE|fox|제자
+ROLE|fox|다른제자
+LINE|제자|첫 대사
+LINE|다른제자|두 번째 대사
+BEAT|제자|left|한 명만 이동
+SOURCE|테스트`);
+  assert.ok(play);
+  assert.deepEqual(resolveActorRoles(play, 'all'), ['제자', '다른제자']);
+  assert.deepEqual(resolveActorRoles(play, '제자'), ['제자']);
+  assert.deepEqual(resolveActorRoles(play, '모르는이'), []);
+  // 같은 동물 배우를 써도 역할 이름으로 지정하면 그 역할만 움직인다.
+  assert.deepEqual(resolveActorRoles(play, 'fox'), ['제자', '다른제자']);
 });
 
 test('긴 대사는 짧은 대사보다 오래 화면에 남는다', () => {
