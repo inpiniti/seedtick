@@ -100,6 +100,12 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
   const [transcript, setTranscript] = useState<LineStep[]>([]);
   const [showTranscript, setShowTranscript] = useState(false);
   const allLines = buildTranscript(play);
+  const paletteRef = useRef<Palette>(resolvePalette(dark));
+
+  /** 테마만 바꾼다. 장면 재생 상태(커서·배우 위치·대본)는 건드리지 않는다. */
+  useEffect(() => {
+    paletteRef.current = resolvePalette(dark);
+  }, [dark]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -109,7 +115,6 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
     if (!ctx) return;
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const paletteRef: { current: Palette } = { current: resolvePalette(dark) };
     const cast = Array.from(new Set(Object.values(play.roles)));
     const agentsRef: { current: StageAgent[] } = { current: [] };
     const gridRef: { current: NavGrid | null } = { current: null };
@@ -374,8 +379,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       observer.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-    // 장면이 바뀌면 무대를 다시 세운다. (다크모드 전환도 팔레트 재계산을 위해 포함)
-  }, [play, dark]);
+    // 장면이 바뀔 때만 무대를 다시 세운다. 다크모드는 위 effect에서 팔레트만 갱신한다.
+  }, [play]);
 
   useEffect(() => {
     pausedRef.current = paused;
