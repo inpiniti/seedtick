@@ -7,7 +7,7 @@
     "dev": "vite --port 5178",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
-    "test": "node --test ../packages/dialogue-engine/src/protocol.test.mjs",
+    "test": "node --test ../packages/dialogue-engine/src/protocol.test.mjs ../packages/dialogue-engine/src/movement.test.mjs",
     "preview": "vite preview --port 5178"
   },
   "dependencies": {

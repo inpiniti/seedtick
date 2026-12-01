@@ -127,8 +127,9 @@ export function setDestination(
  * 이미 이동 가능한 위치와 유효한 경로는 그대로 둔다. 매번 셀 중심으로 스냅하면
  * 프레임 사이의 미세 이동이 되돌아와 제자리에서 걷는 것처럼 보인다
  * (AI 분석 중 상태 문구·타임라인 변경으로 지도가 자주 갱신될수록 심해진다).
+ * 새 경로를 세우면 정체 감시도 처음부터 다시 센다.
  */
-export function reconcilePenguin(state: PenguinState, grid: NavGrid): void {
+export function reconcilePenguin(state: PenguinState, grid: NavGrid, now = 0): void {
   const position = { x: state.x, y: state.y };
   if (!isCellWalkable(grid, position) || isPointInObstacle(grid, position)) {
     const walkable = findNearestWalkable(grid, position);
@@ -148,10 +149,14 @@ export function reconcilePenguin(state: PenguinState, grid: NavGrid): void {
   if (path.length > 0) {
     state.waypoints = path;
     state.target = goal;
+    state.wanderLastDist = Infinity;
+    state.wanderDeadlineAt = now + WANDER_STALL_MS;
   } else {
     // 새 장애물로 도달 불가가 되면 경로를 폐기해 제자리 떨림을 막는다.
     state.waypoints.length = 0;
     state.target = null;
+    state.wanderLastDist = 0;
+    state.wanderDeadlineAt = 0;
   }
 }
 
@@ -166,7 +171,9 @@ export function stepPenguin(
   grid: NavGrid,
   gait: AnimalGait = 'waddle',
   extraVelocity: Vec2 = { x: 0, y: 0 },
-  speedScale = 1
+  speedScale = 1,
+  /** 장면 재연처럼 대본이 움직임을 정하는 모드에서는 자동 배회를 끈다. */
+  allowWander = true
 ): Footprint[] {
   const maxSpeed = gait === 'hop' ? 55 : gait === 'trot' ? 52 : MAX_SPEED;
   const walkStride = gait === 'hop' ? 8.4 : WALK_STRIDE;
@@ -207,7 +214,9 @@ export function stepPenguin(
     state.isWandering = false;
     state.wanderDeadlineAt = 0;
     state.wanderLastDist = 0;
-    state.nextWanderAt = now + 500 + Math.random() * 800;
+    // 정체 복구가 자동 배회를 다시 켜면 대본 진행 중에 배우가 무작위로 걸어나간다.
+    // 배회가 허용된 모드에서만 빠른 재배회를 예약하고, 재연 모드는 Inf를 유지한다.
+    if (allowWander) state.nextWanderAt = now + 500 + Math.random() * 800;
   } else if (state.isWandering && state.wanderDeadlineAt <= 0) {
     // 이전 세션/수동 설정으로 기한이 비어 있어도 반드시 감시를 시작한다.
     state.wanderDeadlineAt = now + WANDER_STALL_MS;
@@ -224,7 +233,7 @@ export function stepPenguin(
     // 경로가 끝났으므로 정체 감시를 해제한다. 아래에서 새 경로를 세우면 다시 설정된다.
     state.wanderDeadlineAt = 0;
     state.wanderLastDist = 0;
-    if (now >= state.nextWanderAt) {
+    if (allowWander && now >= state.nextWanderAt) {
       const from = { x: state.x, y: state.y };
       const goal = pickWanderGoal(grid, from);
       const path = goal ? findPath(grid, from, goal) : [];

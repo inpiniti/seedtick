@@ -90,7 +90,6 @@ function refreshBubbleOpacities(agents: StageAgent[]): void {
 export function DialogueStage({ play, dark }: DialogueStageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const remeasureRef = useRef<() => void>(() => undefined);
   const resetRef = useRef<() => void>(() => undefined);
   const pausedRef = useRef(false);
   const [cursor, setCursor] = useState(0);
@@ -186,7 +185,9 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         });
         particlesRef.splice(0, particlesRef.length, ...createParticles(width, height));
       } else {
-        for (const agent of agentsRef.current) reconcilePenguin(agent.physics, grid);
+        for (const agent of agentsRef.current) {
+          reconcilePenguin(agent.physics, grid, performance.now());
+        }
         if (previous.width > 0 && previous.height > 0) {
           for (const particle of particlesRef) {
             particle.x = (particle.x / previous.width) * width;
@@ -195,7 +196,6 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         }
       }
     };
-    remeasureRef.current = remeasure;
     remeasure();
 
     const observer = new ResizeObserver(() => remeasure());
@@ -334,7 +334,8 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
           grid,
           getSpeciesGait(agent.species),
           separation,
-          NPC_SPEED_SCALE
+          NPC_SPEED_SCALE,
+          false // 대본 재연: 정체 복구가 자동 배회를 다시 켜지 않게 한다
         );
         const list = footprintsRef.get(agent.id) ?? [];
         list.push(...fresh);
@@ -385,9 +386,6 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
   useEffect(() => {
     pausedRef.current = paused;
   }, [paused]);
-  useEffect(() => {
-    remeasureRef.current();
-  }, [showTranscript]);
 
   const stepIndex = Math.min(cursor, Math.max(play.steps.length - 1, 0));
   const progress = play.steps.length === 0 ? 0 : Math.round((cursor / play.steps.length) * 100);
