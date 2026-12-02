@@ -468,23 +468,15 @@ export class ProxyService {
   ): Promise<boolean> {
     await this.handleError(category, 'opencode', targetModel, key, keys, { errorBody });
 
-    // 등록된 워크스페이스 키가 401/403(예: Workspace access denied)으로 막힌 경우
-    // 같은 워크스페이스의 나머지 sk- 키들도 즉시 6시간 차단해 불필요한 왕복을 건너뛰고,
-    // 무키('public') 폴백 슬롯이 남아 있으면 1회 돌파 시도할 수 있게 루프를 계속한다.
+    // 401/403은 일시적인 워크스페이스 거부일 수 있다. 예전에는 한 키의 403에서
+    // 같은 풀의 나머지 sk- 키 전부를 6시간 차단했는데, 그 때문에 첫 실패 한 번으로
+    // 릴레이의 12단계가 전부 로컬 폴백으로 떨어졌다. 실패한 키만 handleError에서
+    // 차단하고 나머지 키/public 슬롯은 계속 시도한다.
     if (key !== OPENCODE_PUBLIC_KEY && (category === 'forbidden' || category === 'unauthorized')) {
-      for (const otherKey of keys) {
-        if (otherKey !== OPENCODE_PUBLIC_KEY && otherKey !== key) {
-          this.cooldown.setProviderKeyCooldown('opencode', otherKey, 6 * 3_600_000, category);
-        }
-      }
-      const hasUntriedPublic =
-        keys.includes(OPENCODE_PUBLIC_KEY) &&
-        !this.quota.isExhaustedLocal('opencode', targetModel, OPENCODE_PUBLIC_KEY) &&
-        !this.cooldown.isCoolingDown('opencode', targetModel, OPENCODE_PUBLIC_KEY);
-      return !hasUntriedPublic;
+      return false;
     }
 
-    // 인증 실패(무키 경로까지 막힘) 또는 모델 단위 오류는 남은 키 소모를 중단한다.
+    // 무키 경로까지 인증 실패면 남은 키 소모를 중단한다.
     return (
       category === 'forbidden' ||
       category === 'unauthorized' ||
@@ -1467,23 +1459,21 @@ export class ProxyService {
         break;
 
       case 'model_not_found':
-        // 키가 아니라 모델이 사라진 것이므로 전 키 24시간 차단은 과하다.
-        // 카탈로그에서 즉시 제외하고 재조회 전까지 짧게만 건너뛴다.
-        if (
-          provider === 'openrouter' ||
-          provider === 'cline' ||
-          provider === 'kilo' ||
-          provider === 'opencode'
-        ) {
+        // OpenCode 브리지가 502로 감싼 provider.no-route는 일시적인 라우팅 실패다.
+        // 여기서 모델을 영구 제외하면 릴레이 다음 단계부터 후보가 사라지므로
+        // 키만 짧게 쉬게 하고 카탈로그는 유지한다.
+        if (provider === 'openrouter' || provider === 'cline' || provider === 'kilo') {
           modelService.markModelUnavailable(modelId);
         }
         this.cooldown.setCooldown(provider, modelId, apiKey, 60_000, category);
         console.info(
-          `[Gateway] 모델 미존재(404) — ${provider}:${modelId}를 후보에서 제외하고 1분간 건너뜁니다.`
+          `[Gateway] 모델 미존재 — ${provider}:${modelId} 키(${apiKey.slice(-8)})를 1분간 건너뜁니다.`
         );
         void this.errorLogger.warning(
           'GATEWAY_MODEL_NOT_FOUND',
-          `${provider}:${modelId} 모델 미존재 (404) — 카탈로그에서 제외`,
+          `${provider}:${modelId} 모델 미존재 — ${
+            provider === 'opencode' ? '일시 실패로 키만 1분 차단' : '카탈로그에서 제외'
+          }`,
           { provider, modelId }
         );
         break;

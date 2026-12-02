@@ -178,7 +178,10 @@ export class StockRelayService {
     this.analyzerBaseUrl =
       options.analyzerBaseUrl ?? process.env.STOCK_ANALYZER_URL ?? DEFAULT_ANALYZER_URL;
     this.llm = options.llm ?? ((call) => this.defaultLlm(call));
-    this.timeoutMs = options.timeoutMs ?? 8000;
+    // OpenCode 브릿지는 동시 요청 시 10~20초까지 걸릴 수 있다. 8초는 첫 실패 후
+    // 나머지 11단계가 전부 로컬 폴백으로 떨어지는 원인이 되었다.
+    this.timeoutMs =
+      options.timeoutMs ?? (Number(process.env.STOCK_RELAY_TIMEOUT_MS ?? 20_000) || 20_000);
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 

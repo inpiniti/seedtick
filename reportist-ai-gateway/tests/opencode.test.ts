@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'bun:test';
 import { env } from '../src/config/env.ts';
 import type { ErrorLogService } from '../src/domain/error-log/ErrorLogService.ts';
-import { ModelService } from '../src/domain/models/ModelService.ts';
+import { ModelService, modelService } from '../src/domain/models/ModelService.ts';
 import { ProxyService } from '../src/domain/proxy/ProxyService.ts';
 import type { ChatRequest, ChatResponse, FreeModelMeta } from '../src/domain/types.ts';
 
@@ -30,7 +30,7 @@ const originalFetch = globalThis.fetch;
 
 type ProxyInternals = {
   handleError(
-    category: 'daily_exhausted',
+    category: 'daily_exhausted' | 'model_not_found' | 'forbidden',
     provider: 'opencode',
     modelId: string,
     apiKey: string,
@@ -151,7 +151,7 @@ describe('OpenCode bridge provider', () => {
     expect(usedKeys).toEqual(['oc_sk_key222222']);
   });
 
-  test('502 인증 실패면 남은 sk 키는 건너뛰고 무키(public) 슬롯으로 돌파 시도한다', async () => {
+  test('502 인증 실패면 실패한 키만 차단하고 나머지 sk 키와 public 슬롯을 계속 시도한다', async () => {
     const spy = vi.fn(async (_input: unknown, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       if (headers['X-OpenCode-Api-Key'] === 'public') {
@@ -174,17 +174,16 @@ describe('OpenCode bridge provider', () => {
     const usedKeys = spy.mock.calls.map(
       (call) => (call[1]?.headers as Record<string, string>)['X-OpenCode-Api-Key']
     );
-    expect(usedKeys).toEqual(['oc_sk_key111111', 'public']);
+    expect(usedKeys).toEqual(['oc_sk_key111111', 'oc_sk_key222222', 'public']);
 
     const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
     expect(cooldown.get(`opencode:*:${env.opencodeKeys[0].slice(-8)}`)?.reason).toBe('forbidden');
     expect(cooldown.get(`opencode:*:${env.opencodeKeys[1].slice(-8)}`)?.reason).toBe('forbidden');
 
-    // 다음 요청은 6시간 쿨다운 중인 sk 키를 건너뛰고 바로 public으로 간다.
+    // 다음 요청은 차단된 sk 키를 건너뛰고 바로 public으로 간다.
     const second = await service.chat(request);
     expect('error' in second).toBe(false);
-    expect(spy).toHaveBeenCalledTimes(3);
-    expect((spy.mock.calls[2]?.[1]?.headers as Record<string, string>)['X-OpenCode-Api-Key']).toBe(
+    expect((spy.mock.calls[3]?.[1]?.headers as Record<string, string>)['X-OpenCode-Api-Key']).toBe(
       'public'
     );
   });
@@ -203,11 +202,11 @@ describe('OpenCode bridge provider', () => {
 
     expect('error' in result).toBe(true);
     if ('error' in result) {
-      expect(result.error.attempts).toHaveLength(2);
+      expect(result.error.attempts).toHaveLength(3);
       expect(result.error.attempts[0]?.errorCategory).toBe('forbidden');
-      expect(result.error.attempts[1]?.apiKeyHash).toBe('public');
+      expect(result.error.attempts[2]?.apiKeyHash).toBe('public');
     }
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
     const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
     const blocked = cooldown.get(`opencode:*:${env.opencodeKeys[0].slice(-8)}`);
     expect(blocked?.reason).toBe('forbidden');
@@ -234,6 +233,20 @@ describe('OpenCode bridge provider', () => {
     expect((spy.mock.calls[0]?.[1]?.headers as Record<string, string>)['X-OpenCode-Api-Key']).toBe(
       'public'
     );
+  });
+
+  test('provider.no-route로 분류된 opencode 모델은 카탈로그에서 제외되지 않는다', async () => {
+    const service = new ProxyService(logger) as unknown as ProxyInternals;
+    await service.handleError(
+      'model_not_found',
+      'opencode',
+      'opencode/hy4-flash-free',
+      'oc_sk_key111111',
+      env.opencodeKeys
+    );
+
+    expect(modelService.isModelUnavailable('opencode/hy4-flash-free')).toBe(false);
+    expect(service.isModelFullyBlocked('opencode/hy4-flash-free')).toBe(false);
   });
 
   test('모든 키가 막힌 모델은 자동 후보에서 제외된다', async () => {
