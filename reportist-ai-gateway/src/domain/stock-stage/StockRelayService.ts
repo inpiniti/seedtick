@@ -181,7 +181,7 @@ export class StockRelayService {
     // OpenCode 브릿지는 동시 요청 시 10~20초까지 걸릴 수 있다. 8초는 첫 실패 후
     // 나머지 11단계가 전부 로컬 폴백으로 떨어지는 원인이 되었다.
     this.timeoutMs =
-      options.timeoutMs ?? (Number(process.env.STOCK_RELAY_TIMEOUT_MS ?? 20_000) || 20_000);
+      options.timeoutMs ?? (Number(process.env.STOCK_RELAY_TIMEOUT_MS ?? 12_000) || 12_000);
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -366,31 +366,41 @@ export class StockRelayService {
     );
 
     for (const model of chain) {
-      const controller = new AbortController();
-      const startedAt = Date.now();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const text = await Promise.race([
-          this.llm({
-            model,
-            messages,
-            signal: controller.signal,
-            reasoningEffort: reasoningEffortFor(model),
-          }),
-          new Promise<never>((resolve, reject) => {
-            void resolve;
-            timer = setTimeout(() => {
-              controller.abort();
-              reject(new Error('릴레이 모델 응답 시간 초과'));
-            }, this.timeoutMs);
-          }),
-        ]);
-        if (timer !== undefined) clearTimeout(timer);
-        return { text, model, elapsedMs: Date.now() - startedAt, degraded };
-      } catch {
-        if (timer !== undefined) clearTimeout(timer);
-        controller.abort();
-        if (model === DEEPSEEK_MODEL) degraded = true;
+      // 언어 가드/일시 키 쿨다운처럼 즉시 떨어지는 실패는 한 번 다시 시도한다.
+      // 타임아웃까지 기다린 실패는 재시도하지 않아 릴레이 전체가 늘어지지 않게 한다.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const controller = new AbortController();
+        const startedAt = Date.now();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timedOut = false;
+        try {
+          const text = await Promise.race([
+            this.llm({
+              model,
+              messages,
+              signal: controller.signal,
+              reasoningEffort: reasoningEffortFor(model),
+            }),
+            new Promise<never>((resolve, reject) => {
+              void resolve;
+              timer = setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+                reject(new Error('릴레이 모델 응답 시간 초과'));
+              }, this.timeoutMs);
+            }),
+          ]);
+          if (timer !== undefined) clearTimeout(timer);
+          return { text, model, elapsedMs: Date.now() - startedAt, degraded };
+        } catch {
+          const failedFast = Date.now() - startedAt < 2000;
+          if (timer !== undefined) clearTimeout(timer);
+          controller.abort();
+          if (timedOut || !failedFast || attempt === 1) {
+            if (model === DEEPSEEK_MODEL) degraded = true;
+            break;
+          }
+        }
       }
     }
 
