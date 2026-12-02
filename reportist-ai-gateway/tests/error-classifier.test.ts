@@ -44,6 +44,13 @@ describe('ErrorClassifier', () => {
     [422, 'reasoning_exhausted: empty content in response', 'reasoning_exhausted'],
     [502, '{"error":{"message":"403 Workspace access denied"}}', 'forbidden'],
     [502, 'Model is unavailable', 'model_not_found'],
+    [
+      502,
+      '{"error":{"message":"provider.no-route (Model unavailable: opencode/hy4-flash-free)"}}',
+      'model_not_found',
+    ],
+    [400, 'provider.no-route (Model unavailable: opencode/hy4-flash-free)', 'model_not_found'],
+    [503, 'Model unavailable: opencode/hy4-flash-free', 'model_not_found'],
     [502, 'Bad gateway', 'server_overloaded'],
     [503, 'Service unavailable', 'server_overloaded'],
     [503, 'Server overloaded', 'server_overloaded'],

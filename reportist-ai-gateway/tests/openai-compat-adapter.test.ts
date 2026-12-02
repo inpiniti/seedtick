@@ -158,4 +158,45 @@ describe('OpenAICompatAdapter', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('callStream은 provider.no-route(Model unavailable)를 502 모델 비가용으로 분류한다', async () => {
+    const encoder = new TextEncoder();
+    const sse = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(': ping\n\n'));
+        controller.enqueue(
+          encoder.encode(
+            'data: {"error":{"message":"provider.no-route (Model unavailable: opencode/hy4-flash-free)","type":"server_error"}}\n\n'
+          )
+        );
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+      (async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        })) as unknown as typeof fetch
+    );
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.callStream(
+        { messages: [{ role: 'user', content: '안녕?' }], stream: true },
+        'test-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(502);
+      expect(result.errorBody).toContain('no-route');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

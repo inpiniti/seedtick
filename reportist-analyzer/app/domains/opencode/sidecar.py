@@ -48,10 +48,10 @@ class OpenCodeSidecarManager:
         env["OPENCODE_SHIM_PORT"] = str(settings.OPENCODE_SHIM_PORT)
         if settings.AI_GATEWAY_SECRET:
             env["OPENCODE_SHIM_SECRET"] = settings.AI_GATEWAY_SECRET
-        if not env.get("OPENCODE_API_KEY"):
-            bootstrap = next((k.strip() for k in settings.OPENCODE_API_KEYS.split(",") if k.strip()), "")
-            if bootstrap:
-                env["OPENCODE_API_KEY"] = bootstrap
+        # OPENCODE_API_KEY는 요청 헤더(x-opencode-api-key)로 전달한다.
+        # 여기서 sk- 키를 미리 주입하면 SDK 초기화가 유료 키 기준으로 고정되어
+        # public 폴백 경로가 깨지므로 부팅 시에는 절대 넣지 않는다.
+        env.pop("OPENCODE_API_KEY", None)
 
         self._process = await asyncio.create_subprocess_exec(
             settings.OPENCODE_SHIM_COMMAND,

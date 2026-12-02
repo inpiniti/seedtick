@@ -44,15 +44,13 @@ export const DENY_TOOLS = DENY_TOOL_ACTIONS.map((action) => ({
 
 // SDK는 요청을 보낼 때 process.env.OPENCODE_API_KEY 를 읽는다(생성 시점이 아님).
 // 따라서 fetch 로 Authorization 헤더를 덮어쓸 필요 없이 락 안에서 키만 교체한다.
+// 단, 공개 경로에서 env를 지우면 SDK가 apiKey 자체를 잃어 HTTP 요청도 보내지 않고
+// provider.no-route(Model unavailable)를 즉시 반환한다. "public" 문자열을 남겨야 한다.
 let previousKey: string | undefined
 
 export function applyOpenCodeApiKeyEnv(key: string): void {
   const trimmed = key.trim()
-  if (!trimmed || trimmed === "public") {
-    delete process.env.OPENCODE_API_KEY
-    return
-  }
-  process.env.OPENCODE_API_KEY = trimmed
+  process.env.OPENCODE_API_KEY = !trimmed || trimmed === "public" ? "public" : trimmed
 }
 
 let locked = false
@@ -79,10 +77,20 @@ export async function startHost(): Promise<void> {
   sandbox = await mkdtemp(join(tmpdir(), "oc-shim-"))
   await writeFile(join(sandbox, "opencode.json"), JSON.stringify({ model: "opencode/hy4-flash-free" }), "utf8")
 
-  const opencode = await OpenCode.create({
-    app: { name: "opencode", version: "2.4.1", channel: "latest" },
-    config: { content: JSON.stringify({ model: "opencode/hy4-flash-free" }) },
-  })
+  // 초기화 시점에 sk- 키가 남아 있으면 @opencode/core가 provider.settings.apiKey="public"
+  // 기본값을 세팅하지 않는다. 이후 public 폴백에서 env를 지우면 라우팅이 사라지므로
+  // 호스트 생성은 무키 상태로 시작하고, 요청마다 받은 키로 덮어쓴다.
+  const bootKey = process.env.OPENCODE_API_KEY
+  delete process.env.OPENCODE_API_KEY
+  let opencode: Host
+  try {
+    opencode = await OpenCode.create({
+      app: { name: "opencode", version: "2.4.1", channel: "latest" },
+      config: { content: JSON.stringify({ model: "opencode/hy4-flash-free" }) },
+    })
+  } finally {
+    if (bootKey !== undefined) process.env.OPENCODE_API_KEY = bootKey
+  }
   const active = new Map<string, Listener>()
   listeners = active
   void (async () => {

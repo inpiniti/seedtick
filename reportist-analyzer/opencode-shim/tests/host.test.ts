@@ -26,14 +26,20 @@ describe("applyOpenCodeApiKeyEnv", () => {
     else process.env.OPENCODE_API_KEY = originalKey
   })
 
-  test("public 또는 빈 키는 OPENCODE_API_KEY를 제거해 무키(Bearer public) 경로를 탄다", () => {
+  test("public 또는 빈 키는 OPENCODE_API_KEY를 'public'으로 유지해 Bearer public 경로를 탄다", () => {
     process.env.OPENCODE_API_KEY = "oc_sk_existing"
     applyOpenCodeApiKeyEnv("public")
-    expect(process.env.OPENCODE_API_KEY).toBeUndefined()
+    expect(process.env.OPENCODE_API_KEY).toBe("public")
 
     process.env.OPENCODE_API_KEY = "oc_sk_existing"
     applyOpenCodeApiKeyEnv("   ")
-    expect(process.env.OPENCODE_API_KEY).toBeUndefined()
+    expect(process.env.OPENCODE_API_KEY).toBe("public")
+  })
+
+  test("공개 키를 env에서 지우면 provider.no-route가 되지 않도록 값이 남는다 (회귀)", () => {
+    delete process.env.OPENCODE_API_KEY
+    applyOpenCodeApiKeyEnv("public")
+    expect(process.env.OPENCODE_API_KEY as string | undefined).toBe("public")
   })
 
   test("일반 키는 trim 후 OPENCODE_API_KEY에 설정한다", () => {

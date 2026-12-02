@@ -378,7 +378,10 @@ export class OpenAICompatAdapter implements ILLMAdapter {
           )
         ) {
           errorStatus = 401;
-        } else if (/model is unavailable|model_not_found/i.test(nonCommentText)) {
+        } else if (
+          /\bprovider\.no-route\b|model (?:is )?unavailable|model_not_found/i.test(nonCommentText)
+        ) {
+          // provider.no-route (Model unavailable: opencode/...) 도 모델 비가용으로 분류한다.
           errorStatus = 502;
         } else if (
           nonCommentText.includes('503') ||
