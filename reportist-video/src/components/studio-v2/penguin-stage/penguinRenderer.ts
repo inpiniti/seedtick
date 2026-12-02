@@ -1,7 +1,17 @@
+import { drawEmoteIcon, drawSnowPuffs, getSpeciesHeadTop } from './behaviors/behaviorEffects.ts';
+import { getAgentPose } from './behaviors/behaviorPose.ts';
+import { drawBehaviorGroundProps, drawFishingProp } from './behaviors/behaviorProps.ts';
+import {
+  NEUTRAL_POSE,
+  type AgentPose,
+  type BehaviorWorld,
+  type EyePose,
+  type MouthPose,
+} from './behaviors/behaviorTypes.ts';
 import { placeBubble, type BubbleBox, type BubbleTailSide } from './bubblePlacement.ts';
 import { FOOTPRINT_LIFETIME } from './penguinPhysics.ts';
 import { drawSnowGround, getSceneryProps, type SceneryDrawable } from './snowScenery.ts';
-import { PERSPECTIVE_Y } from './stageStyle.ts';
+import { PERSPECTIVE_Y, resolveSceneStyle } from './stageStyle.ts';
 import {
   getAgentTheme,
   getSpeciesTheme,
@@ -121,9 +131,11 @@ export interface RenderOptions {
   obstacles: Rect[];
   /** 중앙 미리보기창 위치. 원형 얼음 웅덩이를 이 아래에 그린다. */
   previewRect: Rect | null;
+  /** 행동 바닥 소품(얼음 구멍)과 눈 퍼프 상태. 생략 시 기본 렌더만 수행한다. */
+  behaviorWorld?: BehaviorWorld;
 }
 
-/** 레이어 순서: 설원 바닥·해빙 → 눈송이(뒤) → 발자국·파동 → 소품+개체(y 정렬) → 말풍선 → 눈송이(앞). */
+/** 레이어 순서: 설원 바닥·해빙 → 바닥 행동 소품 → 눈송이(뒤) → 발자국·파동 → 소품+개체(y 정렬) → 눈 퍼프 → 말풍선 → 눈송이(앞). */
 export function renderScene(ctx: CanvasRenderingContext2D, o: RenderOptions): void {
   ctx.clearRect(0, 0, o.width, o.height);
   ctx.lineCap = 'round';
@@ -138,6 +150,13 @@ export function renderScene(ctx: CanvasRenderingContext2D, o: RenderOptions): vo
     o.palette,
     o.previewRect
   );
+  const sceneStyle =
+    o.behaviorWorld || o.agents.some((agent) => agent.action !== undefined)
+      ? resolveSceneStyle(o.palette)
+      : null;
+  if (o.behaviorWorld && o.behaviorWorld.groundProps.length > 0 && sceneStyle) {
+    drawBehaviorGroundProps(ctx, o.behaviorWorld.groundProps, o.now, o.reducedMotion, sceneStyle);
+  }
   drawParticles(ctx, o.particles, o.palette, false);
   drawFootprints(ctx, o.footprints, o.palette, o.now);
   if (o.ping) drawPing(ctx, o.ping, o.palette, o.now);
@@ -171,28 +190,56 @@ export function renderScene(ctx: CanvasRenderingContext2D, o: RenderOptions): vo
   );
   for (const agent of o.agents) {
     const isSelected = agent === selected;
+    const pose = agent.action ? getAgentPose(agent, o.now, o.reducedMotion) : NEUTRAL_POSE;
     drawables.push({
       y: agent.physics.y,
       draw: (c: CanvasRenderingContext2D): void => {
         if (isSelected) {
           drawSelectionRing(c, agent.physics.x, agent.physics.y, o.now, o.palette, o.reducedMotion);
         }
-        drawAgent(
-          c,
-          agent.physics,
-          isSelected
-            ? getSpeciesTheme(agent.species, dark)
-            : getAgentTheme(agent.species, dark, false),
-          agent.species,
-          o.now,
-          o.reducedMotion
-        );
+        const theme = isSelected
+          ? getSpeciesTheme(agent.species, dark)
+          : getAgentTheme(agent.species, dark, false);
+        drawAgent(c, agent.physics, theme, agent.species, o.now, o.reducedMotion, pose);
+        if (pose.fishing && sceneStyle) {
+          drawFishingProp(
+            c,
+            agent.physics.x,
+            agent.physics.y,
+            agent.species,
+            pose.sit,
+            pose.lift,
+            pose.fishing,
+            theme,
+            sceneStyle,
+            isSelected,
+            o.now,
+            o.reducedMotion
+          );
+        }
+        if (pose.emote && sceneStyle) {
+          drawEmoteIcon(
+            c,
+            pose.emote.id,
+            agent.physics.x + pose.emote.sideDir * 7.5,
+            agent.physics.y - getSpeciesHeadTop(agent.species) - 6 + pose.lift + pose.sit * 4,
+            pose.emote.t,
+            theme,
+            sceneStyle,
+            isSelected,
+            o.reducedMotion
+          );
+        }
       },
     });
   }
   drawables.sort((a, b) => a.y - b.y);
   for (const item of drawables) {
     item.draw(ctx);
+  }
+
+  if (o.behaviorWorld && o.behaviorWorld.puffs.length > 0 && sceneStyle) {
+    drawSnowPuffs(ctx, o.behaviorWorld.puffs, o.now, sceneStyle);
   }
 
   drawBubbles(ctx, o.agents, o.now, o.width, o.height, o.palette, o.obstacles);
@@ -217,29 +264,100 @@ function paletteFromTheme(t: SpeciesTheme, dark: boolean): Palette {
   };
 }
 
+function drawPoseEye(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  eyePose: Exclude<EyePose, 'open'>,
+  isDarkPatch: boolean,
+  rx: number,
+  ry: number,
+  baseColor: string
+): void {
+  const strokeColor = isDarkPatch ? '#ffffff' : baseColor;
+  ctx.lineWidth = 1.35;
+  if (eyePose === 'closed') {
+    ctx.strokeStyle = strokeColor;
+    ctx.beginPath();
+    ctx.moveTo(x - 1.3, y + 0.2);
+    ctx.lineTo(x + 1.3, y + 0.2);
+    ctx.stroke();
+    return;
+  }
+  if (eyePose === 'happy') {
+    ctx.strokeStyle = strokeColor;
+    ctx.beginPath();
+    ctx.arc(x, y + 0.9, 1.55, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    return;
+  }
+  // wide (놀람)
+  if (isDarkPatch) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx * 1.28, ry * 1.18, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#11161d';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 0.1, rx * 0.72, ry * 0.72, 0, 0, TAU);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = baseColor;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx * 1.28, ry * 1.15, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x - 0.35, y - 0.55, 0.52, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function drawPoseMouth(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  mouthPose: Exclude<MouthPose, 'none'>,
+  outline: string,
+  fill: string
+): void {
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  if (mouthPose === 'open') {
+    ctx.ellipse(x, y, 1.75, 2.25, 0, 0, TAU);
+  } else {
+    ctx.arc(x, y, 1.25, 0, TAU);
+  }
+  ctx.fill();
+  ctx.stroke();
+}
+
 function drawAgent(
   ctx: CanvasRenderingContext2D,
   state: PenguinState,
   theme: SpeciesTheme,
   species: AnimalSpecies,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
   const dark = theme.dark;
   if (species === 'penguin') {
-    drawPenguin(ctx, state, paletteFromTheme(theme, dark), now, reducedMotion);
+    drawPenguin(ctx, state, paletteFromTheme(theme, dark), now, reducedMotion, pose);
   } else if (species === 'owl') {
-    drawOwlChibi(ctx, state, theme, now, reducedMotion);
+    drawOwlChibi(ctx, state, theme, now, reducedMotion, pose);
   } else if (species === 'deer') {
-    drawDeerChibi(ctx, state, theme, now, reducedMotion);
+    drawDeerChibi(ctx, state, theme, now, reducedMotion, pose);
   } else if (species === 'elephant') {
-    drawElephantChibi(ctx, state, theme, now, reducedMotion);
+    drawElephantChibi(ctx, state, theme, now, reducedMotion, pose);
   } else if (species === 'hedgehog') {
-    drawHedgehogChibi(ctx, state, theme, now, reducedMotion);
+    drawHedgehogChibi(ctx, state, theme, now, reducedMotion, pose);
   } else if (species === 'frog') {
-    drawFrogChibi(ctx, state, theme, now, reducedMotion);
+    drawFrogChibi(ctx, state, theme, now, reducedMotion, pose);
   } else {
-    drawChibiMammal(ctx, state, theme, now, reducedMotion);
+    drawChibiMammal(ctx, state, theme, now, reducedMotion, pose);
   }
 }
 
@@ -460,7 +578,7 @@ function drawBubbles(
       canvasHeight: height,
       obstacles,
       occupied: placed,
-      preferAbove: anchorY > height * 0.5,
+      preferAbove: agent.action?.id === 'fishing' || anchorY > height * 0.5,
     });
     placed.push({ x, y, w, h });
 
@@ -662,9 +780,10 @@ function drawPenguin(
   p: PenguinState,
   pal: Palette,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -673,8 +792,9 @@ function drawPenguin(
   const bounce = reducedMotion ? 0 : Math.abs(Math.sin(phi)) * move;
   const roll = reducedMotion ? 0 : Math.sin(phi) * 0.11 * move;
   const squash = reducedMotion ? 0 : p.squash;
-  const sx = 1 + 0.04 * bounce + 0.04 * squash;
-  const sy = 1 - 0.05 * bounce - 0.04 * squash;
+  const sitDrop = pose.sit * 4.2;
+  const sx = (1 + 0.04 * bounce + 0.04 * squash) * pose.scaleX * (1 + pose.sit * 0.05);
+  const sy = (1 - 0.05 * bounce - 0.04 * squash) * pose.scaleY * (1 - pose.sit * 0.09);
   const ws = 1 - 0.11 * side * side;
 
   ctx.save();
@@ -689,12 +809,13 @@ function drawPenguin(
   const rStride = Math.sin(phi) * 2.6 * move;
   const lLift = Math.max(0, -Math.cos(phi + Math.PI)) * 2.0 * move;
   const rLift = Math.max(0, -Math.cos(phi)) * 2.0 * move;
-  drawWebbedFoot(ctx, -1, side * 0.8, 0.2, lLift, lStride, pal);
-  drawWebbedFoot(ctx, 1, side * 0.8, 0.2, rLift, rStride, pal);
+  const sitFootY = 0.2 + pose.sit * 2.0;
+  drawWebbedFoot(ctx, -1, side * 0.8 - pose.sit * 1.1, sitFootY, lLift, lStride, pal);
+  drawWebbedFoot(ctx, 1, side * 0.8 + pose.sit * 1.1, sitFootY, rLift, rStride, pal);
 
   ctx.save();
-  ctx.translate(0, -bounce * 1.6);
-  ctx.rotate(roll + side * 0.04 * move);
+  ctx.translate(pose.shakeX, -bounce * 1.6 + pose.lift + sitDrop);
+  ctx.rotate(roll + side * 0.04 * move + pose.tilt);
   ctx.scale(sx, sy);
 
   if (Math.abs(side) > 0.42) {
@@ -786,12 +907,28 @@ function drawPenguin(
       ctx.beginPath();
       ctx.ellipse(rx, -18.6, 1.75, 0.95, 0, 0, TAU);
       ctx.fill();
+      if (pose.blushBoost > 0) {
+        ctx.save();
+        ctx.globalAlpha = pose.blushBoost * 0.65;
+        ctx.beginPath();
+        ctx.ellipse(rx, -18.6, 2.05, 1.15, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
     if (side < 0.74) {
       const lx = fx - 3.8 * (1 - Math.max(0, -side) * 0.35);
       ctx.beginPath();
       ctx.ellipse(lx, -18.6, 1.75, 0.95, 0, 0, TAU);
       ctx.fill();
+      if (pose.blushBoost > 0) {
+        ctx.save();
+        ctx.globalAlpha = pose.blushBoost * 0.65;
+        ctx.beginPath();
+        ctx.ellipse(lx, -18.6, 2.05, 1.15, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     ctx.fillStyle = pal.eye;
@@ -800,7 +937,9 @@ function drawPenguin(
     const eyeSpread = 3.75;
     if (side < 0.78) {
       const lx = fx - eyeSpread * (1 - Math.max(0, side) * 0.45);
-      if (blink) {
+      if (pose.eyes !== 'open') {
+        drawPoseEye(ctx, lx, eyeY, pose.eyes, false, 1.15, 1.85, pal.eye);
+      } else if (blink) {
         ctx.beginPath();
         ctx.moveTo(lx - 1.2, eyeY);
         ctx.lineTo(lx + 1.2, eyeY);
@@ -813,7 +952,9 @@ function drawPenguin(
     }
     if (side > -0.78) {
       const rx = fx + eyeSpread * (1 - Math.max(0, -side) * 0.45);
-      if (blink) {
+      if (pose.eyes !== 'open') {
+        drawPoseEye(ctx, rx, eyeY, pose.eyes, false, 1.15, 1.85, pal.eye);
+      } else if (blink) {
         ctx.beginPath();
         ctx.moveTo(rx - 1.2, eyeY);
         ctx.lineTo(rx + 1.2, eyeY);
@@ -844,18 +985,24 @@ function drawPenguin(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    if (pose.mouth !== 'none') {
+      drawPoseMouth(ctx, bx, beakY + 2.1, pose.mouth, pal.outline, pal.cheek);
+    }
   }
 
   const flap = Math.sin(phi) * 0.20 * move;
+  const leftFlap = pose.armL !== undefined ? pose.armL : flap;
+  const rightFlap = pose.armR !== undefined ? pose.armR : -flap;
   if (Math.abs(side) <= 0.42) {
-    drawCozyFlipper(ctx, -1, ws, flap, pal);
-    drawCozyFlipper(ctx, 1, ws, -flap, pal);
+    drawCozyFlipper(ctx, -1, ws, leftFlap, pal);
+    drawCozyFlipper(ctx, 1, ws, rightFlap, pal);
   } else {
     const nearSign = side > 0 ? -1 : 1;
+    const nearFlap = nearSign === -1 ? leftFlap : rightFlap;
     ctx.save();
     ctx.translate(nearSign * 1.6 * ws, -17.2);
     ctx.scale(-nearSign, 1);
-    ctx.rotate(0.12 + flap);
+    ctx.rotate(0.12 + nearFlap);
     ctx.fillStyle = pal.coat;
     ctx.strokeStyle = pal.outline;
     ctx.lineWidth = 1.45;
@@ -953,14 +1100,18 @@ function drawMammalArms(
   ws: number,
   walkSin: number,
   move: number,
-  armFill: string
+  armFill: string,
+  armL?: number,
+  armR?: number
 ): void {
   const swing = walkSin * 0.22 * move;
   for (const s of [-1, 1]) {
+    const override = s === -1 ? armL : armR;
+    const angle = override !== undefined ? 0.18 + s * override : 0.18 + s * swing;
     ctx.save();
     ctx.translate(s * 6.8 * ws, -14.8);
     ctx.scale(s, 1);
-    ctx.rotate(0.18 + s * swing);
+    ctx.rotate(angle);
     ctx.fillStyle = armFill;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.45;
@@ -985,7 +1136,8 @@ function drawMammalFeet(
   side: number,
   phi: number,
   move: number,
-  isHop: boolean
+  isHop: boolean,
+  sit = 0
 ): void {
   for (const s of [-1, 1]) {
     const phase = isHop ? phi : s === 1 ? phi : phi + Math.PI;
@@ -993,8 +1145,8 @@ function drawMammalFeet(
       ? Math.max(0, Math.sin(phi)) * 3.2 * move
       : Math.max(0, -Math.cos(phase)) * 2.0 * move;
     const stride = isHop ? Math.cos(phi) * 1.6 * move : Math.sin(phase) * 2.2 * move;
-    const fx = s * (t.id === 'rabbit' ? 4.4 : 4.2) + side * 0.8;
-    const fy = 0.4 - lift + stride * 0.35;
+    const fx = s * ((t.id === 'rabbit' ? 4.4 : 4.2) + sit * 1.4) + side * 0.8;
+    const fy = 0.4 - lift + stride * 0.35 + sit * 1.4;
 
     ctx.save();
     ctx.translate(fx, fy);
@@ -1023,9 +1175,14 @@ function drawSpeciesTail(
   phi: number,
   move: number,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  tailBoost = 1
 ): void {
-  const wag = reducedMotion ? 0 : Math.sin(now * 0.008 + phi) * (0.14 + 0.18 * move);
+  const wag = reducedMotion
+    ? 0
+    : Math.sin(now * (tailBoost > 1 ? 0.016 : 0.008) + phi) *
+      (0.14 + 0.18 * move) *
+      tailBoost;
   const tailDir = side >= -0.15 ? -1 : 1;
 
   ctx.save();
@@ -1169,9 +1326,10 @@ function drawOwlChibi(
   p: PenguinState,
   t: SpeciesTheme,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -1191,7 +1349,7 @@ function drawOwlChibi(
   for (const s of [-1, 1]) {
     const lift = Math.max(0, -Math.cos(s === 1 ? phi : phi + Math.PI)) * 1.8 * move;
     ctx.save();
-    ctx.translate(s * 3.8 + side * 0.6, 0.4 - lift);
+    ctx.translate(s * (3.8 + pose.sit * 1.1) + side * 0.6, 0.4 - lift + pose.sit * 1.3);
     ctx.fillStyle = t.paw;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.3;
@@ -1205,8 +1363,11 @@ function drawOwlChibi(
   }
 
   ctx.save();
-  ctx.translate(0, -bounce * 1.5);
-  ctx.rotate(roll);
+  ctx.translate(pose.shakeX, -bounce * 1.5 + pose.lift + pose.sit * 3.8);
+  ctx.rotate(roll + pose.tilt);
+  if (pose.scaleX !== 1 || pose.scaleY !== 1 || pose.sit > 0) {
+    ctx.scale(pose.scaleX * (1 + pose.sit * 0.04), pose.scaleY * (1 - pose.sit * 0.08));
+  }
 
   const owlPath = (): void => {
     ctx.beginPath();
@@ -1288,6 +1449,17 @@ function drawOwlChibi(
     ctx.beginPath();
     ctx.ellipse(fx + 5.2, -18.6, 1.7, 0.9, 0, 0, TAU);
     ctx.fill();
+    if (pose.blushBoost > 0) {
+      ctx.save();
+      ctx.globalAlpha = pose.blushBoost * 0.65;
+      ctx.beginPath();
+      ctx.ellipse(fx - 5.2, -18.6, 2.0, 1.1, 0, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(fx + 5.2, -18.6, 2.0, 1.1, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.fillStyle = '#141922';
     ctx.strokeStyle = '#141922';
@@ -1295,7 +1467,9 @@ function drawOwlChibi(
     for (const s of [-1, 1]) {
       if (s * side < -0.78) continue;
       const ex = fx + s * 3.8;
-      if (blink) {
+      if (pose.eyes !== 'open') {
+        drawPoseEye(ctx, ex, eyeY, pose.eyes, false, 2.1, 2.1, '#141922');
+      } else if (blink) {
         ctx.beginPath();
         ctx.arc(ex, eyeY + 0.5, 1.9, Math.PI * 1.1, Math.PI * 1.9);
         ctx.stroke();
@@ -1320,15 +1494,20 @@ function drawOwlChibi(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    if (pose.mouth !== 'none') {
+      drawPoseMouth(ctx, fx, -17.3, pose.mouth, t.outline, t.blush);
+    }
   }
 
   const flap = Math.sin(phi) * 0.18 * move;
   for (const s of [-1, 1]) {
     if (Math.abs(side) > 0.45 && s * side > 0) continue;
+    const wingOverride = s === -1 ? pose.armL : pose.armR;
+    const wingAngle = wingOverride !== undefined ? wingOverride : s * flap;
     ctx.save();
     ctx.translate(s * 9.8 * ws, -18.2);
     ctx.scale(s, 1);
-    ctx.rotate(s * flap);
+    ctx.rotate(wingAngle);
     ctx.fillStyle = t.accent;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.45;
@@ -1351,9 +1530,10 @@ function drawChibiMammal(
   p: PenguinState,
   t: SpeciesTheme,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -1365,8 +1545,9 @@ function drawChibiMammal(
     : Math.abs(Math.sin(phi)) * 1.5 * move;
   const roll = isHop ? Math.cos(phi) * 0.05 * move : Math.sin(phi) * 0.09 * move;
   const squash = reducedMotion ? 0 : p.squash;
-  const sx = 1 + 0.03 * squash;
-  const sy = 1 - 0.04 * squash;
+  const sitDrop = pose.sit * 4.2;
+  const sx = (1 + 0.03 * squash) * pose.scaleX * (1 + pose.sit * 0.05);
+  const sy = (1 - 0.04 * squash) * pose.scaleY * (1 - pose.sit * 0.09);
   const ws = 1 - 0.1 * side * side;
 
   const torsoWidth =
@@ -1396,14 +1577,14 @@ function drawChibiMammal(
   );
   ctx.fill();
 
-  drawMammalFeet(ctx, t, side, phi, move, isHop);
+  drawMammalFeet(ctx, t, side, phi, move, isHop, pose.sit);
 
   ctx.save();
-  ctx.translate(0, -bounce);
-  ctx.rotate(roll + side * 0.04 * move);
+  ctx.translate(pose.shakeX, -bounce + pose.lift + sitDrop);
+  ctx.rotate(roll + side * 0.04 * move + pose.tilt);
   ctx.scale(sx, sy);
 
-  drawSpeciesTail(ctx, t, side, phi, move, now, reducedMotion);
+  drawSpeciesTail(ctx, t, side, phi, move, now, reducedMotion, pose.tailBoost);
 
   if (t.dark) {
     traceMammalTorso(ctx, ws, -19.2, torsoWidth);
@@ -1452,7 +1633,16 @@ function drawChibiMammal(
 
   // 등 뒤로 걸어갈 때는 팔이 몸에 가려져 보이지 않는다.
   if (front > -0.35) {
-    drawMammalArms(ctx, t, ws, Math.sin(phi), move, t.id === 'panda' ? t.accent : t.coat);
+    drawMammalArms(
+      ctx,
+      t,
+      ws,
+      Math.sin(phi),
+      move,
+      t.id === 'panda' ? t.accent : t.coat,
+      pose.armL,
+      pose.armR
+    );
   }
 
   const headR = t.archetype === 'ursine' ? 10.6 : t.archetype === 'rodent' ? 9.6 : 10.2;
@@ -1464,7 +1654,7 @@ function drawChibiMammal(
       ctx.save();
       if (t.id === 'rabbit') {
         ctx.translate(s * 3.5 * ws, headY - 6.8);
-        ctx.rotate(s * (0.11 + earBob));
+        ctx.rotate(s * (0.11 + earBob + pose.earPerk));
         ctx.beginPath();
         ctx.moveTo(-2.5, 2.0);
         ctx.bezierCurveTo(-3.6, -4.5, -3.2, -14.2, 0, -15.2);
@@ -1540,6 +1730,13 @@ function drawChibiMammal(
   };
 
   if (t.id === 'cat' || t.id === 'fox') {
+    const perkCatFox = pose.earPerk > 0;
+    if (perkCatFox) {
+      ctx.save();
+      ctx.translate(0, -18);
+      ctx.scale(1, 1 + pose.earPerk * 0.22);
+      ctx.translate(0, 18);
+    }
     const traceFn = t.id === 'cat' ? traceCatHeadWithEars : traceFoxHeadWithEars;
     if (t.dark) {
       traceFn(ctx, ws);
@@ -1605,6 +1802,9 @@ function drawChibiMammal(
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.7;
     ctx.stroke();
+    if (perkCatFox) {
+      ctx.restore();
+    }
   } else {
     drawBackEars('stroke');
     if (t.dark) {
@@ -1722,6 +1922,14 @@ function drawChibiMammal(
       ctx.beginPath();
       ctx.ellipse(cx, -20.4, 1.75, 0.95, 0, 0, TAU);
       ctx.fill();
+      if (pose.blushBoost > 0) {
+        ctx.save();
+        ctx.globalAlpha = pose.blushBoost * 0.65;
+        ctx.beginPath();
+        ctx.ellipse(cx, -20.4, 2.05, 1.15, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     for (const s of [-1, 1]) {
@@ -1729,7 +1937,18 @@ function drawChibiMammal(
       const ex = fx + s * 3.8 * (1 - Math.max(0, -s * side) * 0.42);
       const isDarkPatch = t.id === 'panda' || t.id === 'raccoon';
       ctx.lineWidth = 1.35;
-      if (blink) {
+      if (pose.eyes !== 'open') {
+        drawPoseEye(
+          ctx,
+          ex,
+          eyeY,
+          pose.eyes,
+          isDarkPatch,
+          isDarkPatch ? 1.45 : 1.15,
+          isDarkPatch ? 2.0 : 1.82,
+          '#141922'
+        );
+      } else if (blink) {
         ctx.strokeStyle = isDarkPatch ? '#ffffff' : '#141922';
         ctx.beginPath();
         ctx.moveTo(ex - 1.2, eyeY);
@@ -1765,6 +1984,9 @@ function drawChibiMammal(
       ctx.beginPath();
       ctx.arc(nx - 0.6, -22.4, 0.6, 0, TAU);
       ctx.fill();
+      if (pose.mouth !== 'none') {
+        drawPoseMouth(ctx, nx, -17.6, pose.mouth, t.outline, t.blush);
+      }
     } else if (t.archetype === 'ursine') {
       ctx.fillStyle = t.mask;
       ctx.beginPath();
@@ -1774,25 +1996,33 @@ function drawChibiMammal(
       ctx.beginPath();
       ctx.ellipse(nx, -21.5, 1.55, 1.05, 0, 0, TAU);
       ctx.fill();
-      ctx.strokeStyle = t.outline;
-      ctx.lineWidth = 1.15;
-      ctx.beginPath();
-      ctx.moveTo(nx, -20.5);
-      ctx.lineTo(nx, -19.5);
-      ctx.stroke();
+      if (pose.mouth !== 'none') {
+        drawPoseMouth(ctx, nx, -19.2, pose.mouth, t.outline, t.blush);
+      } else {
+        ctx.strokeStyle = t.outline;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(nx, -20.5);
+        ctx.lineTo(nx, -19.5);
+        ctx.stroke();
+      }
     } else {
       ctx.fillStyle = t.nose;
       ctx.beginPath();
       ctx.ellipse(nx, -21.5, 1.35, 0.95, 0, 0, TAU);
       ctx.fill();
 
-      ctx.strokeStyle = t.outline;
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(nx - 1.5, -19.9);
-      ctx.quadraticCurveTo(nx - 0.7, -19.2, nx, -20.3);
-      ctx.quadraticCurveTo(nx + 0.7, -19.2, nx + 1.5, -19.9);
-      ctx.stroke();
+      if (pose.mouth !== 'none') {
+        drawPoseMouth(ctx, nx, -19.2, pose.mouth, t.outline, t.blush);
+      } else {
+        ctx.strokeStyle = t.outline;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(nx - 1.5, -19.9);
+        ctx.quadraticCurveTo(nx - 0.7, -19.2, nx, -20.3);
+        ctx.quadraticCurveTo(nx + 0.7, -19.2, nx + 1.5, -19.9);
+        ctx.stroke();
+      }
 
       if (t.id === 'cat') {
         ctx.strokeStyle = t.outline;
@@ -1827,7 +2057,8 @@ function drawCuteFace(
   t: SpeciesTheme,
   fx: number,
   eyeY: number,
-  side: number
+  side: number,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
   ctx.fillStyle = t.blush;
   for (const s of [-1, 1]) {
@@ -1835,25 +2066,41 @@ function drawCuteFace(
     ctx.beginPath();
     ctx.ellipse(fx + s * 5.2, eyeY + 3.2, 1.75, 0.95, 0, 0, TAU);
     ctx.fill();
+    if (pose.blushBoost > 0) {
+      ctx.save();
+      ctx.globalAlpha = pose.blushBoost * 0.65;
+      ctx.beginPath();
+      ctx.ellipse(fx + s * 5.2, eyeY + 3.2, 2.05, 1.15, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
   }
   for (const s of [-1, 1]) {
     if (s * side < -0.78) continue;
-    ctx.beginPath();
-    ctx.ellipse(fx + s * 3.8, eyeY, 1.15, 1.82, 0, 0, TAU);
-    ctx.fillStyle = '#141922';
-    ctx.fill();
+    if (pose.eyes !== 'open') {
+      drawPoseEye(ctx, fx + s * 3.8, eyeY, pose.eyes, false, 1.15, 1.82, '#141922');
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(fx + s * 3.8, eyeY, 1.15, 1.82, 0, 0, TAU);
+      ctx.fillStyle = '#141922';
+      ctx.fill();
+    }
   }
   ctx.fillStyle = t.nose;
   ctx.beginPath();
   ctx.ellipse(fx, eyeY + 2.0, 1.3, 0.9, 0, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = t.outline;
-  ctx.lineWidth = 1.05;
-  ctx.beginPath();
-  ctx.moveTo(fx - 1.5, eyeY + 3.6);
-  ctx.quadraticCurveTo(fx - 0.7, eyeY + 4.3, fx, eyeY + 3.2);
-  ctx.quadraticCurveTo(fx + 0.7, eyeY + 4.3, fx + 1.5, eyeY + 3.6);
-  ctx.stroke();
+  if (pose.mouth !== 'none') {
+    drawPoseMouth(ctx, fx, eyeY + 4.1, pose.mouth, t.outline, t.blush);
+  } else {
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(fx - 1.5, eyeY + 3.6);
+    ctx.quadraticCurveTo(fx - 0.7, eyeY + 4.3, fx, eyeY + 3.2);
+    ctx.quadraticCurveTo(fx + 0.7, eyeY + 4.3, fx + 1.5, eyeY + 3.6);
+    ctx.stroke();
+  }
 }
 
 /** 사슴 — 긴 목 + 짧게 갈라진 뿔 + 등 점무늬 + 가는 다리. */
@@ -1862,9 +2109,10 @@ function drawDeerChibi(
   p: PenguinState,
   t: SpeciesTheme,
   _now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -1889,14 +2137,17 @@ function drawDeerChibi(
     const phase = s === 1 ? phi : phi + Math.PI;
     const lift = Math.max(0, -Math.cos(phase)) * 2 * move;
     ctx.beginPath();
-    ctx.moveTo(s * 3.2 * ws, -6 - lift);
-    ctx.lineTo(s * 3.6 * ws, -lift);
+    ctx.moveTo(s * 3.2 * ws, -6 - lift + pose.sit * 3.4);
+    ctx.lineTo(s * (3.6 + pose.sit * 1.6) * ws, -lift + pose.sit * 1.2);
     ctx.stroke();
   }
 
   ctx.save();
-  ctx.translate(0, -bounce);
-  ctx.rotate(roll + side * 0.04 * move);
+  ctx.translate(pose.shakeX, -bounce + pose.lift + pose.sit * 4.4);
+  ctx.rotate(roll + side * 0.04 * move + pose.tilt);
+  if (pose.scaleX !== 1 || pose.scaleY !== 1 || pose.sit > 0) {
+    ctx.scale(pose.scaleX * (1 + pose.sit * 0.04), pose.scaleY * (1 - pose.sit * 0.08));
+  }
 
   // 긴 목은 몸보다 먼저 그려 머리와 자연스럽게 이어진다.
   ctx.beginPath();
@@ -1932,14 +2183,14 @@ function drawDeerChibi(
   }
   // 등 뒤로 걸어갈 때는 팔이 몸에 가려져 보이지 않는다.
   if (front > -0.35) {
-    drawMammalArms(ctx, t, ws, Math.sin(phi), move, t.coat);
+    drawMammalArms(ctx, t, ws, Math.sin(phi), move, t.coat, pose.armL, pose.armR);
   }
 
   // 작은 잎귀.
   for (const s of [-1, 1]) {
     ctx.save();
     ctx.translate(s * 7.4 * ws, -31);
-    ctx.rotate(s * 0.5);
+    ctx.rotate(s * (0.5 - pose.earPerk * 1.2));
     ctx.fillStyle = t.coat;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.4;
@@ -1993,7 +2244,7 @@ function drawDeerChibi(
     ctx.arc(0, -31, 7.0 * ws, Math.PI * 1.12, Math.PI * 1.46);
     ctx.stroke();
   }
-  if (front > -0.25) drawCuteFace(ctx, t, fx, -29.8, side);
+  if (front > -0.25) drawCuteFace(ctx, t, fx, -29.8, side, pose);
 
   ctx.restore();
   ctx.restore();
@@ -2005,9 +2256,10 @@ function drawElephantChibi(
   p: PenguinState,
   t: SpeciesTheme,
   _now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -2029,7 +2281,7 @@ function drawElephantChibi(
     const phase = s === 1 ? phi : phi + Math.PI;
     const lift = Math.max(0, -Math.cos(phase)) * 1.8 * move;
     ctx.save();
-    ctx.translate(s * 5.2 + side * 0.6, 0.4 - lift);
+    ctx.translate(s * (5.2 + pose.sit * 1.3) + side * 0.6, 0.4 - lift + pose.sit * 1.2);
     ctx.fillStyle = t.paw;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.4;
@@ -2041,8 +2293,11 @@ function drawElephantChibi(
   }
 
   ctx.save();
-  ctx.translate(0, -bounce);
-  ctx.rotate(roll + side * 0.04 * move);
+  ctx.translate(pose.shakeX, -bounce + pose.lift + pose.sit * 3.8);
+  ctx.rotate(roll + side * 0.04 * move + pose.tilt);
+  if (pose.scaleX !== 1 || pose.scaleY !== 1 || pose.sit > 0) {
+    ctx.scale(pose.scaleX * (1 + pose.sit * 0.04), pose.scaleY * (1 - pose.sit * 0.08));
+  }
 
   traceMammalTorso(ctx, ws, -18.6, 12);
   ctx.fillStyle = t.coat;
@@ -2103,13 +2358,25 @@ function drawElephantChibi(
       ctx.beginPath();
       ctx.ellipse(fx + s * 6, -23.5, 1.75, 0.95, 0, 0, TAU);
       ctx.fill();
+      if (pose.blushBoost > 0) {
+        ctx.save();
+        ctx.globalAlpha = pose.blushBoost * 0.65;
+        ctx.beginPath();
+        ctx.ellipse(fx + s * 6, -23.5, 2.05, 1.15, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
     for (const s of [-1, 1]) {
       if (s * side < -0.78) continue;
-      ctx.beginPath();
-      ctx.ellipse(fx + s * 4.4, -26.2, 1.15, 1.82, 0, 0, TAU);
-      ctx.fillStyle = '#141922';
-      ctx.fill();
+      if (pose.eyes !== 'open') {
+        drawPoseEye(ctx, fx + s * 4.4, -26.2, pose.eyes, false, 1.15, 1.82, '#141922');
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(fx + s * 4.4, -26.2, 1.15, 1.82, 0, 0, TAU);
+        ctx.fillStyle = '#141922';
+        ctx.fill();
+      }
     }
 
     // 코는 얼굴 앞에서 진행 방향 쪽으로 굽는다. 옆으로 걸을 때도 몸 중앙에
@@ -2172,9 +2439,10 @@ function drawHedgehogChibi(
   p: PenguinState,
   t: SpeciesTheme,
   _now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -2195,7 +2463,7 @@ function drawHedgehogChibi(
     const phase = s === 1 ? phi : phi + Math.PI;
     const lift = Math.max(0, -Math.cos(phase)) * 1.8 * move;
     ctx.save();
-    ctx.translate(s * 4.2 + side * 0.6, 0.4 - lift);
+    ctx.translate(s * (4.2 + pose.sit * 1.1) + side * 0.6, 0.4 - lift + pose.sit * 1.0);
     ctx.fillStyle = t.paw;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.4;
@@ -2207,8 +2475,11 @@ function drawHedgehogChibi(
   }
 
   ctx.save();
-  ctx.translate(0, -bounce);
-  ctx.rotate(roll + side * 0.04 * move);
+  ctx.translate(pose.shakeX, -bounce + pose.lift + pose.sit * 2.8);
+  ctx.rotate(roll + side * 0.04 * move + pose.tilt);
+  if (pose.scaleX !== 1 || pose.scaleY !== 1 || pose.sit > 0) {
+    ctx.scale(pose.scaleX * (1 + pose.sit * 0.04), pose.scaleY * (1 - pose.sit * 0.08));
+  }
 
   traceMammalTorso(ctx, ws, -15.5, 12);
   ctx.fillStyle = t.coat;
@@ -2272,9 +2543,13 @@ function drawHedgehogChibi(
     ctx.fillStyle = '#141922';
     for (const s of [-1, 1]) {
       if (s * side < -0.78) continue;
-      ctx.beginPath();
-      ctx.ellipse(fx + s * 3.4, -18.2, 1.05, 1.7, 0, 0, TAU);
-      ctx.fill();
+      if (pose.eyes !== 'open') {
+        drawPoseEye(ctx, fx + s * 3.4, -18.2, pose.eyes, false, 1.05, 1.7, '#141922');
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(fx + s * 3.4, -18.2, 1.05, 1.7, 0, 0, TAU);
+        ctx.fill();
+      }
     }
     ctx.fillStyle = t.blush;
     for (const s of [-1, 1]) {
@@ -2282,11 +2557,22 @@ function drawHedgehogChibi(
       ctx.beginPath();
       ctx.ellipse(fx + s * 5.4, -15.8, 1.6, 0.9, 0, 0, TAU);
       ctx.fill();
+      if (pose.blushBoost > 0) {
+        ctx.save();
+        ctx.globalAlpha = pose.blushBoost * 0.65;
+        ctx.beginPath();
+        ctx.ellipse(fx + s * 5.4, -15.8, 1.9, 1.1, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
     ctx.fillStyle = t.nose;
     ctx.beginPath();
     ctx.ellipse(fx, -13.6, 1.2, 0.85, 0, 0, TAU);
     ctx.fill();
+    if (pose.mouth !== 'none') {
+      drawPoseMouth(ctx, fx, -11.9, pose.mouth, t.outline, t.blush);
+    }
   }
 
   ctx.restore();
@@ -2299,9 +2585,10 @@ function drawFrogChibi(
   p: PenguinState,
   t: SpeciesTheme,
   _now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  pose: AgentPose = NEUTRAL_POSE
 ): void {
-  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const theta = p.heading + (p.lookOffset + pose.headTurn) * (1 - p.moveBlend);
   const side = Math.cos(theta);
   const front = Math.sin(theta);
   const phi = p.walkCycle;
@@ -2323,7 +2610,7 @@ function drawFrogChibi(
   for (const s of [-1, 1]) {
     const lift = hop ? Math.max(0, Math.sin(phi)) * 3 * move : 0;
     ctx.save();
-    ctx.translate(s * 5 + side * 0.6, 0.4 - lift);
+    ctx.translate(s * (5 + pose.sit * 1.1) + side * 0.6, 0.4 - lift + pose.sit * 0.8);
     ctx.fillStyle = t.accent;
     ctx.strokeStyle = t.outline;
     ctx.lineWidth = 1.3;
@@ -2337,10 +2624,16 @@ function drawFrogChibi(
   }
 
   ctx.save();
-  ctx.translate(0, -bounce);
-  ctx.rotate(roll + side * 0.04 * move);
-  if (p.squash > 0 && !reducedMotion) {
-    ctx.scale(1 + 0.03 * p.squash, 1 - 0.04 * p.squash);
+  ctx.translate(pose.shakeX, -bounce + pose.lift + pose.sit * 2.0);
+  ctx.rotate(roll + side * 0.04 * move + pose.tilt);
+  const hasPoseScale = pose.scaleX !== 1 || pose.scaleY !== 1 || pose.sit > 0;
+  if ((p.squash > 0 && !reducedMotion) || hasPoseScale) {
+    const baseSx = p.squash > 0 && !reducedMotion ? 1 + 0.03 * p.squash : 1;
+    const baseSy = p.squash > 0 && !reducedMotion ? 1 - 0.04 * p.squash : 1;
+    ctx.scale(
+      baseSx * pose.scaleX * (1 + pose.sit * 0.04),
+      baseSy * pose.scaleY * (1 - pose.sit * 0.07)
+    );
   }
 
   // 낮고 넓은 하나의 몸 윤곽.
@@ -2401,29 +2694,45 @@ function drawFrogChibi(
     ctx.arc(ex, -21, 2.2, 0, TAU);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
-    ctx.beginPath();
-    ctx.arc(ex, -21, 1.2, 0, TAU);
-    ctx.fillStyle = '#141922';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(ex + 0.4, -21.5, 0.45, 0, TAU);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
+    if (pose.eyes !== 'open') {
+      drawPoseEye(ctx, ex, -21, pose.eyes, false, 1.2, 1.2, '#141922');
+    } else {
+      ctx.beginPath();
+      ctx.arc(ex, -21, 1.2, 0, TAU);
+      ctx.fillStyle = '#141922';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(ex + 0.4, -21.5, 0.45, 0, TAU);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
   }
 
   if (front > -0.25) {
-    ctx.strokeStyle = t.outline;
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(-5.5 * ws, -14.2);
-    ctx.quadraticCurveTo(fx, -11.8, 5.5 * ws, -14.2);
-    ctx.stroke();
+    if (pose.mouth !== 'none') {
+      drawPoseMouth(ctx, fx, -13.5, pose.mouth, t.outline, t.blush);
+    } else {
+      ctx.strokeStyle = t.outline;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-5.5 * ws, -14.2);
+      ctx.quadraticCurveTo(fx, -11.8, 5.5 * ws, -14.2);
+      ctx.stroke();
+    }
     ctx.fillStyle = t.blush;
     for (const s of [-1, 1]) {
       if (s * side < -0.72) continue;
       ctx.beginPath();
       ctx.ellipse(fx + s * 7.6, -15.6, 1.75, 0.95, 0, 0, TAU);
       ctx.fill();
+      if (pose.blushBoost > 0) {
+        ctx.save();
+        ctx.globalAlpha = pose.blushBoost * 0.65;
+        ctx.beginPath();
+        ctx.ellipse(fx + s * 7.6, -15.6, 2.05, 1.15, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 

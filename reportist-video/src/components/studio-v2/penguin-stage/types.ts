@@ -13,6 +13,7 @@ export interface Rect {
 }
 
 import type { AnimalSpecies } from './species.ts';
+import type { AgentAction, BehaviorId } from './behaviors/behaviorTypes.ts';
 
 /** 눈 위에 남는 발자국 스탬프. bornAt은 performance.now() 기준 ms. */
 export interface Footprint {
@@ -102,6 +103,12 @@ export interface StageAgent {
   nextWanderAt: number;
   wanderGoal: Vec2 | null;
   bubble?: SpeechBubbleData;
+  /** 진행 중인 표현 행동 상태(물리와 분리). */
+  action?: AgentAction;
+  /** 다음 자동 행동을 시작할 수 있는 시각(performance.now() ms). */
+  actionCooldownUntil?: number;
+  /** 같은 행동의 연속 재생을 피하기 위한 직전 행동 id. */
+  lastActionId?: BehaviorId;
 }
 
 /** 설계 목업의 resolveCutePalette('pastel', dark)와 1:1 대응하는 팔레트. */

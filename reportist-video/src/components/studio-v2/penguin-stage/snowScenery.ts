@@ -93,7 +93,7 @@ function strokeOuterRim(
 
 /* ────────────────────────── 바닥 & 중앙 해빙 웅덩이 ────────────────────────── */
 
-interface PondGeometry {
+export interface PondGeometry {
   cx: number;
   cy: number;
   halfW: number;
@@ -103,7 +103,7 @@ interface PondGeometry {
   padSide: number;
 }
 
-function getPondGeometry(
+export function getPondGeometry(
   preview: Rect | null,
   width: number,
   height: number

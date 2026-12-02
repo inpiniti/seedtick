@@ -14,12 +14,20 @@ import {
   stepPenguin,
 } from './penguinPhysics.ts';
 import {
+  cancelAgentAction,
+  createBehaviorWorld,
+  getAgentSpeedScale,
+  shiftBehaviorTimestamps,
+  stepBehaviors,
+} from './behaviors/behaviorScheduler.ts';
+import type { BehaviorWorld } from './behaviors/behaviorTypes.ts';
+import {
   createParticles,
   renderScene,
   resolvePalette,
   stepParticles,
 } from './penguinRenderer.ts';
-import { collectSceneryObstacles } from './snowScenery.ts';
+import { collectSceneryObstacles, getPondGeometry } from './snowScenery.ts';
 import {
   ANIMAL_MBTI,
   ANIMAL_SPECIES,
@@ -154,6 +162,7 @@ export const StudioPenguinStage = forwardRef<
   const footprintsRef = useRef<Map<number, Footprint[]>>(new Map());
   const particlesRef = useRef<SnowParticle[]>([]);
   const pingRef = useRef<Ping | null>(null);
+  const behaviorWorldRef = useRef<BehaviorWorld>(createBehaviorWorld());
   const previewRectRef = useRef<Rect | null>(null);
   const domObstaclesRef = useRef<Rect[]>([]);
   const paletteRef = useRef<Palette>(resolvePalette(false));
@@ -207,6 +216,7 @@ export const StudioPenguinStage = forwardRef<
         const waypoints = findPath(grid, start, goal);
         // 도달할 수 없는 지점이면 경로를 세우지 않는다. (장애물에 부딪혀 제자리에서 떨리는 현상 방지)
         if (waypoints.length > 0) {
+          cancelAgentAction(agent, behaviorWorldRef.current, now);
           setDestination(agent.physics, waypoints, goal, now);
           agent.isWandering = false;
           agent.wanderGoal = goal;
@@ -296,7 +306,19 @@ export const StudioPenguinStage = forwardRef<
     };
 
     const reconcileAgents = (grid: NavGrid): void => {
-      for (const agent of agentsRef.current) reconcilePenguin(agent.physics, grid);
+      const now = performance.now();
+      for (const agent of agentsRef.current) {
+        reconcilePenguin(agent.physics, grid);
+        if (agent.action?.id === 'fishing' && agent.action.targetPoint) {
+          const dist = Math.hypot(
+            agent.action.targetPoint.x - agent.physics.x,
+            agent.action.targetPoint.y - agent.physics.y
+          );
+          if (agent.action.phase === 'perform' && dist > 44) {
+            cancelAgentAction(agent, behaviorWorldRef.current, now, 2000);
+          }
+        }
+      }
     };
 
     const remeasure = (): void => {
@@ -577,34 +599,52 @@ export const StudioPenguinStage = forwardRef<
 
       const now = performance.now();
       const footprintsByAgent = footprintsRef.current;
+      const behaviorWorld = behaviorWorldRef.current;
+      const pond = getPondGeometry(previewRectRef.current, grid.width, grid.height);
+
+      stepBehaviors({
+        agents,
+        world: behaviorWorld,
+        grid,
+        pond,
+        selectedSpecies: speciesRef.current,
+        ping: pingRef.current,
+        dt,
+        now,
+        reducedMotion: reducedMotionRef.current,
+      });
 
       for (const agent of agents) {
         const st = agent.physics;
+        const isAnchored =
+          agent.action?.id === 'fishing' && agent.action.phase === 'perform';
         const separation: Vec2 = { x: 0, y: 0 };
-        for (const other of agents) {
-          if (other === agent) continue;
-          let dx = st.x - other.physics.x;
-          let dy = st.y - other.physics.y;
-          let distance = Math.hypot(dx, dy);
-          if (distance < MIN_SEPARATION) {
-            // 정확히 포개지면 방향이 0이 되어 서로 밀어내지 못하고 굳는다.
-            // 개체 id로 결정적인 방향을 정해 항상 풀릴 수 있게 한다.
-            if (distance < 0.001) {
-              const angle = ((agent.id - other.id + ANIMAL_SPECIES.length) % ANIMAL_SPECIES.length) *
-                (TAU / ANIMAL_SPECIES.length);
-              dx = Math.cos(angle);
-              dy = Math.sin(angle);
-              distance = 1;
+        if (!isAnchored) {
+          for (const other of agents) {
+            if (other === agent) continue;
+            let dx = st.x - other.physics.x;
+            let dy = st.y - other.physics.y;
+            let distance = Math.hypot(dx, dy);
+            if (distance < MIN_SEPARATION) {
+              // 정확히 포개지면 방향이 0이 되어 서로 밀어내지 못하고 굳는다.
+              // 개체 id로 결정적인 방향을 정해 항상 풀릴 수 있게 한다.
+              if (distance < 0.001) {
+                const angle = ((agent.id - other.id + ANIMAL_SPECIES.length) % ANIMAL_SPECIES.length) *
+                  (TAU / ANIMAL_SPECIES.length);
+                dx = Math.cos(angle);
+                dy = Math.sin(angle);
+                distance = 1;
+              }
+              const push = (1 - distance / MIN_SEPARATION) * 90;
+              separation.x += (dx / distance) * push;
+              separation.y += (dy / distance) * push;
             }
-            const push = (1 - distance / MIN_SEPARATION) * 90;
-            separation.x += (dx / distance) * push;
-            separation.y += (dy / distance) * push;
           }
-        }
-        const separationMag = Math.hypot(separation.x, separation.y);
-        if (separationMag > MAX_SEPARATION) {
-          separation.x = (separation.x / separationMag) * MAX_SEPARATION;
-          separation.y = (separation.y / separationMag) * MAX_SEPARATION;
+          const separationMag = Math.hypot(separation.x, separation.y);
+          if (separationMag > MAX_SEPARATION) {
+            separation.x = (separation.x / separationMag) * MAX_SEPARATION;
+            separation.y = (separation.y / separationMag) * MAX_SEPARATION;
+          }
         }
 
         const isSelected = agent.species === speciesRef.current;
@@ -615,7 +655,7 @@ export const StudioPenguinStage = forwardRef<
           grid,
           getSpeciesGait(agent.species),
           separation,
-          isSelected ? 1 : NPC_SPEED_SCALE
+          getAgentSpeedScale(agent, isSelected, NPC_SPEED_SCALE)
         );
         if (fresh.length > 0) {
           const list = footprintsByAgent.get(agent.id) ?? [];
@@ -673,11 +713,17 @@ export const StudioPenguinStage = forwardRef<
         // 미리보기·상단바·토론 카드 등 실제 DOM 오버레이 영역을 넘겨 말풍선과 배경 소품이 피하게 한다.
         obstacles: domObstaclesRef.current,
         previewRect: previewRectRef.current,
+        behaviorWorld,
       });
     };
 
     const schedule = (): void => {
       if (running) return;
+      const world = behaviorWorldRef.current;
+      if (world.pausedAt !== null) {
+        shiftBehaviorTimestamps(agentsRef.current, world, performance.now() - world.pausedAt);
+        world.pausedAt = null;
+      }
       running = true;
       last = 0;
       accumulator = 0;
@@ -685,6 +731,9 @@ export const StudioPenguinStage = forwardRef<
     };
 
     function stop(): void {
+      if (running && behaviorWorldRef.current.pausedAt === null) {
+        behaviorWorldRef.current.pausedAt = performance.now();
+      }
       running = false;
       if (raf !== 0) cancelAnimationFrame(raf);
       raf = 0;

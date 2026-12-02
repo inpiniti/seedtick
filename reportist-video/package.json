@@ -12,6 +12,7 @@
     "prebuild": "npm run seo",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
+    "verify:behaviors": "node scripts/verify-behaviors.mjs",
     "verify:frame-drop": "node scripts/verify-frame-drop.mjs",
     "verify:preview-fallback": "node scripts/verify-preview-fallback.mjs",
     "preview": "vite preview"
