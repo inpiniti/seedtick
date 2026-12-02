@@ -23,11 +23,14 @@ const DEPLOYED_ANALYZER_URL = 'https://younginpiniti-coin-bridge.hf.space';
 const DEFAULT_ANALYZER_URL = process.env.VERCEL ? DEPLOYED_ANALYZER_URL : LOCAL_ANALYZER_URL;
 const DEEPSEEK_MODEL = 'opencode/deepseek-v4.1-flash-free';
 const HY4_MODEL = 'opencode/hy4-flash-free';
+// OpenCode 무료 쿼터가 소진되면 브릿지는 429/502만 반환한다. 릴레이가 전부
+// 로컬 폴백으로 떨어지지 않도록 OpenRouter 무료 모델을 마지막에 둔다.
+const OPENROUTER_FALLBACK = 'inclusionai/ling-3.0-flash-fin:free';
 
 const MODEL_CHAINS: Record<ModelPolicy, readonly string[]> = {
-  fast: [HY4_MODEL],
-  deep: [DEEPSEEK_MODEL, HY4_MODEL, 'opencode/flint-40b-free'],
-  auto: [HY4_MODEL, 'opencode/flint-40b-free', DEEPSEEK_MODEL],
+  fast: [HY4_MODEL, OPENROUTER_FALLBACK],
+  deep: [DEEPSEEK_MODEL, HY4_MODEL, 'opencode/flint-40b-free', OPENROUTER_FALLBACK],
+  auto: [HY4_MODEL, 'opencode/flint-40b-free', DEEPSEEK_MODEL, OPENROUTER_FALLBACK],
 };
 
 const ANCHOR_BY_VERDICT: Record<Verdict, Anchor> = {
