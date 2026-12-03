@@ -222,6 +222,8 @@ function createStageAgents(grid, now) {
   let maxPropObserved = 0;
   let speakerStartedProp = false;
   let repeatedSameAction = false;
+  let catchCalls = 0;
+  let missCalls = 0;
   const seenIds = new Set();
   const prevActionById = new Map();
 
@@ -240,6 +242,10 @@ function createStageAgents(grid, now) {
       now,
       reducedMotion: false,
       rng,
+      onFishingResult: (_agent, caught) => {
+        if (caught) catchCalls++;
+        else missCalls++;
+      },
     });
 
     let active = 0;
@@ -291,6 +297,109 @@ function createStageAgents(grid, now) {
     '티어 A 및 얼음 낚시 행동이 실제로 스케줄됨',
     seenIds.has('fishing') && seenIds.size >= 5,
     `seen=${Array.from(seenIds).join(',')}`
+  );
+  check(
+    '낚시 결과 콜백이 호출됨',
+    catchCalls + missCalls > 0,
+    `catch=${catchCalls}, miss=${missCalls}`
+  );
+
+  // seed 0.9(꽝) 낚시를 직접 넣고 BITE_END를 지나게해 miss 콜백을 확정 검증한다.
+  {
+    const missRng = makeRng(5);
+    const missGrid = navGrid.buildGrid(900, 620, []);
+    const missAgents = createStageAgents(missGrid, 0);
+    const missWorld = behaviorScheduler.createBehaviorWorld();
+    const agent = missAgents[0];
+    agent.action = {
+      id: 'fishing',
+      phase: 'perform',
+      startedAt: 0,
+      phaseStartedAt: 0,
+      durationMs: 11600,
+      targetPoint: { x: agent.physics.x + 22, y: agent.physics.y + 8 },
+      sideDir: 1,
+      usesPond: false,
+      seed: 0.9,
+    };
+    let missOnly = 0;
+    behaviorScheduler.stepBehaviors({
+      agents: missAgents,
+      world: missWorld,
+      grid: missGrid,
+      pond: null,
+      selectedSpecies: 'penguin',
+      ping: null,
+      dt: 0.05,
+      now: 7600,
+      reducedMotion: false,
+      rng: missRng,
+      onFishingResult: (_a, caught) => {
+        if (!caught) missOnly++;
+      },
+    });
+    check('꽝(seed≥0.75) 낚시도 결과 콜백을 호출', missOnly === 1, `miss=${missOnly}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1-2. 실제 프레임 루프(stepBehaviors + stepPenguin)에서도 낚시 perform 도달
+// ---------------------------------------------------------------------------
+{
+  const rng = makeRng(42);
+  const width = 1000;
+  const height = 620;
+  const preview = { left: 280, top: 110, right: 720, bottom: 430 };
+  const obstacles = scenery.collectSceneryObstacles(width, height, preview, []);
+  const grid = navGrid.buildGrid(width, height, obstacles);
+  const pond = scenery.getPondGeometry(preview, width, height);
+  const agents = createStageAgents(grid, 0);
+  const world = behaviorScheduler.createBehaviorWorld();
+  let reachedPerform = 0;
+  const prevPhase = new Map();
+
+  let now = 0;
+  const dt = 1 / 60;
+  for (let step = 0; step < 60 / dt; step++) {
+    now += dt * 1000;
+    behaviorScheduler.stepBehaviors({
+      agents,
+      world,
+      grid,
+      pond,
+      selectedSpecies: 'penguin',
+      ping: null,
+      dt,
+      now,
+      reducedMotion: false,
+      rng,
+    });
+    for (const agent of agents) {
+      if (
+        agent.action?.id === 'fishing' &&
+        agent.action.phase === 'perform' &&
+        prevPhase.get(agent.id) !== 'perform'
+      ) {
+        reachedPerform++;
+      }
+      prevPhase.set(agent.id, agent.action?.phase);
+    }
+    for (const agent of agents) {
+      physics.stepPenguin(
+        agent.physics,
+        dt,
+        now,
+        grid,
+        speciesMod.getSpeciesGait(agent.species),
+        { x: 0, y: 0 },
+        behaviorScheduler.getAgentSpeedScale(agent, agent.species === 'penguin', 0.72)
+      );
+    }
+  }
+  check(
+    '실제 물리 루프에서도 낚시 perform 단계에 도달',
+    reachedPerform >= 2,
+    `reachedPerform=${reachedPerform}`
   );
 }
 
@@ -616,6 +725,22 @@ function createStageAgents(grid, now) {
     renderIssues.length === 0,
     renderIssues.slice(0, 5).join(', ')
   );
+}
+
+// ---------------------------------------------------------------------------
+// 8. 낚시 결과 말풍선 7개 로케일 번역 키 존재
+// ---------------------------------------------------------------------------
+{
+  const uiDir = path.join(root, 'src', 'i18n', 'ui');
+  const keys = ['낚시', '물고기 잡았다!', '아, 놓쳤다...'];
+  const missing = [];
+  for (const locale of ['en', 'ja', 'zh', 'es', 'fr', 'de']) {
+    const source = fs.readFileSync(path.join(uiDir, `${locale}.ts`), 'utf8');
+    for (const key of keys) {
+      if (!source.includes(`'${key}'`)) missing.push(`${locale}:${key}`);
+    }
+  }
+  check('낚시 결과 말풍선이 6개 번역 파일에 모두 존재', missing.length === 0, missing.join(', '));
 }
 
 if (failures > 0) {

@@ -163,9 +163,9 @@ export function drawFishingProp(
   const packScale = fishing.stage === 'pack' ? 1 - fishing.stageT : 1;
   if (packScale <= 0.05) return;
 
-  // 낚싯대 길이 ≤ 22px (G6)
-  const rodSpanX = 16.5 * packScale;
-  const rodSpanY = (11.5 - fishing.rodBend * 5.2) * packScale;
+  // 낚싯대 길이 ≤ 22px (G6). 한눈에 알아볼 수 있도록 기존 16.5px에서 20.5px로 키운다.
+  const rodSpanX = 20.5 * packScale;
+  const rodSpanY = (13.2 - fishing.rodBend * 5.2) * packScale;
   const tipX = handX + sideDir * rodSpanX;
   const tipY = handY - rodSpanY;
   const ctrlX = (handX + tipX) * 0.5 + sideDir * 1.4;
@@ -191,7 +191,7 @@ export function drawFishingProp(
     const rippleT = reducedMotion
       ? 0.45
       : ((now * (fishing.stage === 'bite' ? 0.0022 : 0.00095)) % 1);
-    const rippleR = 2.6 + rippleT * (fishing.stage === 'bite' ? 5.8 : 4.2);
+    const rippleR = 4.2 + rippleT * (fishing.stage === 'bite' ? 7.2 : 5.4);
     ctx.strokeStyle = s.ripple;
     ctx.lineWidth = 1.1;
     ctx.globalAlpha = (1 - rippleT) * 0.85;
@@ -215,7 +215,7 @@ export function drawFishingProp(
     ctx.stroke();
 
     // 찌 (둥근 2톤 찌 + 잉크 외곽선)
-    const bobR = 2.0;
+    const bobR = 2.8;
     if (theme.dark) {
       ctx.strokeStyle = theme.outerRim;
       ctx.lineWidth = 2.2;
@@ -300,7 +300,12 @@ export function drawFishingProp(
       fAngle = Math.PI * 0.5 + sway;
     }
 
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.scale(1.3, 1.3);
+    ctx.translate(-fx, -fy);
     drawMiniFish(ctx, fx, fy, fAngle, sideDir, fishFill, fishTailFill, outline, theme, s);
+    ctx.restore();
   }
 
   ctx.restore();

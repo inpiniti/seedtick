@@ -1,5 +1,5 @@
 import type { AnimalSpecies } from '../species.ts';
-import type { Vec2 } from '../types.ts';
+import type { StageAgent, Vec2 } from '../types.ts';
 
 /** 티어 A (P1) — 기존 상태와 포즈 훅만으로 표현하는 아이들·반응 행동. */
 export type TierABehaviorId =
@@ -59,7 +59,12 @@ export interface AgentAction {
   lastBurstKey?: string;
   /** 이 행동이 생성한 바닥 소품(얼음 구멍)의 id. */
   groundPropId?: number;
+  /** 낚시 결과(catch/miss) 콜백이 이미 호출되었는지 여부. */
+  resultNotified?: boolean;
 }
+
+/** 낚시 결과 콜백. 화면에 잡았다/놓쳤다 말풍선을 띄우는 데 사용한다. */
+export type FishingResultHandler = (agent: StageAgent, caught: boolean) => void;
 
 /** 낚시 중 손 소품(낚싯대·찌·물고기) 렌더링에 전달하는 파생 상태. */
 export interface FishingPoseState {

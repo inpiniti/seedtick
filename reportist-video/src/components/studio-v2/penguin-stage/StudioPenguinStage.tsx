@@ -612,6 +612,17 @@ export const StudioPenguinStage = forwardRef<
         dt,
         now,
         reducedMotion: reducedMotionRef.current,
+        // 낚시 결과를 짧은 말풍선으로 띄워, 조용한 포즈만으로는 놓치기 쉬웠던
+        // 행동을 한눈에 알아볼 수 있게 한다. (episode 대사와 별개, LLM 호출 0회)
+        onFishingResult: (agent, caught) => {
+          agent.bubble = {
+            text: uiRef.current(caught ? '물고기 잡았다!' : '아, 놓쳤다...'),
+            header: `${getAnimalLabel(agent.species, localeRef.current)} · ${uiRef.current('낚시')}`,
+            bornAt: now,
+            durationMs: 2800,
+          };
+          refreshBubbleOpacities(agents);
+        },
       });
 
       for (const agent of agents) {

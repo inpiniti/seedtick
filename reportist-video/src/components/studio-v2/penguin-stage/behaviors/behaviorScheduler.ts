@@ -18,6 +18,7 @@ import type {
   AgentAction,
   BehaviorId,
   BehaviorWorld,
+  FishingResultHandler,
 } from './behaviorTypes.ts';
 
 const RECOVER_DURATION_MS = 320;
@@ -567,6 +568,8 @@ export interface StepBehaviorsParams {
   now: number;
   reducedMotion: boolean;
   rng?: () => number;
+  /** 낚시 입질 결과가 확정되는 순간 호출된다(말풍선 등 화면 반응용). */
+  onFishingResult?: FishingResultHandler;
 }
 
 /**
@@ -585,6 +588,7 @@ export function stepBehaviors(params: StepBehaviorsParams): void {
     now,
     reducedMotion,
     rng = Math.random,
+    onFishingResult,
   } = params;
 
   // 1. 눈 퍼프 & 만료된 얼음 구멍 정리
@@ -649,6 +653,18 @@ export function stepBehaviors(params: StepBehaviorsParams): void {
     if (action.phase === 'perform') {
       agent.physics.nextWanderAt = Math.max(agent.physics.nextWanderAt, now + 2200);
       agent.physics.nextIdleAt = Math.max(agent.physics.nextIdleAt, now + 2000);
+
+      // 입질이 끝나 잡았다/놓쳤다가 확정되는 순간 한 번만 알린다.
+      // 화면에서는 이 콜백으로 짧은 말풍선을 띄워 낚시를 한눈에 알아볼 수 있게 한다.
+      if (
+        action.id === 'fishing' &&
+        !action.resultNotified &&
+        now - action.phaseStartedAt >= FISHING_TIMELINE.BITE_END
+      ) {
+        action.resultNotified = true;
+        onFishingResult?.(agent, action.seed < 0.75);
+      }
+
       if (now - action.phaseStartedAt >= action.durationMs) {
         if (action.id === 'fishing') {
           releaseOwnedGroundProp(agent, world, now);
