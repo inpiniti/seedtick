@@ -921,7 +921,12 @@ export class ModelService {
       haystack.includes('content-safety') ||
       haystack.includes('content safety') ||
       haystack.includes('guardrail') ||
-      haystack.includes('안전성')
+      haystack.includes('안전성') ||
+      // scaledown/toolcall:free처럼 도구 배열이 필수인 모델은 일반 채팅 자동
+      // 후보에 넣으면 400만 내고 다음 스텝에서도 1순위로 다시 뽑힌다.
+      haystack.includes('toolcall') ||
+      haystack.includes('tool-call') ||
+      haystack.includes('tool call')
     );
   }
 

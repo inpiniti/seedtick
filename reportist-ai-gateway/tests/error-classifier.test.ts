@@ -51,6 +51,12 @@ describe('ErrorClassifier', () => {
     ],
     [400, 'provider.no-route (Model unavailable: opencode/hy4-flash-free)', 'model_not_found'],
     [503, 'Model unavailable: opencode/hy4-flash-free', 'model_not_found'],
+    [
+      502,
+      '{"error":{"message":"provider.free-limit: Free usage limit reached. Try again in 15h 30m"}}',
+      'daily_exhausted',
+    ],
+    [503, 'FreeUsageLimitError: daily quota exceeded, reset in 2h', 'daily_exhausted'],
     [502, 'Bad gateway', 'server_overloaded'],
     [503, 'Service unavailable', 'server_overloaded'],
     [503, 'Server overloaded', 'server_overloaded'],

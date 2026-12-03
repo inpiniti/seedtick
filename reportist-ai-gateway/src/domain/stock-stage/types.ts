@@ -96,6 +96,8 @@ export interface LlmCall {
   messages: Array<{ role: string; content: string }>;
   signal?: AbortSignal;
   reasoningEffort: 'none' | 'low';
+  /** 게이트웨이 자동 선택으로 실제 응답한 모델을 스텝 이벤트에 남기기 위한 콜백. */
+  onModel?: (model: string) => void;
 }
 
 export type LlmClient = (call: LlmCall) => Promise<string>;

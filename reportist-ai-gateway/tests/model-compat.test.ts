@@ -135,6 +135,22 @@ describe('채팅 대상 모델 필터링', () => {
 
     expect(targets[0]).toBe(MODEL.id);
   });
+
+  test('도구 호출 전용 모델은 자동 선택 후보에서 제외한다', async () => {
+    const toolCallModel = {
+      ...MODEL,
+      id: 'scaledown/toolcall:free',
+      name: 'Scaledown Toolcall',
+    } as FreeModelMeta;
+    spyOn(modelService, 'getFreeModels').mockImplementation((async () => [
+      toolCallModel,
+      MODEL,
+    ]) as unknown as typeof modelService.getFreeModels);
+
+    const selected = await modelService.selectBestModel({ outputModality: 'text' });
+
+    expect(selected?.id).toBe(MODEL.id);
+  });
 });
 
 describe('모델 루프 중단', () => {

@@ -1,13 +1,15 @@
 // tests/stock-stage.test.ts - 12동물 주식 릴레이 서비스 테스트
 
-import { describe, expect, it } from 'bun:test';
-import { StockRelayService } from '../src/domain/stock-stage/StockRelayService.ts';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { proxyService } from '../src/domain/proxy/ProxyService.ts';
+import { RelayLlmError, StockRelayService } from '../src/domain/stock-stage/StockRelayService.ts';
 import {
   KOREAN_ANIMAL,
   SPECIALISTS,
   SPECIALIST_BY_ID,
 } from '../src/domain/stock-stage/specialists.ts';
 import type { LlmClient, RelayEvent, RelayStepEvent } from '../src/domain/stock-stage/types.ts';
+import type { ChatRequest } from '../src/domain/types.ts';
 
 const EXPECTED_IDS = [
   'rabbit',
@@ -138,6 +140,10 @@ async function collect(req: Parameters<StockRelayService['relay']>[0], service: 
   }
   return events;
 }
+
+afterEach(() => {
+  mock.restore();
+});
 
 async function readStream(stream: ReadableStream<Uint8Array>): Promise<string> {
   const reader = stream.getReader();
@@ -300,6 +306,91 @@ describe('StockRelayService.relay', () => {
     expect(steps.every((step) => step.verdict === '중립' && step.anchor === 'center')).toBe(true);
     expect(steps.every((step) => step.model === 'local-fallback')).toBe(true);
     expect(events[13]).toMatchObject({ type: 'done', steps: 12 });
+  });
+
+  it('자동 폴백은 model 없이 고속 비추론 옵션으로 호출하고 실제 모델을 기록한다', async () => {
+    const seen: Array<{
+      model: string | undefined;
+      options: unknown;
+      maxTokens: number | undefined;
+    }> = [];
+    spyOn(proxyService, 'chat').mockImplementation((async (
+      request: ChatRequest,
+      _key?: string,
+      options?: Record<string, unknown>
+    ) => {
+      seen.push({ model: request.model, options, maxTokens: request.max_tokens });
+      if (request.model?.startsWith('opencode/')) {
+        return {
+          error: {
+            code: 'GATEWAY_OPENCODE_EXHAUSTED',
+            message: 'quota exhausted',
+            type: 'gateway_error',
+            attempts: [{ errorCategory: 'daily_exhausted' }],
+          },
+        };
+      }
+      return {
+        id: 'test',
+        object: 'chat.completion',
+        model: 'nvidia/nemotron-3.5-lightning:free',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: JSON.stringify({ line: '고속 발언', handoffNote: '메모', verdict: '중립' }),
+            },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      };
+    }) as unknown as typeof proxyService.chat);
+
+    const service = new StockRelayService({ fetchImpl: makeFetchImpl(), timeoutMs: 1000 });
+    const steps = stepEvents(
+      await collect({ query: '삼성전자', market: 'KR', policy: 'fast' }, service)
+    );
+    const autoCall = seen.find((call) => call.model === undefined);
+
+    expect(steps[0]?.model).toBe('nvidia/nemotron-3.5-lightning:free');
+    expect(autoCall).toBeDefined();
+    expect(autoCall?.maxTokens).toBe(600);
+    expect(autoCall?.options).toMatchObject({
+      outputLanguage: 'ko',
+      textOnlyModels: false,
+      preferFastNonReasoning: true,
+    });
+  });
+
+  it('일일 소진 실패는 같은 모델을 두 번 호출하지 않는다', async () => {
+    const calls: string[] = [];
+    const llm: LlmClient = (call) => {
+      calls.push(call.model);
+      throw new RelayLlmError('quota exhausted', 'daily_exhausted');
+    };
+    const service = new StockRelayService({ llm, fetchImpl: makeFetchImpl(), timeoutMs: 100 });
+
+    await collect({ query: '삼성전자', policy: 'fast' }, service);
+
+    expect(calls.length).toBe(24);
+    expect(calls.slice(0, 2)).toEqual(['opencode/hy4-flash-free', 'auto']);
+  });
+
+  it('LLM이 알려준 실제 모델을 스텝 이벤트에 남긴다', async () => {
+    const llm: LlmClient = (call) => {
+      call.onModel?.('nvidia/nemotron-3.5-lightning:free');
+      return Promise.resolve(
+        JSON.stringify({ line: '발언', handoffNote: '메모', verdict: '중립' })
+      );
+    };
+    const service = new StockRelayService({ llm, fetchImpl: makeFetchImpl(), timeoutMs: 100 });
+    const steps = stepEvents(
+      await collect({ query: '삼성전자', market: 'KR', policy: 'fast' }, service)
+    );
+
+    expect(steps.every((step) => step.model === 'nvidia/nemotron-3.5-lightning:free')).toBe(true);
   });
 });
 

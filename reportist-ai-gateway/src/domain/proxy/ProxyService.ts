@@ -488,7 +488,9 @@ export class ProxyService {
   private async chatOpenCode(
     request: ChatRequest,
     targetModel: string,
-    keyOverride?: string
+    keyOverride?: string,
+    signal?: AbortSignal,
+    deadlineMs?: number
   ): Promise<ChatResponse | GatewayError> {
     const attempts: GatewayAttempt[] = [];
     const adapter = this.adapters.get('opencode');
@@ -506,7 +508,11 @@ export class ProxyService {
             targetModel,
             key,
             'opencode',
-            attempts
+            attempts,
+            signal,
+            deadlineMs ?? 120_000,
+            // 시간 예산이 있는 릴레이 호출은 콜드 스타트 재시도로 예산을 두 배 쓰지 않는다.
+            deadlineMs === undefined
           );
           if (result.ok && result.response) {
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
@@ -672,10 +678,13 @@ export class ProxyService {
 
     const directModel = request.model?.trim();
     if (directModel?.startsWith('opencode/')) {
+      if (isAborted()) return abortedError();
       const directResult = await this.chatOpenCode(
         effectiveRequest,
         directModel,
-        opencodeKeyOverride
+        opencodeKeyOverride,
+        signal,
+        deadlineMs
       );
       if ('error' in directResult) return directResult;
       if (!enforceLanguageGuard || isExpectedLanguageOutput(directResult, outputLanguage)) {
@@ -719,7 +728,9 @@ export class ProxyService {
         const opencodeResult = await this.chatOpenCode(
           effectiveRequest,
           targetModel,
-          opencodeKeyOverride
+          opencodeKeyOverride,
+          signal,
+          deadlineMs
         );
         if (!('error' in opencodeResult)) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(opencodeResult, outputLanguage)) {
@@ -1354,7 +1365,8 @@ export class ProxyService {
     provider: LLMProvider,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    callTimeoutMs = 120_000
+    callTimeoutMs = 120_000,
+    allowColdStartRetry = true
   ): Promise<{
     ok: boolean;
     status: number;
@@ -1370,7 +1382,7 @@ export class ProxyService {
 
     // 타임아웃/네트워크 에러이고 첫 호출인 경우 한 번 재시도 (180초)
     const isTimeoutOrNetwork = result.status === 408 || result.status === 0;
-    if (isFirstCall && isTimeoutOrNetwork) {
+    if (allowColdStartRetry && isFirstCall && isTimeoutOrNetwork) {
       console.info(
         `[Gateway] Cold start timeout/network error for ${provider}:${modelId}:${apiKey.slice(-8)}, retrying (timeout=${callTimeoutMs}ms)...`
       );

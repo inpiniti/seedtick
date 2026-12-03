@@ -214,6 +214,62 @@ describe('OpenCode bridge provider', () => {
     expect(cooldown.get('opencode:*:public')?.reason).toBe('forbidden');
   });
 
+  test('502 free-limit 응답은 일일 소진으로 처리해 리셋까지 키를 건너뛴다', async () => {
+    const spy = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      if (headers['X-OpenCode-Api-Key'] === 'oc_sk_key111111') {
+        return new Response(
+          JSON.stringify({ error: { message: 'provider.free-limit: Try again in 15h 30m' } }),
+          { status: 502 }
+        );
+      }
+      return new Response(JSON.stringify(chatResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    globalThis.fetch = spy as unknown as typeof fetch;
+
+    const service = new ProxyService(logger);
+    const result = await service.chat(request);
+    expect('error' in result).toBe(false);
+
+    const usedKeyAt = (index: number): string | undefined =>
+      (spy.mock.calls[index]?.[1]?.headers as Record<string, string> | undefined)?.[
+        'X-OpenCode-Api-Key'
+      ];
+    expect(usedKeyAt(0)).toBe('oc_sk_key111111');
+    expect(usedKeyAt(1)).toBe('oc_sk_key222222');
+
+    // 다음 요청에서는 소진된 키를 건너뛰고 바로 남은 키로 간다.
+    const second = await service.chat(request);
+    expect('error' in second).toBe(false);
+    expect(usedKeyAt(2)).toBe('oc_sk_key222222');
+  });
+
+  test('취소된 신호로 opencode 직접 호출 시 브릿지 요청을 보내지 않는다', async () => {
+    const spy = vi.fn(
+      async () =>
+        new Response(JSON.stringify(chatResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    globalThis.fetch = spy as unknown as typeof fetch;
+
+    const controller = new AbortController();
+    controller.abort();
+    const service = new ProxyService(logger);
+    const result = await service.chat(request, undefined, {
+      signal: controller.signal,
+      deadlineMs: 1000,
+    });
+
+    expect('error' in result).toBe(true);
+    if ('error' in result) expect(result.error.code).toBe('GATEWAY_REQUEST_ABORTED');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   test('OPENCODE_API_KEYS가 비어 있어도 브릿지가 설정되면 public 슬롯으로 호출한다', async () => {
     env.opencodeKeys = [];
     env.opencodeBridgeConfigured = true;

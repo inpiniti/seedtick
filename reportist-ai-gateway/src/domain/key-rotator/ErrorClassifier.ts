@@ -55,6 +55,9 @@ export class ErrorClassifier {
     if (httpStatus === 502 || httpStatus === 503) {
       // OpenCode 브리지가 502로 감싼 403/모델 비가용은 키/정책 문제이므로 즉시 차단한다.
       if (/workspace access denied|"status"\s*:\s*403|\b403\b/i.test(errorBody)) return 'forbidden';
+      // 브릿지는 free 할당량 소진도 502로 감싼다. 60초 쿨다운으로 두면 리셋까지
+      // 계속 재공격하므로 일일 소진으로 분류해 리셋 시각까지 키를 쉬게 한다.
+      if (DAILY_EXHAUSTED_PATTERN.test(errorBody)) return 'daily_exhausted';
       if (MODEL_UNAVAILABLE_PATTERN.test(errorBody)) return 'model_not_found';
       return 'server_overloaded';
     }
