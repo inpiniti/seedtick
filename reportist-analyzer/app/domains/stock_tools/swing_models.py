@@ -430,7 +430,7 @@ class PerformanceMetricsResponse(BaseModel):
     avg_r: float = 0.0
     loss_streak: int = 0
     spy_return_pct: float | None = None
-    laya_v3_return_pct: float | None = None
+    qqq_return_pct: float | None = None
     available: bool = True
 
 

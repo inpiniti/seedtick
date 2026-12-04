@@ -1,7 +1,8 @@
 # AI 스윙 위원회 (AI Swing Committee)
 
-> **상태**: 설계 확정 · **작성일**: 2026-12-04
-> **관련 코드**: `reportist-ai-stock/` (무대 UI), `reportist-ai-gateway/src/domain/stock-stage/` (위원회 LLM 릴레이), `reportist-analyzer/app/domains/stock_tools/` (데이터 도구), `toss-broker/` (로컬 PC 전용 Bun+Elysia 실계좌 집행기 — `laya-fine-tuning`에서 이식)
+> **상태**: 설계 확정 (자립형 개정) · **작성일**: 2026-12-04
+> **관련 코드**: `reportist-ai-stock/` (무대 UI), `reportist-ai-gateway/src/domain/stock-stage/` (위원회 LLM 릴레이), `reportist-analyzer/app/domains/stock_tools/` (데이터 도구), `toss-broker/` (로컬 PC 전용 Bun+Elysia 자립형 오케스트레이터 & 실계좌 집행기)
+> **외부 레거시 의존성**: 없음 — 모든 일봉 데이터 수집·심의·실계좌 주문·손절 감시가 `seedtick` 내부에서 완결돼요.
 
 ---
 
@@ -15,8 +16,8 @@
 | :--- | :--- | :--- |
 | 보유 기간 | 당일 (분봉·장초반 ORB) | 며칠 ~ 몇 주 (일봉·주봉) |
 | LLM 속도 문제 | 릴레이 1회 수십 초 → 타점이 지나감 | 장 마감 후 여유 있게 심의 → 속도 무관 |
-| 데이터 궁합 | 미국 종목 수급·호가 미제공 | 일봉·실적·거장 리포트·뉴스 등 Seedtick 자산 그대로 활용 |
-| 실전 검증 | laya 1시간 단타 OOS 승률 24.8%, 누적 손실 | laya도 단타 은퇴, 일봉 스윙만 생존 |
+| 데이터 궁합 | 미국 종목 수급·호가·1분봉 틱 필요 | 일봉·주봉·실적·거장 리포트·뉴스 등 Seedtick 자산만으로 완결 |
+| 운영 복잡도 | 별도 틱 수집기·재학습 파이프라인 상시 필요 | ML 학습·틱 로거 없음 — `toss-broker` 로컬 데몬 1개로 하루 사이클 자립 |
 
 ## 3. 핵심 아이디어: 시장의 4계절과 주식 비중
 
@@ -74,10 +75,10 @@ flowchart LR
 | 1 | 실매매 시장 | **미국 먼저** (토스 소수점 주문·USD 계좌). 국내는 분석 무대만 |
 | 2 | 종목 유니버스 | S&P 500 + 나스닥 100 합집합 (약 520종목), 가격 $5 이상·일 거래대금 $20M 이상 |
 | 3 | 심의 주기 | 시장 데스크·보유 관리는 매일, 신규 종목 전체 심의는 주 1회 + 계절 변경·손절 발생 시 수시 |
-| 4 | 실계좌 투입 단계 | 섀도(가상 원장) 4~8주 → 계좌 30% → 전체 ([architecture.md](./architecture.md#8-단계별-도입과-승격-기준)) |
-| 5 | 기존 `laya v3.0` | 섀도 기간에는 비교 기준선(벤치마크)으로만 병행, 승격 후 은퇴 |
+| 4 | 실계좌 투입 단계 | **Phase 0(연결·드라이런 1~3일) → Phase 1(소액 실전 20~30% 캡, 또는 원할 시 SHADOW 선택 검증) → Phase 2(100% 상시 운용)** ([architecture.md](./architecture.md#8-자립형-도입과-단계별-비중-확대)) |
+| 5 | 성과 비교 벤치마크 | **SPY (S&P 500) · QQQ (Nasdaq 100)** — 외부 매매 프로세스 병행 없이 단일 `toss-broker`만 운용 (토스 OAuth 단일 토큰 충돌 원천 방지) |
 | 6 | 신규 동물 3종 | `eagle`(독수리), `turtle`(거북이), `beaver`(비버)를 `@seedtick/dialogue-engine` 종 목록에 추가 |
-| 7 | 실계좌 집행기 위치·스택 | `seedtick/toss-broker/` 신규 추가 (**Bun + Elysia + TypeScript**, `laya-fine-tuning`의 `toss_broker.py`/`auth.py` 이식). 토스 API 고정 IP 및 상시 손절 감시를 위해 **로컬 PC 실행**을 기본으로 하되, 추후 VPS/프록시 이관 호환 구조로 설계 |
+| 7 | 실계좌 집행기 위치·스택 | `seedtick/toss-broker/` (**Bun + Elysia + TypeScript**, 로컬 PC 전용). 토스 API 고정 IP·단일 OAuth 토큰·장중 30초 손절 감시·일일 배치/심의 자동 트리거를 **프로세스 1개**로 통합 처리하며, 추후 고정 IP VPS 이관 호환 구조 유지 |
 | 8 | 가드레일 문서 정리 | 구현 착수 시 `docs/rules/safety-rules.md`·`AGENTS.md`에 *"웹 배포 서비스는 주문 금지 유지, 로컬 전용 `toss-broker/`만 개인 실계좌 집행 예외"* 명시 |
 
 ## 8. 출처 고지

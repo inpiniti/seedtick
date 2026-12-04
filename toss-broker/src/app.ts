@@ -2,6 +2,7 @@
 
 import { Elysia, t } from 'elysia';
 import type { BrokerEnvConfig } from './config/env.ts';
+import type { DailyOrchestrator } from './engine/dailyOrchestrator.ts';
 import type { SwingExecutor } from './engine/executor.ts';
 import type { TossAuthManager } from './toss/authManager.ts';
 import { getUsDateFromDt, isInFractionalOrderWindow } from './toss/marketCalendar.ts';
@@ -13,10 +14,11 @@ export interface BrokerAppDeps {
   authManager: TossAuthManager;
   tossClient: TossClient;
   executor: SwingExecutor;
+  orchestrator?: DailyOrchestrator;
 }
 
 export function createBrokerApp(deps: BrokerAppDeps) {
-  const { config, authManager, tossClient, executor } = deps;
+  const { config, authManager, tossClient, executor, orchestrator } = deps;
 
   return new Elysia()
     .get('/health', () => ({
@@ -67,6 +69,27 @@ export function createBrokerApp(deps: BrokerAppDeps) {
           const snapshot = await executor.syncPortfolioSnapshot();
           return { ok: true, snapshot };
         })
+        .get('/orchestrator', () => ({
+          enabled: orchestrator?.isEnabled() ?? false,
+          completedKeys: orchestrator?.getCompletedKeys() ?? [],
+        }))
+        .post(
+          '/run-cycle',
+          async ({ body, set }) => {
+            if (!orchestrator) {
+              set.status = 503;
+              return { ok: false, error: 'ORCHESTRATOR_NOT_CONFIGURED' };
+            }
+            const result = await orchestrator.runCycle(new Date(), body?.force ?? false);
+            return {
+              ok: result.steps.every((s) => s.ok),
+              ...result,
+            };
+          },
+          {
+            body: t.Optional(t.Object({ force: t.Optional(t.Boolean()) })),
+          }
+        )
         .post(
           '/execute',
           async ({ body, set }) => {

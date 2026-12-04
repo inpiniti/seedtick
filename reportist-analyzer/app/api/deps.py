@@ -11,6 +11,8 @@ Supabase JWT를 검증하고 user_profiles.is_admin 플래그를 확인한다.
 from __future__ import annotations
 
 import logging
+import secrets
+from typing import Annotated
 
 import httpx
 from fastapi import Depends, Header, HTTPException, status
@@ -33,6 +35,11 @@ async def get_current_user(
     authorization: str | None = Header(default=None),
 ) -> dict:
     """Bearer Supabase JWT를 검증하고 Supabase user 객체 반환."""
+    # 로컬 toss-broker 전용 서비스 토큰: Supabase Auth 없이 관리 배치만 호출한다.
+    bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    if settings.SWING_BATCH_TOKEN and secrets.compare_digest(bearer, settings.SWING_BATCH_TOKEN):
+        return {"id": "swing-batch-service", "is_admin": True, "service": True}
+
     if not _admin_auth_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -65,7 +72,7 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="인증 서버 확인 중 오류가 발생했습니다.",
-        )
+        ) from e
 
     if res.status_code != 200:
         raise HTTPException(
@@ -78,7 +85,7 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="인증 응답을 확인할 수 없습니다.",
-        )
+        ) from None
     if not user or not user.get("id"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -87,8 +94,10 @@ async def get_current_user(
     return user
 
 
-async def require_admin(user: dict = Depends(get_current_user)) -> dict:
+async def require_admin(user: Annotated[dict, Depends(get_current_user)]) -> dict:
     """is_admin 플래그 확인. 일반 계정은 403."""
+    if user.get("service") and user.get("is_admin"):
+        return user
     try:
         client = create_client(
             settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY
@@ -105,7 +114,7 @@ async def require_admin(user: dict = Depends(get_current_user)) -> dict:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="관리자 확인 중 오류가 발생했습니다.",
-        )
+        ) from e
 
     data = getattr(row, "data", None)
     if isinstance(data, list):

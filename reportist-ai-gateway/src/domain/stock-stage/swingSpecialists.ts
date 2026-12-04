@@ -61,7 +61,7 @@ const SPECIALIST_SEEDS: SpecialistSeed[] = [
     desk: 'market',
     deskLabel: 'A. 시장 국면',
     role: '시장폭·다이버전스 탐지관',
-    book: '미너비니 · 오닐(내부 건전성) · laya market_breadth',
+    book: '미너비니 · 오닐(내부 건전성) · 시장폭 다이버전스',
     tools: ['get_market_breadth'],
     focus: '유니버스 50/200일선 상회 비율, 52주 신고가-신저가, 지수와의 다이버전스를 점검한다.',
     resultShape:

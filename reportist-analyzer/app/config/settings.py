@@ -95,6 +95,8 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     # 관리자 JWT 검증용 anon 키 (Auth /auth/v1/user 호출 시 apikey 헤더에 사용)
     SUPABASE_ANON_KEY: str = ""
+    # 로컬 toss-broker가 일일 배치 스냅샷을 호출할 때 쓰는 서비스 토큰
+    SWING_BATCH_TOKEN: str = ""
 
     # 알림
     DISCORD_WEBHOOK_URL: str = ""

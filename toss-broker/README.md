@@ -7,7 +7,8 @@
 
 - `authManager.ts`: 토스 OAuth2 `client_credentials` 단일 토큰 관리 (20시간 선제 갱신 + 401 단일 락 재발급)
 - `marketCalendar.ts`: 토스 미국장 달력(`/api/v1/market-calendar/US`) 파싱 및 서머타임·소수점 거래창 계산
-- `tossClient.ts`: `laya-fine-tuning/toss_broker.py` 기반 잔고·매수여력·환율·실시간 시세·소수점 시장가 매수/매도
+- `tossClient.ts`: 잔고·매수여력·환율·실시간 시세·소수점 시장가 매수/매도 (단일 OAuth 토큰)
+- `dailyOrchestrator.ts`: 미국장 달력 기반 단독 데몬 — 장마감 배치 스냅샷 → 잔고 동기화 → 위원회 심의 → 소수점 거래창 집행 → 주간 복기를 `us_date`당 1회 멱등 자동 실행 (`AUTO_ORCHESTRATE=false`로 비활성화 가능)
 - `constitution.ts`: 리스크 헌법 R1~R10 결정론적 검증기
 - `shadowLedger.ts`: `SWING_MODE=SHADOW` 시 실제 시세 기반 가상 원장 체결·평가
 - `executor.ts`: `SwingPlan` 소비 → 헌법 검증 → 매도 → 3초 대기 → 매수 집행 → `swing_executions` 기록

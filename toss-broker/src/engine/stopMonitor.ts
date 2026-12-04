@@ -2,9 +2,9 @@
 
 import { buildClientOrderId, enforceHardStopFloor } from '../risk/constitution.ts';
 import type { SupabaseSync } from '../storage/supabaseSync.ts';
-import { getUsDateFromDt } from '../toss/marketCalendar.ts';
+import { getUsDateFromDt, isInRegularSession } from '../toss/marketCalendar.ts';
 import type { TossClient } from '../toss/tossClient.ts';
-import type { ExecutionMode, ExecutionRecord } from '../types.ts';
+import type { ExecutionMode, ExecutionRecord, UsSessionDetails } from '../types.ts';
 import type { SwingExecutor } from './executor.ts';
 import type { ShadowLedger } from './shadowLedger.ts';
 
@@ -21,7 +21,9 @@ export class StopMonitor {
   private readonly supabaseSync: SupabaseSync;
   private readonly shadowLedger: ShadowLedger;
   private readonly executor: SwingExecutor;
+  private readonly requireRegularSession: boolean;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private sessionCache: { usDate: string; session: UsSessionDetails | null } | null = null;
 
   constructor(params: {
     mode: ExecutionMode;
@@ -29,15 +31,26 @@ export class StopMonitor {
     supabaseSync: SupabaseSync;
     shadowLedger: ShadowLedger;
     executor: SwingExecutor;
+    requireRegularSession?: boolean;
   }) {
     this.mode = params.mode;
     this.tossClient = params.tossClient;
     this.supabaseSync = params.supabaseSync;
     this.shadowLedger = params.shadowLedger;
     this.executor = params.executor;
+    this.requireRegularSession = params.requireRegularSession ?? true;
   }
 
   async checkOnce(now: Date = new Date()): Promise<StopTriggerResult[]> {
+    // 장외에는 토스 API를 호출하지 않는다 (정규장 30초 감시만 허용).
+    if (this.requireRegularSession) {
+      const usDate = getUsDateFromDt(now);
+      if (this.sessionCache?.usDate !== usDate) {
+        this.sessionCache = { usDate, session: await this.tossClient.getUsCalendar(usDate) };
+      }
+      if (!isInRegularSession(this.sessionCache.session, now)) return [];
+    }
+
     const portfolio = await this.executor.syncPortfolioSnapshot();
     if (portfolio.holdings.length === 0) return [];
 

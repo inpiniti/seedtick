@@ -2,12 +2,12 @@
 
 import { createBrokerApp } from './app.ts';
 import { loadBrokerEnv } from './config/env.ts';
+import { DailyOrchestrator } from './engine/dailyOrchestrator.ts';
 import { SwingExecutor } from './engine/executor.ts';
 import { ShadowLedger } from './engine/shadowLedger.ts';
 import { StopMonitor } from './engine/stopMonitor.ts';
 import { SupabaseSync } from './storage/supabaseSync.ts';
 import { TossAuthManager } from './toss/authManager.ts';
-import { getUsDateFromDt, isInFractionalOrderWindow } from './toss/marketCalendar.ts';
 import { TossClient } from './toss/tossClient.ts';
 
 declare const Bun: {
@@ -63,23 +63,9 @@ const stopMonitor = new StopMonitor({
   executor,
 });
 
-const app = createBrokerApp({ config, authManager, tossClient, executor });
+const orchestrator = new DailyOrchestrator({ config, tossClient, executor });
 
-async function runScheduledTick(): Promise<void> {
-  try {
-    const usDate = getUsDateFromDt();
-    const session = await tossClient.getUsCalendar(usDate);
-    if (!isInFractionalOrderWindow(session)) return;
-    if (!supabaseSync.isConfigured()) return;
-
-    const pending = await supabaseSync.fetchLatestPendingPlan(config.swingMode);
-    if (pending) {
-      await executor.executePlan(pending, { dryRun: false });
-    }
-  } catch (error) {
-    console.error('[toss-broker] 스케줄러 계획 소비 실패:', error);
-  }
-}
+const app = createBrokerApp({ config, authManager, tossClient, executor, orchestrator });
 
 if (import.meta.main) {
   const server = Bun.serve({
@@ -88,11 +74,14 @@ if (import.meta.main) {
     hostname: config.host,
   });
   stopMonitor.start(30_000);
+  // 하나의 데몬이 달력·배치·심의·손절·집행을 모두 책임진다.
   setInterval(() => {
-    void runScheduledTick();
+    void orchestrator.tick().catch((error) => {
+      console.error('[toss-broker] 일일 오케스트레이션 실패:', error);
+    });
   }, 60_000);
   console.info(
-    `[toss-broker] Running locally at http://${server.hostname}:${server.port} (mode=${config.swingMode})`
+    `[toss-broker] Running locally at http://${server.hostname}:${server.port} (mode=${config.swingMode}, autoOrchestrate=${config.autoOrchestrate})`
   );
 }
 

@@ -1,6 +1,6 @@
 """순수 결정론적 스윙 퀀트 계산 모듈 (외부 네트워크/브로커 I/O 없음).
 
-`laya-fine-tuning/swing_factors.py`의 고유 모멘텀(idio_ir_120/60)·유동성·국면 로직과
+고유 모멘텀(idio_ir_120/60)·유동성·국면 로직과
 24권 스윙 전략서(VCP·분배일·FTD·포켓 피봇·역변동성 사이징·리스크 헌법)를 순수 파이썬으로 구현한다.
 """
 
@@ -43,7 +43,7 @@ SECTOR_ETFS: list[tuple[str, str]] = [
     ("XLC", "Comm"),
 ]
 
-# laya-fine-tuning 기본 유니버스 + S&P500/나스닥100 핵심 대표 대형주 (오프라인 폴백 겸용)
+# S&P500/나스닥100 핵심 대표 대형주 유니버스 (오프라인 폴백 겸용)
 DEFAULT_US_UNIVERSE: list[tuple[str, str, str]] = [
     ("AAPL", "Apple", "Tech"),
     ("MSFT", "Microsoft", "Tech"),
@@ -434,7 +434,7 @@ def compute_swing_candidates_from_bars(
     focus_sectors: list[str] | None = None,
     limit: int = 12,
 ) -> tuple[int, int, list[SwingCandidateItem]]:
-    """laya-fine-tuning/swing_factors.py + 미너비니 트렌드 템플릿(0~8점) 결합 스캐너."""
+    """고유 모멘텀 팩터 + 미너비니 트렌드 템플릿(0~8점) 결합 스캐너."""
     spy_closes = [float(c["close"]) for c in spy_candles]
     spy_rets = [
         (spy_closes[i] / spy_closes[i - 1] - 1.0)
@@ -529,7 +529,7 @@ def compute_swing_candidates_from_bars(
     if not raw_rows:
         return scanned, 0, []
 
-    # 횡단면 순위 계산 (1~99 백분위 및 laya v3 factor_score)
+    # 횡단면 순위 계산 (1~99 백분위 및 스윙 팩터 점수)
     def _pct_ranks(key: str, higher_better: bool = True) -> dict[str, float]:
         ordered = sorted(raw_rows, key=lambda r: float(r[key]), reverse=not higher_better)
         n = max(1, len(ordered) - 1)

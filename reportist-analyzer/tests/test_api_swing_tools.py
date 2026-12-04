@@ -3,7 +3,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.deps import require_admin
+from app.api.deps import get_current_user, require_admin
 from app.domains.report.datapack_builder import DataPackBuilder
 from app.domains.screener.chart_service import ChartService
 from app.domains.screener.clients.dataroma import DataromaClient
@@ -318,6 +318,38 @@ async def test_swing_batch_snapshot_requires_admin_and_runs(monkeypatch, admin_o
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         unauth = await ac.post("/api/tools/swing/batch/snapshot")
         assert unauth.status_code in (401, 503)
+
+
+@pytest.mark.asyncio
+async def test_swing_batch_snapshot_accepts_local_broker_service_token(monkeypatch):
+    """로컬 toss-broker가 서비스 토큰으로 배치 스냅샷을 호출할 수 있다."""
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "SWING_BATCH_TOKEN", "local-batch-secret")
+
+    async def fake_chart(self, ticker, range_period="6mo", interval="1d"):
+        return _yahoo_chart_payload(ticker, 230, 100.0)
+
+    async def fake_news(self, client, ticker, yahoo_symbol=None, company_name=None):
+        return []
+
+    monkeypatch.setattr(ChartService, "fetch_raw_yahoo_chart", fake_chart)
+    monkeypatch.setattr(DataPackBuilder, "_fetch_news", fake_news)
+    monkeypatch.setattr(supabase_repo, "get_latest_swing_market_snapshot", lambda m="US": None)
+    monkeypatch.setattr(supabase_repo, "upsert_swing_market_snapshot", lambda row: True)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        res = await ac.post(
+            "/api/tools/swing/batch/snapshot",
+            params={"market": "US", "max_symbols": 5},
+            headers={"Authorization": "Bearer local-batch-secret"},
+        )
+        assert res.status_code == 200
+        assert res.json()["saved_to_supabase"] is True
+
+    service_user = await get_current_user(authorization="Bearer local-batch-secret")
+    assert service_user["service"] is True
+    assert await require_admin(service_user) is service_user
 
 
 @pytest.mark.asyncio

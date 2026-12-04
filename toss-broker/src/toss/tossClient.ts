@@ -1,4 +1,4 @@
-// toss/tossClient.ts - 토스증권 Open API 클라이언트 (laya-fine-tuning/toss_broker.py 이식)
+// toss/tossClient.ts - 토스증권 Open API 클라이언트 (단일 OAuth 토큰)
 
 import type { UsSessionDetails } from '../types.ts';
 import type { TossAuthManager } from './authManager.ts';

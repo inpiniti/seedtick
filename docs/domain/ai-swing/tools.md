@@ -36,7 +36,7 @@
 | # | 함수명 & 엔드포인트 | 담당 동물 | 입력 | 핵심 출력 필드 | 데이터 원천 | 상태 |
 | :---: | :--- | :--- | :--- | :--- | :--- | :---: |
 | 7 | `get_sector_rotation`<br/>`GET /api/tools/swing/sectors` | 토끼 | `market: US\|KR` | `sectors[]` (`etf`, `name`, `ret_1w`, `ret_1m`, `ret_3m`, `rs_vs_spy_1m`, `rs_vs_spy_3m`, `above_ma50_pct`, `new_high_pct`, `rank`), `top_themes[]` | 미국 11개 SPDR 섹터 ETF (`XLK, XLF, XLE, XLV, XLI, XLY, XLP, XLU, XLB, XLRE, XLC`) + 뉴스 키워드 | **신규** |
-| 8 | `scan_swing_candidates`<br/>`GET /api/tools/swing/scan` | 강아지 | `market`, `season`, `focus_sectors[]`, `limit=12` | `scanned_count`, `passed_count`, `candidates[]` (`symbol`, `name`, `sector`, `close`, `med_dvol_20m`, `rs_rank_120d`, `rs_rank_60d`, `trend_template_score`(0~8), `dist_52w_high_pct`, `dist_52w_low_pct`, `natr_14`, `ret_5d`, `setup_hint`) | 일일 배치 스냅샷 (`swing_universe_daily`: 유니버스 520종목 일봉 계산; `laya`의 `swing_factors.py` 고유모멘텀·유동성 계산식 참고) | **신규**<br/>(기존 `/hot-movers` 대체) |
+| 8 | `scan_swing_candidates`<br/>`GET /api/tools/swing/scan` | 강아지 | `market`, `season`, `focus_sectors[]`, `limit=12` | `scanned_count`, `passed_count`, `candidates[]` (`symbol`, `name`, `sector`, `close`, `med_dvol_20m`, `rs_rank_120d`, `rs_rank_60d`, `trend_template_score`(0~8), `dist_52w_high_pct`, `dist_52w_low_pct`, `natr_14`, `ret_5d`, `setup_hint`) | 일일 배치 스냅샷 (`swing_market_snapshots`: 유니버스 일봉 기반 고유모멘텀·유동성·트렌드 템플릿 계산) | **신규**<br/>(기존 `/hot-movers` 대체) |
 
 ---
 
@@ -70,7 +70,7 @@
 | # | 함수명 & 엔드포인트 | 담당 동물 | 입력 | 핵심 출력 필드 | 데이터 원천 | 상태 |
 | :---: | :--- | :--- | :--- | :--- | :--- | :---: |
 | 20 | `get_recent_decisions`<br/>`GET /api/tools/swing/history/decisions` | 독수리 | `days: int = 10` | `decisions[]`(`date`, `season`, `confidence`, `target_exposure_pct`, `orders_count`), `season_flip_count_10d`(잦은 계절 번복 감지용) | Supabase `swing_plans` | **재활용/신규 테이블** |
-| 21 | `get_performance_metrics`<br/>`GET /api/tools/swing/history/performance` | 독수리 | `days: int = 30` | `return_pct`, `mdd_pct`, `win_rate_pct`, `avg_r`, `loss_streak`, `spy_return_pct`, `laya_v3_return_pct` | Supabase `swing_executions` + `swing_portfolio_snapshots` | **신규** |
+| 21 | `get_performance_metrics`<br/>`GET /api/tools/swing/history/performance` | 독수리 | `days: int = 30` | `return_pct`, `mdd_pct`, `win_rate_pct`, `avg_r`, `loss_streak`, `spy_return_pct`, `qqq_return_pct` | Supabase `swing_executions` + `swing_portfolio_snapshots` + SPY/QQQ 일봉 | **신규** |
 | 22 | `get_trade_journal`<br/>`GET /api/tools/swing/journal/trades` | 비버 | `days: int = 14` | `closed_trades[]`(`symbol`, `entry_date`, `exit_date`, `entry_price`, `exit_price`, `pnl_usd`, `pnl_pct`, `r_multiple`, `exit_reason`, `plan_id`, `entry_season`, `exit_season`), `open_trades[]` | Supabase `swing_executions` + `swing_plans` 조인 | **신규** |
 | 23 | `get_agent_accuracy_report`<br/>`GET /api/tools/swing/journal/agent-accuracy` | 비버 | `days: int = 30` | `agents[]`(`agentId`, `total_calls`, `favorable_avg_ret_5d`, `caution_avg_ret_5d`, `caution_stopout_avoid_rate`, `brier_like_calibration`), `season_accuracy{}` | Supabase `swing_deliberation_logs` + 이후 실제 수익률 사후 매칭 | **신규** |
 

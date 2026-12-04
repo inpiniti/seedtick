@@ -841,13 +841,17 @@ class SwingToolsService:
             else:
                 break
 
-        spy_bars = await self._fetch_daily_candles("SPY", "3mo")
-        spy_ret: float | None = None
-        if len(spy_bars) >= 2:
-            idx = max(0, len(spy_bars) - min(len(spy_bars), days))
-            base = float(spy_bars[idx]["close"])
-            if base > 0:
-                spy_ret = round((float(spy_bars[-1]["close"]) / base - 1.0) * 100.0, 2)
+        def benchmark_return(bars: list[dict]) -> float | None:
+            if len(bars) < 2:
+                return None
+            idx = max(0, len(bars) - min(len(bars), days))
+            base = float(bars[idx]["close"])
+            if base <= 0:
+                return None
+            return round((float(bars[-1]["close"]) / base - 1.0) * 100.0, 2)
+
+        spy_ret = benchmark_return(await self._fetch_daily_candles("SPY", "3mo"))
+        qqq_ret = benchmark_return(await self._fetch_daily_candles("QQQ", "3mo"))
 
         return PerformanceMetricsResponse(
             days=days,
@@ -857,6 +861,7 @@ class SwingToolsService:
             avg_r=avg_r,
             loss_streak=streak,
             spy_return_pct=spy_ret,
+            qqq_return_pct=qqq_ret,
             available=True,
         )
 

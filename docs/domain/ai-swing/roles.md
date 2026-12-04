@@ -45,7 +45,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **1. 올빼미** (`owl`) | **지수 추세·4단계 판정관**<br/>미너비니(주가 4단계), 정경재(이평 배열), 리버모어(최소 저항선) | S&P500(SPY)·나스닥(QQQ)·러셀(IWM) 일봉·주봉, 20/50/150/200일선, 각 이평 20일 기울기, 52주 고점 대비 낙폭 | `get_index_stage(market)` | `stage`(1~4단계), `ma_alignment`(정배열/역배열/수렴/확산), `slope_200d`, `season_vote`(빙하기/해빙기/호황기/반락기) |
 | **2. 북극곰** (`polar-bear`) | **분배일·팔로스루 데이 감시관**<br/>윌리엄 오닐(시장 방향 M, 분배일·FTD) | SPY·QQQ 최근 25거래일 일봉 OHLCV, 전일 대비 등락률·거래량 증감, 랠리 시도 일수, 팔로스루 데이(FTD) 발생 이력 | `get_distribution_and_ftd(market)` | `distribution_days_25d`(정수), `market_status`(확인된 상승/압박받는 상승/조정/랠리 시도), `ftd_date`, `ftd_valid`(bool), `season_vote` |
-| **3. 사슴** (`deer`) | **시장폭(Breadth)·다이버전스 탐지관**<br/>미너비니·오닐(내부 건전성), laya `market_breadth` | 유니버스(약 520종목) 중 20/50/200일선 상회 비율 시계열, 52주 신고가/신저가 종목 수, 지수 vs 시장폭 20일 다이버전스 | `get_market_breadth(market)` | `above_ma50_pct`, `above_ma200_pct`, `new_high_low_ratio`, `divergence`(강세/약세/없음), `season_vote` |
+| **3. 사슴** (`deer`) | **시장폭(Breadth)·다이버전스 탐지관**<br/>미너비니·오닐(내부 건전성) | 유니버스(약 520종목) 중 20/50/200일선 상회 비율 시계열, 52주 신고가/신저가 종목 수, 지수 vs 시장폭 20일 다이버전스 | `get_market_breadth(market)` | `above_ma50_pct`, `above_ma200_pct`, `new_high_low_ratio`, `divergence`(강세/약세/없음), `season_vote` |
 | **4. 판다** (`panda`) | **거시경제·금리·환율·이벤트 분석관**<br/>캐시 리엔(글로벌 거시·FX·지표 이벤트) | 미 국채 10Y/2Y 금리·장단기차, 달러인덱스(DXY), USD/KRW 추세, 향후 10거래일 FOMC/CPI/고용 일정, 주요 매크로 뉴스 요약 | `get_macro_regime()`, `get_macro_calendar(days=10)` | `rate_pressure`(우호/중립/경계), `fx_krw_trend`, `upcoming_macro_risk`(high/med/low), `macro_events[]`, `season_vote` |
 | **5. 개구리** (`frog`) | **시장 심리·변동성·힘의 균형 감시관**<br/>김진수(힘의 균형점), 마크 더글라스(군중 심리) | VIX 지수·20일 평균 대비 위치·기간구조(VIX/VIX3M), 공포·탐욕 지표(또는 대용 풋콜·하이일드 스프레드), 지수 20일 과매수/과매도 | `get_sentiment_volatility(market)` | `vix_level`, `vix_regime`(안정/경계/패닉/완화), `crowd_zone`(극단공포/중립/극단탐욕), `turning_signal`(바닥완화/과열경고/없음), `season_vote` |
 
@@ -91,7 +91,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **17. 독수리** (`eagle`★) | **레드팀 반대 심문·심리 함정 감시관**<br/>마크 더글라스(확증편향·과신 통제), 올리버 벨레즈(심리 함정) | Desk A~D 전체 의견 요약, 최근 30일 계좌 성과·연패 여부·MDD, 직전 5일 계절 판정 이력(잦은 번복 여부), 반박 대상(계절 판정·각 매수 후보) | `get_recent_decisions(days=10)`, `get_performance_metrics(days=30)` | `challenges[]`(대상, 반박 논거, `severity`: low/med/high), `bias_warnings[]`(과신/추격/잦은 전환/섹터 편중), `veto_recommendations[]` |
 | **18. 펭귄** (`penguin`) | **위원장·최종 계절 판정 & SwingPlan 확정관**<br/>리버모어(인내·원칙), 마크 더글라스(일관성) | Desk A 5마리 계절 투표, Desk C~D 심사·비중·보유안, 독수리(17번) 반박안, 현재 계좌·리스크 헌법 한도 | *(직접 외부 조회 없음 — 이전 데스크 결과 종합)* | `market_season`, `season_confidence`, `target_equity_exposure_pct`, `orders[]`(매도/축소/신규/불타기), `watchlist[]`, `summary_3lines` |
-| **19. 비버** (`beaver`★) | **매매 일지·주간 오답노트 복기관**<br/>올리버 벨레즈(거래일지), 마크 미너비니(사후 복기) | 주간 체결 내역(`swing_executions`), 청산 손익(R배수), 당시 각 동물의 `verdict`·`confidence`, 벤치마크(SPY, laya v3.0) 대비 성과 | `get_trade_journal(days=14)`, `get_agent_accuracy_report(days=30)` | `weekly_stats`(승률, 평균 R, 손익비, 계절별 손익), `best_and_worst_trades[]`, `agent_calibration_notes[]`, `rule_adjustment_proposals[]` |
+| **19. 비버** (`beaver`★) | **매매 일지·주간 오답노트 복기관**<br/>올리버 벨레즈(거래일지), 마크 미너비니(사후 복기) | 주간 체결 내역(`swing_executions`), 청산 손익(R배수), 당시 각 동물의 `verdict`·`confidence`, 벤치마크(SPY · QQQ) 대비 성과 | `get_trade_journal(days=14)`, `get_agent_accuracy_report(days=30)` | `weekly_stats`(승률, 평균 R, 손익비, 계절별 손익), `best_and_worst_trades[]`, `agent_calibration_notes[]`, `rule_adjustment_proposals[]` |
 
 ---
 

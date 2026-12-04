@@ -12,7 +12,7 @@
 | **웹/분석** | `reportist-analyzer/` | Python · FastAPI (로컬/HF Space) | 520종목 일일 배치 스냅샷, 23개 스윙 도구 API, Supabase 읽기/쓰기 | 토스 브로커 키 보관, 주문 발주 코드 |
 | **웹/분석** | `reportist-ai-gateway/` | Bun · Elysia · TS (로컬/Vercel) | 19마리 동물 위원회 오케스트레이션(Desk A~E), 모델 페일오버, `SwingPlan` 생성 | 임의 주문, 리스크 헌법 우회 |
 | **웹/분석** | `reportist-ai-stock/` | Vite · React 19 (로컬/Vercel) | 4계절 대시보드 + 동물 위원회 무대 리플레이 UI (`@seedtick/dialogue-engine`) | 실계좌 주문 버튼 노출 |
-| **로컬 전용** | **`toss-broker/` (신규)** | **Bun · Elysia · TS (로컬 PC 전용, 비배포)** | 토스 OAuth 단일 토큰 관리, 잔고 스냅샷 업로드, `SwingPlan` 폴링, **리스크 헌법 검증**, 토스 소수점 실주문, 장중 30초 손절 감시, 체결 로그 업로드 | LLM 직접 호출 (주문·손절 경로는 100% 결정론), 공개 인터넷 무인증 노출, `.env`·체결 데이터 커밋 |
+| **로컬 전용** | **`toss-broker/`** | **Bun · Elysia · TS (로컬 PC 전용, 비배포)** | 토스 OAuth 단일 토큰 관리, 일일 배치/위원회 자동 오케스트레이션(`dailyOrchestrator`), 잔고 스냅샷 업로드, `SwingPlan` 소비 & **리스크 헌법 검증**, 토스 소수점 실주문, 정규장 30초 손절 감시, 체결 로그 업로드 | LLM 직접 추론 (주문·손절 경로는 100% 결정론), 공개 인터넷 무인증 노출, `.env`·체결 데이터 커밋 |
 
 > **왜 `toss-broker/`는 Vercel이 아닌 로컬 PC에서 돌리나?**
 > ① 토스증권 Open API(`openapi.tossinvest.com`)는 **사전 등록한 고정 공인 IP**가 아니면 `403` 차단 (Vercel Hobby 미지원, Pro 애드온 $100/월), ② 클라이언트당 유효 OAuth 토큰이 1개뿐이라 단일 상시 프로세스가 안전, ③ 장중 30초 간격 `-8%` 손절 감시 루프 필요.
@@ -40,12 +40,14 @@ flowchart TB
     T5["swing_executions"]
   end
 
-  subgraph BROKER["seedtick/toss-broker (로컬 PC 전용 · Bun+Elysia :3100 · 비배포)"]
-    SC["scheduler.ts<br/>미국장 달력 · 토큰 갱신 · 시간창"]
-    EX["executor.ts<br/>리스크 헌법 검증 + 장중 손절 감시"]
-    CL["tossClient.ts<br/>토스증권 Open API (laya 이식)"]
-    API["index.ts (Elysia)<br/>로컬 상태·수동 동기화·킬스위치 API"]
+  subgraph BROKER["seedtick/toss-broker (로컬 PC 전용 · Bun+Elysia :3100 · 단독 데몬)"]
+    SC["dailyOrchestrator.ts<br/>미국장 달력 · 배치/심의 자동 트리거 · 시간창"]
+    EX["executor.ts & stopMonitor.ts<br/>리스크 헌법 검증 + 정규장 30초 손절 감시"]
+    CL["tossClient.ts<br/>토스증권 Open API (단일 OAuth 토큰)"]
+    API["app.ts (Elysia)<br/>로컬 상태·수동 사이클·킬스위치 API"]
     SC --> EX --> CL
+    SC -.->|POST /batch/snapshot| AN
+    SC -.->|POST /v1/swing/deliberate| GW
     API --> EX
   end
 
@@ -63,54 +65,60 @@ flowchart TB
 
 ## 3. `toss-broker/` 내부 구조 및 로컬 HTTP API
 
-`reportist-ai-gateway`와 동일한 Bun + Elysia + Biome 컨벤션을 따르고, `laya-fine-tuning`의 [toss_broker.py](file:///C:/Users/user/repositories/my/laya-fine-tuning/toss_broker.py)·[auth.py](file:///C:/Users/user/repositories/my/laya-fine-tuning/auth.py)·[market_utils.py](file:///C:/Users/user/repositories/my/laya-fine-tuning/market_utils.py) 로직을 TypeScript로 깔끔하게 이식해요.
+`reportist-ai-gateway`와 동일한 Bun + Elysia + Biome 컨벤션을 따르며, 외부 레거시 프로세스 없이 **로컬 PC 프로세스 1개(`toss-broker`)만으로 하루 스윙 사이클 전체를 자립 운용**해요.
 
 ```text
 toss-broker/
-├── package.json                 # Bun, Elysia, @supabase/supabase-js, Biome
+├── package.json                 # Bun, Elysia, Biome
 ├── tsconfig.json
-├── .env.example                 # TOSS_CLIENT_ID/SECRET, SUPABASE_*, BROKER_API_TOKEN, SWING_MODE, KILL_SWITCH
+├── .env.example                 # TOSS_CLIENT_ID/SECRET, SUPABASE_*, ANALYZER_URL, GATEWAY_URL, BROKER_API_TOKEN, SWING_MODE, KILL_SWITCH
 ├── .gitignore                   # .env*, data/ 차단
 ├── src/
-│   ├── index.ts                 # Elysia 서버 (127.0.0.1:3100 바인딩, Bearer 인증) + 스케줄러 부팅
+│   ├── index.ts                 # Elysia 서버 (127.0.0.1:3100 바인딩, Bearer 인증) + 데몬 루프 부팅
+│   ├── app.ts                   # 로컬 관리 HTTP API (/health, /v1/broker/*)
 │   ├── toss/
 │   │   ├── authManager.ts       # OAuth2 client_credentials 단일 토큰 발급·20h 선제 갱신·401 재시도 락
-│   │   ├── marketCalendar.ts    # GET /api/v1/market-calendar/US 파싱·서머타임·소수점 거래창 계산
+│   │   ├── marketCalendar.ts    # GET /api/v1/market-calendar/US 파싱·서머타임·정규장/소수점 거래창 계산
 │   │   └── tossClient.ts        # holdings, buying-power, sellable-quantity, exchange-rate, prices, orders, fractional buy/sell
 │   ├── risk/
 │   │   └── constitution.ts      # 리스크 헌법 10조(R1~R10) 순수 함수 검증기 (단위 테스트 100%)
 │   ├── engine/
+│   │   ├── dailyOrchestrator.ts # 장마감 배치·동기화·위원회 심의·주간 복기 자동 스케줄러 (us_date 멱등성)
 │   │   ├── shadowLedger.ts      # mode=SHADOW 시 실제 시세 기반 가상 체결 원장
 │   │   ├── executor.ts          # SwingPlan 소비 → 헌법 검증 → 매도/매수 집행 → 실행 로그 업로드
-│   │   └── stopMonitor.ts       # 장중 30초 간격 holding_stops & -8% 비상손절 감시 (LLM 0%)
+│   │   └── stopMonitor.ts       # 정규장 30초 간격 holding_stops & -8% 비상손절 감시 (장외 호출 차단, LLM 0%)
 │   └── storage/
 │       └── supabaseSync.ts      # swing_plans 폴링, swing_portfolio_snapshots / swing_executions 업로드
 └── tests/
     ├── constitution.test.ts     # 리스크 헌법 R1~R10 경계값·거절 테스트
-    └── executor.test.ts         # 멱등성·추격금지·어닝블랙아웃·섀도 체결 모킹 테스트
+    ├── executor.test.ts         # 멱등성·추격금지·어닝블랙아웃·섀도 체결 모킹 테스트
+    └── orchestrator.test.ts     # 미국장 달력 기반 일일 자동 사이클·중복 방지·정규장 가드 테스트
 ```
 
 ### 로컬 관리 API (`127.0.0.1:3100`, `Authorization: Bearer <BROKER_API_TOKEN>` 필수)
 - `GET /health` — 프로세스·토큰 만료 잔여 시간·현재 모드(`SHADOW|LIVE`)·킬스위치 상태
-- `GET /v1/broker/status` — 최신 잔고·보유 종목·활성 손절선·오늘의 시장 세션 시간창
+- `GET /v1/broker/status` — 최신 잔고·보유 종목·활성 손절선·오늘의 시장 세션 시간창·오늘 오케스트레이션 상태
 - `POST /v1/broker/sync` — 즉시 토스 계좌 스냅샷 → `swing_portfolio_snapshots` 동기화
+- `POST /v1/broker/run-cycle` — 수동으로 즉시 `배치 스냅샷 → 잔고 동기화 → AI 위원회 심의` 실행
 - `POST /v1/broker/execute` — 지정 `plan_id` 수동 드라이런/실행 (`dryRun: true` 기본)
 - `POST /v1/broker/kill-switch` — 긴급 매수 차단 토글 (`enabled: true|false`)
 
 ---
 
-## 4. 하루 · 주간 실행 타임라인 (KST 기준, 서머타임 자동 추적)
+## 4. 하루 · 주간 실행 타임라인 (KST 기준, `toss-broker` 단독 자동 오케스트레이션)
 
-`toss-broker/src/toss/marketCalendar.ts`(토스 미국장 달력 API)와 `reportist-analyzer`의 휴장일 가드를 사용해 주말·미국 공휴일은 자동 스킵해요.
+`toss-broker`의 `dailyOrchestrator.ts`가 토스 미국장 달력 API(`marketCalendar.ts`)로 주말·미국 공휴일·서머타임을 자동 감지해 하루 사이클 전체를 트리거해요. (별도 외부 크론이나 레거시 스케줄러 불필요)
 
-| 시점 (KST) | 실행 주체 | 수행 작업 |
+| 시점 (KST) | 트리거 → 실행 주체 | 수행 작업 |
 | :--- | :--- | :--- |
-| **장 마감 + 15분** (약 06:15) | `reportist-analyzer` | ① 유니버스(약 520종목) + 지수 + 섹터 ETF + 매크로 일봉 배치 → `swing_market_snapshots` 저장 |
-| **장 마감 + 25분** (약 06:25) | `toss-broker` | ② 토스 실계좌 잔고·보유·예수금·환율 조회 → `swing_portfolio_snapshots` 업로드 |
-| **장 마감 + 30분** (약 06:30) | `reportist-ai-gateway` | ③ **매일**: Desk A(5마리 계절 판정) + 코끼리(보유 건강) + 독수리 + 펭귄 → `SwingPlan` 생성<br/>④ **주 1회(월요일 마감 후) + 계절 변경/손절 발생일**: Desk B(토끼·강아지) + Desk C(후보별 6마리) + Desk D(고슴도치·거북이) 전체 심의 포함 |
-| **오전 (사용자 확인)** | `reportist-ai-stock` + Discord | ⑤ 로컬 UI 무대 리플레이로 오늘의 계절·종목·근거 확인. 필요 시 `toss-broker` 킬 스위치로 즉시 보류 |
-| **정규장 개장 + 1분 ~ 마감 - 62분** | `toss-broker` (`stopMonitor`) | ⑥ **장중 매 30초**: LLM 없이 코드만으로 `holding_stops` + `-8%` 비상손절 감시<br/>⑦ **정규장 마감 63~75분 전** (토스 소수점 거래창): 최신 `SwingPlan` 검증 후 매도 → 3초 대기 → 매수 집행 → `swing_executions` 업로드 |
-| **토요일 오전** | `reportist-ai-gateway` | ⑧ **비버(19번)** 주간 복기: `swing_executions` + `swing_deliberation_logs` 분석 → 주간 오답노트 및 동물별 정확도 리포트 발행 |
+| **장 마감 + 15분** (약 06:15 / 서머타임 05:15) | `toss-broker` → `reportist-analyzer` (`POST /api/tools/swing/batch/snapshot`) | ① 유니버스 일봉 + 지수 + 섹터 ETF + 매크로 스냅샷 → `swing_market_snapshots` 저장 |
+| **장 마감 + 20분** | `toss-broker` (`executor.syncPortfolioSnapshot`) | ② 토스 실계좌 잔고·보유·예수금·환율 조회 → `swing_portfolio_snapshots` 업로드 (기존 보유 종목 자동 인수 포함) |
+| **장 마감 + 25분** | `toss-broker` → `reportist-ai-gateway` (`POST /v1/swing/deliberate`) | ③ 19동물 AI 스윙 위원회 심의 실행 → `swing_plans`(`PENDING`) + `swing_deliberation_logs` 저장 + Discord 요약 알림 (`us_date`당 1회 멱등 실행) |
+| **오전 (사용자 확인)** | `reportist-ai-stock` + Discord | ④ 웹 UI 무대 리플레이로 오늘의 계절·종목·손절선 확인. 원치 않으면 `POST /v1/broker/kill-switch`로 당일 매수 보류 |
+| **정규장 개장 + 1분 ~ 마감 - 62분** | `toss-broker` (`stopMonitor` · `executor`) | ⑤ **정규장 한정 매 30초**: LLM 없이 코드만으로 `holding_stops` + `-8%` 비상손절 감시 (장외에는 토스 API 호출 중단)<br/>⑥ **소수점 거래창**: 최신 `PENDING` `SwingPlan` 헌법 검증 → 매도 → 3초 대기 → 매수 집행 → `swing_executions` 업로드 + Discord 알림 |
+| **토요일 오전 09:00** | `toss-broker` → `reportist-ai-gateway` (`POST /v1/swing/weekly-review`) | ⑦ **비버(19번)** 주간 복기: `swing_executions` + SPY/QQQ 벤치마크 대비 성과 및 오답노트 Discord 발송 |
+
+> **기존 보유 종목 자동 인수(Takeover)**: `toss-broker`를 처음 켤 때 토스 실계좌에 이미 보유 중인 미국 주식이 있으면 부팅 직후 `syncPortfolioSnapshot()`이 평단·수량을 읽어오고, `stopMonitor`가 즉시 평단 대비 `-8%` 하드 스톱을 걸며, 다음 심의에서 Desk D **코끼리(16번)**가 유지/축소/청산을 자동으로 관리해요.
 
 ---
 
@@ -190,16 +198,17 @@ toss-broker/
 
 ---
 
-## 8. 단계별 도입과 승격 기준
+## 8. 자립형 도입과 단계별 비중 확대
 
-LLM 기반 실계좌 매매는 한 번에 돈을 싣지 않고 **4단계 승격 게이트**를 거쳐요.
+토스증권 Open API는 클라이언트당 유효 OAuth 토큰이 1개뿐이므로 **다른 자동매매 프로세스와 절대 병행하지 않고 `toss-broker` 단독으로 운용**해요. 비교 벤치마크는 **SPY · QQQ**를 사용해요.
 
-| 단계 | 기간 / 범위 | 실계좌 동작 | 다음 단계 승격 조건 |
+| 단계 | 권장 기간 | `toss-broker` 설정 | 목표 및 다음 단계 조건 |
 | :--- | :--- | :--- | :--- |
-| **Stage 0: 구축 & 드라이런** | 1~2주 | 기존 `laya v3.0` 그대로 유지 | 23개 함수 단위 테스트 통과 · 19마리 릴레이 완주율 ≥ 95% · `toss-broker` 리스크 헌법 테스트 100% 통과 |
-| **Stage 1: 섀도 원장 검증** | **4 ~ 8주** | 실계좌는 기존 `v3.0`(또는 대기), `toss-broker`는 `SWING_MODE=SHADOW`로 실제 토스 시세 기준 가상 체결 | ① 20거래일 이상 무장애 완주<br/>② 리스크 헌법 위반 0건<br/>③ 섀도 Sharpe·MDD가 SPY 및 `laya v3.0` 대비 열위하지 않음<br/>④ 비버 복기에서 계절 판정의 치명적 휩소(주 2회 이상 번복) 없음 |
-| **Stage 2: 소액 실전 (30%)** | **4주** | `SWING_MODE=LIVE`, `LIVE_CAPITAL_CAP_PCT=0.30`으로 소수점 실주문 집행 | 슬리피지·체결 오차 정상 범위 · 장중 손절 정상 작동 · 비버 주간 복기 정상 |
-| **Stage 3: 전액 전환** | 상시 운용 | `LIVE_CAPITAL_CAP_PCT=1.00`, 기존 `laya-fine-tuning` 은퇴 | 월간 비버 복기 리포트로 동물별 프롬프트·도구 수치 지속 개선 |
+| **Phase 0: 연결 & 드라이런** | **1 ~ 3거래일** | `SWING_MODE=SHADOW` (또는 `POST /v1/broker/execute` `dryRun: true`) | ① 토스 OAuth 토큰 단독 갱신·잔고 동기화 정상<br/>② 자동 일일 사이클(스냅샷 → 위원회 심의 → `SwingPlan` 생성 → Discord 알림) 완주<br/>③ R1~R10 헌법 검증·장중 정규장 감시 로그 정상 |
+| **Phase 1: 소액 실전** | **2 ~ 4주** | `SWING_MODE=LIVE`, `LIVE_CAPITAL_CAP_PCT=0.20~0.30` | 소액 비중 캡 + `-8%` 강제 손절 + 킬 스위치 아래 실계좌 소수점 주문·슬리피지·장중 손절·비버 주간 복기 실전 검증 |
+| **Phase 2: 전액 상시 운용** | 상시 | `SWING_MODE=LIVE`, `LIVE_CAPITAL_CAP_PCT=1.00` | SPY·QQQ 대비 성과와 월간 비버 복기 리포트를 바탕으로 동물 프롬프트·도구 기준 지속 개선 |
+
+> **참고**: Phase 0에서 `SHADOW` 가상 원장 검증을 더 길게(1~4주) 보고 싶다면 `SWING_MODE=SHADOW`만 유지하면 되고, 코드 변경 없이 `.env`의 `SWING_MODE=LIVE`와 `LIVE_CAPITAL_CAP_PCT`만 조정해 즉시 Phase 1으로 전환할 수 있어요.
 
 ---
 

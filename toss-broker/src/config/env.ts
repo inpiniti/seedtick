@@ -20,6 +20,10 @@ export interface BrokerEnvConfig {
   supabaseServiceRoleKey: string;
   accountId: string;
   discordWebhookUrl: string;
+  analyzerUrl: string;
+  analyzerToken: string;
+  gatewayUrl: string;
+  autoOrchestrate: boolean;
 }
 
 function clampCap(raw: string | undefined, fallback: number): number {
@@ -59,5 +63,16 @@ export function loadBrokerEnv(
     supabaseServiceRoleKey: source.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
     accountId: source.SWING_ACCOUNT_ID?.trim() || 'default',
     discordWebhookUrl: source.DISCORD_WEBHOOK_URL?.trim() || '',
+    analyzerUrl: (
+      source.ANALYZER_URL?.trim() || 'https://younginpiniti-coin-bridge.hf.space'
+    ).replace(/\/+$/, ''),
+    analyzerToken: source.ANALYZER_BATCH_TOKEN?.trim() || '',
+    gatewayUrl: (source.GATEWAY_URL?.trim() || 'https://seedtick-ai-gateway.vercel.app').replace(
+      /\/+$/,
+      ''
+    ),
+    autoOrchestrate: !['false', '0', 'off'].includes(
+      (source.AUTO_ORCHESTRATE ?? '').trim().toLowerCase()
+    ),
   };
 }
