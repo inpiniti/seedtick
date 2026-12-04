@@ -1,12 +1,9 @@
 import type { RoundCreated, UserAction, ViewResponse } from "./types";
 
-const DEV_ANALYZER_URL = "http://localhost:8000";
-const DEPLOYED_ANALYZER_URL = "https://younginpiniti-coin-bridge.hf.space";
+const ANALYZER_URL = "https://younginpiniti-coin-bridge.hf.space";
 
 const configured = import.meta.env.VITE_ANALYZER_URL;
-const baseUrl = String(
-  configured || (import.meta.env.DEV ? DEV_ANALYZER_URL : DEPLOYED_ANALYZER_URL),
-).replace(/\/+$/, "");
+const baseUrl = String(configured || ANALYZER_URL).replace(/\/+$/, "");
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;

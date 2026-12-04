@@ -15,15 +15,14 @@
 ## 실행
 
 ```bash
-cp .env.example .env.local   # 필요하면 analyzer 주소 변경
 npm install
 npm run dev
 ```
 
-분석기(`../reportist-analyzer`)가 `localhost:8000`에서 뜨 있어야 해요.
-`VITE_ANALYZER_URL`을 지정하면 다른 주소를 쓸 수 있습니다.
+기본값은 배포된 분석기(`https://younginpiniti-coin-bridge.hf.space`)를 바로 사용해요. 로컬 분석기를 쓰고 싶을 때만 `.env.local`에 `VITE_ANALYZER_URL=http://localhost:8000`을 넣으면 됩니다.
 
 ```bash
+# 로컬 분석기를 쓸 때만
 cd ../reportist-analyzer
 uvicorn app.main:app --port 8000 --reload
 ```
