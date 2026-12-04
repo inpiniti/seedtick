@@ -1,41 +1,72 @@
 import type {
-  MoversResponse,
-  RelayEvent,
-  RelayRequest,
-  SpecialistsResponse,
+  SwingDashboardOverview,
+  SwingDeliberationRequest,
+  SwingEvent,
+  SwingMarket,
+  SwingPlan,
+  SwingStepEvent,
+  WeeklyReviewResponse,
 } from '../types.ts';
 
-const RELAY_PATH = '/v1/stock-stage/relay';
-const SPECIALISTS_PATH = '/v1/stock-stage/specialists';
-const MOVERS_PATH = '/v1/stock-stage/movers';
-
-function describe(error: unknown): string {
+function describeError(error: unknown): string {
   return error instanceof Error ? error.message : '알 수 없는 오류가 발생했어요.';
 }
 
-/**
- * 게이트웨이의 SSE 릴레이를 줄 단위로 읽어 이벤트 콜백에 넘긴다.
- * `[DONE]`을 만나면 스트림을 닫고, 중간에 실패하면 error 이벤트로 알린다.
- */
-export async function streamRelay(
-  req: RelayRequest,
-  onEvent: (event: RelayEvent) => void
+export async function fetchSwingDashboard(
+  market: SwingMarket = 'US'
+): Promise<SwingDashboardOverview> {
+  const response = await fetch(`/v1/swing/dashboard?market=${encodeURIComponent(market)}`);
+  if (!response.ok) {
+    throw new Error(`스윙 대시보드를 불러오지 못했어요. (${response.status})`);
+  }
+  return (await response.json()) as SwingDashboardOverview;
+}
+
+export async function fetchLatestSwingPlan(): Promise<{
+  plan: SwingPlan | null;
+  logs: SwingStepEvent[];
+}> {
+  const response = await fetch('/v1/swing/plans/latest');
+  if (!response.ok) {
+    throw new Error(`최신 심의 플랜을 조회하지 못했어요. (${response.status})`);
+  }
+  return (await response.json()) as { plan: SwingPlan | null; logs: SwingStepEvent[] };
+}
+
+export async function fetchWeeklyReview(
+  days = 14,
+  policy: 'fast' | 'deep' | 'auto' = 'auto'
+): Promise<WeeklyReviewResponse> {
+  const response = await fetch('/v1/swing/weekly-review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days, policy }),
+  });
+  if (!response.ok) {
+    throw new Error(`비버 주간 복기를 불러오지 못했어요. (${response.status})`);
+  }
+  return (await response.json()) as WeeklyReviewResponse;
+}
+
+export async function streamSwingDeliberation(
+  req: SwingDeliberationRequest,
+  onEvent: (event: SwingEvent) => void
 ): Promise<void> {
   try {
-    const response = await fetch(RELAY_PATH, {
+    const response = await fetch('/v1/swing/deliberate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
     });
     if (!response.ok) {
-      throw new Error(`릴레이 요청이 실패했어요. (${response.status})`);
+      throw new Error(`위원회 심의 요청이 실패했어요. (${response.status})`);
     }
     const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
     if (!contentType.includes('text/event-stream')) {
-      throw new Error('릴레이 응답이 스트림 형식이 아니에요.');
+      throw new Error('위원회 응답이 스트림 형식이 아니에요.');
     }
     if (!response.body) {
-      throw new Error('릴레이 스트림을 열 수 없어요.');
+      throw new Error('심의 스트림을 열 수 없어요.');
     }
 
     const reader = response.body.getReader();
@@ -50,10 +81,10 @@ export async function streamRelay(
       if (!payload) return false;
       if (payload === '[DONE]') return true;
       try {
-        const event = JSON.parse(payload) as RelayEvent;
+        const event = JSON.parse(payload) as SwingEvent;
         if (event && typeof event === 'object' && 'type' in event) onEvent(event);
       } catch {
-        // 잘린 JSON 조각은 버리고 다음 이벤트를 기다린다.
+        // 잘린 JSON 조각은 다음 청크에서 이어진다.
       }
       return false;
     };
@@ -66,40 +97,16 @@ export async function streamRelay(
       while (newlineIndex >= 0) {
         const line = buffer.slice(0, newlineIndex);
         buffer = buffer.slice(newlineIndex + 1);
-        newlineIndex = buffer.indexOf('\n');
         if (handleLine(line)) {
           finished = true;
           break;
         }
+        newlineIndex = buffer.indexOf('\n');
       }
     }
-    if (!finished && buffer.length > 0) handleLine(buffer);
-    if (!finished) await reader.cancel().catch(() => undefined);
+
+    if (!finished && buffer.trim()) handleLine(buffer);
   } catch (error) {
-    onEvent({ type: 'error', message: describe(error) });
+    onEvent({ type: 'error', message: describeError(error) });
   }
-}
-
-/** 전문가 명단. 실패하면 앱이 로컬 명단으로 계속 동작한다. */
-export async function fetchSpecialists(): Promise<SpecialistsResponse> {
-  const response = await fetch(SPECIALISTS_PATH, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) {
-    throw new Error(`전문가 명단을 불러오지 못했어요. (${response.status})`);
-  }
-  return (await response.json()) as SpecialistsResponse;
-}
-
-/** 오늘의 주도주 후보. 자동 발굴 결과를 미리 보여줄 때 쓴다. */
-export async function fetchMovers(
-  market: 'KR' | 'US' | 'AUTO'
-): Promise<MoversResponse> {
-  const response = await fetch(`${MOVERS_PATH}?market=${encodeURIComponent(market)}`, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) {
-    throw new Error(`주도주 목록을 불러오지 못했어요. (${response.status})`);
-  }
-  return (await response.json()) as MoversResponse;
 }

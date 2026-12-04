@@ -14,6 +14,8 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |
 | `reportist-video/` | Vite, React 19, TS | `npm run typecheck` |
+| `reportist-ai-stock/` | Vite, React 19, TS | `npm run typecheck && npm run build` |
+| `toss-broker/` | Bun, Elysia, TS, Biome (로컬 PC 전용·비배포) | `bun run typecheck && bun test` (+ `bun run lint`) |
 | `promo-penguincut/` | HyperFrames | Read `promo-penguincut/AGENTS.md`; run `npm run check` |
 
 ## Self-Verification Loop
@@ -38,7 +40,7 @@ When the user asks to implement, fix, or modify code (anything other than a read
 
 ## Hard Guardrails
 
-- **Analysis & screening only**: Keep broker integrations, order execution, and trading logic out of the codebase (`docs/rules/safety-rules.md`).
+- **Analysis & screening only (Web/Deployed services)**: Keep broker integrations, order execution, and trading logic out of all web/deployed services (`reportist-admin`, `reportist-analyzer`, `reportist-ai-gateway`, `reportist-ai-stock`, etc.). Only the non-deployed local PC package `toss-broker/` is permitted as a private execution exception (`docs/rules/safety-rules.md`), guarded by `BROKER_API_TOKEN`, deterministic Risk Constitution (`R1~R10`), and `AI_SWING_KILL_SWITCH`.
 - **Secrets**: Keep `.env*` files, API keys, and private keys out of git commits and client bundles; use environment variables only.
 - **Production branch (`main`)**: Pushing `main` auto-deploys to Vercel and Hugging Face Spaces. Always finish self-verification before committing and running `scripts/worktree-finish.ps1`, using Korean Conventional Commits (`docs/rules/git-convention.md`).
 

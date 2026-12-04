@@ -19,6 +19,9 @@ export const ANIMAL_SPECIES = [
   'elephant',
   'hedgehog',
   'frog',
+  'turtle',
+  'eagle',
+  'beaver',
 ] as const;
 
 export type AnimalSpecies = (typeof ANIMAL_SPECIES)[number];
@@ -40,6 +43,9 @@ export const ANIMAL_LABELS: Record<AnimalSpecies, string> = {
   elephant: '코끼리',
   hedgehog: '고슴도치',
   frog: '개구리',
+  turtle: '거북이',
+  eagle: '독수리',
+  beaver: '비버',
 };
 
 /** 7개 로케일의 동물 이름. 순서는 ANIMAL_SPECIES 와 1:1. */
@@ -48,38 +54,38 @@ export const ANIMAL_LABELS_BY_LOCALE: Record<Locale, Record<AnimalSpecies, strin
     penguin: 'Penguin', cat: 'Cat', dog: 'Dog', rabbit: 'Rabbit', bear: 'Bear', fox: 'Fox',
     panda: 'Panda', koala: 'Koala', squirrel: 'Squirrel', raccoon: 'Raccoon',
     'polar-bear': 'Polar Bear', owl: 'Owl', deer: 'Deer', elephant: 'Elephant',
-    hedgehog: 'Hedgehog', frog: 'Frog',
+    hedgehog: 'Hedgehog', frog: 'Frog', turtle: 'Turtle', eagle: 'Eagle', beaver: 'Beaver',
   },
   ko: ANIMAL_LABELS,
   ja: {
     penguin: 'ペンギン', cat: '猫', dog: '犬', rabbit: 'うさぎ', bear: 'くま', fox: 'きつね',
     panda: 'パンダ', koala: 'コアラ', squirrel: 'リス', raccoon: 'アライグマ',
     'polar-bear': 'シロクマ', owl: 'フクロウ', deer: 'シカ', elephant: 'ゾウ',
-    hedgehog: 'ハリネズミ', frog: 'カエル',
+    hedgehog: 'ハリネズミ', frog: 'カエル', turtle: 'カメ', eagle: 'ワシ', beaver: 'ビーバー',
   },
   zh: {
     penguin: '企鹅', cat: '猫', dog: '狗', rabbit: '兔子', bear: '熊', fox: '狐狸',
     panda: '熊猫', koala: '考拉', squirrel: '松鼠', raccoon: '浣熊',
     'polar-bear': '北极熊', owl: '猫头鹰', deer: '鹿', elephant: '大象',
-    hedgehog: '刺猬', frog: '青蛙',
+    hedgehog: '刺猬', frog: '青蛙', turtle: '乌龟', eagle: '老鹰', beaver: '海狸',
   },
   es: {
     penguin: 'Pingüino', cat: 'Gato', dog: 'Perro', rabbit: 'Conejo', bear: 'Oso', fox: 'Zorro',
     panda: 'Panda', koala: 'Koala', squirrel: 'Ardilla', raccoon: 'Mapache',
     'polar-bear': 'Oso polar', owl: 'Búho', deer: 'Ciervo', elephant: 'Elefante',
-    hedgehog: 'Erizo', frog: 'Rana',
+    hedgehog: 'Erizo', frog: 'Rana', turtle: 'Tortuga', eagle: 'Águila', beaver: 'Castor',
   },
   fr: {
     penguin: 'Pingouin', cat: 'Chat', dog: 'Chien', rabbit: 'Lapin', bear: 'Ours', fox: 'Renard',
     panda: 'Panda', koala: 'Koala', squirrel: 'Écureuil', raccoon: 'Raton laveur',
     'polar-bear': 'Ours polaire', owl: 'Hibou', deer: 'Cerf', elephant: 'Éléphant',
-    hedgehog: 'Hérisson', frog: 'Grenouille',
+    hedgehog: 'Hérisson', frog: 'Grenouille', turtle: 'Tortue', eagle: 'Aigle', beaver: 'Castor',
   },
   de: {
     penguin: 'Pinguin', cat: 'Katze', dog: 'Hund', rabbit: 'Hase', bear: 'Bär', fox: 'Fuchs',
     panda: 'Panda', koala: 'Koala', squirrel: 'Eichhörnchen', raccoon: 'Waschbär',
     'polar-bear': 'Eisbär', owl: 'Eule', deer: 'Hirsch', elephant: 'Elefant',
-    hedgehog: 'Igel', frog: 'Frosch',
+    hedgehog: 'Igel', frog: 'Frosch', turtle: 'Schildkröte', eagle: 'Adler', beaver: 'Biber',
   },
 };
 
@@ -106,6 +112,9 @@ export const ANIMAL_MBTI: Record<AnimalSpecies, string> = {
   elephant: 'ESFJ',
   hedgehog: 'ISTJ',
   frog: 'ESTP',
+  turtle: 'ISTJ',
+  eagle: 'ENTJ',
+  beaver: 'ISFJ',
 };
 
 export interface AnimalPersonaInfo {
@@ -195,6 +204,21 @@ export const ANIMAL_PERSONAS: Record<AnimalSpecies, AnimalPersonaInfo> = {
     keyword: '통통 튀는 분위기메이커',
     style: '뜬금없이 튀는 농담으로 대화를 살림',
   },
+  turtle: {
+    mbti: ANIMAL_MBTI.turtle,
+    keyword: '신중한 자산배분가',
+    style: '계절 비중과 손실 한도를 묵묵히 지키는 전략가',
+  },
+  eagle: {
+    mbti: ANIMAL_MBTI.eagle,
+    keyword: '매서운 레드팀',
+    style: '높은 시야에서 빈틈과 확증편향을 짚어내는 비판가',
+  },
+  beaver: {
+    mbti: ANIMAL_MBTI.beaver,
+    keyword: '꼼꼼한 기록가',
+    style: '매매 일지와 적중 통계를 성실히 쌓는 복기 전문가',
+  },
 };
 
 export type AnimalArchetype =
@@ -211,7 +235,10 @@ export type AnimalArchetype =
   | 'cervid'
   | 'proboscidean'
   | 'spiny'
-  | 'amphibian';
+  | 'amphibian'
+  | 'chelonian'
+  | 'raptor'
+  | 'castor';
 
 export type AnimalGait = 'waddle' | 'trot' | 'hop';
 
@@ -239,7 +266,7 @@ export function getSpeciesGait(species: AnimalSpecies): AnimalGait {
   if (species === 'cat' || species === 'dog' || species === 'fox' || species === 'raccoon') {
     return 'trot';
   }
-  if (species === 'deer' || species === 'hedgehog') return 'trot';
+  if (species === 'deer' || species === 'hedgehog' || species === 'beaver') return 'trot';
   if (species === 'frog') return 'hop';
   return 'waddle';
 }
@@ -359,6 +386,33 @@ export function getSpeciesTheme(id: AnimalSpecies, dark: boolean): SpeciesTheme 
       belly: dark ? '#cbd3a5' : '#eae0b6',
       accent: '#87a87e', innerEar: '#9dbf94',
       nose: '#4b614d', paw: '#87a87e',
+    },
+    turtle: {
+      archetype: 'chelonian', gait: 'waddle',
+      coat: dark ? '#6a8f6b' : '#7aa57c',
+      mask: dark ? '#d4d9ba' : '#edf0d5',
+      belly: dark ? '#d8cfb2' : '#f2ebd4',
+      accent: dark ? '#5a6e4b' : '#6e845c',
+      innerEar: '#8aa88a',
+      nose: '#3f5240', paw: dark ? '#6f9670' : '#7da67f',
+    },
+    eagle: {
+      archetype: 'raptor', gait: 'waddle',
+      coat: dark ? '#564336' : '#6b5344',
+      mask: dark ? '#eef2f6' : '#ffffff',
+      belly: dark ? '#6a5344' : '#7e6352',
+      accent: '#423228',
+      innerEar: '#ffffff',
+      nose: '#f3b73f', paw: '#eab03a',
+    },
+    beaver: {
+      archetype: 'castor', gait: 'trot',
+      coat: dark ? '#8a583b' : '#9c6646',
+      mask: dark ? '#e9d3bd' : '#f7e6d4',
+      belly: dark ? '#dfc5ac' : '#f2ddc8',
+      accent: dark ? '#533524' : '#63412c',
+      innerEar: '#cfa78a',
+      nose: '#2a1c14', paw: dark ? '#6b432b' : '#7b4f34',
     },
   };
 

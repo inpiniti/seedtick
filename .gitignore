@@ -54,3 +54,8 @@ promo-penguincut/
 
 # Local marketing log (contains credential notes — never commit)
 docs/marketing/activity-log.md
+
+# Local-only Toss broker caches & private state
+*/.*_token_cache.json
+*/.calendar_cache.json
+toss-broker/data/

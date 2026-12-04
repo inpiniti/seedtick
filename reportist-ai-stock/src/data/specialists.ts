@@ -1,155 +1,202 @@
-import type { RelayStepEvent } from '../types.ts';
+import type {
+  DeskMeta,
+  MarketSeason,
+  SeasonMeta,
+  SwingCandidateSummary,
+  SwingPlan,
+  SwingSeasonSummary,
+  SwingSpecialistMeta,
+  SwingStepEvent,
+  Verdict,
+} from '../types.ts';
 
-/** 게이트웨이 릴레이 순서와 동일한 12명의 전문가. */
-export interface Specialist {
-  order: number;
-  id: string;
-  species: string;
-  /** 무대 역할 이름. 엔진의 ROLE/TO 지시에도 그대로 쓴다. */
-  label: string;
-  /** 패널에 보여주는 직무 이름. 게이트웨이의 role과 1:1. */
-  role: string;
-  /** 근거로 삼는 저자/서적. 게이트웨이의 book과 1:1. */
-  book: string;
-  /** 사용하는 Analyzer 도구. 게이트웨이의 tools와 1:1. */
-  tools: string[];
-}
+export const SWING_DESKS: DeskMeta[] = [
+  { id: 'market', label: 'A. 시장 국면', shortLabel: '시장국면', description: '5개 거시·추세 축으로 오늘의 4계절을 판정해요.' },
+  { id: 'discovery', label: 'B. 발굴', shortLabel: '종목발굴', description: '주도 섹터와 트렌드 템플릿 Top K를 추려요.' },
+  { id: 'review', label: 'C. 종목 심사', shortLabel: '정밀심사', description: '패턴·이평·타점·수급·실적·이벤트를 검증해요.' },
+  { id: 'risk', label: 'D. 리스크·운용', shortLabel: '리스크', description: '손절(-8% 상한), 손익비, 계절 비중을 설계해요.' },
+  { id: 'decision', label: 'E. 심의·복기', shortLabel: '심의·복기', description: '레드팀 반대 심문 후 SwingPlan을 확정해요.' },
+];
 
-export const KOREAN_ANIMAL: Record<string, string> = {
-  rabbit: '토끼',
-  dog: '강아지',
-  owl: '올빼미',
-  raccoon: '너구리',
-  cat: '고양이',
-  fox: '여우',
-  squirrel: '다람쥐',
-  koala: '코알라',
-  bear: '곰',
-  hedgehog: '고슴도치',
-  elephant: '코끼리',
-  penguin: '펭귄',
+export const SEASON_META: Record<MarketSeason, SeasonMeta> = {
+  ICE_AGE: {
+    season: 'ICE_AGE',
+    koLabel: '빙하기',
+    emoji: '❄️',
+    exposureMinPct: 0,
+    exposureMaxPct: 15,
+    maxSingleWeightPct: 10,
+    summary: '지수 약세 · 분배일 경계 구간이에요. 현금을 우선 지키고 관찰 목록만 추려요.',
+  },
+  THAW: {
+    season: 'THAW',
+    koLabel: '해빙기',
+    emoji: '🌱',
+    exposureMinPct: 20,
+    exposureMaxPct: 50,
+    maxSingleWeightPct: 15,
+    summary: '팔로스루 초기 탐색 구간이에요. 20~50% 범위에서 선별적으로 진입해요.',
+  },
+  BOOM: {
+    season: 'BOOM',
+    koLabel: '호황기',
+    emoji: '☀️',
+    exposureMinPct: 60,
+    exposureMaxPct: 100,
+    maxSingleWeightPct: 20,
+    summary: '2단계 상승 추세와 건강한 시장폭이 확인된 적극 운용 구간이에요.',
+  },
+  PULLBACK: {
+    season: 'PULLBACK',
+    koLabel: '반락기',
+    emoji: '🍂',
+    exposureMinPct: 30,
+    exposureMaxPct: 60,
+    maxSingleWeightPct: 15,
+    summary: '단기 과열 · 분배일 누적으로 신규 매수를 줄이고 트레일링 스톱을 조여요.',
+  },
 };
 
-export const VERDICT_LABEL: Record<string, string> = {
+export const SWING_SPECIALISTS: SwingSpecialistMeta[] = [
+  { order: 1, id: 'owl', species: 'owl', label: '올빼미', desk: 'market', deskLabel: 'A. 시장 국면', role: '지수 추세·4단계 판정관', book: '미너비니 · 정경재 · 리버모어', tools: ['get_index_stage'] },
+  { order: 2, id: 'polar-bear', species: 'polar-bear', label: '북극곰', desk: 'market', deskLabel: 'A. 시장 국면', role: '분배일·FTD 감시관', book: '윌리엄 오닐 (시장 방향 M)', tools: ['get_distribution_and_ftd'] },
+  { order: 3, id: 'deer', species: 'deer', label: '사슴', desk: 'market', deskLabel: 'A. 시장 국면', role: '시장폭·다이버전스 탐지관', book: '미너비니 · laya market_breadth', tools: ['get_market_breadth'] },
+  { order: 4, id: 'panda', species: 'panda', label: '판다', desk: 'market', deskLabel: 'A. 시장 국면', role: '거시·금리·환율·이벤트 분석관', book: '캐시 리엔 (글로벌 매크로)', tools: ['get_macro_regime', 'get_macro_calendar'] },
+  { order: 5, id: 'frog', species: 'frog', label: '개구리', desk: 'market', deskLabel: 'A. 시장 국면', role: '시장 심리·변동성 균형 감시관', book: '김진수 · 마크 더글라스', tools: ['get_sentiment_volatility'] },
+  { order: 6, id: 'rabbit', species: 'rabbit', label: '토끼', desk: 'discovery', deskLabel: 'B. 발굴', role: '주도 섹터·테마 순환 헌터', book: '유목민 · 홍인기 · 오닐', tools: ['get_sector_rotation'] },
+  { order: 7, id: 'dog', species: 'dog', label: '강아지', desk: 'discovery', deskLabel: 'B. 발굴', role: '트렌드 템플릿·RS 스캐너', book: '미너비니 · 태쏘 · systrader79', tools: ['scan_swing_candidates'] },
+  { order: 8, id: 'cat', species: 'cat', label: '고양이', desk: 'review', deskLabel: 'C. 종목 심사', role: '베이스·차트 패턴 분석관', book: '미너비니(VCP) · 오닐 · 벨레즈', tools: ['get_chart_patterns'] },
+  { order: 9, id: 'raccoon', species: 'raccoon', label: '너구리', desk: 'review', deskLabel: 'C. 종목 심사', role: '이평 배열·캔들 맥점 분석관', book: '강창권 · 정경재 · 민경인 · 니슨', tools: ['get_ma_and_candles'] },
+  { order: 10, id: 'squirrel', species: 'squirrel', label: '다람쥐', desk: 'review', deskLabel: 'C. 종목 심사', role: '박스권·눌림목·돌파 타점 설계사', book: '태쏘 · 랜드리 · 래리 윌리엄스', tools: ['get_swing_levels'] },
+  { order: 11, id: 'fox', species: 'fox', label: '여우', desk: 'review', deskLabel: 'C. 종목 심사', role: '거래량·포켓 피봇·수급 탐정', book: '모랄레스 · 박병창 · 김진수', tools: ['get_volume_supply'] },
+  { order: 12, id: 'bear', species: 'bear', label: '곰', desk: 'review', deskLabel: 'C. 종목 심사', role: '실적 성장·재무·13거장 검증관', book: 'CAN SLIM · SEPA · 13거장 리포트', tools: ['get_fundamental_growth', 'get_guru_consensus'] },
+  { order: 13, id: 'koala', species: 'koala', label: '코알라', desk: 'review', deskLabel: 'C. 종목 심사', role: '뉴스·어닝·공시 지뢰 탐지기', book: '강창권 · 이벤트 리스크 차단', tools: ['get_event_catalysts'] },
+  { order: 14, id: 'hedgehog', species: 'hedgehog', label: '고슴도치', desk: 'risk', deskLabel: 'D. 리스크·운용', role: '손절가·손익비(R:R) 설계사', book: '오닐 · 미너비니(8% 룰) · 팔리', tools: ['calc_trade_risk_reward'] },
+  { order: 15, id: 'turtle', species: 'turtle', label: '거북이', desk: 'risk', deskLabel: 'D. 리스크·운용', role: '계절 비중·포지션 사이징·피라미딩', book: '미너비니 · 리버모어 · 윌리엄스', tools: ['calc_position_sizing'] },
+  { order: 16, id: 'elephant', species: 'elephant', label: '코끼리', desk: 'risk', deskLabel: 'D. 리스크·운용', role: '보유 종목·트레일링 스톱 관리자', book: '모랄레스(50일선) · 박병창', tools: ['get_holding_health'] },
+  { order: 17, id: 'eagle', species: 'eagle', label: '독수리', desk: 'decision', deskLabel: 'E. 심의·복기', role: '레드팀 반대 심문·심리 감시관', book: '마크 더글라스 · 올리버 벨레즈', tools: ['get_recent_decisions', 'get_performance_metrics'] },
+  { order: 18, id: 'penguin', species: 'penguin', label: '펭귄', desk: 'decision', deskLabel: 'E. 심의·복기', role: '위원장 · 최종 SwingPlan 확정관', book: '리버모어 · 마크 더글라스', tools: ['synthesis'] },
+  { order: 19, id: 'beaver', species: 'beaver', label: '비버', desk: 'decision', deskLabel: 'E. 심의·복기', role: '매매 일지·주간 오답노트 복기관', book: '올리버 벨레즈 · 미너비니 사후 복기', tools: ['get_trade_journal', 'get_agent_accuracy_report'] },
+];
+
+export const SWING_KOREAN_ANIMAL: Record<string, string> = Object.fromEntries(
+  SWING_SPECIALISTS.map((item) => [item.species, item.label])
+);
+
+export const VERDICT_LABEL: Record<Verdict, string> = {
   우호: '우호',
   중립: '중립',
   경계: '경계',
 };
 
-/** reportist-ai-gateway/src/domain/stock-stage/specialists.ts 와 같은 순서·내용. */
-export const SPECIALISTS: Specialist[] = [
-  { order: 1, id: 'rabbit', species: 'rabbit', label: '토끼', role: '재료·뉴스·테마 헌터', book: '강창권·홍인기', tools: ['resolve_symbol', 'get_catalysts'] },
-  { order: 2, id: 'dog', species: 'dog', label: '강아지', role: '거래대금·주도주 스캐너', book: '홍인기', tools: ['get_intraday_flow'] },
-  { order: 3, id: 'owl', species: 'owl', label: '올빼미', role: '시황·섹터 풍향계', book: '원정연', tools: ['get_market_regime'] },
-  { order: 4, id: 'raccoon', species: 'raccoon', label: '너구리', role: '장 초반 골든타임 특공대', book: '윤영준', tools: ['get_intraday_flow'] },
-  { order: 5, id: 'cat', species: 'cat', label: '고양이', role: '캔들·차트 공식 분석관', book: '이창원', tools: ['get_technical_levels'] },
-  { order: 6, id: 'fox', species: 'fox', label: '여우', role: '수급·위꼬리 함정 탐정', book: '홍인기·이창원', tools: ['get_intraday_flow'] },
-  { order: 7, id: 'squirrel', species: 'squirrel', label: '다람쥐', role: '눌림목·지지/저항 설계사', book: '이창원·강창권', tools: ['get_technical_levels'] },
-  { order: 8, id: 'koala', species: 'koala', label: '코알라', role: '타임프레임 분류관', book: '강창권', tools: ['get_technical_levels', 'get_catalysts'] },
-  { order: 9, id: 'bear', species: 'bear', label: '곰', role: '재무·공시 지뢰 탐지기', book: '앤드루 아지즈', tools: ['get_fundamental_risks'] },
-  { order: 10, id: 'hedgehog', species: 'hedgehog', label: '고슴도치', role: '손익비·자금관리 매니저', book: '앤드루 아지즈', tools: ['get_technical_levels'] },
-  { order: 11, id: 'elephant', species: 'elephant', label: '코끼리', role: '멘탈·뇌동매매 브레이크', book: '제러드 텐틀러', tools: ['get_intraday_flow'] },
-  { order: 12, id: 'penguin', species: 'penguin', label: '펭귄', role: '원칙 총괄 심판', book: '조훈현·원정연', tools: [] },
-];
+export function createDemoSeason(): SwingSeasonSummary {
+  return {
+    market_season: 'THAW',
+    ko_label: '해빙기',
+    emoji: '🌱',
+    confidence: 0.74,
+    exposure_min_pct: 20,
+    exposure_max_pct: 50,
+    distribution_days_25d: 2,
+    breadth_above_ma50_pct: 54.2,
+    vix: 17.8,
+    spy_stage: 2,
+    reasons: ['SPY 2단계 상승 복귀', '25일 분배일 2회', '50일선 상회 종목 54.2%', 'VIX 17.8 안정권'],
+  };
+}
 
-/** 게이트웨이 없이도 무대를 바로 볼 수 있는 샘플 릴레이. 분석·학습용 대사만 쓴다. */
-export const DEMO_STEPS: RelayStepEvent[] = [
-  {
-    type: 'step', order: 1, animal: '토끼', species: 'rabbit', role: '재료·뉴스·테마 헌터',
-    book: '강창권·홍인기', tool: 'resolve_symbol,get_catalysts', anchor: 'left', addressee: '',
-    verdict: '우호', model: 'hy4-flash', elapsedMs: 820,
-    line: '하이닉스(000660.KS) 재료와 테마를 먼저 확인했어요. 오늘 공시가 신선한지 가려봤습니다.',
-    handoffNote: '재료는 확인됐어요. 거래대금이 받쳐주는지 강아지가 이어서 볼게요.',
-  },
-  {
-    type: 'step', order: 2, animal: '강아지', species: 'dog', role: '거래대금·주도주 스캐너',
-    book: '홍인기', tool: 'get_intraday_flow', anchor: 'right', addressee: '토끼',
-    verdict: '우호', model: 'hy4-flash', elapsedMs: 1140,
-    line: '거래대금이 상위권이에요. 회전율과 자금 흐름을 보면 관심이 집중된 종목입니다.',
-    handoffNote: '자금 흐름은 우호적이에요. 시장 톤은 올빼미가 확인해 주세요.',
-  },
-  {
-    type: 'step', order: 3, animal: '올빼미', species: 'owl', role: '시황·섹터 풍향계',
-    book: '원정연', tool: 'get_market_regime', anchor: 'front', addressee: '강아지',
-    verdict: '중립', model: 'hy4-flash', elapsedMs: 960,
-    line: '지수는 보합권이고 섹터 온도는 조금 높아요. 개별 종목보다 흐름을 먼저 보게 됩니다.',
-    handoffNote: '시황은 중립이에요. 장 초반 갭은 너구리가 짚어주세요.',
-  },
-  {
-    type: 'step', order: 4, animal: '너구리', species: 'raccoon', role: '장 초반 골든타임 특공대',
-    book: '윤영준', tool: 'get_intraday_flow', anchor: 'back', addressee: '올빼미',
-    verdict: '우호', model: 'deepseek-v3.2', elapsedMs: 2310,
-    line: '갭 상승 뒤 30분 고가를 지키고 있어요. 초반 골든타임 흐름을 관찰 중입니다.',
-    handoffNote: '초반 흐름은 우호적이에요. 캔들 위치는 고양이가 해석해 주세요.',
-  },
-  {
-    type: 'step', order: 5, animal: '고양이', species: 'cat', role: '캔들·차트 공식 분석관',
-    book: '이창원', tool: 'get_technical_levels', anchor: 'left', addressee: '너구리',
-    verdict: '중립', model: 'hy4-flash', elapsedMs: 870,
-    line: '이평 정렬은 우호적이지만 VWAP 아래에서 등락을 반복해요. 위치를 차분히 읽습니다.',
-    handoffNote: '차트는 중립이에요. 위꼬리 함정은 여우가 살펴봐 주세요.',
-  },
-  {
-    type: 'step', order: 6, animal: '여우', species: 'fox', role: '수급·위꼬리 함정 탐정',
-    book: '홍인기·이창원', tool: 'get_intraday_flow', anchor: 'right', addressee: '고양이',
-    verdict: '경계', model: 'hy4-flash', elapsedMs: 1050,
-    line: '상승 후 긴 위꼬리가 보여요. 거래대금과 괴리가 있는지 경계하며 확인합니다.',
-    handoffNote: '함정 신호를 기억해 주세요. 눌림목은 다람쥐가 설계해 주세요.',
-  },
-  {
-    type: 'step', order: 7, animal: '다람쥐', species: 'squirrel', role: '눌림목·지지/저항 설계사',
-    book: '이창원·강창권', tool: 'get_technical_levels', anchor: 'spread', addressee: '여우',
-    verdict: '우호', model: 'hy4-flash', elapsedMs: 790,
-    line: '첫 지지 구간에서 되돌림이 멈췄어요. 위험 대비 보상 비율도 함께 점검합니다.',
-    handoffNote: '지지 반응은 확인됐어요. 타임프레임은 코알라가 나눠주세요.',
-  },
-  {
-    type: 'step', order: 8, animal: '코알라', species: 'koala', role: '타임프레임 분류관',
-    book: '강창권', tool: 'get_technical_levels,get_catalysts', anchor: 'center', addressee: '다람쥐',
-    verdict: '중립', model: 'deepseek-v3.2', elapsedMs: 2480,
-    line: '일봉 재료이고 분봉 흐름은 짧아요. 어느 타임프레임 관점인지 먼저 구분합니다.',
-    handoffNote: '관점은 분리됐어요. 재무 지뢰는 곰이 확인해 주세요.',
-  },
-  {
-    type: 'step', order: 9, animal: '곰', species: 'bear', role: '재무·공시 지뢰 탐지기',
-    book: '앤드루 아지즈', tool: 'get_fundamental_risks', anchor: 'back', addressee: '코알라',
-    verdict: '중립', model: 'hy4', elapsedMs: 1330,
-    line: '부채와 현금 흐름은 무난해요. 다음 실적 발표일까지 공시를 살펴봤습니다.',
-    handoffNote: '재무는 중립이에요. 손익비는 고슴도치가 계산해 주세요.',
-  },
-  {
-    type: 'step', order: 10, animal: '고슴도치', species: 'hedgehog', role: '손익비·자금관리 매니저',
-    book: '앤드루 아지즈', tool: 'get_technical_levels', anchor: 'front', addressee: '곰',
-    verdict: '우호', model: 'hy4-flash', elapsedMs: 910,
-    line: '위험 대비 보상 비율은 2대1에 가까워요. 규칙을 먼저 정하는 게 중요합니다.',
-    handoffNote: '비율은 우호적이에요. 멘탈은 코끼리가 지켜주세요.',
-  },
-  {
-    type: 'step', order: 11, animal: '코끼리', species: 'elephant', role: '멘탈·뇌동매매 브레이크',
-    book: '제러드 텐틀러', tool: 'get_intraday_flow', anchor: 'gather', addressee: '고슴도치',
-    verdict: '중립', model: 'hy4-flash', elapsedMs: 760,
-    line: '조급한 추격보다 정해둔 규칙을 지키는 게 좋아요. 감정 판단을 잠시 멈춥니다.',
-    handoffNote: '마음은 차분해요. 마지막 원칙은 펭귄이 묶어주세요.',
-  },
-  {
-    type: 'step', order: 12, animal: '펭귄', species: 'penguin', role: '원칙 총괄 심판',
-    book: '조훈현·원정연', tool: '', anchor: 'center', addressee: '코끼리',
-    verdict: '중립', model: 'hy4', elapsedMs: 1280,
-    line: '지금은 관찰 구간이에요. 재료·수급·차트를 함께 보고 원칙 3줄로 정리합니다.',
-    handoffNote: '오늘 결론: 우호적이지만 비중은 낮게, 실적 발표까지 기다려요.',
-  },
-];
+export function createDemoCandidates(): SwingCandidateSummary[] {
+  return [
+    { symbol: 'NVDA', name: 'NVIDIA', sector: 'Technology', close: 142.5, rs_rank_120d: 94, trend_template_score: 8, dist_52w_high_pct: -2.4, setup_hint: 'VCP 피벗 인접', selected: true },
+    { symbol: 'AVGO', name: 'Broadcom', sector: 'Technology', close: 218.2, rs_rank_120d: 91, trend_template_score: 7, dist_52w_high_pct: -3.1, setup_hint: '플랫 베이스' },
+    { symbol: 'JPM', name: 'JPMorgan', sector: 'Financials', close: 244.0, rs_rank_120d: 86, trend_template_score: 7, dist_52w_high_pct: -1.9, setup_hint: '박스 상단' },
+  ];
+}
 
-/** 데모 대사의 종목 이름을 요청한 종목/티커로 바꿔 새 객체를 돌려준다. */
-export function createDemoSteps(query: string, symbol: string): RelayStepEvent[] {
-  const replace = (text: string): string =>
-    text
-      .replaceAll('하이닉스', query || '하이닉스')
-      .replaceAll('000660.KS', symbol || '000660.KS');
+export function createDemoPlan(): SwingPlan {
+  const now = new Date();
+  const validUntil = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  return {
+    plan_id: 'demo-thaw-nvda',
+    market: 'US',
+    us_date: now.toISOString().slice(0, 10),
+    created_at: now.toISOString(),
+    valid_until: validUntil,
+    mode: 'SHADOW',
+    market_season: 'THAW',
+    season_confidence: 0.74,
+    target_equity_exposure_pct: 35,
+    orders: [
+      {
+        action: 'NEW_BUY',
+        symbol: 'NVDA',
+        sector: 'Technology',
+        target_weight_pct: 12,
+        entry_trigger_price: 142.5,
+        chase_limit_price: 149.63,
+        stop_loss_price: 134.5,
+        target_price_1: 162.0,
+        reason: '해빙기 선도 반도체 섹터 VCP 피벗 돌파 (2.4R)',
+        evidence_refs: ['NVDA: VCP 3차 수축', '손절 -$134.5 (-5.6%)'],
+        days_to_earnings: 28,
+      },
+    ],
+    holding_stops: {},
+    watchlist: ['NVDA', 'AVGO', 'JPM'],
+    summary_3lines: [
+      '오늘은 🌱 해빙기(신뢰도 74%)로 목표 주식 비중을 35%로 제한해요.',
+      '주도 섹터 XLK 내 NVDA가 VCP 피벗·포켓 피봇과 손익비 2.4R 기준을 통과했어요.',
+      '손절 -5.6%($134.50)와 추격 금지선($149.63)을 넘기면 즉시 주문 보류 원칙을 지켜요.',
+    ],
+    status: 'PENDING',
+  };
+}
 
-  return DEMO_STEPS.map((step) => ({
-    ...step,
-    line: replace(step.line),
-    handoffNote: replace(step.handoffNote),
-  }));
+export function createDemoSwingSteps(): SwingStepEvent[] {
+  const sampleLines: Record<string, { line: string; handoff: string; verdict: Verdict; evidence: string[] }> = {
+    owl: { line: 'SPY가 2단계 정배열을 회복하고 200일선 기울기도 우상향이에요. 해빙기 전환에 힘을 실어볼게요.', handoff: 'SPY Stage 2 · 정배열', verdict: '우호', evidence: ['SPY Stage 2', 'SMA200 기울기 +0.4%'] },
+    'polar-bear': { line: '최근 25거래일 분배일이 2회뿐이고 팔로스루 데이(FTD)도 유효해요.', handoff: '분배일 2회 · FTD 확인', verdict: '우호', evidence: ['25일 분배일 2회', 'FTD 유효'] },
+    deer: { line: '50일선 상회 종목 비율이 54.2%까지 회복해 내부 체력이 뒷받침되고 있어요.', handoff: '50일선 상회 54.2%', verdict: '중립', evidence: ['50일선 상회 54.2%', '다이버전스 없음'] },
+    panda: { line: '미 국채 10년물은 4.18%로 안정권이고 3거래일 내 FOMC/CPI 일정도 비어 있어요.', handoff: '거시 이벤트 D-3 공백', verdict: '우호', evidence: ['US10Y 4.18%', 'D-3 고위험 일정 없음'] },
+    frog: { line: 'VIX 17.8로 변동성 공포가 진정됐고 과열 영역도 아직 아니에요.', handoff: 'VIX 17.8 안정권', verdict: '우호', evidence: ['VIX 17.8', '심리 중립'] },
+    rabbit: { line: '최근 1개월 SPY 대비 상대강도는 XLK(기술), XLF(금융), XLI(산업) 순으로 강해요.', handoff: '주도 섹터 XLK·XLF·XLI', verdict: '우호', evidence: ['XLK 1M RS +3.2%', 'XLF +1.1%'] },
+    dog: { line: '트렌드 템플릿 통과 후보 중 상대강도 94인 NVDA를 1순위 정밀 심사 종목으로 올립니다.', handoff: 'NVDA 본선 상정', verdict: '우호', evidence: ['NVDA RS 94', '52주 고점 대비 -2.4%'] },
+    cat: { line: 'NVDA 주봉·일봉에서 3단계 변동성 수축(VCP)이 완성되며 피벗 $143 부근에 다가섰어요.', handoff: 'VCP A등급 · 피벗 $143', verdict: '우호', evidence: ['VCP 3차 수축', '피벗 $143'] },
+    raccoon: { line: '일봉·주봉 정배열이 일치하고 20일선 이격도 과열 없이 매끈한 수렴 상태예요.', handoff: 'MTF 일치 · 과이격 아님', verdict: '우호', evidence: ['주봉·일봉 정배열', '과이격 없음'] },
+    squirrel: { line: '진입 트리거는 $142.50, 추격 금지 상한(+5%)은 $149.63으로 설정할게요.', handoff: '트리거 $142.5 · 추격상한 $149.63', verdict: '우호', evidence: ['기준 종가 $142.50', '지지선 $135.00'] },
+    fox: { line: '최근 5일 내 포켓 피봇이 잡혔고 상승일 거래량이 하락일 대비 1.45배 우위예요.', handoff: '포켓피봇 포착 · 매집 우위', verdict: '우호', evidence: ['포켓 피봇 발생', 'U/D 비율 1.45'] },
+    bear: { line: '분기 EPS 가속이 이어지고 Seedtick 13거장 리포트에서도 매수 8표로 우호적이에요.', handoff: 'EPS 가속 · 거장 8표 BUY', verdict: '우호', evidence: ['EPS 가속 확인', '13거장 BUY 8표'] },
+    koala: { line: '실적 발표까지 28일 남아 어닝 블랙아웃(D-3)과 공시 지뢰가 전혀 없어요.', handoff: '실적 D-28 · 블랙아웃 통과', verdict: '우호', evidence: ['실적 D-28', '공시 지뢰 0건'] },
+    hedgehog: { line: '유효 손절가 $134.50(-5.6%)과 1차 목표가 $162.00 기준으로 손익비 2.44R이 나와요.', handoff: '손절 -5.6% · 2.44R 통과', verdict: '우호', evidence: ['손절 -5.6% (8% 한도 이내)', '손익비 2.44R'] },
+    turtle: { line: '해빙기 한도(20~50%)와 1R 리스크(0.75%)에 맞춰 NVDA 목표 비중 12%만 태울게요.', handoff: '해빙기 비중 35% (NVDA 12%)', verdict: '우호', evidence: ['해빙기 노출 35%', 'NVDA 배분 12%'] },
+    elephant: { line: '기존 보유 물량 손절선과 충돌이 없어 신규 12% 진입 시 계좌 리스크가 깔끔해요.', handoff: '계좌 리스크 이상 없음', verdict: '우호', evidence: ['보유 0종목 · 현금 100%', 'R4 집중도 통과'] },
+    eagle: { line: '레드팀 점검 결과 추격 매수만 피하면 해빙기 첫 탐색 포지션으로 근거가 탄탄해요.', handoff: '레드팀 조건부 승인', verdict: '중립', evidence: ['계절 번복 0회', '추격 제한 준수 필수'] },
+    penguin: { line: '최종 판정: 오늘은 🌱 해빙기입니다! 총 비중 35% 내 NVDA 12% 진입안을 확정합니다.', handoff: '해빙기 확정 · SwingPlan 발급', verdict: '우호', evidence: ['SEASON: THAW (35%)', 'NVDA $142.50 진입 / $134.50 손절'] },
+  };
+
+  return SWING_SPECIALISTS.slice(0, 18).map((spec) => {
+    const sample = sampleLines[spec.id]!;
+    return {
+      type: 'step',
+      order: spec.order,
+      desk: spec.desk,
+      deskLabel: spec.deskLabel,
+      animal: spec.label,
+      species: spec.species,
+      role: spec.role,
+      book: spec.book,
+      tool: spec.tools.join(', '),
+      targetSymbol: spec.order >= 7 && spec.order <= 18 ? 'NVDA' : undefined,
+      line: sample.line,
+      anchor: sample.verdict === '우호' ? 'left' : sample.verdict === '경계' ? 'right' : 'center',
+      addressee: spec.order === 18 ? '집행 엔진' : SWING_SPECIALISTS[spec.order]?.label ?? '펭귄',
+      handoffNote: sample.handoff,
+      verdict: sample.verdict,
+      confidence: 0.78,
+      evidence: sample.evidence,
+      result: {},
+      model: 'demo-preview',
+      elapsedMs: 120,
+    };
+  });
 }

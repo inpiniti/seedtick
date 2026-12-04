@@ -11,6 +11,7 @@ import { healthRoute } from './routes/health.ts';
 import { imagesRoute } from './routes/images.ts';
 import { modelsRoute } from './routes/models.ts';
 import { stockStageRoute } from './routes/stock-stage.ts';
+import { swingRoute } from './routes/swing.ts';
 import { trendsRoute } from './routes/trends.ts';
 import { yahooRoute } from './routes/yahoo.ts';
 
@@ -61,4 +62,5 @@ export const app = new Elysia()
   .use(yahooRoute)
   .use(trendsRoute)
   .use(stockStageRoute)
+  .use(swingRoute)
   .use(debugRoute);

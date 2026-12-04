@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+data/
+.*_token_cache.json
+.calendar_cache.json
+node_modules/
+dist/
+*.log

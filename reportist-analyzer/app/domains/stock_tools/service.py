@@ -670,6 +670,20 @@ class StockToolsService:
             response.market_cap = _as_float(meta.get("marketCap"))
         except Exception as e:
             logger.warning(f"[stock-tools] 해외 시총 조회 실패({target}): {e}")
+
+        try:
+            from app.domains.stock_tools.swing_macro import (
+                extract_yfinance_earnings_and_fundamentals,
+            )
+
+            extra = await asyncio.to_thread(extract_yfinance_earnings_and_fundamentals, target)
+            if extra.get("next_earnings_date"):
+                response.next_earnings = str(extra["next_earnings_date"])
+            if extra.get("operating_margin_pct") is not None:
+                response.operating_income = f"영업이익률 {extra['operating_margin_pct']:.1f}%"
+        except Exception as e:
+            logger.debug(f"[stock-tools] 해외 실적일 조회 실패({target}): {e}")
+
         return response
 
     # ── 7. 주도주 탐색 ────────────────────────────────────────────────

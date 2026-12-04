@@ -5,12 +5,18 @@ import {
   type SceneStep,
   type Sceneplay,
 } from '@seedtick/dialogue-engine';
-import { KOREAN_ANIMAL, SPECIALISTS } from './data/specialists.ts';
-import type { Anchor, RelayStepEvent } from './types.ts';
+import { SWING_KOREAN_ANIMAL, SWING_SPECIALISTS } from './data/specialists.ts';
+import type { Anchor, SwingStepEvent } from './types.ts';
 
-const ALLOWED_SPECIES = new Set(Object.values(SPECIALISTS).map((item) => item.species));
+const ALLOWED_SPECIES = new Set(SWING_SPECIALISTS.map((item) => item.species));
 const ALLOWED_ANCHORS = new Set<Anchor>([
-  'center', 'left', 'right', 'front', 'back', 'spread', 'gather',
+  'center',
+  'left',
+  'right',
+  'front',
+  'back',
+  'spread',
+  'gather',
 ]);
 
 const ANCHOR_KOREAN: Record<Anchor, string> = {
@@ -23,7 +29,6 @@ const ANCHOR_KOREAN: Record<Anchor, string> = {
   gather: '한가운데',
 };
 
-/** 프로토콜 구분자(|)와 줄바꿈을 정리해 대본 한 줄로 만든다. */
 function field(value: string | number | undefined): string {
   return String(value ?? '')
     .replace(/\|/g, '/')
@@ -32,11 +37,10 @@ function field(value: string | number | undefined): string {
     .trim();
 }
 
-function castRoles(): Record<string, AnimalSpecies> {
+function castCommitteeRoles(): Record<string, AnimalSpecies> {
   const roles: Record<string, AnimalSpecies> = {};
-  // 첫 단계부터 12명 전원을 고정 순서로 등록한다. 도착한 단계 수와 무관하게
-  // play.roles가 항상 같아야 무대(canvas)가 다시 만들어지지 않는다.
-  for (const specialist of SPECIALISTS) {
+  // 19명 전원을 고정 순서로 등록해 라이브 스트리밍 중 캔버스가 리마운트되지 않게 한다.
+  for (const specialist of SWING_SPECIALISTS) {
     const species = ALLOWED_SPECIES.has(specialist.species)
       ? (specialist.species as AnimalSpecies)
       : 'penguin';
@@ -45,92 +49,56 @@ function castRoles(): Record<string, AnimalSpecies> {
   return roles;
 }
 
-/** 실시간으로 도착한 릴레이 단계를 동물 무대 대본으로 바꾼다. */
-export function stepsToSceneplay(
-  steps: RelayStepEvent[],
-  query: string,
-  symbol: string
+/** 실시간 도착한 AI 스윙 위원회 발언을 19동물 무대 대본으로 변환한다. */
+export function swingStepsToSceneplay(
+  steps: SwingStepEvent[],
+  symbol: string,
+  seasonLabel = '스윙 심의'
 ): Sceneplay | null {
-  const ordered = [...steps].sort((a, b) => a.order - b.order).slice(0, 12);
+  const ordered = [...steps].sort((a, b) => a.order - b.order).slice(0, 19);
   if (ordered.length === 0) return null;
 
-  const title = `${field(symbol || query || '종목')} · AI 단타 전문가 12인 릴레이`;
-  const place = '실시간 분석 릴레이';
-  const time = '지금 이 순간';
-  const roles = castRoles();
+  const title = `${field(symbol || '시장')} · ${field(seasonLabel)} · AI 스윙 위원회`;
+  const place = 'AI 스윙 위원회 회의장';
+  const time = '장 마감 후 심의';
+  const roles = castCommitteeRoles();
 
-  const rows: string[] = [
-    `TITLE|${title}`,
-    `SCENE|${place}|${time}`,
-  ];
-  for (const [label, species] of Object.entries(roles)) {
-    rows.push(`ROLE|${species}|${label}`);
+  const rows: string[] = [`TITLE|${title}`, `SCENE|${place}|${time}`];
+  for (const [role, species] of Object.entries(roles)) {
+    rows.push(`ROLE|${role}|${species}`);
   }
 
-  const timeline: SceneStep[] = [];
-  let previousLabel = '';
-  ordered.forEach((step, index) => {
-    const species = ALLOWED_SPECIES.has(step.species)
-      ? (step.species as AnimalSpecies)
-      : 'penguin';
-    const label = KOREAN_ANIMAL[species] ?? '펭귄';
+  for (const step of ordered) {
+    const species = ALLOWED_SPECIES.has(step.species) ? step.species : 'penguin';
+    const actor = field(step.animal || SWING_KOREAN_ANIMAL[species] || species);
     const anchor: Anchor = ALLOWED_ANCHORS.has(step.anchor) ? step.anchor : 'center';
-    const text = field(step.line) || '잠시 생각을 정리하고 있어요.';
+    const emotion = step.verdict === '경계' ? 'alert' : step.verdict === '우호' ? 'happy' : 'calm';
 
-    if (index === 0) {
-      timeline.push({
-        kind: 'beat',
-        actor: 'all',
-        anchor: 'gather',
-        text: '전문가들이 설원 무대에 모여 첫 바통을 기다린다',
-      });
-    } else {
-      timeline.push({
-        kind: 'beat',
-        actor: label,
-        anchor,
-        text: `${label}이 ${ANCHOR_KOREAN[anchor]} 자리로 옮겨 ${previousLabel}의 바통을 받는다`,
-      });
-    }
-    timeline.push({
-      kind: 'line',
-      speaker: species,
-      role: label,
-      text,
-      ...(index > 0 ? { addressee: previousLabel } : {}),
-    });
-    previousLabel = label;
-  });
+    rows.push(
+      `BEAT|${field(step.deskLabel)} · ${actor}(${field(step.role)})가 ${ANCHOR_KOREAN[anchor]}으로 나옵니다|${actor}:${anchor}`
+    );
 
-  for (const step of timeline) {
-    if (step.kind === 'beat') {
-      rows.push(`BEAT|${field(step.actor)}|${step.anchor}|${field(step.text)}`);
-    } else {
-      if (step.addressee) rows.push(`TO|${field(step.addressee)}`);
-      rows.push(`LINE|${field(step.role)}|${field(step.text)}`);
-    }
+    const addresseePart = step.addressee ? `TO=${field(step.addressee)}|` : '';
+    const lineText = field(step.line) || field(step.handoffNote) || '심의 의견을 남깁니다.';
+    rows.push(`LINE|${actor}|${addresseePart}EMOTION=${emotion}|${lineText}`);
   }
 
-  const tools = Array.from(new Set(ordered.map((step) => field(step.tool)).filter(Boolean)));
-  const source = `실시간 Analyzer Tool 데이터 · ${title.split(' · ')[0]} · ${tools.join(', ')}`;
-  const last = ordered[ordered.length - 1];
-  const summary = field(last?.handoffNote) || field(query) || '릴레이 정리';
-  rows.push(`SOURCE|${source}`);
-  rows.push(`SUMMARY|${summary}`);
+  rows.push(`NOTICE|${DEFAULT_NOTICE}`);
 
   const parsed = parseSceneplay(rows.join('\n'));
-  if (parsed) return parsed;
+  if (!parsed) return null;
 
-  // 엔진 파서는 대사 2개 이상을 최소 요건으로 한다. 토끼 한 명만 도착한 첫 순간에도
-  // 무대를 보여주기 위해 같은 대본을 직접 조립한다. (이후 파싱 결과와 동일한 구조)
-  return {
-    title,
-    place,
-    time,
-    roles,
-    steps: timeline,
-    source,
-    summary,
-    notice: DEFAULT_NOTICE,
-  };
+  const rawRoles = new Map(
+    ordered.map((item) => [
+      field(item.animal || SWING_KOREAN_ANIMAL[item.species] || item.species),
+      field(item.deskLabel),
+    ])
+  );
+  const patchedSteps: SceneStep[] = parsed.steps.map((sceneStep) => {
+    if (sceneStep.kind !== 'line') return sceneStep;
+    const deskName = rawRoles.get(sceneStep.role);
+    return deskName ? sceneStep : sceneStep;
+  });
+
+  return { ...parsed, steps: patchedSteps };
 }

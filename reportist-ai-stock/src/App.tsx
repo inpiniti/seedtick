@@ -1,39 +1,68 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DialogueStage } from './DialogueStage.tsx';
 import { RelayChainPanel } from './RelayChainPanel.tsx';
-import { createDemoSteps, KOREAN_ANIMAL, SPECIALISTS } from './data/specialists.ts';
-import { fetchMovers, streamRelay } from './services/relay.ts';
-import { stepsToSceneplay } from './stageToSceneplay.ts';
+import { SwingPlanCard } from './SwingPlanCard.tsx';
+import { WeeklyReviewModal } from './WeeklyReviewModal.tsx';
+import {
+  SEASON_META,
+  createDemoCandidates,
+  createDemoPlan,
+  createDemoSeason,
+  createDemoSwingSteps,
+} from './data/specialists.ts';
+import {
+  fetchSwingDashboard,
+  fetchWeeklyReview,
+  streamSwingDeliberation,
+} from './services/relay.ts';
+import { swingStepsToSceneplay } from './stageToSceneplay.ts';
 import type {
-  Market,
+  ExecutionMode,
   ModelPolicy,
-  MoversResponse,
-  RelayDoneEvent,
-  RelayMetaEvent,
-  RelayStepEvent,
+  SwingCandidateSummary,
+  SwingDashboardOverview,
+  SwingDoneEvent,
+  SwingMarket,
+  SwingMetaEvent,
+  SwingPlan,
+  SwingPortfolioSummary,
+  SwingSeasonSummary,
+  SwingStepEvent,
   TraderProfile,
+  WeeklyReviewResponse,
 } from './types.ts';
 
 const POLICY_HINT: Record<ModelPolicy, string> = {
-  fast: 'hy4 고속 모드로 빠르게 이어갑니다.',
-  deep: 'DeepSeek 우선 · 8초 초과 시 hy4로 자동 전환돼요.',
-  auto: '멀티풀 자동 전환으로 답변을 골라요.',
+  auto: '멀티 모델 자동 전환으로 안정적이고 풍부한 심의를 진행해요.',
+  fast: '경량 고속 모델로 19동물 심의를 빠르게 이어가요.',
+  deep: 'DeepSeek 심층 분석 우선 · 장애 시 고속 모델로 자동 전환돼요.',
 };
-
-const DEMO_SUMMARY =
-  '재료와 수급은 우호적이지만 공시 직후 변동성이 커요. 비중은 낮게 잡고 실적 발표까지 기다리는 쪽이 안전해요.';
 
 export default function App() {
   const [query, setQuery] = useState('');
-  const [movers, setMovers] = useState<MoversResponse | null>(null);
-  const [market, setMarket] = useState<Market>('AUTO');
-  const [policy, setPolicy] = useState<ModelPolicy>('fast');
+  const [market, setMarket] = useState<SwingMarket>('US');
+  const [mode, setMode] = useState<ExecutionMode>('SHADOW');
+  const [policy, setPolicy] = useState<ModelPolicy>('auto');
   const [profile, setProfile] = useState<TraderProfile>('beginner');
-  const [steps, setSteps] = useState<RelayStepEvent[]>([]);
-  const [meta, setMeta] = useState<RelayMetaEvent | null>(null);
-  const [done, setDone] = useState<RelayDoneEvent | null>(null);
+
+  const [dashboard, setDashboard] = useState<SwingDashboardOverview | null>(null);
+  const [season, setSeason] = useState<SwingSeasonSummary>(() => createDemoSeason());
+  const [candidates, setCandidates] = useState<SwingCandidateSummary[]>(() => createDemoCandidates());
+  const [focusSectors, setFocusSectors] = useState<string[]>(['XLK', 'XLF', 'XLI']);
+  const [portfolio, setPortfolio] = useState<SwingPortfolioSummary | null>(null);
+  const [plan, setPlan] = useState<SwingPlan | null>(null);
+
+  const [steps, setSteps] = useState<SwingStepEvent[]>([]);
+  const [meta, setMeta] = useState<SwingMetaEvent | null>(null);
+  const [done, setDone] = useState<SwingDoneEvent | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewData, setReviewData] = useState<WeeklyReviewResponse | null>(null);
+
   const [dark, setDark] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
   );
@@ -43,303 +72,489 @@ export default function App() {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
 
-  useEffect(() => () => { runTokenRef.current += 1; }, []);
+  useEffect(() => () => {
+    runTokenRef.current += 1;
+  }, []);
 
-  /** 시장이 바뀌면 토끼가 쓸 오늘의 주도주 후보를 미리 받아 둔다. */
   useEffect(() => {
     let cancelled = false;
-    fetchMovers(market)
-      .then((data) => { if (!cancelled) setMovers(data); })
-      .catch(() => { if (!cancelled) setMovers(null); });
-    return () => { cancelled = true; };
+    fetchSwingDashboard(market)
+      .then((data) => {
+        if (cancelled) return;
+        setDashboard(data);
+        setSeason(data.season);
+        if (data.candidates.length > 0) setCandidates(data.candidates);
+        if (data.focus_sectors.length > 0) setFocusSectors(data.focus_sectors);
+        setPortfolio(data.portfolio);
+        if (data.latest_plan && steps.length === 0) {
+          setPlan(data.latest_plan);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDashboard(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [market]);
 
+  const seasonMeta = SEASON_META[season.market_season];
   const play = useMemo(
-    () => stepsToSceneplay(steps, meta?.symbol ?? query, meta?.query ?? query),
-    [steps, meta, query]
+    () =>
+      swingStepsToSceneplay(
+        steps,
+        meta?.targetSymbol || query || candidates[0]?.symbol || 'NVDA',
+        `${seasonMeta.emoji} ${seasonMeta.koLabel}`
+      ),
+    [steps, meta, query, candidates, seasonMeta]
   );
 
   const clearState = (): void => {
     runTokenRef.current += 1;
+    setRunning(false);
     setSteps([]);
     setMeta(null);
     setDone(null);
     setError(null);
   };
 
-  /** 빈 입력이나 'AUTO'는 1번 토끼가 오늘의 주도주를 골라 시작하는 자율 발굴 모드다. */
-  const startRelay = async (overrideQuery?: string): Promise<void> => {
+  const startDeliberation = async (overrideQuery?: string): Promise<void> => {
     if (running) return;
     const trimmed = (overrideQuery ?? query).trim();
-    const relayQuery = trimmed || 'AUTO';
+    const effectiveQuery = trimmed || 'AUTO';
     const token = ++runTokenRef.current;
+
     setRunning(true);
     setSteps([]);
     setMeta(null);
     setDone(null);
     setError(null);
 
-    await streamRelay({ query: relayQuery, market, policy, profile }, (event) => {
-      if (runTokenRef.current !== token) return;
-      switch (event.type) {
-        case 'meta':
-          setMeta(event);
-          break;
-        case 'step':
-          setSteps((previous) =>
-            [...previous.filter((step) => step.order !== event.order), event].sort(
-              (a, b) => a.order - b.order
-            )
-          );
-          break;
-        case 'done':
-          setDone(event);
-          break;
-        case 'error':
-          setError(event.message);
-          break;
+    await streamSwingDeliberation(
+      {
+        query: effectiveQuery,
+        market,
+        mode,
+        policy,
+        profile,
+      },
+      (event) => {
+        if (runTokenRef.current !== token) return;
+        switch (event.type) {
+          case 'meta':
+            setMeta(event);
+            break;
+          case 'season':
+            setSeason(event.data);
+            break;
+          case 'candidates':
+            setFocusSectors(event.focus_sectors);
+            if (event.candidates.length > 0) setCandidates(event.candidates);
+            break;
+          case 'step':
+            setSteps((previous) =>
+              [...previous.filter((item) => item.order !== event.order), event].sort(
+                (a, b) => a.order - b.order
+              )
+            );
+            break;
+          case 'plan':
+            setPlan(event.plan);
+            break;
+          case 'done':
+            setDone(event);
+            break;
+          case 'error':
+            setError(event.message);
+            break;
+        }
       }
-    });
+    );
+
     if (runTokenRef.current === token) setRunning(false);
   };
 
-  const playDemo = async (): Promise<void> => {
-    if (running) return;
-    const typed = query.trim();
-    const demoName = typed || movers?.topPick?.name || (market === 'US' ? 'NVDA' : '하이닉스');
-    const demoSymbol =
-      (movers?.candidates ?? []).find((item) => item.name === demoName)?.symbol ??
-      (market === 'US' ? 'NVDA' : '000660.KS');
-    const demoMarket: Market =
-      market === 'AUTO' ? (movers?.market === 'US' ? 'US' : 'KR') : market;
-    const demoSteps = createDemoSteps(demoName, demoSymbol);
-    const token = ++runTokenRef.current;
-    setRunning(true);
-    setSteps([]);
+  const runDemo = (): void => {
+    runTokenRef.current += 1;
+    setRunning(false);
+    setError(null);
+    const demoSeason = createDemoSeason();
+    const demoPlan = createDemoPlan();
+    const demoSteps = createDemoSwingSteps();
+    setQuery('NVDA');
+    setSeason(demoSeason);
+    setCandidates(createDemoCandidates());
+    setFocusSectors(['XLK', 'XLF', 'XLI']);
     setMeta({
       type: 'meta',
-      query: demoName,
-      symbol: demoSymbol,
-      market: demoMarket,
-      policy,
+      plan_id: demoPlan.plan_id,
+      market: 'US',
+      query: 'NVDA',
+      targetSymbol: 'NVDA',
+      mode: 'SHADOW',
+      policy: 'auto',
       total: demoSteps.length,
+      us_date: demoPlan.us_date,
     });
-    setDone(null);
-    setError(null);
+    setSteps(demoSteps);
+    setPlan(demoPlan);
+    setDone({
+      type: 'done',
+      plan_id: demoPlan.plan_id,
+      market_season: demoPlan.market_season,
+      summary: demoPlan.summary_3lines[0] ?? '예시 심의를 완료했어요.',
+      steps: demoSteps.length,
+    });
+  };
 
-    for (const step of demoSteps) {
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      if (runTokenRef.current !== token) return;
-      setSteps((previous) => [...previous, step]);
+  const openWeeklyReview = async (): Promise<void> => {
+    setReviewOpen(true);
+    setReviewLoading(true);
+    setReviewError(null);
+    try {
+      const res = await fetchWeeklyReview(14, policy);
+      setReviewData(res);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : '주간 복기를 불러오지 못했어요.');
+    } finally {
+      setReviewLoading(false);
     }
-    if (runTokenRef.current !== token) return;
-    setDone({ type: 'done', summary: DEMO_SUMMARY, steps: demoSteps.length });
-    setRunning(false);
   };
 
-  const resetAll = (): void => {
-    clearState();
-    setRunning(false);
-  };
-
-  const last = steps[steps.length - 1];
-  const lastSpecialist = last
-    ? SPECIALISTS.find((specialist) => specialist.species === last.species)
-    : undefined;
-  const progressText = running
-    ? steps.length === 0
-      ? '릴레이를 준비하고 있어요...'
-      : `${steps.length}/12 ${KOREAN_ANIMAL[last?.species ?? ''] ?? '전문가'}이(가) ${
-          last?.role || lastSpecialist?.role || '분석'
-        }을(를) 살펴보는 중...`
-    : done
-      ? '릴레이가 끝났어요. 바통 기록을 확인해 보세요.'
-      : meta?.autoPicked
-        ? `토끼가 오늘의 주도주 ${meta.symbol}을(를) 골랐어요. ${meta.pickReason ?? ''}`
-        : '종목을 비우면 토끼가 오늘의 주도주를 찾아 시작해요.';
+  const currentExposure = portfolio?.current_exposure_pct ?? 0;
+  const targetExposure = plan?.target_equity_exposure_pct ?? Math.round((season.exposure_min_pct + season.exposure_max_pct) / 2);
 
   return (
     <div className="ai-app">
       <header className="ai-topbar">
         <div className="dt-brand">
-          <span className="dt-brand-mark" aria-hidden="true">AI</span>
+          <div className="dt-brand-mark" aria-hidden="true">SWING</div>
           <div>
-            <div className="dt-brand-title">AI 단타 릴레이</div>
-            <div className="dt-brand-sub">12 동물 전문가가 재료 → 수급 → 차트 → 원칙을 바통 터치합니다</div>
+            <h1>AI 스윙 위원회</h1>
+            <p>24권 투자 원서 · 19마리 5개 데스크가 시장 계절과 손익비를 심사해요</p>
           </div>
         </div>
-        <button
-          type="button"
-          className="ai-button ai-button-ghost"
-          onClick={() => setDark((value) => !value)}
-          aria-label={dark ? '밝은 화면으로 전환' : '어두운 화면으로 전환'}
-        >
-          {dark ? '밝은 화면' : '어두운 화면'}
-        </button>
+        <div className="sw-top-actions">
+          <button type="button" className="ai-button" onClick={() => void openWeeklyReview()}>
+            🦫 비버 주간 복기
+          </button>
+          <button
+            type="button"
+            className="dt-theme"
+            onClick={() => setDark((value) => !value)}
+            aria-label={dark ? '라이트 모드로 전환' : '다크 모드로 전환'}
+          >
+            {dark ? '라이트 모드' : '다크 모드'}
+          </button>
+        </div>
       </header>
 
-      <section className="ai-controls" aria-label="릴레이 설정">
+      <section className="sw-strip" aria-label="시장 4계절 및 계좌 현황">
+        <article className="sw-strip-card">
+          <div className="sw-strip-head">
+            <span className="sw-season-pill" data-season={season.market_season}>
+              {season.emoji} {season.ko_label}
+            </span>
+            <span className="sw-conf-text">신뢰도 {Math.round(season.confidence * 100)}%</span>
+            <span className="sw-band-text">
+              허용 비중 {season.exposure_min_pct}~{season.exposure_max_pct}%
+            </span>
+          </div>
+
+          <div className="sw-gauge-wrap" aria-label="계절 노출 비중 게이지">
+            <div className="sw-gauge-track">
+              <div
+                className="sw-gauge-band"
+                data-season={season.market_season}
+                style={{
+                  left: `${season.exposure_min_pct}%`,
+                  width: `${Math.max(4, season.exposure_max_pct - season.exposure_min_pct)}%`,
+                }}
+                title={`계절 허용 밴드 ${season.exposure_min_pct}~${season.exposure_max_pct}%`}
+              />
+              <div
+                className="sw-gauge-marker is-target"
+                style={{ left: `${targetExposure}%` }}
+                title={`목표 비중 ${targetExposure}%`}
+              />
+              <div
+                className="sw-gauge-marker is-current"
+                style={{ left: `${Math.min(100, currentExposure)}%` }}
+                title={`현재 보유 ${currentExposure.toFixed(1)}%`}
+              />
+            </div>
+            <div className="sw-gauge-legend">
+              <span>목표 {targetExposure}%</span>
+              <span>현재 보유 {currentExposure.toFixed(1)}%</span>
+              {season.distribution_days_25d !== null ? (
+                <span>분배일 {season.distribution_days_25d}회</span>
+              ) : null}
+              {season.vix !== null ? <span>VIX {season.vix.toFixed(1)}</span> : null}
+            </div>
+          </div>
+
+          <div className="sw-chip-list">
+            {season.reasons.slice(0, 3).map((reason, idx) => (
+              <span key={`sr-${idx}`} className="sw-fact-chip">
+                {reason}
+              </span>
+            ))}
+          </div>
+        </article>
+
+        <article className="sw-strip-card">
+          <div className="sw-strip-head">
+            <strong>로컬 집행 계좌 · toss-broker</strong>
+            <span className={`sw-mode-pill ${mode === 'LIVE' ? 'is-live' : ''}`}>
+              {portfolio?.mode ?? mode}
+            </span>
+            <span className={`sw-sync-badge ${portfolio && !portfolio.is_stale ? 'is-ok' : ''}`}>
+              {dashboard?.analyzer_available
+                ? portfolio && !portfolio.is_stale
+                  ? '동기화 완료'
+                  : '잔고 대기 중'
+                : '데모/로컬 모드'}
+            </span>
+          </div>
+
+          <div className="sw-account-nums">
+            <div>
+              <span>총 평가자산</span>
+              <strong>
+                ${(portfolio?.total_equity_usd ?? 10000).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </strong>
+            </div>
+            <div>
+              <span>가용 현금</span>
+              <strong>
+                ${(portfolio?.cash_usd ?? 10000).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </strong>
+            </div>
+            <div>
+              <span>보유 종목</span>
+              <strong>{portfolio?.holdings.length ?? 0}종목</strong>
+            </div>
+          </div>
+
+          <div className="sw-chip-list">
+            {portfolio && portfolio.holdings.length > 0 ? (
+              portfolio.holdings.map((holding) => (
+                <button
+                  key={`hold-${holding.symbol}`}
+                  type="button"
+                  className="sw-holding-pill"
+                  disabled={running}
+                  onClick={() => {
+                    setQuery(holding.symbol);
+                    void startDeliberation(holding.symbol);
+                  }}
+                >
+                  <span>{holding.symbol}</span>
+                  <span className={holding.pnl_pct >= 0 ? 'is-up' : 'is-down'}>
+                    {holding.pnl_pct >= 0 ? '+' : ''}
+                    {holding.pnl_pct.toFixed(1)}%
+                  </span>
+                </button>
+              ))
+            ) : (
+              <span className="sw-fact-chip">보유 종목 없음 · 100% 현금으로 대기 중이에요</span>
+            )}
+          </div>
+        </article>
+      </section>
+
+      <form
+        className="ai-controls"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void startDeliberation();
+        }}
+      >
         <label className="ai-input-wrap">
-          <span className="ai-label">종목</span>
+          <span className="ai-label">심의 종목 (비우면 강아지가 오늘의 주도주 자동 발굴)</span>
           <input
             className="ai-input"
+            type="text"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') void startRelay();
-            }}
-            placeholder="비우면 토끼가 주도주 탐색 · 입력 예: 하이닉스, 000660, NVDA"
-            aria-label="종목명 또는 티커"
+            placeholder="NVDA, AVGO, 삼성전자 또는 비우고 실행"
             disabled={running}
           />
         </label>
+
         <label className="ai-select-wrap">
           <span className="ai-label">시장</span>
           <select
             className="ai-select"
             value={market}
-            onChange={(event) => setMarket(event.target.value as Market)}
+            onChange={(event) => setMarket(event.target.value as SwingMarket)}
             disabled={running}
           >
-            <option value="AUTO">자동</option>
-            <option value="KR">국내</option>
-            <option value="US">미국</option>
+            <option value="US">미국 주식 (US)</option>
+            <option value="KR">국내 주식 (KR)</option>
           </select>
         </label>
+
         <label className="ai-select-wrap">
-          <span className="ai-label">정책</span>
+          <span className="ai-label">집행 모드</span>
+          <select
+            className="ai-select"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as ExecutionMode)}
+            disabled={running}
+          >
+            <option value="SHADOW">SHADOW (모의)</option>
+            <option value="LIVE">LIVE (실전)</option>
+          </select>
+        </label>
+
+        <label className="ai-select-wrap">
+          <span className="ai-label">추론 엔진</span>
           <select
             className="ai-select"
             value={policy}
             onChange={(event) => setPolicy(event.target.value as ModelPolicy)}
             disabled={running}
           >
-            <option value="fast">빠르게</option>
-            <option value="deep">깊게</option>
-            <option value="auto">자동</option>
+            <option value="auto">auto (자동)</option>
+            <option value="fast">fast (고속)</option>
+            <option value="deep">deep (심층)</option>
           </select>
         </label>
+
         <label className="ai-select-wrap">
-          <span className="ai-label">성향</span>
+          <span className="ai-label">해설 성향</span>
           <select
             className="ai-select"
             value={profile}
             onChange={(event) => setProfile(event.target.value as TraderProfile)}
             disabled={running}
           >
-            <option value="beginner">입문자</option>
-            <option value="active">적극적</option>
-            <option value="office">직장인</option>
+            <option value="beginner">입문 · 쉽게</option>
+            <option value="active">실전 · 타점 중심</option>
+            <option value="office">직장인 · 마감 복기</option>
           </select>
         </label>
+
         <div className="ai-actions">
           <button
-            type="button"
+            type="submit"
             className="ai-button ai-button-primary"
-            onClick={() => void startRelay()}
             disabled={running}
           >
-            {running ? '릴레이 진행 중...' : query.trim() ? '릴레이 시작' : '토끼 추천 시작'}
+            {running ? '위원회 심의 중…' : '위원회 심의 시작'}
           </button>
           <button
             type="button"
-            className="ai-button ai-button-ghost"
-            onClick={() => void playDemo()}
+            className="ai-button"
+            onClick={runDemo}
             disabled={running}
           >
-            샘플 데모 보기
+            심의 예시 보기
           </button>
-          <button
-            type="button"
-            className="ai-button ai-button-ghost"
-            onClick={resetAll}
-            disabled={running || steps.length === 0}
-          >
-            초기화
-          </button>
+          {steps.length > 0 || running ? (
+            <button type="button" className="ai-button" onClick={clearState}>
+              초기화
+            </button>
+          ) : null}
         </div>
-      </section>
+      </form>
 
-      <section className="ai-picks" aria-label="오늘의 주도주">
-        <button
-          type="button"
-          className="ai-button ai-button-fire"
-          onClick={() => void startRelay('AUTO')}
-          disabled={running}
-          title="종목을 비우고 토끼에게 오늘 거래대금·뉴스가 붙은 주도주를 찾게 합니다"
-        >
-          🔥 토끼에게 오늘 주도주 찾아달라고 하기
-        </button>
-        {(movers?.candidates ?? []).slice(0, 6).map((candidate) => (
-          <button
-            key={candidate.symbol}
-            type="button"
-            className="ai-chip"
-            disabled={running}
-            title={`${candidate.name} · ${candidate.reason}`}
-            onClick={() => {
-              setQuery(candidate.name);
-              void startRelay(candidate.name);
-            }}
-          >
-            <strong>{candidate.name}</strong>
-            <span>
-              {candidate.change_rate === null
-                ? candidate.symbol
-                : `${candidate.change_rate > 0 ? '+' : ''}${candidate.change_rate.toFixed(1)}%`}
+      <div className="sw-candidates-strip">
+        <div className="sw-focus-sectors">
+          <span>주도 섹터</span>
+          {focusSectors.map((sec) => (
+            <span key={`sec-${sec}`} className="sw-sector-pill">
+              {sec}
             </span>
-          </button>
-        ))}
-        {!movers?.available ? (
-          <span className="ai-picks-empty">주도주 데이터를 불러오지 못했어요. 직접 입력해 주세요.</span>
-        ) : null}
-      </section>
+          ))}
+        </div>
 
-      <div className="ai-hint" aria-live="polite">
-        <span className={running ? 'ai-dot is-live' : 'ai-dot'} aria-hidden="true" />
-        <span>{progressText}</span>
-        <span className="ai-hint-policy">{POLICY_HINT[policy]}</span>
+        <div className="sw-candidate-pills">
+          <span className="sw-cand-label">스윙 후보</span>
+          {candidates.slice(0, 6).map((cand) => (
+            <button
+              key={`cand-${cand.symbol}`}
+              type="button"
+              className={`sw-cand-pill ${meta?.targetSymbol === cand.symbol ? 'is-selected' : ''}`}
+              disabled={running}
+              onClick={() => {
+                setQuery(cand.symbol);
+                void startDeliberation(cand.symbol);
+              }}
+            >
+              <strong>{cand.symbol}</strong>
+              {cand.rs_rank_120d !== null ? <span>RS {Math.round(cand.rs_rank_120d)}</span> : null}
+              <span className="sw-cand-setup">{cand.setup_hint}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
-      {error ? (
-        <div className="ai-error" role="alert">
-          <strong>릴레이를 잠시 멈췄어요.</strong>
-          <span>{error}</span>
-          <button type="button" className="ai-button ai-button-ghost" onClick={() => void startRelay()}>
-            다시 시도
-          </button>
-        </div>
-      ) : null}
+      <div className="ai-hint">
+        <span className="ai-hint-dot" data-state={running ? 'live' : error ? 'error' : 'idle'} />
+        <span>
+          {error
+            ? error
+            : running
+              ? `${meta?.targetSymbol || '시장'} 대상 19마리 5개 데스크가 순차 심의 중이에요.`
+              : POLICY_HINT[policy]}
+        </span>
+      </div>
 
       <main className="ai-layout">
-        <section className="ai-stage-wrap" aria-label="동물 무대">
+        <section className="ai-stage-wrap" aria-label="19동물 AI 스윙 위원회 무대">
           {play ? (
-            <DialogueStage play={play} dark={dark} />
+            <DialogueStage
+              play={play}
+              dark={dark}
+              expectedSteps={done ? steps.length * 2 : (meta?.total ?? 18) * 2}
+            />
           ) : (
             <div className="ai-empty">
-              <div className="ai-empty-mark" aria-hidden="true">12</div>
-              <h2>무대가 비어 있어요</h2>
-              <p>종목을 입력해 릴레이를 시작하거나, 샘플 데모로 12명의 분석을 먼저 만나보세요.</p>
-              <button
-                type="button"
-                className="ai-button ai-button-primary"
-                onClick={() => void playDemo()}
-                disabled={running}
-              >
-                샘플 데모 보기
-              </button>
+              <div className="ai-empty-mark" aria-hidden="true">
+                {season.emoji}
+              </div>
+              <h2>오늘 시장 심의를 시작해볼까요?</h2>
+              <p>
+                종목을 비우고 ‘위원회 심의 시작’을 누르면 1~5번 동물이 시장 계절({season.ko_label})을 먼저 판정하고, 토끼·강아지가 주도주를 골라 18단계 심의를 이어가요.
+              </p>
+              <div className="sw-empty-actions">
+                <button
+                  type="button"
+                  className="ai-button ai-button-primary"
+                  onClick={() => void startDeliberation()}
+                >
+                  오늘 주도주 자동 심의
+                </button>
+                <button type="button" className="ai-button" onClick={runDemo}>
+                  심의 예시 미리보기
+                </button>
+              </div>
             </div>
           )}
         </section>
-        <aside className="ai-panel" aria-label="릴레이 바통 기록">
+
+        <aside className="ai-panel" aria-label="데스크별 심의 기록">
           <RelayChainPanel steps={steps} meta={meta} done={done} running={running} />
         </aside>
       </main>
 
+      <SwingPlanCard plan={plan} running={running} />
+
       <footer className="ai-footer">
-        <span>투자 판단·주문 실행이 아닌 분석·학습용 재연입니다.</span>
-        <span>엔진: @seedtick/dialogue-engine · UI → gateway → analyzer</span>
+        <span>웹 앱(Vercel)은 분석·심의와 SwingPlan 확정만 담당하며 직접 주문하지 않아요.</span>
+        <span>실제 SHADOW/LIVE 집행은 로컬 PC toss-broker가 R1~R10 헌법 검증 후 수행해요.</span>
       </footer>
+
+      <WeeklyReviewModal
+        open={reviewOpen}
+        loading={reviewLoading}
+        error={reviewError}
+        data={reviewData}
+        onClose={() => setReviewOpen(false)}
+        onRetry={() => void openWeeklyReview()}
+      />
     </div>
   );
 }

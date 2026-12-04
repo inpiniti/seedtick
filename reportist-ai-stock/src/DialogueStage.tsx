@@ -40,6 +40,7 @@ import {
 interface DialogueStageProps {
   play: Sceneplay;
   dark: boolean;
+  expectedSteps?: number;
 }
 
 const TAU = Math.PI * 2;
@@ -62,30 +63,32 @@ const AGENT_CLEARANCE = 18;
 
 /** BEAT의 앵커를 스테이지 로컬 좌표로 바꾼다. 기존 설원 소품과 겹치지 않는 하단부를 쓴다. */
 function anchorPosition(anchor: AnchorId, width: number, height: number, index: number, total: number): Vec2 {
+  const gap = Math.min(44, (width * 0.72) / Math.max(total, 1));
+  const rowShift = (index % 2) * 14 - 7;
   switch (anchor) {
     case 'left':
-      return { x: width * 0.26, y: height * 0.67 };
+      return { x: width * 0.26, y: height * 0.67 + rowShift };
     case 'right':
-      return { x: width * 0.74, y: height * 0.67 };
+      return { x: width * 0.74, y: height * 0.67 + rowShift };
     case 'front':
-      // 여러 명이 같은 앞쪽으로 가도 겹치지 않도록 간격을 둔다.
-      return { x: width * 0.5 + (index - (total - 1) / 2) * 44, y: height * 0.81 + (index % 2) * 8 };
+      return { x: width * 0.5 + (index - (total - 1) / 2) * gap, y: height * 0.8 + (index % 2) * 10 };
     case 'back':
-      return { x: width * 0.5 + (index - (total - 1) / 2) * 44, y: height * 0.5 + (index % 2) * 8 };
+      return { x: width * 0.5 + (index - (total - 1) / 2) * gap, y: height * 0.5 + (index % 2) * 10 };
     case 'spread': {
       const angle = (index / Math.max(total, 1)) * TAU - Math.PI / 2;
+      const radiusX = total > 14 ? 0.34 : 0.28;
+      const radiusY = total > 14 ? 0.17 : 0.15;
       return {
-        x: width * 0.5 + Math.cos(angle) * width * 0.28,
-        y: height * 0.61 + Math.sin(angle) * height * 0.15,
+        x: width * 0.5 + Math.cos(angle) * width * radiusX,
+        y: height * 0.61 + Math.sin(angle) * height * radiusY,
       };
     }
     case 'gather':
     case 'center':
     default:
       return {
-        // 최소 분리 거리(30px)보다 충분히 넓게 벌려 도착 후 밀어냄이 남지 않게 한다.
-        x: width * 0.5 + (index - (total - 1) / 2) * 44,
-        y: height * 0.69 + (index % 2) * 8,
+        x: width * 0.5 + (index - (total - 1) / 2) * gap,
+        y: height * 0.68 + (index % 2) * 10,
       };
   }
 }
@@ -104,9 +107,11 @@ function refreshBubbleOpacities(agents: StageAgent[]): void {
   });
 }
 
-export function DialogueStage({ play, dark }: DialogueStageProps) {
+export function DialogueStage({ play, dark, expectedSteps = 24 }: DialogueStageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const expectedStepsRef = useRef(expectedSteps);
+  expectedStepsRef.current = expectedSteps;
   const resetRef = useRef<() => void>(() => undefined);
   const pausedRef = useRef(false);
   const [cursor, setCursor] = useState(0);
@@ -403,7 +408,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
       });
       if (!step) {
         // 아직 오지 않은 대사가 있으면 끝으로 처리하지 않고 기다린다.
-        if (playRef.current.steps.length < 24) return;
+        if (playRef.current.steps.length < expectedStepsRef.current) return;
         finish(now);
         return;
       }
@@ -434,7 +439,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
           refreshBubbleOpacities(agentsRef.current);
         }
         setBeatText('');
-        setTranscript((previous) => [...previous, step].slice(-24));
+        setTranscript((previous) => [...previous, step].slice(-40));
       } else {
         clearFocus();
         const blocked = moveActors(step.actor, step.anchor);
@@ -526,7 +531,7 @@ export function DialogueStage({ play, dark }: DialogueStageProps) {
         !manualReplay &&
         !endedRef.value &&
         cursorRef.value >= playRef.current.steps.length &&
-        playRef.current.steps.length >= 24
+        playRef.current.steps.length >= expectedStepsRef.current
       ) {
         finish(now);
       }

@@ -8,6 +8,12 @@ import {
   stepDurationMs,
 } from './protocol.ts';
 
+import {
+  ANIMAL_SPECIES,
+  getAnimalLabel,
+  getSpeciesTheme,
+} from './species.ts';
+
 const SCRIPT = `
 TITLE|논어 · 학이편
 SCENE|큰 나무 아래|봄날 오전
@@ -111,4 +117,26 @@ test('긴 대사는 짧은 대사보다 오래 화면에 남는다', () => {
   assert.equal(stepDurationMs(shortLine), 5000);
   assert.ok(stepDurationMs(longLine) > stepDurationMs(shortLine));
   assert.ok(stepDurationMs(longLine) <= 10000);
+});
+
+test('신규 3종(turtle, eagle, beaver)을 포함한 19종 동물 라벨·테마·대본 파싱이 동작한다', () => {
+  assert.equal(ANIMAL_SPECIES.length, 19);
+  for (const sp of ['turtle', 'eagle', 'beaver']) {
+    assert.ok(ANIMAL_SPECIES.includes(sp));
+    assert.ok(getAnimalLabel(sp, 'ko').length > 0);
+    assert.ok(getAnimalLabel(sp, 'en').length > 0);
+    assert.equal(getSpeciesTheme(sp, false).id, sp);
+    assert.equal(getSpeciesTheme(sp, true).id, sp);
+  }
+  const swingPlay = parseSceneplay(`TITLE|스윙 위원회
+ROLE|turtle|거북이
+ROLE|eagle|독수리
+ROLE|beaver|비버
+LINE|거북이|해빙기 비중 30% 배분
+TO|거북이
+LINE|독수리|추격 매수 여부를 다시 점검하세요
+LINE|비버|지난주 손익비 기록을 반영했어요
+SOURCE|스윙 도구`);
+  assert.ok(swingPlay);
+  assert.deepEqual(swingPlay.roles, { 거북이: 'turtle', 독수리: 'eagle', 비버: 'beaver' });
 });

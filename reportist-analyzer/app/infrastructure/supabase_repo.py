@@ -2,10 +2,11 @@
 Supabase 저장소: guru_votes 테이블 및 리포트 메타데이터 동기화
 """
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from supabase import Client, create_client
+
 from app.config.settings import settings
-from app.config.constants import VERDICT_SCORE_MAP
 
 logger = logging.getLogger("supabase_repo")
 
@@ -260,7 +261,7 @@ class SupabaseRepo:
         try:
             self._client.table("error_logs").insert(row).execute()
             return True
-        except Exception as e:
+        except Exception:
             # 로깅 핸들러 내에서 호출될 수 있으므로 무한루프 방지를 위해 sys.stderr에만 출력하거나 안전 처리
             return False
 
@@ -306,7 +307,7 @@ class SupabaseRepo:
             logger.info("[Supabase] 클라이언트 미연결 — 로그 정리 건너뜀")
             return 0
 
-        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
         try:
             res = (
                 self._client.table("error_logs")
@@ -405,7 +406,7 @@ class SupabaseRepo:
             "stock_code": stock_code,
             "logo_image_url": logo or None,
             "source": source,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
         }
         if name:
             row["korean_name"] = name
@@ -448,7 +449,7 @@ class SupabaseRepo:
             return False
 
         rows = []
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         for item in items:
             ticker = (item.get("ticker") or "").strip().upper()
             logo = (item.get("logo_image_url") or "").strip()
@@ -671,6 +672,138 @@ class SupabaseRepo:
             return res.data or []
         except Exception as e:
             logger.warning(f"[Supabase] market_briefings 조회 실패: {e}")
+            return []
+
+    # ── AI Swing Committee 저장소 메서드 ──────────────────────────
+    def upsert_swing_market_snapshot(self, row: dict) -> bool:
+        """public.swing_market_snapshots 테이블에 일일 시장·섹터·후보 스냅샷 저장."""
+        if not self._client or not row:
+            return False
+        try:
+            self._client.table("swing_market_snapshots").upsert(row, on_conflict="us_date").execute()
+            return True
+        except Exception as e:
+            logger.warning(f"[Supabase] swing_market_snapshots 저장 실패: {e}")
+            return False
+
+    def get_latest_swing_market_snapshot(self, market: str = "US") -> dict | None:
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("swing_market_snapshots")
+                .select("*")
+                .eq("market", market.upper())
+                .order("us_date", desc=True)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] swing_market_snapshots 조회 실패: {e}")
+            return None
+
+    def get_latest_guru_consensus(self, ticker: str) -> dict | None:
+        """guru_reports + guru_votes에서 최신 종목 리포트·합의 정보 조회."""
+        if not self._client:
+            return None
+        clean = ticker.upper().strip()
+        try:
+            rep = (
+                self._client.table("guru_reports")
+                .select("d,ticker,verdict,vote_summary,votes_buy,votes_hold,votes_watch,votes_sell,conclusion")
+                .eq("ticker", clean)
+                .order("d", desc=True)
+                .limit(1)
+                .execute()
+            )
+            votes = (
+                self._client.table("guru_votes")
+                .select("d,ticker,screeners,g0")
+                .eq("ticker", clean)
+                .order("d", desc=True)
+                .limit(1)
+                .execute()
+            )
+            report_row = rep.data[0] if rep.data else None
+            vote_row = votes.data[0] if votes.data else None
+            if not report_row and not vote_row:
+                return None
+            return {"report": report_row, "votes": vote_row}
+        except Exception as e:
+            logger.warning(f"[Supabase] guru 합의 조회 실패({clean}): {e}")
+            return None
+
+    def get_latest_swing_portfolio_snapshot(self, account_id: str = "default") -> dict | None:
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("swing_portfolio_snapshots")
+                .select("*")
+                .eq("account_id", account_id)
+                .order("synced_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] swing_portfolio_snapshots 조회 실패: {e}")
+            return None
+
+    def get_recent_swing_plans(self, days: int = 10) -> list[dict]:
+        if not self._client:
+            return []
+        try:
+            since = (datetime.now(UTC) - timedelta(days=max(1, days))).date().isoformat()
+            res = (
+                self._client.table("swing_plans")
+                .select("plan_id,us_date,season,confidence,target_exposure_pct,plan_json,status,created_at")
+                .gte("us_date", since)
+                .order("us_date", desc=True)
+                .order("created_at", desc=True)
+                .limit(30)
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] swing_plans 조회 실패: {e}")
+            return []
+
+    def get_swing_executions(self, days: int = 30) -> list[dict]:
+        if not self._client:
+            return []
+        try:
+            since = (datetime.now(UTC) - timedelta(days=max(1, days))).date().isoformat()
+            res = (
+                self._client.table("swing_executions")
+                .select("*")
+                .gte("us_date", since)
+                .order("executed_at", desc=True)
+                .limit(300)
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] swing_executions 조회 실패: {e}")
+            return []
+
+    def get_swing_deliberation_logs(self, days: int = 30) -> list[dict]:
+        if not self._client:
+            return []
+        try:
+            since = (datetime.now(UTC) - timedelta(days=max(1, days))).isoformat()
+            res = (
+                self._client.table("swing_deliberation_logs")
+                .select("*")
+                .gte("created_at", since)
+                .order("created_at", desc=True)
+                .limit(1000)
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] swing_deliberation_logs 조회 실패: {e}")
             return []
 
 

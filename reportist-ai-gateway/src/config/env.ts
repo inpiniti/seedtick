@@ -13,6 +13,8 @@ export interface EnvConfig {
   opencodeBaseUrl: string;
   opencodeBridgeConfigured: boolean;
   opencodeAllowPublic: boolean;
+  supabaseUrl: string;
+  supabaseServiceKey: string;
 }
 
 function parseKeys(...values: (string | undefined)[]): string[] {
@@ -43,6 +45,8 @@ export function loadEnv(): EnvConfig {
     opencodeBaseUrl: rawOpencodeBridgeUrl || 'http://127.0.0.1:4096/v1/chat/completions',
     opencodeBridgeConfigured: Boolean(rawOpencodeBridgeUrl),
     opencodeAllowPublic: process.env.OPENCODE_ALLOW_PUBLIC !== 'false',
+    supabaseUrl: process.env.SUPABASE_URL?.trim() ?? '',
+    supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '',
   };
 }
 

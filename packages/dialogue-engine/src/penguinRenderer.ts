@@ -250,6 +250,12 @@ function drawAgent(
     drawHedgehogChibi(ctx, state, theme, now, reducedMotion);
   } else if (species === 'frog') {
     drawFrogChibi(ctx, state, theme, now, reducedMotion);
+  } else if (species === 'turtle') {
+    drawTurtleChibi(ctx, state, theme, now, reducedMotion);
+  } else if (species === 'eagle') {
+    drawEagleChibi(ctx, state, theme, now, reducedMotion);
+  } else if (species === 'beaver') {
+    drawBeaverChibi(ctx, state, theme, now, reducedMotion);
   } else {
     drawChibiMammal(ctx, state, theme, now, reducedMotion);
   }
@@ -2469,6 +2475,430 @@ function drawFrogChibi(
       ctx.ellipse(fx + s * 7.6, -15.6, 1.75, 0.95, 0, 0, TAU);
       ctx.fill();
     }
+  }
+
+  ctx.restore();
+  ctx.restore();
+}
+
+/** 거북이 — 둥근 등껍질(육각 무늬) + 쏙 나온 동그란 머리 + 짧은 네 발. */
+function drawTurtleChibi(
+  ctx: CanvasRenderingContext2D,
+  p: PenguinState,
+  t: SpeciesTheme,
+  now: number,
+  reducedMotion: boolean
+): void {
+  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const side = Math.cos(theta);
+  const front = Math.sin(theta);
+  const phi = p.walkCycle;
+  const move = reducedMotion ? 0 : p.moveBlend;
+  const bounce = Math.abs(Math.sin(phi)) * 1.1 * move;
+  const roll = Math.sin(phi) * 0.07 * move;
+  const ws = 1 - 0.08 * side * side;
+  const fx = side * 4.2;
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.fillStyle = t.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, 1.8, 12.8, 12.8 * PERSPECTIVE_Y, 0, 0, TAU);
+  ctx.fill();
+
+  for (const s of [-1, 1]) {
+    const phase = s === 1 ? phi : phi + Math.PI;
+    const lift = Math.max(0, -Math.cos(phase)) * 1.4 * move;
+    ctx.save();
+    ctx.translate(s * 5.6 + side * 0.5, 0.4 - lift);
+    ctx.fillStyle = t.paw;
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 2.8, 1.8, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(0, -bounce);
+  ctx.rotate(roll + side * 0.03 * move);
+
+  const shellPath = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(-12.2 * ws, -5.2);
+    ctx.bezierCurveTo(-12.6 * ws, -16.5, -7.2 * ws, -22.2, 0, -22.4);
+    ctx.bezierCurveTo(7.2 * ws, -22.2, 12.6 * ws, -16.5, 12.2 * ws, -5.2);
+    ctx.bezierCurveTo(9.0 * ws, -1.6, -9.0 * ws, -1.6, -12.2 * ws, -5.2);
+    ctx.closePath();
+  };
+  if (t.dark) {
+    shellPath();
+    ctx.strokeStyle = t.outerRim;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+  }
+  shellPath();
+  ctx.fillStyle = t.accent;
+  ctx.fill();
+  ctx.strokeStyle = t.outline;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  // 등껍질 테두리 림 & 무늬
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.ellipse(0, -14.5, 5.2 * ws, 3.6, 0, 0, TAU);
+  ctx.stroke();
+
+  // 배딱지
+  if (front > -0.35) {
+    ctx.fillStyle = t.belly;
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(fx * 0.5, -5.0, 8.8 * ws, 3.8, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // 앞쪽으로 뻗은 둥근 머리
+  const headX = side * 6.5;
+  const headY = -17.8;
+  if (t.dark) {
+    ctx.beginPath();
+    ctx.ellipse(headX, headY, 7.2 * ws, 6.4, 0, 0, TAU);
+    ctx.strokeStyle = t.outerRim;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.ellipse(headX, headY, 7.2 * ws, 6.4, 0, 0, TAU);
+  ctx.fillStyle = t.coat;
+  ctx.fill();
+  ctx.strokeStyle = t.outline;
+  ctx.lineWidth = 1.55;
+  ctx.stroke();
+
+  if (front > -0.25) {
+    const eyeY = headY - 0.6;
+    const blink = now < p.blinkUntil;
+    ctx.fillStyle = t.blush;
+    for (const s of [-1, 1]) {
+      if (s * side < -0.72) continue;
+      ctx.beginPath();
+      ctx.ellipse(headX + s * 4.2, headY + 2.1, 1.5, 0.85, 0, 0, TAU);
+      ctx.fill();
+    }
+    for (const s of [-1, 1]) {
+      if (s * side < -0.78) continue;
+      const ex = headX + s * 3.1;
+      if (blink) {
+        ctx.strokeStyle = '#141922';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(ex - 1.1, eyeY);
+        ctx.lineTo(ex + 1.1, eyeY);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#141922';
+        ctx.beginPath();
+        ctx.ellipse(ex, eyeY, 1.1, 1.65, 0, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(headX - 1.5, headY + 2.2);
+    ctx.quadraticCurveTo(headX, headY + 3.2, headX + 1.5, headY + 2.2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+  ctx.restore();
+}
+
+/** 독수리 — 흰 머리·갈색 깃털 몸통 + 갈고리 부리 + 날개. */
+function drawEagleChibi(
+  ctx: CanvasRenderingContext2D,
+  p: PenguinState,
+  t: SpeciesTheme,
+  now: number,
+  reducedMotion: boolean
+): void {
+  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const side = Math.cos(theta);
+  const front = Math.sin(theta);
+  const phi = p.walkCycle;
+  const move = reducedMotion ? 0 : p.moveBlend;
+  const bounce = Math.abs(Math.sin(phi)) * 1.3 * move;
+  const roll = Math.sin(phi) * 0.09 * move;
+  const ws = 1 - 0.09 * side * side;
+  const fx = side * 3.8;
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.fillStyle = t.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, 1.8, 10.6, 10.6 * PERSPECTIVE_Y, 0, 0, TAU);
+  ctx.fill();
+
+  for (const s of [-1, 1]) {
+    const lift = Math.max(0, -Math.cos(s === 1 ? phi : phi + Math.PI)) * 1.8 * move;
+    ctx.save();
+    ctx.translate(s * 3.6 + side * 0.6, 0.4 - lift);
+    ctx.fillStyle = t.paw;
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.3;
+    for (const tx of [-1.4, 0, 1.4]) {
+      ctx.beginPath();
+      ctx.ellipse(tx, 0, 0.95, 1.7, tx * 0.15, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(0, -bounce * 1.4);
+  ctx.rotate(roll);
+
+  const bodyPath = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(0, -34.0);
+    ctx.bezierCurveTo(7.4 * ws, -34.0, 10.2 * ws, -28.8, 9.6 * ws, -22.2);
+    ctx.bezierCurveTo(12.0 * ws, -16.2, 11.8 * ws, -7.8, 9.2 * ws, -3.2);
+    ctx.bezierCurveTo(6.4 * ws, -0.6, -6.4 * ws, -0.6, -9.2 * ws, -3.2);
+    ctx.bezierCurveTo(-11.8 * ws, -7.8, -12.0 * ws, -16.2, -9.6 * ws, -22.2);
+    ctx.bezierCurveTo(-10.2 * ws, -28.8, -7.4 * ws, -34.0, 0, -34.0);
+    ctx.closePath();
+  };
+
+  if (t.dark) {
+    bodyPath();
+    ctx.strokeStyle = t.outerRim;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+  }
+  bodyPath();
+  ctx.fillStyle = t.coat;
+  ctx.fill();
+
+  // 흰 독수리 머리 두건 영역
+  ctx.save();
+  bodyPath();
+  ctx.clip();
+  ctx.fillStyle = t.mask;
+  ctx.beginPath();
+  ctx.moveTo(-12, -36);
+  ctx.lineTo(12, -36);
+  ctx.lineTo(12, -20.5);
+  ctx.quadraticCurveTo(6, -18.2, 0, -20.8);
+  ctx.quadraticCurveTo(-6, -18.2, -12, -20.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  bodyPath();
+  ctx.strokeStyle = t.outline;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  const flap = Math.sin(phi) * 0.2 * move;
+  for (const s of [-1, 1]) {
+    if (Math.abs(side) > 0.45 && s * side > 0) continue;
+    ctx.save();
+    ctx.translate(s * 9.2 * ws, -17.5);
+    ctx.scale(s, 1);
+    ctx.rotate(s * flap);
+    ctx.fillStyle = t.accent;
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.45;
+    ctx.beginPath();
+    ctx.moveTo(-0.4, 0);
+    ctx.bezierCurveTo(3.6, 2.2, 4.0, 8.6, 0.8, 11.2);
+    ctx.bezierCurveTo(-1.0, 11.8, -2.5, 8.8, -1.8, 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (front > -0.25) {
+    const eyeY = -25.2;
+    const blink = now < p.blinkUntil;
+    for (const s of [-1, 1]) {
+      if (s * side < -0.78) continue;
+      const ex = fx + s * 3.6;
+      if (blink) {
+        ctx.strokeStyle = '#141922';
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.moveTo(ex - 1.2, eyeY);
+        ctx.lineTo(ex + 1.2, eyeY);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#141922';
+        ctx.beginPath();
+        ctx.ellipse(ex, eyeY, 1.2, 1.75, 0, 0, TAU);
+        ctx.fill();
+        // 매서운 눈썹선
+        ctx.strokeStyle = t.outline;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(ex - s * 1.4, eyeY - 2.4);
+        ctx.lineTo(ex + s * 1.6, eyeY - 1.7);
+        ctx.stroke();
+      }
+    }
+    // 황금색 갈고리 부리
+    ctx.fillStyle = t.nose;
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(fx - 2.1, -23.6);
+    ctx.quadraticCurveTo(fx + side * 1.4, -24.4, fx + 2.1, -23.6);
+    ctx.quadraticCurveTo(fx + side * 1.2, -19.8, fx + side * 0.4, -19.6);
+    ctx.quadraticCurveTo(fx - 1.5, -21.2, fx - 2.1, -23.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+  ctx.restore();
+}
+
+/** 비버 — 둥근 갈색 몸통 + 넓은 격자 납작 꼬리 + 귀여운 앞니 2개. */
+function drawBeaverChibi(
+  ctx: CanvasRenderingContext2D,
+  p: PenguinState,
+  t: SpeciesTheme,
+  now: number,
+  reducedMotion: boolean
+): void {
+  const theta = p.heading + p.lookOffset * (1 - p.moveBlend);
+  const side = Math.cos(theta);
+  const front = Math.sin(theta);
+  const phi = p.walkCycle;
+  const move = reducedMotion ? 0 : p.moveBlend;
+  const bounce = Math.abs(Math.sin(phi)) * 1.4 * move;
+  const roll = Math.sin(phi) * 0.08 * move;
+  const ws = 1 - 0.1 * side * side;
+  const fx = side * 3.8;
+  const tailDir = side >= -0.15 ? -1 : 1;
+  const wag = reducedMotion ? 0 : Math.sin(now * 0.007 + phi) * (0.08 + 0.12 * move);
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.fillStyle = t.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, 1.8, 11.8, 11.8 * PERSPECTIVE_Y, 0, 0, TAU);
+  ctx.fill();
+
+  drawMammalFeet(ctx, t, side, phi, move, false);
+
+  ctx.save();
+  ctx.translate(0, -bounce);
+  ctx.rotate(roll + side * 0.04 * move);
+
+  // 넓은 납작 꼬리
+  ctx.save();
+  ctx.translate(tailDir * 6.8, -5.0);
+  ctx.scale(tailDir, 1);
+  ctx.rotate(-0.22 + wag);
+  ctx.fillStyle = t.accent;
+  ctx.strokeStyle = t.outline;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(5.5, 0, 6.2, 3.2, 0.18, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(2.0, -1.2);
+  ctx.lineTo(8.5, 1.2);
+  ctx.moveTo(2.0, 1.2);
+  ctx.lineTo(8.5, -1.2);
+  ctx.stroke();
+  ctx.restore();
+
+  if (t.dark) {
+    traceMammalTorso(ctx, ws, -19.2, 10.2);
+    ctx.strokeStyle = t.outerRim;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+  }
+  traceMammalTorso(ctx, ws, -19.2, 10.2);
+  ctx.fillStyle = t.coat;
+  ctx.fill();
+  if (front > -0.35) {
+    ctx.fillStyle = t.belly;
+    ctx.beginPath();
+    ctx.ellipse(side * 2.4, -8.2, 6.0 * ws, 5.8, 0, 0, TAU);
+    ctx.fill();
+  }
+  traceMammalTorso(ctx, ws, -19.2, 10.2);
+  ctx.strokeStyle = t.outline;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  if (front > -0.35) {
+    drawMammalArms(ctx, t, ws, Math.sin(phi), move, t.coat);
+  }
+
+  // 둥근 귀
+  const headY = -24.8;
+  for (const s of [-1, 1]) {
+    ctx.save();
+    ctx.translate(s * 7.6 * ws, headY - 6.0);
+    ctx.fillStyle = t.coat;
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.1, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = t.innerEar;
+    ctx.beginPath();
+    ctx.arc(0, 0.2, 1.5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (t.dark) {
+    traceRoundHead(ctx, 10.2 * ws, 8.8, headY);
+    ctx.strokeStyle = t.outerRim;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+  }
+  traceRoundHead(ctx, 10.2 * ws, 8.8, headY);
+  ctx.fillStyle = t.coat;
+  ctx.fill();
+  ctx.strokeStyle = t.outline;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  if (front > -0.25) {
+    ctx.fillStyle = t.mask;
+    ctx.beginPath();
+    ctx.ellipse(fx, headY + 3.0, 5.6, 3.6, 0, 0, TAU);
+    ctx.fill();
+
+    // 앞니 2개
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = t.outline;
+    ctx.lineWidth = 1.05;
+    for (const s of [-1, 1]) {
+      ctx.fillRect(fx + (s === -1 ? -2.0 : 0.2), headY + 4.0, 1.8, 2.6);
+      ctx.strokeRect(fx + (s === -1 ? -2.0 : 0.2), headY + 4.0, 1.8, 2.6);
+    }
+
+    drawCuteFace(ctx, t, fx, -25.2, side);
   }
 
   ctx.restore();

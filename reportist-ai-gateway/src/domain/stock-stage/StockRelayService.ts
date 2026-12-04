@@ -1,6 +1,15 @@
 // StockRelayService.ts - 12동물 주식 분석 릴레이 (SSE + 모델 페일오버)
 
-import { proxyService } from '../proxy/ProxyService.ts';
+import {
+  type AttemptResult,
+  DEFAULT_ANALYZER_URL,
+  RelayLlmError,
+  asRecord,
+  callLlmWithFailover,
+  defaultGatewayLlm,
+  firstSentence,
+  pickString,
+} from './llmFailover.ts';
 import { KOREAN_ANIMAL, SPECIALISTS } from './specialists.ts';
 import type {
   Anchor,
@@ -17,21 +26,6 @@ import type {
 } from './types.ts';
 
 const FETCH_TIMEOUT_MS = 2500;
-const LOCAL_ANALYZER_URL = 'http://127.0.0.1:8000';
-/** Vercel 등 서버리스에서는 localhost Analyzer가 없으므로 배포된 HF Space를 기본으로 쓴다. */
-const DEPLOYED_ANALYZER_URL = 'https://younginpiniti-coin-bridge.hf.space';
-const DEFAULT_ANALYZER_URL = process.env.VERCEL ? DEPLOYED_ANALYZER_URL : LOCAL_ANALYZER_URL;
-const DEEPSEEK_MODEL = 'opencode/deepseek-v4.1-flash-free';
-const HY4_MODEL = 'opencode/hy4-flash-free';
-// OpenCode 무료 쿼터가 소진되면 브릿지는 429/502만 반환한다. 특정 모델을 하드코딩하면
-// 제공사에서 내려갔을 때 404만 반복하므로 게이트웨이 자동 선택에 맡긴다.
-const AUTO_MODEL = 'auto';
-
-const MODEL_CHAINS: Record<ModelPolicy, readonly string[]> = {
-  fast: [HY4_MODEL, AUTO_MODEL],
-  deep: [DEEPSEEK_MODEL, HY4_MODEL, 'opencode/flint-40b-free', AUTO_MODEL],
-  auto: [HY4_MODEL, 'opencode/flint-40b-free', DEEPSEEK_MODEL, AUTO_MODEL],
-};
 
 const ANCHOR_BY_VERDICT: Record<Verdict, Anchor> = {
   우호: 'left',
@@ -46,13 +40,6 @@ export interface StockRelayServiceOptions {
   fetchImpl?: typeof fetch;
 }
 
-interface AttemptResult {
-  text: string;
-  model: string;
-  elapsedMs: number;
-  degraded: boolean;
-}
-
 interface ParsedStage {
   line: string;
   handoffNote: string;
@@ -60,47 +47,7 @@ interface ParsedStage {
   summary?: string;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function pickString(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key];
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function firstSentence(text: string): string {
-  const match = /^[^.!?。]*[.!?。]?/.exec(text);
-  return (match?.[0] ?? text).trim().slice(0, 160);
-}
-
-function reasoningEffortFor(model: string): 'none' | 'low' {
-  // 자동 폴백은 빠른 비추론 모델을 우선 선택하므로 추론을 끄고,
-  // 추론 필수 모델은 게이트웨이가 파라미터를 제거해 처리한다.
-  return model === HY4_MODEL || model === AUTO_MODEL ? 'none' : 'low';
-}
-
-/** 키/모델 문제로 즉시 떨어진 실패는 같은 모델을 두 번 호출하지 않는다. */
-const NO_RETRY_CATEGORIES = new Set([
-  'daily_exhausted',
-  'model_not_found',
-  'forbidden',
-  'unauthorized',
-  'reasoning_mandatory',
-  'reasoning_exhausted',
-]);
-
-export class RelayLlmError extends Error {
-  readonly category?: string;
-
-  constructor(message: string, category?: string) {
-    super(message);
-    this.name = 'RelayLlmError';
-    this.category = category;
-  }
-}
+export { RelayLlmError };
 
 function parseMoversResponse(value: unknown, market: 'KR' | 'US'): MoversResponse {
   const record = asRecord(value);
@@ -210,38 +157,8 @@ export class StockRelayService {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  private async defaultLlm(call: LlmCall): Promise<string> {
-    const result = await proxyService.chat(
-      {
-        // 'auto'는 게이트웨이 자동 선택을 뜻하는 센티넬이다. model을 비워
-        // 1~3초 만에 응답하는 고속 무료 모델이 후보가 되게 한다.
-        model: call.model === AUTO_MODEL ? undefined : call.model,
-        messages: call.messages.map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-        temperature: 0.4,
-        reasoning_effort: call.reasoningEffort,
-        max_tokens: 600,
-        stream: false,
-      },
-      undefined,
-      {
-        // 멀티모달 고속 모델도 허용하되 한국어 출력 가드는 유지한다.
-        outputLanguage: 'ko',
-        textOnlyModels: false,
-        preferFastNonReasoning: true,
-        deadlineMs: this.timeoutMs,
-        signal: call.signal,
-      }
-    );
-    if ('error' in result) {
-      const attempts = result.error.attempts ?? [];
-      throw new RelayLlmError(result.error.message, attempts.at(-1)?.errorCategory);
-    }
-    call.onModel?.(result.model || call.model);
-    const content = result.choices[0]?.message?.content;
-    return typeof content === 'string' ? content : '';
+  private defaultLlm(call: LlmCall): Promise<string> {
+    return defaultGatewayLlm(call, this.timeoutMs, 600);
   }
 
   private async fetchJson(url: string): Promise<unknown> {
@@ -397,62 +314,14 @@ export class StockRelayService {
     specialist: (typeof SPECIALISTS)[number],
     skipDeepseek: boolean
   ): Promise<AttemptResult> {
-    let degraded = skipDeepseek;
-    const chain = MODEL_CHAINS[policy].filter(
-      (model) => !(skipDeepseek && model === DEEPSEEK_MODEL)
-    );
-
-    for (const model of chain) {
-      let responseModel = model;
-      // 언어 가드/일시 키 쿨다운처럼 즉시 떨어지는 실패는 한 번 다시 시도한다.
-      // 타임아웃까지 기다린 실패와 키/모델 단위 실패는 재시도하지 않는다.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const controller = new AbortController();
-        const startedAt = Date.now();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let timedOut = false;
-        try {
-          const text = await Promise.race([
-            this.llm({
-              model,
-              messages,
-              signal: controller.signal,
-              reasoningEffort: reasoningEffortFor(model),
-              onModel: (actual) => {
-                responseModel = actual;
-              },
-            }),
-            new Promise<never>((resolve, reject) => {
-              void resolve;
-              timer = setTimeout(() => {
-                timedOut = true;
-                controller.abort();
-                reject(new Error('릴레이 모델 응답 시간 초과'));
-              }, this.timeoutMs);
-            }),
-          ]);
-          if (timer !== undefined) clearTimeout(timer);
-          return { text, model: responseModel, elapsedMs: Date.now() - startedAt, degraded };
-        } catch (error) {
-          const failedFast = Date.now() - startedAt < 2000;
-          const category = error instanceof RelayLlmError ? error.category : undefined;
-          const noRetry = category !== undefined && NO_RETRY_CATEGORIES.has(category);
-          if (timer !== undefined) clearTimeout(timer);
-          controller.abort();
-          if (noRetry || timedOut || !failedFast || attempt === 1) {
-            if (model === DEEPSEEK_MODEL) degraded = true;
-            break;
-          }
-        }
-      }
-    }
-
-    return {
-      text: this.fallbackLine(specialist),
-      model: 'local-fallback',
-      elapsedMs: 0,
-      degraded,
-    };
+    return callLlmWithFailover({
+      llm: this.llm,
+      messages,
+      policy,
+      timeoutMs: this.timeoutMs,
+      skipDeepseek,
+      fallbackText: this.fallbackLine(specialist),
+    });
   }
 
   async *relay(req: RelayRequest): AsyncGenerator<RelayEvent> {

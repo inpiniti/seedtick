@@ -1,39 +1,19 @@
-# reportist-ai-stock
+# AI 스윙 위원회 (`reportist-ai-stock`)
 
-12동물 전문가가 종목 분석을 바통 터치하는 **실시간 릴레이 무대**입니다.
-`@seedtick/dialogue-engine`의 캔버스 위에 게이트웨이 SSE 이벤트를 대본으로 이어 붙여 재연합니다.
+24권 투자 원서를 학습한 **19마리 동물 위원(5개 데스크 A~E)**이 미국·국내 스윙 시장을 실시간으로 심의하고 `SwingPlan`을 도출하는 프론트엔드 무대입니다.
 
-## 실행
+## 주요 기능
+
+- **시장 4계절 판정 & 노출 게이지**: 빙하기(0~15%) · 해빙기(20~50%) · 호황기(60~100%) · 반락기(30~60%) 자동 판정 및 신뢰도 표시
+- **5개 데스크(A~E) 필터링 & 19동물 Canvas 무대**: 시장국면(5) → 종목발굴(2) → 정밀심사(6) → 리스크(3) → 심의·복기(3)
+- **증거 칩 & SwingPlan 카드**: 주문 제안, `-8%` 하드 스톱, 추격 제한가(`+5%`), 보유 종목 트레일링 스톱, 3줄 요약
+- **19번 비버 주간 복기**: 최근 체결 일지 R배수 및 동물별 예측 정확도 복기 모달
+- **로컬 집행기 연동**: `toss-broker/`가 Supabase `swing_plans`를 읽어 R1~R10 헌법 검증 후 SHADOW/LIVE 집행
+
+## 실행 및 검증
 
 ```bash
-npm install
-npm run dev      # http://localhost:5179
+npm run dev       # http://localhost:5179
 npm run typecheck
 npm run build
 ```
-
-게이트웨이가 `http://127.0.0.1:3000`에서 떠 있으면 `/v1`, `/health` 요청이 Vite 프록시를 통해 전달됩니다.
-게이트웨이가 없어도 **샘플 데모 보기**로 12단계 릴레이를 그대로 확인할 수 있습니다.
-
-## 구조
-
-```
-UI (App) → gateway POST /v1/stock-stage/relay (SSE) → analyzer tools
-         → RelayStepEvent 12개 → stageToSceneplay() → dialogue-engine canvas
-```
-
-- `src/services/relay.ts` — SSE 스트림 파싱, `[DONE]` 처리, 오류 이벤트 변환
-- `src/stageToSceneplay.ts` — 단계를 `ROLE/BEAT/TO/LINE` 대본으로 변환
-- `src/DialogueStage.tsx` — 역할이 바뀔 때만 배우를 세우고, 새 대사만 무대에 반영
-- `src/RelayChainPanel.tsx` — 12명의 판단·모델·소요 시간·바통 메모 기록
-- `src/data/specialists.ts` — 전문가 순서와 샘플 데이터
-
-## 설정
-
-- 시장: `AUTO` / `KR` / `US`
-- 정책: `fast` (hy4 고속), `deep` (DeepSeek 우선, 8초 초과 시 hy4), `auto` (멀티풀 자동)
-- 성향: `beginner` / `active` / `office`
-
-## 유의사항
-
-투자 판단·주문 실행이 아닌 **분석·학습용 재연**입니다. 실제 매매와 무관합니다.

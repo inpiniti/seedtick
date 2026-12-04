@@ -1,10 +1,22 @@
-import { KOREAN_ANIMAL, SPECIALISTS, VERDICT_LABEL } from './data/specialists.ts';
-import type { RelayDoneEvent, RelayMetaEvent, RelayStepEvent, Verdict } from './types.ts';
+import { useState } from 'react';
+import {
+  SWING_DESKS,
+  SWING_KOREAN_ANIMAL,
+  SWING_SPECIALISTS,
+  VERDICT_LABEL,
+} from './data/specialists.ts';
+import type {
+  DeskFilter,
+  SwingDoneEvent,
+  SwingMetaEvent,
+  SwingStepEvent,
+  Verdict,
+} from './types.ts';
 
 interface RelayChainPanelProps {
-  steps: RelayStepEvent[];
-  meta: RelayMetaEvent | null;
-  done: RelayDoneEvent | null;
+  steps: SwingStepEvent[];
+  meta: SwingMetaEvent | null;
+  done: SwingDoneEvent | null;
   running: boolean;
 }
 
@@ -13,27 +25,56 @@ function verdictOf(value: string): Verdict {
 }
 
 export function RelayChainPanel({ steps, meta, done, running }: RelayChainPanelProps) {
+  const [deskFilter, setDeskFilter] = useState<DeskFilter>('all');
+
   const byOrder = new Map(steps.map((step) => [step.order, step]));
   const currentOrder = steps.length > 0 ? steps[steps.length - 1]!.order : 0;
-  const total = meta?.total || SPECIALISTS.length;
+  const total = meta?.total || 18;
+  const visibleSpecialists =
+    deskFilter === 'all'
+      ? SWING_SPECIALISTS
+      : SWING_SPECIALISTS.filter((item) => item.desk === deskFilter);
 
   return (
     <div className="ai-panel-inner">
       <div className="ai-panel-head">
         <div>
-          <div className="ai-panel-title">릴레이 바통</div>
+          <div className="ai-panel-title">5개 데스크 심의 바통</div>
           <div className="ai-panel-sub">
-            {meta?.symbol || '종목 대기 중'} · {steps.length}/{total} 완료
-            {meta?.autoPicked ? <span className="ai-badge ai-badge-auto">🐰 토끼 발굴</span> : null}
+            {meta?.targetSymbol || '심의 대기 중'} · {steps.length}/{total} 완료
           </div>
         </div>
-        <span className="ai-badge">
-          {running ? '진행 중' : done ? '완료' : steps.length > 0 ? '일시 중단' : '대기'}
+        <span className={`ai-badge ${running ? 'is-live' : ''}`}>
+          {running ? '심의 중' : done ? '완료' : steps.length > 0 ? '불러옴' : '대기'}
         </span>
       </div>
 
+      <div className="sw-desk-tabs" role="tablist" aria-label="데스크 필터">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={deskFilter === 'all'}
+          className={`sw-desk-tab ${deskFilter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setDeskFilter('all')}
+        >
+          전체 19
+        </button>
+        {SWING_DESKS.map((desk) => (
+          <button
+            key={desk.id}
+            type="button"
+            role="tab"
+            aria-selected={deskFilter === desk.id}
+            className={`sw-desk-tab ${deskFilter === desk.id ? 'is-active' : ''}`}
+            onClick={() => setDeskFilter(desk.id)}
+          >
+            {desk.shortLabel}
+          </button>
+        ))}
+      </div>
+
       <ol className="ai-chain">
-        {SPECIALISTS.map((specialist) => {
+        {visibleSpecialists.map((specialist) => {
           const step = byOrder.get(specialist.order);
           const verdict = step ? verdictOf(step.verdict) : null;
           const state = step
@@ -41,7 +82,9 @@ export function RelayChainPanel({ steps, meta, done, running }: RelayChainPanelP
               ? 'is-active'
               : 'is-done'
             : 'is-pending';
-          const label = step?.animal || KOREAN_ANIMAL[step?.species ?? specialist.id] || specialist.label;
+          const label =
+            step?.animal || SWING_KOREAN_ANIMAL[step?.species ?? specialist.id] || specialist.label;
+
           return (
             <li
               key={specialist.id}
@@ -52,10 +95,14 @@ export function RelayChainPanel({ steps, meta, done, running }: RelayChainPanelP
                 <span className="ai-chain-order">{String(specialist.order).padStart(2, '0')}</span>
                 <div className="ai-chain-who">
                   <strong>{label}</strong>
-                  <span>{step?.role || specialist.role}</span>
+                  <span>
+                    {specialist.deskLabel} · {step?.role || specialist.role}
+                  </span>
                 </div>
                 <span className={`ai-badge ${verdict ? 'ai-badge-verdict' : 'ai-badge-wait'}`}>
-                  {verdict ? VERDICT_LABEL[verdict] : '대기'}
+                  {verdict
+                    ? `${VERDICT_LABEL[verdict]} ${Math.round((step?.confidence ?? 0.7) * 100)}%`
+                    : '대기'}
                 </span>
               </div>
 
@@ -67,6 +114,15 @@ export function RelayChainPanel({ steps, meta, done, running }: RelayChainPanelP
               {step ? (
                 <>
                   <p className="ai-chain-line">{step.line}</p>
+                  {step.evidence.length > 0 ? (
+                    <div className="sw-evidence-row">
+                      {step.evidence.map((ev, idx) => (
+                        <span key={`${specialist.id}-ev-${idx}`} className="sw-evidence-chip">
+                          {ev}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                   <div className="ai-chain-foot">
                     <span className="ai-badge ai-badge-model">{step.model}</span>
                     <span>{step.elapsedMs}ms</span>
@@ -84,7 +140,7 @@ export function RelayChainPanel({ steps, meta, done, running }: RelayChainPanelP
 
       {done ? (
         <div className="ai-summary">
-          <strong>릴레이 정리</strong>
+          <strong>위원장 심의 요약</strong>
           <p>{done.summary}</p>
         </div>
       ) : null}
