@@ -187,8 +187,8 @@ export default function App() {
     if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
     settledRoundsRef.current.add(round.round_id);
     setCapitalKrw((previous) => Math.max(0, previous + result.pnl_krw));
-    // 구버전 분석기는 game_days를 보내지 않으므로 일봉 기본 재생 구간(120일)으로 대체한다.
-    setCumulativeDays((previous) => previous + (result.game_days || 120));
+    // 구버전 분석기는 game_days를 보내지 않으므로 최소 1일만 인정한다.
+    setCumulativeDays((previous) => previous + (result.game_days || 1));
   }, [result, round]);
 
   const handleDecide = async (action: UserAction) => {

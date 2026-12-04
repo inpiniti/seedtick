@@ -44,7 +44,7 @@ export interface DecisionResult {
   best_return_pct: number;
   worst_return_pct: number;
   future_days: number;
-  /** 이 라운드에서 진행한 거래일 수. 누적 일수에 더해 10년 완주를 판단한다. */
+  /** 라운드 시작부터 매수·매도·패스 확정까지 실제로 플레이한 거래일 수. */
   game_days: number;
   verdict: string;
   tone: Tone;

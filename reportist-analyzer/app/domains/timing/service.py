@@ -319,7 +319,8 @@ class TimingService:
             holding_bars=idx - state.entry_idx if is_sell and state.entry_idx is not None else 0,
             auto_closed=auto_closed,
             slippage_pct=SLIPPAGE_PCT,
-            game_days=state.end_idx - state.decision_idx + 1,
+            # 실제로 플레이한 구간만 센다: 라운드 시작(결정 시점)부터 최종 매도·패스·자동청산까지.
+            game_days=idx - state.decision_idx + 1,
         )
         result.identity = RoundIdentity(
             symbol=state.symbol,

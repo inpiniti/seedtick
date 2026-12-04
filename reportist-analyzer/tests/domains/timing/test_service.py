@@ -112,7 +112,8 @@ async def test_buy_then_sell_reveals_future(service):
     assert sold.result.exit_time == state.bars[state.decision_idx + 10].time
     assert sold.result.future_bars
     assert len(sold.result.future_bars) == state.end_idx - (state.decision_idx + 10)
-    assert sold.result.game_days == state.end_idx - state.decision_idx + 1
+    # 시작 3봉 관망 + 7봉 보유 = 실제 플레이한 11일만 누적한다.
+    assert sold.result.game_days == 11
     assert sold.remaining_bars == 0
     assert sold.result.identity is not None
     assert sold.result.identity.symbol == "AAPL"
@@ -138,6 +139,7 @@ async def test_pass_reveals_future_without_entry(service):
     assert passed.result.entry_price is None
     assert passed.result.entry_time is None
     assert passed.result.pnl_pct == 0.0
+    assert passed.result.game_days == 6
     assert passed.result.future_bars
 
     with pytest.raises(ValueError):
@@ -156,6 +158,7 @@ async def test_auto_close_at_end_of_data(service):
     assert result.result is not None
     assert result.result.action == "AUTO_PASS"
     assert result.result.auto_closed
+    assert result.result.game_days == total + 1
 
 
 @pytest.mark.asyncio

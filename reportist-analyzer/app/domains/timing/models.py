@@ -53,7 +53,7 @@ class DecisionResult(BaseModel):
     best_return_pct: float
     worst_return_pct: float
     future_days: int
-    # 라운드에서 진행한 거래일 수 (일봉 기준). 10년 챌린지 누적 일수에 더한다.
+    # 실제로 플레이한 거래일 수 (일봉 기준): 시작부터 매도·패스·자동청산까지. 10년 챌린지에 누적한다.
     game_days: int = 0
     verdict: str
     tone: Literal["good", "ok", "miss"]
