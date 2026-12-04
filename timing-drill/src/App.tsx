@@ -181,7 +181,6 @@ export default function App() {
   const remainingBars = view?.remaining_bars ?? round?.replay_bars ?? 0;
   const holding = phase === "long";
   const revealed = phase === "revealed";
-  const docked = phase === "playing" || holding;
 
   const totalReturnPct = ((capitalKrw - INITIAL_CAPITAL_KRW) / INITIAL_CAPITAL_KRW) * 100;
   const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
@@ -194,7 +193,7 @@ export default function App() {
   const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
 
   return (
-    <main className={`app${docked ? " with-dock" : ""}`}>
+    <main className="app">
       <header className="page-header">
         <div>
           <p className="eyebrow">MOD practice · 모의 연습</p>
@@ -324,7 +323,7 @@ export default function App() {
             />
           </section>
 
-          <div aria-live="polite">
+          <div className="action-slot" aria-live="polite">
             {revealed && result ? (
               <RevealPanel
                 result={result}

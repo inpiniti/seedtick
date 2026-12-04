@@ -21,16 +21,18 @@
   box-sizing: border-box;
 }
 
-/* 버튼 연타로 인한 더블탭 확대 방지 (일반 스크롤은 그대로 유지). */
+/* 버튼 연타로 인한 더블탭 확대 방지 + 화면 높이에 딱 맞춘 논스크롤 레이아웃. */
 html,
 body {
+  height: 100%;
   touch-action: manipulation;
 }
 
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  /* 페이지 전체가 화면 높이에 맞으므로 스크롤을 만들지 않는다. */
+  overflow: hidden;
   background: var(--bg);
 }
 
@@ -39,18 +41,25 @@ button {
 }
 
 .app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   max-width: 1000px;
+  height: 100vh;
+  height: 100dvh;
   margin: 0 auto;
-  padding: 32px 20px 48px;
+  padding: 20px 20px 16px;
+  overflow: hidden;
 }
 
 .page-header {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
 }
 
 .eyebrow {
@@ -127,6 +136,7 @@ h2 {
 
 .error-banner {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -237,6 +247,7 @@ h2 {
 
 .round-head {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -321,6 +332,22 @@ h2 {
 .chart-card {
   padding: 14px 16px 16px;
   margin-bottom: 12px;
+}
+
+/* 남은 화면 높이를 차트가 채워 헤더와 결정 버튼이 항상 보인다. */
+.chart-card {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  /* 해답 공개 시 결과 패널에 밀려 차트가 사라지지 않도록 최소 높이를 둔다. */
+  min-height: 200px;
+}
+
+.action-slot {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .card-head {
@@ -413,12 +440,16 @@ h2 {
 }
 
 .candle-chart {
-  height: 420px;
+  /* basis 0: 캔버스 크기가 부모 높이를 다시 밀어 ResizeObserver 루프가 생기지 않게 한다. */
+  flex: 1 1 0;
   width: 100%;
+  min-height: 120px;
+  height: auto;
 }
 
 .decision {
-  padding: 16px 20px 20px;
+  flex: 0 0 auto;
+  padding: 12px 20px 14px;
 }
 
 .decision-hint {
@@ -512,6 +543,9 @@ h2 {
 }
 
 .reveal {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   padding: 20px;
 }
 
@@ -658,7 +692,8 @@ h2 {
 }
 
 footer {
-  margin-top: 24px;
+  flex: 0 0 auto;
+  margin-top: 8px;
   color: var(--muted);
   font-size: 11px;
   text-align: center;
@@ -666,16 +701,7 @@ footer {
 
 @media (max-width: 720px) {
   .app {
-    display: flex;
-    flex-direction: column;
-    min-height: 100vh;
-    min-height: 100dvh;
-    padding: 10px 10px 12px;
-  }
-
-  /* 결정 버튼이 하단에 고정되므로 그 높이만큼만 아래 여백을 남긴다. */
-  .app.with-dock {
-    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
   }
 
   .page-header {
@@ -802,30 +828,12 @@ footer {
     height: 64px;
   }
 
-  /* 남은 화면 높이를 차트가 채워 스크롤 없이 매수·매도·패스에 접근한다. */
-  .chart-card {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 220px;
-  }
-
   .candle-chart {
-    flex: 1 1 auto;
-    height: auto;
-    min-height: 200px;
+    min-height: 100px;
   }
 
   .decision {
-    position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 20;
-    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
-    border-bottom: 0;
-    border-radius: 14px 14px 0 0;
-    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.1);
+    padding: 8px 10px 10px;
   }
 
   .decision-hint {
@@ -894,5 +902,55 @@ footer {
 
   footer {
     display: none;
+  }
+}
+
+/* 가로 모드처럼 화면이 매우 낮을 때는 안내 문구를 줄여 조작 영역을 보존한다. */
+@media (max-height: 560px) {
+  .app {
+    padding: 8px 12px;
+  }
+
+  .page-intro,
+  .eyebrow,
+  .decision-hint,
+  footer {
+    display: none;
+  }
+
+  .page-header {
+    margin-bottom: 6px;
+  }
+
+  h1 {
+    font-size: 18px;
+  }
+
+  .round-head {
+    padding: 6px 12px;
+    margin-bottom: 6px;
+  }
+
+  .chart-card {
+    min-height: 140px;
+    padding: 6px 10px;
+    margin-bottom: 6px;
+  }
+
+  .ma-legend,
+  .view-toggle {
+    margin-bottom: 4px;
+  }
+
+  .candle-chart {
+    min-height: 80px;
+  }
+
+  .decision {
+    padding: 6px 10px 8px;
+  }
+
+  .action-button {
+    min-height: 40px;
   }
 }
