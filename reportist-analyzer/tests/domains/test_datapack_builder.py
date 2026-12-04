@@ -1,9 +1,16 @@
 """
 DataPackBuilder 단위 테스트
 """
-import pytest
 from pathlib import Path
-from app.domains.report.datapack_builder import DataPackBuilder
+
+import pytest
+
+from app.domains.report.datapack_builder import DataPackBuilder, normalize_yahoo_ticker
+
+
+def test_normalize_yahoo_ticker_preserves_special_index_symbols():
+    assert normalize_yahoo_ticker("DX-Y.NYB") == "DX-Y.NYB"
+    assert normalize_yahoo_ticker("BRK.B") == "BRK-B"
 
 
 def test_datapack_render_markdown(tmp_path: Path):

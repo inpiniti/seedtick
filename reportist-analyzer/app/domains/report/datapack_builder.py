@@ -14,6 +14,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote as urlquote
+
 import httpx
 
 try:
@@ -119,12 +120,15 @@ def _parse_naver_money(val: Any) -> float | None:
     return num
 
 
+_YAHOO_DOT_INDEX_SYMBOLS = frozenset({"DX-Y.NYB"})
+
+
 def normalize_yahoo_ticker(ticker: str) -> str:
-    """Yahoo Finance 클래스형 주식 심볼은 '.' 대신 '-' 사용하나, 한국(.KS, .KQ)은 '.'을 보존한다."""
+    """Yahoo Finance 클래스형 주식 심볼은 '.' 대신 '-' 사용하나, 한국(.KS, .KQ)과 일부 지수는 '.'을 보존한다."""
     symbol = (ticker or "").strip().upper()
     if not symbol:
         return symbol
-    if symbol.endswith(".KS") or symbol.endswith(".KQ"):
+    if symbol in _YAHOO_DOT_INDEX_SYMBOLS or symbol.endswith(".KS") or symbol.endswith(".KQ"):
         return symbol
     return symbol.replace(".", "-").replace(" ", "")
 

@@ -61,8 +61,37 @@ async def opencode_chat_completions(
         headers["Authorization"] = f"Bearer {settings.AI_GATEWAY_SECRET}"
 
     if not payload.get("stream"):
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            response = await client.post(url, json=payload, headers=headers)
+        try:
+            async with httpx.AsyncClient(timeout=300.0) as client:
+                response = await client.post(url, json=payload, headers=headers)
+        except httpx.ReadTimeout as exc:
+            # 미처리 예외는 ASGI가 500 스택트레이스로 흘려보내 게이트웨이 재시도를 막는다.
+            # 스트림 경로와 같은 형태의 구조화된 503을 반환한다.
+            logger.warning("OpenCode sidecar read timeout: %s", exc)
+            return JSONResponse(
+                {
+                    "error": {
+                        "message": "OpenCode sidecar read timeout",
+                        "type": "server_error",
+                        "code": "opencode_sidecar_timeout",
+                    }
+                },
+                status_code=503,
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("OpenCode sidecar request failed: %s", exc)
+            return JSONResponse(
+                {
+                    "error": {
+                        "message": "OpenCode sidecar unavailable",
+                        "type": "server_error",
+                        "code": "opencode_sidecar_unavailable",
+                    }
+                },
+                status_code=503,
+            )
+        if response.status_code >= 400:
+            logger.warning("OpenCode sidecar returned %s: %s", response.status_code, response.text[:500])
         return JSONResponse(response.json(), status_code=response.status_code)
 
     # 상태 코드 확인은 스트림 응답을 만들기 전에 해야 한다. StreamingResponse가

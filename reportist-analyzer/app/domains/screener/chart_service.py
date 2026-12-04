@@ -5,6 +5,7 @@ import logging
 import math
 import time
 from datetime import datetime
+
 import httpx
 
 from app.domains.screener.models import (
@@ -36,12 +37,16 @@ def clear_chart_cache():
     _KR_SYMBOL_CACHE.clear()
 
 
+# 미국 달러 지수처럼 Yahoo가 점(.)을 유지하는 지수 심볼은 클래스형 주식 규칙을 적용하면 안 된다.
+_YAHOO_DOT_INDEX_SYMBOLS = frozenset({"DX-Y.NYB"})
+
+
 def normalize_yahoo_ticker(ticker: str) -> str:
-    """Yahoo Finance는 미국 클래스형 종목을 점(.) 대신 하이픈(-)으로 요구하나, 한국(.KS, .KQ)은 점(.)을 유지해야 한다."""
+    """Yahoo Finance는 미국 클래스형 종목을 점(.) 대신 하이픈(-)으로 요구하나, 한국(.KS, .KQ)과 일부 지수는 점(.)을 유지해야 한다."""
     symbol = (ticker or "").strip().upper()
     if not symbol:
         return symbol
-    if symbol.endswith(".KS") or symbol.endswith(".KQ"):
+    if symbol in _YAHOO_DOT_INDEX_SYMBOLS or symbol.endswith(".KS") or symbol.endswith(".KQ"):
         return symbol
     return symbol.replace(".", "-").replace(" ", "")
 
@@ -198,7 +203,7 @@ class ChartService:
         clean_ticker = ticker.upper().strip()
         # 토스 종목코드(예: US19890516001, NAS0250224006)가 들어온 경우 심볼로 자동 역변환
         resolved_ticker = clean_ticker
-        from app.domains.screener.clients.toss_wts import is_toss_stock_code, TossWtsClient
+        from app.domains.screener.clients.toss_wts import TossWtsClient, is_toss_stock_code
         if is_toss_stock_code(clean_ticker):
             sym = await TossWtsClient.resolve_stock_code_async(clean_ticker)
             if sym:
@@ -240,11 +245,11 @@ class ChartService:
             c = closes[i] if i < len(closes) else None
             o = opens[i] if i < len(opens) else None
             h = highs[i] if i < len(highs) else None
-            l = lows[i] if i < len(lows) else None
+            low = lows[i] if i < len(lows) else None
             v = volumes[i] if i < len(volumes) else None
 
             # 결측치 정제
-            if c is None or o is None or h is None or l is None:
+            if c is None or o is None or h is None or low is None:
                 continue
 
             last_valid_close = float(c)
@@ -255,7 +260,7 @@ class ChartService:
                     time=date_str,
                     open=round(float(o), 2),
                     high=round(float(h), 2),
-                    low=round(float(l), 2),
+                    low=round(float(low), 2),
                     close=round(float(c), 2),
                     volume=int(v) if v is not None else 0,
                 )

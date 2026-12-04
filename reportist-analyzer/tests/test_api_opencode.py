@@ -1,6 +1,7 @@
 """OpenCode 브릿지 라우트 테스트."""
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -70,6 +71,43 @@ async def test_bridge_non_stream_passthrough(gateway_secret, monkeypatch):
     assert res.status_code == 200
     assert res.json()["choices"][0]["message"]["content"] == "PONG"
     assert client.post.call_args.kwargs["headers"]["X-OpenCode-Api-Key"] == "oc_sk_test"
+
+
+@pytest.mark.asyncio
+async def test_bridge_non_stream_timeout_returns_structured_503(gateway_secret, monkeypatch):
+    """사이드카 읽기 타임아웃이 ASGI 미처리 예외로 새지 않고 503으로 변환되어야 한다."""
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+    client.post = AsyncMock(side_effect=httpx.ReadTimeout("sidecar read timeout"))
+    monkeypatch.setattr(opencode_route.httpx, "AsyncClient", lambda **_: client)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        res = await ac.post(
+            "/api/opencode/v1/chat/completions",
+            headers={"Authorization": f"Bearer {gateway_secret}", "X-OpenCode-Api-Key": "oc_sk_test"},
+            json={"model": "opencode/hy4-flash-free", "messages": [{"role": "user", "content": "hi"}]},
+        )
+    assert res.status_code == 503
+    assert res.json()["error"]["code"] == "opencode_sidecar_timeout"
+
+
+@pytest.mark.asyncio
+async def test_bridge_non_stream_connect_error_returns_structured_503(gateway_secret, monkeypatch):
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+    client.post = AsyncMock(side_effect=httpx.ConnectError("connection refused"))
+    monkeypatch.setattr(opencode_route.httpx, "AsyncClient", lambda **_: client)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        res = await ac.post(
+            "/api/opencode/v1/chat/completions",
+            headers={"Authorization": f"Bearer {gateway_secret}", "X-OpenCode-Api-Key": "oc_sk_test"},
+            json={"model": "opencode/hy4-flash-free", "messages": [{"role": "user", "content": "hi"}]},
+        )
+    assert res.status_code == 503
+    assert res.json()["error"]["code"] == "opencode_sidecar_unavailable"
 
 
 def test_sidecar_dir_resolution():
