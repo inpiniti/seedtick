@@ -404,6 +404,48 @@ h2 {
   font-weight: 700;
 }
 
+.trade-path {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.trade-point {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f7f9fc;
+}
+
+.trade-label,
+.trade-time {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.trade-price {
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.trade-point.entry .trade-price {
+  color: var(--primary);
+}
+
+.trade-point.exit .trade-price {
+  color: var(--up);
+}
+
+.trade-arrow {
+  color: var(--muted);
+  font-size: 18px;
+}
+
 .reveal-head {
   display: flex;
   align-items: center;
@@ -655,6 +697,19 @@ footer {
     margin-bottom: 8px;
     padding-bottom: 8px;
     font-size: 12px;
+  }
+
+  .trade-path {
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .trade-point {
+    padding: 8px 10px;
+  }
+
+  .trade-price {
+    font-size: 14px;
   }
 
   .reveal-head {

@@ -18,6 +18,7 @@ function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
       shape: "arrowUp",
       color: "#3182f6",
       text: "매수",
+      size: 2,
     });
   }
   if (result.exit_time) {
@@ -28,6 +29,7 @@ function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
       shape: "arrowDown",
       color: isSell ? "#f04452" : "#8b95a1",
       text: isSell ? "매도" : "패스",
+      size: 2,
     });
   }
   return markers;
@@ -35,6 +37,11 @@ function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "잠시 연결이 어려워요. 다시 시도해 주세요.";
+}
+
+function labelAt(bars: Bar[], time: number | null): string | null {
+  if (time === null) return null;
+  return bars.find((bar) => bar.time === time)?.label ?? null;
 }
 
 export default function App() {
@@ -102,6 +109,8 @@ export default function App() {
   }, [phase, round?.round_id]);
 
   const result = view?.result ?? null;
+  const entryLabel = result ? labelAt(result.reveal_bars, result.entry_time) : null;
+  const exitLabel = result ? labelAt(result.reveal_bars, result.exit_time) : null;
 
   useEffect(() => {
     if (!result || result.reveal_bars.length === 0) return;
@@ -130,6 +139,7 @@ export default function App() {
               shape: "arrowUp",
               color: "#3182f6",
               text: "매수",
+              size: 2,
             },
           ]);
         }
@@ -230,8 +240,8 @@ export default function App() {
 
           <section className="daily-card">
             <div className="card-head">
-              <h2>최근 120일 큰 흐름</h2>
-              <span className="card-caption">동그라미가 지금 시점이에요</span>
+              <h2>결정 시점까지의 큰 흐름</h2>
+              <span className="card-caption">미래 일봉은 해답 후에 공개돼요</span>
             </div>
             <DailyContextChart dailyBars={round.daily_bars} resetKey={round.round_id} />
           </section>
@@ -257,7 +267,12 @@ export default function App() {
 
           <div aria-live="polite">
             {revealed && result ? (
-              <RevealPanel result={result} onNext={() => void startRound()} />
+              <RevealPanel
+                result={result}
+                entryLabel={entryLabel}
+                exitLabel={exitLabel}
+                onNext={() => void startRound()}
+              />
             ) : (
               <DecisionBar
                 status={holding ? "long" : "playing"}

@@ -142,9 +142,10 @@ class TimingService:
                 self._rounds.pop(old_id, None)
 
         decision_bar = bars[start_idx]
-        daily_anchor = next(
-            (i for i, bar in enumerate(daily_bars) if bar.label.endswith(decision_bar.label[:5])),
-            0,
+        # 결정 시점 이후 일봉은 가격이 그대로 노출되므로 아예 보내지 않는다.
+        daily_anchor = max(
+            (i for i, bar in enumerate(daily_bars) if bar.time <= decision_bar.time),
+            default=0,
         )
         return RoundCreated(
             round_id=round_id,
@@ -152,7 +153,7 @@ class TimingService:
             context_bars=mask_bars(
                 bars[state.context_start : start_idx + 1], state.context_start, start_idx
             ),
-            daily_bars=mask_bars(daily_bars, 0, daily_anchor, prefix="D"),
+            daily_bars=mask_bars(daily_bars[: daily_anchor + 1], 0, daily_anchor, prefix="D"),
             speed_ms=SPEED_MS,
             capital_krw=CAPITAL_KRW,
             fx_rate=USD_KRW,
@@ -202,9 +203,15 @@ class TimingService:
     ) -> DecisionResult:
         price = state.bars[idx].close
         is_sell = action in ("SELL", "AUTO_SELL")
+        entry_time = (
+            state.bars[state.entry_idx].time
+            if is_sell and state.entry_idx is not None
+            else None
+        )
         result = build_result(
             action=action,
             entry_price=state.entry_price if is_sell else None,
+            entry_time=entry_time,
             exit_price=price,
             exit_time=state.bars[idx].time,
             future_bars=state.bars[idx + 1 :],

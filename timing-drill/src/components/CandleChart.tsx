@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import {
   CandlestickSeries,
   ColorType,
+  HistogramSeries,
   LineStyle,
   createChart,
   createSeriesMarkers,
@@ -34,6 +35,14 @@ function toCandle(bar: Bar) {
   };
 }
 
+function toVolume(bar: Bar) {
+  return {
+    time: bar.time as UTCTimestamp,
+    value: bar.volume,
+    color: bar.close >= bar.open ? "rgba(240, 68, 82, 0.28)" : "rgba(3, 178, 108, 0.28)",
+  };
+}
+
 export function CandleChart({
   bars,
   markers,
@@ -46,6 +55,7 @@ export function CandleChart({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
@@ -95,8 +105,17 @@ export function CandleChart({
       wickDownColor: "#03b26c",
     });
 
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+
     chartRef.current = chart;
     seriesRef.current = series;
+    volumeSeriesRef.current = volumeSeries;
 
     const observer = new ResizeObserver(() => {
       chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
@@ -108,6 +127,7 @@ export function CandleChart({
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      volumeSeriesRef.current = null;
       markersRef.current = null;
       priceLineRef.current = null;
     };
@@ -115,8 +135,10 @@ export function CandleChart({
 
   useEffect(() => {
     const series = seriesRef.current;
-    if (!series) return;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!series || !volumeSeries) return;
     series.setData([]);
+    volumeSeries.setData([]);
     lastTimeRef.current = -1;
     markersRef.current?.setMarkers([]);
     if (priceLineRef.current) {
@@ -127,15 +149,20 @@ export function CandleChart({
 
   useEffect(() => {
     const series = seriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
     const chart = chartRef.current;
-    if (!series || !chart) return;
+    if (!series || !volumeSeries || !chart) return;
     const fresh = bars.filter((bar) => bar.time > lastTimeRef.current);
     if (fresh.length === 0) return;
 
     if (fresh.length > 50) {
       series.setData(fresh.map(toCandle));
+      volumeSeries.setData(fresh.map(toVolume));
     } else {
-      for (const bar of fresh) series.update(toCandle(bar));
+      for (const bar of fresh) {
+        series.update(toCandle(bar));
+        volumeSeries.update(toVolume(bar));
+      }
     }
     lastTimeRef.current = fresh[fresh.length - 1].time;
 

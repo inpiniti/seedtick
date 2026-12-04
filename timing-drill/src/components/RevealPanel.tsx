@@ -2,6 +2,8 @@ import type { DecisionResult, Tone } from "../types";
 
 interface RevealPanelProps {
   result: DecisionResult;
+  entryLabel: string | null;
+  exitLabel: string | null;
   onNext: () => void;
 }
 
@@ -15,7 +17,7 @@ function signed(value: number, suffix = ""): string {
   return `${value > 0 ? "+" : ""}${value.toLocaleString("ko-KR")}${suffix}`;
 }
 
-export function RevealPanel({ result, onNext }: RevealPanelProps) {
+export function RevealPanel({ result, entryLabel, exitLabel, onNext }: RevealPanelProps) {
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlText = isSell
     ? `${signed(result.pnl_pct, "%")} · ${signed(result.pnl_krw)}원`
@@ -29,6 +31,26 @@ export function RevealPanel({ result, onNext }: RevealPanelProps) {
           {result.identity.market === "KR" ? "한국" : "미국"} · {result.identity.decision_time}
         </p>
       )}
+      <div className="trade-path">
+        <div className={`trade-point${isSell ? " entry" : ""}`}>
+          <span className="trade-label">매수</span>
+          <strong className="trade-price">
+            {isSell && result.entry_price !== null
+              ? result.entry_price.toLocaleString("ko-KR")
+              : "—"}
+          </strong>
+          <span className="trade-time">{isSell ? entryLabel ?? "" : "진입 없음"}</span>
+        </div>
+        <span className="trade-arrow" aria-hidden="true">
+          →
+        </span>
+        <div className="trade-point exit">
+          <span className="trade-label">{isSell ? "매도" : "패스"}</span>
+          <strong className="trade-price">{result.exit_price.toLocaleString("ko-KR")}</strong>
+          <span className="trade-time">{exitLabel ?? ""}</span>
+        </div>
+      </div>
+
       <div className="reveal-head">
         <span className="tone-badge">{TONE_LABEL[result.tone]}</span>
         <p className="reveal-verdict">{result.verdict}</p>

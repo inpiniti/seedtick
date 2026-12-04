@@ -21,6 +21,7 @@ def build_result(
     exit_price: float,
     future_bars: list[TimingBar],
     capital_krw: int,
+    entry_time: int | None = None,
     exit_time: int = 0,
     holding_bars: int = 0,
     auto_closed: bool = False,
@@ -48,6 +49,7 @@ def build_result(
     return DecisionResult(
         action=action,  # type: ignore[arg-type]
         entry_price=entry_price,
+        entry_time=entry_time,
         exit_price=round(exit_price, 2),
         exit_time=exit_time,
         pnl_pct=pnl_pct,

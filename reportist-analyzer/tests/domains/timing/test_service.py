@@ -76,7 +76,8 @@ async def test_create_round_only_exposes_past(service):
     assert created.context_bars[-1].label == "지금"
     assert created.context_bars[-1].time == PLAY_TIME_BASE + state.decision_idx
     assert created.context_bars[0].label == "T-120"
-    assert any(bar.label == "D0" for bar in created.daily_bars)
+    assert created.daily_bars[-1].label == "D0"
+    assert all(not bar.label.startswith("D+") for bar in created.daily_bars)
     assert state.end_idx - state.decision_idx > 150
 
 
@@ -106,6 +107,8 @@ async def test_buy_then_sell_reveals_future(service):
     assert sold.status == "revealed"
     assert sold.result is not None
     assert sold.result.action == "SELL"
+    assert sold.result.entry_time == state.bars[state.decision_idx + 3].time
+    assert sold.result.exit_time == state.bars[state.decision_idx + 10].time
     assert sold.result.future_bars
     assert len(sold.result.future_bars) == state.end_idx - (state.decision_idx + 10)
     assert sold.remaining_bars == 0
@@ -131,6 +134,7 @@ async def test_pass_reveals_future_without_entry(service):
     assert passed.result is not None
     assert passed.result.action == "PASS"
     assert passed.result.entry_price is None
+    assert passed.result.entry_time is None
     assert passed.result.pnl_pct == 0.0
     assert passed.result.future_bars
 
