@@ -19,6 +19,7 @@ from app.domains.timing.models import (
     RoundCreated,
     RoundIdentity,
     TimingBar,
+    TimingMode,
     ViewResponse,
 )
 from app.domains.timing.session import (
@@ -35,7 +36,13 @@ logger = logging.getLogger("timing")
 
 CONTEXT_BARS = 120          # 라운드 시작 시 보여주는 과거 봉 (약 10시간)
 REPLAY_BARS = 150           # 라이브 재생 봉 수 (1봉 = 1초 → 2분 30초)
-SPEED_MS = 1000
+# 봉 진행 속도. 0은 수동 모드로, 서버 시계가 봉을 밀어주지 않는다.
+MODE_SPEED_MS: dict[TimingMode, int] = {
+    "1s": 1000,
+    "3s": 3000,
+    "5s": 5000,
+    "manual": 0,
+}
 CAPITAL_KRW = 10_000_000
 SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
 USD_KRW = 1_350.0
@@ -80,6 +87,9 @@ class RoundState:
     entry_idx: int | None = None
     entry_price: float | None = None
     result: DecisionResult | None = None
+    mode: TimingMode = "1s"
+    speed_ms: int = 1000
+    is_manual: bool = False
 
 
 class TimingService:
@@ -114,9 +124,11 @@ class TimingService:
         interval: Interval = "5m",
         rng: random.Random | None = None,
         capital_krw: int | None = None,
+        mode: TimingMode = "1s",
     ) -> RoundCreated:
         """랜덤 종목·시점 라운드를 만들고 과거 봉만 반환한다."""
         self._purge(time.monotonic())
+        speed_ms = MODE_SPEED_MS[mode]
         cfg = INTERVALS[interval]
         context_bars = cfg["context"]
         replay_bars = cfg["replay"]
@@ -171,6 +183,9 @@ class TimingService:
             end_idx=len(bars) - 1,
             created_at=time.monotonic(),
             capital_krw=capital_krw if capital_krw is not None else CAPITAL_KRW,
+            mode=mode,
+            speed_ms=speed_ms,
+            is_manual=(mode == "manual"),
         )
         self._rounds[round_id] = state
         if len(self._rounds) > MAX_ROUNDS:
@@ -192,7 +207,8 @@ class TimingService:
                 bars[state.context_start : start_idx + 1], state.context_start, start_idx
             ),
             daily_bars=mask_bars(daily_bars[: daily_anchor + 1], 0, daily_anchor, prefix="D"),
-            speed_ms=SPEED_MS,
+            speed_ms=speed_ms,
+            mode=mode,
             capital_krw=state.capital_krw,
             fx_rate=USD_KRW,
             replay_bars=replay_bars,
@@ -216,9 +232,21 @@ class TimingService:
             self._rounds.pop(rid, None)
 
     def _allowed_idx(self, state: RoundState, now: float) -> int:
+        if state.is_manual:
+            # 수동 모드는 시간이 흐르지 않는다. advance()로만 커서가 움직인다.
+            return state.cursor
         elapsed = max(0.0, now - state.created_at)
-        steps = int(elapsed * 1000 / SPEED_MS)
+        steps = int(elapsed * 1000 / state.speed_ms)
         return min(state.decision_idx + steps, state.end_idx)
+
+    def _close_if_finished(self, state: RoundState, idx: int) -> None:
+        """마지막 봉까지 왔으면 자동 청산한다 (수동 모드도 데이터 끝에서는 동일)."""
+        if idx < state.end_idx or state.status == "revealed":
+            return
+        action: Literal["AUTO_SELL", "AUTO_PASS"] = (
+            "AUTO_SELL" if state.status == "long" else "AUTO_PASS"
+        )
+        self._finalize(state, action, idx, auto_closed=True)
 
     def _response(self, state: RoundState, new_bars: list[TimingBar]) -> ViewResponse:
         current = state.bars[min(state.cursor, state.end_idx)]
@@ -284,11 +312,25 @@ class TimingService:
         new_bars = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
         state.cursor = allowed
 
-        if allowed >= state.end_idx:
-            action: Literal["AUTO_SELL", "AUTO_PASS"] = (
-                "AUTO_SELL" if state.status == "long" else "AUTO_PASS"
-            )
-            self._finalize(state, action, allowed, auto_closed=True)
+        self._close_if_finished(state, allowed)
+        return self._response(state, new_bars)
+
+    def advance(self, round_id: str) -> ViewResponse:
+        """수동 모드에서 다음 봉을 한 개 직접 진행한다."""
+        state = self._get_round(round_id)
+        if not state.is_manual:
+            raise ValueError("자동 진행 라운드에서는 봉을 직접 넘길 수 없어요.")
+        if state.status == "revealed":
+            return self._response(state, [])
+
+        start = state.cursor + 1
+        if start > state.end_idx:
+            self._close_if_finished(state, state.cursor)
+            return self._response(state, [])
+
+        new_bars = mask_bars(state.bars[start : start + 1], start, state.decision_idx)
+        state.cursor = start
+        self._close_if_finished(state, start)
         return self._response(state, new_bars)
 
     def decide(

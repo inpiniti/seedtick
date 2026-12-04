@@ -20,10 +20,27 @@ router = APIRouter(prefix="/api/timing", tags=["timing"])
 async def create_round(request: RoundRequest | None = None) -> RoundCreated:
     try:
         interval = request.interval if request else "5m"
+        mode = request.mode if request else "1s"
         capital_krw = request.capital_krw if request else None
-        return await timing_service.create_round(interval=interval, capital_krw=capital_krw)
+        return await timing_service.create_round(
+            interval=interval, capital_krw=capital_krw, mode=mode
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"라운드를 만들지 못했어요: {exc}") from exc
+
+
+@router.post(
+    "/rounds/{round_id}/advance",
+    response_model=ViewResponse,
+    summary="수동 모드에서 다음 봉 직접 진행",
+)
+async def advance_round(round_id: str) -> ViewResponse:
+    try:
+        return timing_service.advance(round_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/rounds/{round_id}/view", response_model=ViewResponse, summary="서버 시계 기준 새 봉 조회")

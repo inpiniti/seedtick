@@ -203,6 +203,55 @@ h2 {
   min-width: 200px;
 }
 
+.mode-select {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 560px;
+  margin: 0 auto 24px;
+}
+
+.mode-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.mode-option:hover {
+  border-color: #b8d4ff;
+}
+
+.mode-option.selected {
+  border-color: var(--primary);
+  background: #f0f6ff;
+}
+
+.mode-option strong {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.mode-option span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.mode-option:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .skeleton-card {
   padding: 24px;
 }
@@ -462,6 +511,29 @@ h2 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+.advance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.advance-button {
+  min-height: 40px;
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.advance-button:hover:not(:disabled) {
+  background: var(--primary-dark);
+}
+
+.advance-note {
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .action-button {
@@ -766,6 +838,15 @@ footer {
     font-size: 13px;
   }
 
+  .mode-select {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 20px;
+  }
+
+  .mode-option {
+    padding: 10px 8px;
+  }
+
   .skeleton-card {
     padding: 16px;
   }
@@ -909,6 +990,11 @@ footer {
 @media (max-height: 560px) {
   .app {
     padding: 8px 12px;
+  }
+
+  /* 선택지가 4개라 낮은 화면에서는 시작 카드만 스크롤되게 한다. */
+  .start-card {
+    overflow-y: auto;
   }
 
   .page-intro,

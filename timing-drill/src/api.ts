@@ -1,4 +1,4 @@
-import type { Interval, RoundCreated, UserAction, ViewResponse } from "./types";
+import type { Interval, RoundCreated, TimingMode, UserAction, ViewResponse } from "./types";
 
 const ANALYZER_URL = "https://younginpiniti-coin-bridge.hf.space";
 
@@ -30,11 +30,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function createRound(interval: Interval, capitalKrw?: number): Promise<RoundCreated> {
+export function createRound(
+  interval: Interval,
+  capitalKrw?: number,
+  mode?: TimingMode
+): Promise<RoundCreated> {
   return request<RoundCreated>("/api/timing/rounds", {
     method: "POST",
     body: JSON.stringify({
       interval,
+      ...(mode !== undefined ? { mode } : {}),
       ...(capitalKrw !== undefined ? { capital_krw: capitalKrw } : {}),
     }),
   });
@@ -42,6 +47,13 @@ export function createRound(interval: Interval, capitalKrw?: number): Promise<Ro
 
 export function viewRound(roundId: string): Promise<ViewResponse> {
   return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/view`);
+}
+
+/** 수동 모드에서 다음 봉을 한 개 직접 진행한다. */
+export function advanceRound(roundId: string): Promise<ViewResponse> {
+  return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/advance`, {
+    method: "POST",
+  });
 }
 
 export function decide(roundId: string, action: UserAction): Promise<ViewResponse> {

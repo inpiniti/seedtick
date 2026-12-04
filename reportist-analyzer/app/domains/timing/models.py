@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Interval = Literal["1m", "5m", "1d"]
+# 봉 진행 방식: 1s/3s/5s 자동 진행, manual은 플레이어가 직접 봉을 넘긴다.
+TimingMode = Literal["1s", "3s", "5s", "manual"]
 
 
 class TimingBar(BaseModel):
@@ -72,6 +74,7 @@ class RoundCreated(BaseModel):
     fx_rate: float
     replay_bars: int
     total_bars: int
+    mode: TimingMode = "1s"
     slippage_pct: float = 0.0
 
 
@@ -90,6 +93,7 @@ class ViewResponse(BaseModel):
 
 class RoundRequest(BaseModel):
     interval: Interval = "5m"
+    mode: TimingMode = "1s"
     # 클라이언트가 들고 있는 누적 자산을 넘기면 해당 금액 기준으로 손익을 계산한다.
     capital_krw: int | None = Field(default=None, gt=0)
 

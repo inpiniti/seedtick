@@ -235,3 +235,89 @@ async def test_daily_interval_picks_date_from_long_history(monkeypatch):
     assert " " not in decision_label
     assert int(decision_label[:4]) <= 2023
     assert state.decision_idx < len(state.bars) - 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "speed_ms", "expected_bars"),
+    [("1s", 1000, 4), ("3s", 3000, 1), ("5s", 5000, 0)],
+)
+async def test_speed_modes_affect_server_clock(service, mode, speed_ms, expected_bars):
+    created = await service.create_round(market="US", rng=random.Random(7), mode=mode)
+    state = service._rounds[created.round_id]
+    base = state.created_at
+
+    assert created.mode == mode
+    assert created.speed_ms == speed_ms
+    assert state.speed_ms == speed_ms
+
+    # 4초가 흘렀을 때 진행되는 봉 수가 속도별로 달라야 한다.
+    viewed = service.view(created.round_id, now=base + 4)
+    assert len(viewed.new_bars) == expected_bars
+
+
+@pytest.mark.asyncio
+async def test_manual_mode_only_advances_on_demand(service):
+    created = await service.create_round(market="US", rng=random.Random(7), mode="manual")
+    state = service._rounds[created.round_id]
+    base = state.created_at
+
+    assert created.mode == "manual"
+    assert created.speed_ms == 0
+    assert state.is_manual
+
+    # 시간이 아무리 흘러도 봉이 저절로 오지 않는다.
+    idle = service.view(created.round_id, now=base + 60)
+    assert idle.new_bars == []
+    assert idle.elapsed_bars == 0
+    assert idle.remaining_bars == state.end_idx - state.decision_idx
+
+    first = service.advance(created.round_id)
+    assert len(first.new_bars) == 1
+    assert first.new_bars[0].label == "T+1"
+    assert first.elapsed_bars == 1
+    assert first.current_time == "T+1"
+
+    second = service.view(created.round_id, now=base + 120)
+    assert second.new_bars == []
+    assert second.elapsed_bars == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_mode_auto_closes_at_last_bar(service):
+    created = await service.create_round(market="US", rng=random.Random(7), mode="manual")
+    state = service._rounds[created.round_id]
+
+    steps = 0
+    while True:
+        result = service.advance(created.round_id)
+        steps += 1
+        if result.status == "revealed":
+            break
+        assert steps < 1000
+
+    assert steps == state.end_idx - state.decision_idx
+    assert result.result is not None
+    assert result.result.action == "AUTO_PASS"
+    assert result.result.auto_closed
+
+
+@pytest.mark.asyncio
+async def test_manual_buy_then_last_bar_auto_sells(service):
+    created = await service.create_round(market="US", rng=random.Random(7), mode="manual")
+    bought = service.decide(created.round_id, "BUY")
+    assert bought.status == "long"
+
+    while bought.status != "revealed":
+        bought = service.advance(created.round_id)
+
+    assert bought.result is not None
+    assert bought.result.action == "AUTO_SELL"
+    assert bought.result.entry_price is not None
+
+
+@pytest.mark.asyncio
+async def test_advance_rejected_in_auto_mode(service):
+    created = await service.create_round(market="US", rng=random.Random(7), mode="3s")
+    with pytest.raises(ValueError):
+        service.advance(created.round_id)

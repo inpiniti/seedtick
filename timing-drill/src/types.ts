@@ -12,6 +12,9 @@ export interface Bar {
 
 export type Interval = "1m" | "5m" | "1d";
 
+/** 봉 진행 방식: 1s/3s/5s는 자동, manual은 플레이어가 직접 봉을 넘긴다. */
+export type TimingMode = "1s" | "3s" | "5s" | "manual";
+
 export type Tone = "good" | "ok" | "miss";
 export type DecisionAction = "SELL" | "PASS" | "AUTO_SELL" | "AUTO_PASS";
 export type UserAction = "BUY" | "SELL" | "PASS";
@@ -52,6 +55,7 @@ export interface RoundCreated {
   round_id: string;
   interval: Interval;
   interval_label: string;
+  mode: TimingMode;
   decision_price: number;
   context_bars: Bar[];
   daily_bars: Bar[];

@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
-import { createRound, decide, viewRound } from "./api";
+import { advanceRound, createRound, decide, viewRound } from "./api";
 import { CandleChart } from "./components/CandleChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { RevealPanel } from "./components/RevealPanel";
 import { MA_LINES } from "./ma";
-import type { Bar, DecisionResult, RoundCreated, UserAction, ViewResponse } from "./types";
+import type { Bar, DecisionResult, RoundCreated, TimingMode, UserAction, ViewResponse } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+
+const MODES: { value: TimingMode; label: string; caption: string }[] = [
+  { value: "1s", label: "1초", caption: "빠르게 감 잡기" },
+  { value: "3s", label: "3초", caption: "여유 있게 보기" },
+  { value: "5s", label: "5초", caption: "천천히 분석하기" },
+  { value: "manual", label: "수동", caption: "봉을 직접 넘겨요" },
+];
+
+function speedLabel(mode: TimingMode): string {
+  return mode === "manual" ? "수동 진행" : `1봉 = ${mode.replace("s", "")}초`;
+}
 
 function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
   const markers: SeriesMarker<Time>[] = [];
@@ -61,6 +72,8 @@ export default function App() {
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드에도 그대로 유지한다.
+  const [selectedMode, setSelectedMode] = useState<TimingMode>("1s");
   // 다음 라운드로 넘어가도 자산은 브라우저 세션 동안 유지한다.
   const [capitalKrw, setCapitalKrw] = useState(INITIAL_CAPITAL_KRW);
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
@@ -77,7 +90,7 @@ export default function App() {
     setMarkers([]);
     setRevealView("full");
     try {
-      const created = await createRound("1d", capitalKrw);
+      const created = await createRound("1d", capitalKrw, selectedMode);
       setRound(created);
       setBars(created.context_bars);
       setPhase("playing");
@@ -85,10 +98,12 @@ export default function App() {
       setError(messageOf(err));
       setPhase("idle");
     }
-  }, [capitalKrw]);
+  }, [capitalKrw, selectedMode]);
 
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
+    // 수동 모드는 서버 시계가 봉을 밀어주지 않으므로 폴링하지 않는다.
+    if (round?.mode === "manual") return;
     const roundId = round?.round_id;
     if (!roundId) return;
 
@@ -120,7 +135,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, round?.round_id]);
+  }, [phase, round?.round_id, round?.mode]);
 
   const result = view?.result ?? null;
   const entryLabel = result ? labelAt(result.reveal_bars, result.entry_time) : null;
@@ -176,6 +191,27 @@ export default function App() {
     }
   };
 
+  const handleAdvance = async () => {
+    if (!round || round.mode !== "manual" || busy) return;
+    const seq = decisionSeqRef.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await advanceRound(round.round_id);
+      if (decisionSeqRef.current !== seq) return;
+      if (res.new_bars.length > 0) {
+        setBars((previous) => [...previous, ...res.new_bars]);
+      }
+      if (res.result) setMarkers(buildResultMarkers(res.result));
+      setView(res);
+      setPhase(res.status);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const currentPrice = view?.current_price ?? round?.decision_price ?? 0;
   const currentTime = view?.current_time ?? "지금";
   const remainingBars = view?.remaining_bars ?? round?.replay_bars ?? 0;
@@ -200,7 +236,7 @@ export default function App() {
           <h1>타이밍 드릴</h1>
         </div>
         <p className="page-intro">
-          랜덤 종목, 랜덤 시점. 미래는 보이지 않아요. 1봉이 1초로 흐를 때 언제 사고 언제 팔지 연습해 보세요.
+          랜덤 종목, 랜덤 시점. 미래는 보이지 않아요. 봉 진행 속도를 골라 언제 사고 언제 팔지 연습해 보세요.
         </p>
       </header>
 
@@ -222,8 +258,23 @@ export default function App() {
 
       {phase === "idle" && (
         <section className="start-card">
-          <h2>한 판 시작할까요?</h2>
-          <p>일봉 120봉을 과거 컨텍스트로 보여드리고, 최대 10년 전까지 랜덤으로 시점을 골라요. 매수·매도·패스 버튼만 있고, 실제 주문은 나가지 않아요.</p>
+          <h2>어떤 속도로 연습할까요?</h2>
+          <p>일봉 120봉을 과거 컨텍스트로 보여드리고, 최대 10년 전까지 랜덤으로 시점을 골라요. 원하는 진행 방식을 고르면 바로 시작해요. 실제 주문은 나가지 않아요.</p>
+          <div className="mode-select" role="radiogroup" aria-label="봉 진행 방식">
+            {MODES.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={selectedMode === option.value}
+                className={`mode-option ${selectedMode === option.value ? "selected" : ""}`}
+                onClick={() => setSelectedMode(option.value)}
+              >
+                <strong>{option.label}</strong>
+                <span>{option.caption}</span>
+              </button>
+            ))}
+          </div>
           <button type="button" className="action-button primary start-button" onClick={() => void startRound()}>
             연습 시작하기
           </button>
@@ -270,7 +321,7 @@ export default function App() {
 
           <section className="chart-card">
             <div className="card-head">
-              <h2>{round.interval_label} · 1봉 = 1초</h2>
+              <h2>{round.interval_label} · {speedLabel(round.mode)}</h2>
               <span className="card-caption">
                 {revealed
                   ? "해답 공개 — 이후 흐름을 끝까지 확인해 보세요"
@@ -339,7 +390,9 @@ export default function App() {
                 status={holding ? "long" : "playing"}
                 busy={busy}
                 slippagePct={slippagePct}
+                mode={round.mode}
                 onDecide={(action) => void handleDecide(action)}
+                onAdvance={() => void handleAdvance()}
               />
             )}
           </div>
