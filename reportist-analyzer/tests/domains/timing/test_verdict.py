@@ -124,3 +124,19 @@ def test_auto_closed_note():
     )
     assert result.auto_closed
     assert "자동으로 정리" in result.verdict
+
+
+def test_instant_auto_close_note():
+    result = build_result(
+        action="AUTO_SELL",
+        entry_price=100.0,
+        exit_price=101.0,
+        future_bars=[],
+        capital_krw=10_000_000,
+        auto_closed=True,
+        instant=True,
+    )
+    assert result.auto_closed
+    assert result.instant
+    assert "최근 시점이라 바로 자동 매도" in result.verdict
+    assert "시간이 다 돼" not in result.verdict

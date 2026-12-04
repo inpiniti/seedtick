@@ -46,6 +46,9 @@ MODE_SPEED_MS: dict[TimingMode, int] = {
 }
 CAPITAL_KRW = 10_000_000
 SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
+# 일봉에서 데이터 끝에서 480거래일(약 2년) 이내가 뽑히면 미래 구간이 짧아
+# 기다릴 의미가 없으므로 즉시 자동 매도하고 해답을 공개한다.
+RECENT_ROUND_WINDOW_BARS = 480
 USD_KRW = 1_350.0
 ROUND_TTL_SECONDS = 1800
 MAX_ROUNDS = 200
@@ -200,6 +203,16 @@ class TimingService:
                 self._rounds.pop(old_id, None)
 
         decision_bar = bars[start_idx]
+
+        # 최근 날짜가 지정된 라운드는 플레이 없이 바로 자동 매도·결과 공개한다.
+        # 결정 시점에 매수한 것으로 보고 마지막 봉에서 청산해 손익도 남는다.
+        instant = interval == "1d" and state.end_idx - start_idx <= RECENT_ROUND_WINDOW_BARS
+        if instant:
+            state.status = "long"
+            state.entry_idx = start_idx
+            state.entry_price = round(decision_bar.close, 2)
+            self._finalize(state, "AUTO_SELL", state.end_idx, auto_closed=True, instant=True)
+
         # 결정 시점 이후 일봉은 가격이 그대로 노출되므로 아예 보내지 않는다.
         daily_anchor = max(
             (i for i, bar in enumerate(daily_bars) if bar.time <= decision_bar.time),
@@ -221,6 +234,7 @@ class TimingService:
             replay_bars=replay_bars,
             total_bars=len(bars),
             slippage_pct=SLIPPAGE_PCT,
+            result=state.result,
         )
 
     async def benchmark(self) -> BenchmarkResponse:
@@ -300,6 +314,7 @@ class TimingService:
         action: Literal["SELL", "PASS", "AUTO_SELL", "AUTO_PASS"],
         idx: int,
         auto_closed: bool = False,
+        instant: bool = False,
     ) -> DecisionResult:
         price = state.bars[idx].close
         is_sell = action in ("SELL", "AUTO_SELL")
@@ -318,6 +333,7 @@ class TimingService:
             capital_krw=state.capital_krw,
             holding_bars=idx - state.entry_idx if is_sell and state.entry_idx is not None else 0,
             auto_closed=auto_closed,
+            instant=instant,
             slippage_pct=SLIPPAGE_PCT,
             # 실제로 플레이한 구간만 센다: 라운드 시작(결정 시점)부터 최종 매도·패스·자동청산까지.
             game_days=idx - state.decision_idx + 1,

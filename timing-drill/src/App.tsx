@@ -114,6 +114,23 @@ export default function App() {
     try {
       const created = await createRound("1d", nextCapital ?? capitalKrw, selectedMode);
       setRound(created);
+      // 최근 날짜가 뽑힌 라운드는 서버가 즉시 자동 매도했으므로 기다리지 않고 해답을 보여준다.
+      if (created.result) {
+        setBars(created.result.reveal_bars);
+        setMarkers(buildResultMarkers(created.result));
+        setView({
+          status: "revealed",
+          new_bars: [],
+          current_price: created.result.exit_fill_price ?? created.result.exit_price,
+          current_time: created.result.identity?.decision_time ?? "지금",
+          elapsed_bars: created.result.holding_bars,
+          remaining_bars: 0,
+          entry_price: created.result.entry_price,
+          result: created.result,
+        });
+        setPhase("revealed");
+        return;
+      }
       setBars(created.context_bars);
       setPhase("playing");
     } catch (err) {

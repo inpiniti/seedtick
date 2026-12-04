@@ -106,6 +106,9 @@ export function RevealPanel({
         <span className="tone-badge">{TONE_LABEL[result.tone]}</span>
         <p className="reveal-verdict">{result.verdict}</p>
       </div>
+      {result.instant && (
+        <p className="instant-note">최근 날짜가 뽑혀 기다리지 않고 바로 자동 매도했어요.</p>
+      )}
 
       <div className="reveal-grid">
         <div className="reveal-item">

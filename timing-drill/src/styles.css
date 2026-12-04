@@ -791,6 +791,16 @@ h2 {
   line-height: 1.4;
 }
 
+.instant-note {
+  margin: -8px 0 16px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #eef4ff;
+  color: #2f62c9;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .reveal-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1056,6 +1066,11 @@ footer {
 
   .reveal-verdict {
     font-size: 16px;
+  }
+
+  .instant-note {
+    margin: -4px 0 10px;
+    font-size: 11px;
   }
 
   .reveal-grid {

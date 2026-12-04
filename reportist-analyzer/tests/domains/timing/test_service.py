@@ -242,6 +242,74 @@ async def test_daily_interval_picks_date_from_long_history(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_recent_daily_round_instantly_auto_sells(monkeypatch):
+    """최근 날짜가 뽑히면 기다리지 않고 생성 응답에 해답을 담아준다."""
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        return raw_daily
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("AAPL", "Apple Inc.", "US")
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
+    monkeypatch.setattr(
+        "app.domains.timing.service.pick_start_index",
+        lambda total_bars, context_bars, replay_bars, rng=None, latest_start=None: total_bars - 200,
+    )
+
+    svc = TimingService()
+    created = await svc.create_round(market="US", interval="1d", rng=random.Random(7))
+    state = svc._rounds[created.round_id]
+
+    assert state.status == "revealed"
+    assert created.result is not None
+    assert created.result.instant
+    assert created.result.action == "AUTO_SELL"
+    assert created.result.auto_closed
+    assert created.result.entry_price == round(state.bars[state.decision_idx].close, 2)
+    assert created.result.exit_time == state.bars[state.end_idx].time
+    # 결정 시점(포함)부터 마지막 봉까지 실제로 플레이한 구간만 누적한다.
+    assert created.result.game_days == 200
+    assert created.result.identity is not None
+    assert created.result.identity.symbol == "AAPL"
+    assert len(created.result.reveal_bars) == len(state.bars)
+    assert "최근 시점이라 바로 자동 매도" in created.result.verdict
+    # 생성 응답의 과거 봉에는 미래가 섞이지 않는다.
+    assert all(not bar.label.startswith("D+") for bar in created.daily_bars)
+
+
+@pytest.mark.asyncio
+async def test_old_daily_round_waits_for_play(monkeypatch):
+    """충분히 과거 시점은 기존처럼 생성 단계에서 해답을 공개하지 않는다."""
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        return raw_daily
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("AAPL", "Apple Inc.", "US")
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
+    monkeypatch.setattr(
+        "app.domains.timing.service.pick_start_index",
+        lambda total_bars, context_bars, replay_bars, rng=None, latest_start=None: 700,
+    )
+
+    svc = TimingService()
+    created = await svc.create_round(market="US", interval="1d", rng=random.Random(7))
+    state = svc._rounds[created.round_id]
+
+    assert created.result is None
+    assert state.status == "playing"
+    assert state.result is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mode", "speed_ms", "expected_bars"),
     [("1s", 1000, 4), ("3s", 3000, 1), ("5s", 5000, 0)],

@@ -27,11 +27,13 @@ def build_result(
     auto_closed: bool = False,
     slippage_pct: float = 0.0,
     game_days: int = 0,
+    instant: bool = False,
 ) -> DecisionResult:
     """해답 계산. PASS는 entry_price가 None이고 exit_price가 결정 시점 가격이다.
 
     slippage_pct는 매수·매도 체결가에 각각 적용한다 (매수 +, 매도 -).
     이후 최고/최저는 가격 자체의 움직임을 보여주므로 슬리피지를 적용하지 않는다.
+    instant는 최근 시점이라 플레이 없이 바로 청산된 라운드를 뜻한다.
     """
     is_sell = action in ("SELL", "AUTO_SELL")
     best_price = max((bar.high for bar in future_bars), default=exit_price)
@@ -62,7 +64,12 @@ def build_result(
         verdict, tone = _pass_verdict(best_return, worst_return)
 
     if auto_closed:
-        verdict = f"{verdict} (시간이 다 돼 자동으로 정리했어요.)"
+        reason = (
+            "최근 시점이라 바로 자동 매도했어요."
+            if instant
+            else "시간이 다 돼 자동으로 정리했어요."
+        )
+        verdict = f"{verdict} ({reason})"
 
     return DecisionResult(
         action=action,  # type: ignore[arg-type]
@@ -84,6 +91,7 @@ def build_result(
         verdict=verdict,
         tone=tone,
         auto_closed=auto_closed,
+        instant=instant,
         future_bars=future_bars,
     )
 

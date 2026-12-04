@@ -49,6 +49,8 @@ export interface DecisionResult {
   verdict: string;
   tone: Tone;
   auto_closed: boolean;
+  /** 최근 시점이라 플레이 없이 바로 자동 매도된 라운드. */
+  instant?: boolean;
   future_bars: Bar[];
   reveal_bars: Bar[];
 }
@@ -67,6 +69,8 @@ export interface RoundCreated {
   replay_bars: number;
   total_bars: number;
   slippage_pct: number;
+  /** 최근 시점이 뽑히면 생성 즉시 자동 매도된 해답이 함께 온다. */
+  result: DecisionResult | null;
 }
 
 export interface BenchmarkInfo {

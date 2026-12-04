@@ -58,12 +58,18 @@ class DecisionResult(BaseModel):
     verdict: str
     tone: Literal["good", "ok", "miss"]
     auto_closed: bool = False
+    # 최근 시점이라 플레이 없이 즉시 자동 매도된 라운드.
+    instant: bool = False
     future_bars: list[TimingBar] = Field(default_factory=list)
     reveal_bars: list[TimingBar] = Field(default_factory=list)
 
 
 class RoundCreated(BaseModel):
-    """라운드 생성 응답: 과거 봉만, 식별 정보 없이 제공한다."""
+    """라운드 생성 응답: 과거 봉만 제공하되, 최근 시점이면 해답을 함께 담는다.
+
+    최근 시점으로 자동 매도된 라운드는 result가 채워지고, 클라이언트는 기다림 없이
+    해답을 바로 보여준다. 그 외에는 결정 전이므로 result는 비어 있다.
+    """
 
     round_id: str
     interval: Interval
@@ -78,6 +84,7 @@ class RoundCreated(BaseModel):
     total_bars: int
     mode: TimingMode = "1s"
     slippage_pct: float = 0.0
+    result: DecisionResult | None = None
 
 
 class ViewResponse(BaseModel):
