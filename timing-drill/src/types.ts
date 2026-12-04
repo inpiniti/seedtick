@@ -1,0 +1,62 @@
+export interface Bar {
+  /** epoch 초 */
+  time: number;
+  /** 거래소 현지 시간 라벨 (분봉: MM-DD HH:MM, 일봉: YYYY-MM-DD) */
+  label: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export type Tone = "good" | "ok" | "miss";
+export type DecisionAction = "SELL" | "PASS" | "AUTO_SELL" | "AUTO_PASS";
+export type UserAction = "BUY" | "SELL" | "PASS";
+
+export interface DecisionResult {
+  action: DecisionAction;
+  entry_price: number | null;
+  entry_time: number | null;
+  exit_price: number;
+  exit_time: number;
+  pnl_pct: number;
+  pnl_krw: number;
+  holding_bars: number;
+  best_price: number;
+  worst_price: number;
+  best_return_pct: number;
+  worst_return_pct: number;
+  future_days: number;
+  verdict: string;
+  tone: Tone;
+  auto_closed: boolean;
+  future_bars: Bar[];
+}
+
+export interface RoundCreated {
+  round_id: string;
+  symbol: string;
+  name: string;
+  market: "KR" | "US";
+  decision_time: string;
+  decision_price: number;
+  context_bars: Bar[];
+  daily_bars: Bar[];
+  speed_ms: number;
+  capital_krw: number;
+  fx_rate: number;
+  replay_bars: number;
+  total_bars: number;
+}
+
+export interface ViewResponse {
+  status: "playing" | "long" | "revealed";
+  new_bars: Bar[];
+  current_price: number;
+  current_time: string;
+  elapsed_bars: number;
+  remaining_bars: number;
+  entry_price: number | null;
+  result: DecisionResult | null;
+}

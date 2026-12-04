@@ -17,6 +17,7 @@ from app.api.routes.scheduler import router as scheduler_router
 from app.api.routes.screener import router as screener_router
 from app.api.routes.stock_tools import router as stock_tools_router
 from app.api.routes.swing_tools import router as swing_tools_router
+from app.api.routes.timing import router as timing_router
 from app.config.settings import settings
 from app.domains.error_log.handlers import SupabaseLogHandler
 from app.domains.opencode.sidecar import opencode_sidecar
@@ -81,6 +82,7 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(screener_router)
 app.include_router(stock_tools_router)
+app.include_router(timing_router)
 app.include_router(swing_tools_router)
 app.include_router(report_router)
 app.include_router(scheduler_router)

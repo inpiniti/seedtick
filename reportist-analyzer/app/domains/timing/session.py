@@ -1,0 +1,138 @@
+"""Yahoo 차트 원본 → 타이밍 연습용 봉 변환 및 랜덤 시점 선택."""
+from __future__ import annotations
+
+import random
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from app.domains.timing.models import TimingBar
+
+MARKET_TIMEZONE = {"US": "America/New_York", "KR": "Asia/Seoul"}
+REGULAR_HOURS = {
+    # (시작 시, 시작 분, 종료 시, 종료 분)
+    "US": (9, 30, 16, 0),
+    "KR": (9, 0, 15, 30),
+}
+
+
+def _timezone(raw: dict, market: str) -> ZoneInfo:
+    result = ((raw.get("chart") or {}).get("result") or [{}])[0]
+    meta = result.get("meta") or {}
+    name = str(meta.get("exchangeTimezoneName") or MARKET_TIMEZONE[market])
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return ZoneInfo(MARKET_TIMEZONE[market])
+
+
+def _raw_series(raw: dict) -> tuple[list[int], dict]:
+    result = ((raw.get("chart") or {}).get("result") or [{}])[0]
+    timestamps = [int(ts) for ts in (result.get("timestamp") or [])]
+    indicators = result.get("indicators") or {}
+    quote = (indicators.get("quote") or [{}])[0]
+    return timestamps, quote
+
+
+def _to_float(value: object) -> float | None:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_bars(raw: dict, market: str) -> list[TimingBar]:
+    """분봉 원본을 정규장 시간대 봉으로 정제한다 (시간대/서머타임 포함)."""
+    timestamps, quote = _raw_series(raw)
+    tz = _timezone(raw, market)
+    start_h, start_m, end_h, end_m = REGULAR_HOURS[market]
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or []
+
+    bars: list[TimingBar] = []
+    for i, ts in enumerate(timestamps):
+        values = (
+            _to_float(opens[i]) if i < len(opens) else None,
+            _to_float(highs[i]) if i < len(highs) else None,
+            _to_float(lows[i]) if i < len(lows) else None,
+            _to_float(closes[i]) if i < len(closes) else None,
+        )
+        if any(value is None for value in values):
+            continue
+        local = datetime.fromtimestamp(ts, tz)
+        minutes = local.hour * 60 + local.minute
+        if not (start_h * 60 + start_m) <= minutes < (end_h * 60 + end_m):
+            continue
+        open_v, high_v, low_v, close_v = values
+        bars.append(
+            TimingBar(
+                time=ts,
+                label=local.strftime("%m-%d %H:%M"),
+                open=float(open_v),
+                high=float(high_v),
+                low=float(low_v),
+                close=float(close_v),
+                volume=int(_to_float(volumes[i]) or 0) if i < len(volumes) else 0,
+            )
+        )
+    return bars
+
+
+def parse_daily_bars(raw: dict, market: str) -> list[TimingBar]:
+    """120일 일봉 컨텍스트. label을 'YYYY-MM-DD'로 두어 프론트가 영업일 축으로 쓴다."""
+    timestamps, quote = _raw_series(raw)
+    tz = _timezone(raw, market)
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or []
+
+    bars: list[TimingBar] = []
+    for i, ts in enumerate(timestamps):
+        values = (
+            _to_float(opens[i]) if i < len(opens) else None,
+            _to_float(highs[i]) if i < len(highs) else None,
+            _to_float(lows[i]) if i < len(lows) else None,
+            _to_float(closes[i]) if i < len(closes) else None,
+        )
+        if any(value is None for value in values):
+            continue
+        local = datetime.fromtimestamp(ts, tz)
+        open_v, high_v, low_v, close_v = values
+        bars.append(
+            TimingBar(
+                time=ts,
+                label=local.strftime("%Y-%m-%d"),
+                open=float(open_v),
+                high=float(high_v),
+                low=float(low_v),
+                close=float(close_v),
+                volume=int(_to_float(volumes[i]) or 0) if i < len(volumes) else 0,
+            )
+        )
+    return bars
+
+
+def pick_start_index(
+    total_bars: int,
+    context_bars: int,
+    replay_bars: int,
+    rng: random.Random | None = None,
+    latest_start: int | None = None,
+) -> int:
+    """과거 context_bars 확보 + 미래 replay_bars 이상 남는 지점을 랜덤 선택.
+
+    latest_start를 주면 해답에 보여줄 미래 구간이 너무 짧아지지 않게 상단을 제한한다.
+    """
+    if total_bars < context_bars + replay_bars + 1:
+        raise ValueError("봉이 부족해 랜덤 시점을 고를 수 없어요.")
+    upper = total_bars - replay_bars - 1
+    if latest_start is not None:
+        upper = min(upper, latest_start)
+    if upper < context_bars:
+        raise ValueError("랜덤 시점을 고할 구간이 부족해요.")
+    chooser = rng or random
+    return chooser.randint(context_bars, upper)

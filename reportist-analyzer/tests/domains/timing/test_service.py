@@ -1,0 +1,152 @@
+"""타이밍 라운드 서비스 테스트: 서버 시계·상태 전이·미래 비공개."""
+import random
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from app.domains.timing.service import TimingService
+
+ET = ZoneInfo("America/New_York")
+BARS_COUNT = 600
+SESSION_BARS = 78
+
+
+def make_raw(count: int, start: datetime, step_seconds: int, session_break: int = 0) -> dict:
+    timestamps = []
+    current = start
+    for index in range(count):
+        timestamps.append(int(current.timestamp()))
+        current += timedelta(seconds=step_seconds)
+        if session_break and (index + 1) % session_break == 0:
+            current = datetime(current.year, current.month, current.day + 1, 9, 30, tzinfo=ET)
+    closes = [100.0 + index * 0.1 for index in range(count)]
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {"exchangeTimezoneName": "America/New_York"},
+                    "timestamp": timestamps,
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": closes,
+                                "high": [close + 0.5 for close in closes],
+                                "low": [close - 0.5 for close in closes],
+                                "close": closes,
+                                "volume": [1000] * count,
+                            }
+                        ]
+                    },
+                }
+            ]
+        }
+    }
+
+
+@pytest.fixture
+def service(monkeypatch):
+    raw_5m = make_raw(BARS_COUNT, datetime(2026, 11, 2, 9, 30, tzinfo=ET), 300, SESSION_BARS)
+    raw_1d = make_raw(90, datetime(2026, 8, 3, 9, 30, tzinfo=ET), 86_400)
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        return raw_5m if interval == "5m" else raw_1d
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    monkeypatch.setattr(
+        "app.domains.timing.service.pick_symbol",
+        lambda market="ANY", rng=None: ("AAPL", "AAPL", "US"),
+    )
+    return TimingService()
+
+
+@pytest.mark.asyncio
+async def test_create_round_only_exposes_past(service):
+    created = await service.create_round(market="US", rng=random.Random(7))
+    state = service._rounds[created.round_id]
+
+    assert len(created.context_bars) == 121
+    assert created.context_bars[-1].time == state.bars[state.decision_idx].time
+    assert created.decision_price == state.bars[state.decision_idx].close
+    assert not hasattr(created, "future_bars")
+    assert state.end_idx - state.decision_idx > 150
+    assert created.daily_bars
+
+
+@pytest.mark.asyncio
+async def test_buy_then_sell_reveals_future(service):
+    created = await service.create_round(market="US", rng=random.Random(7))
+    state = service._rounds[created.round_id]
+    rid = created.round_id
+    base = state.created_at
+
+    viewed = service.view(rid, now=base + 2)
+    assert len(viewed.new_bars) == 2
+    assert viewed.result is None
+    assert viewed.status == "playing"
+
+    with pytest.raises(ValueError):
+        service.decide(rid, "SELL", now=base + 3)
+
+    bought = service.decide(rid, "BUY", now=base + 3)
+    assert bought.status == "long"
+    assert state.entry_price == round(state.bars[state.decision_idx + 3].close, 2)
+
+    sold = service.decide(rid, "SELL", now=base + 10)
+    assert sold.status == "revealed"
+    assert sold.result is not None
+    assert sold.result.action == "SELL"
+    assert sold.result.future_bars
+    assert len(sold.result.future_bars) == state.end_idx - (state.decision_idx + 10)
+    assert sold.remaining_bars == 0
+
+    after = service.view(rid, now=base + 20)
+    assert after.new_bars == []
+    assert after.result is not None
+
+
+@pytest.mark.asyncio
+async def test_pass_reveals_future_without_entry(service):
+    created = await service.create_round(market="US", rng=random.Random(11))
+    state = service._rounds[created.round_id]
+    base = state.created_at
+
+    passed = service.decide(created.round_id, "PASS", now=base + 5)
+    assert passed.status == "revealed"
+    assert passed.result is not None
+    assert passed.result.action == "PASS"
+    assert passed.result.entry_price is None
+    assert passed.result.pnl_pct == 0.0
+    assert passed.result.future_bars
+
+    with pytest.raises(ValueError):
+        service.decide(created.round_id, "BUY", now=base + 6)
+
+
+@pytest.mark.asyncio
+async def test_auto_close_at_end_of_data(service):
+    created = await service.create_round(market="US", rng=random.Random(3))
+    state = service._rounds[created.round_id]
+    base = state.created_at
+    total = state.end_idx - state.decision_idx
+
+    result = service.view(created.round_id, now=base + total + 5)
+    assert result.status == "revealed"
+    assert result.result is not None
+    assert result.result.action == "AUTO_PASS"
+    assert result.result.auto_closed
+
+
+@pytest.mark.asyncio
+async def test_server_clock_does_not_duplicate_bars(service):
+    created = await service.create_round(market="US", rng=random.Random(5))
+    state = service._rounds[created.round_id]
+    base = state.created_at
+
+    first = service.view(created.round_id, now=base + 4)
+    second = service.view(created.round_id, now=base + 4)
+    third = service.view(created.round_id, now=base + 6)
+
+    assert len(first.new_bars) == 4
+    assert second.new_bars == []
+    assert len(third.new_bars) == 2

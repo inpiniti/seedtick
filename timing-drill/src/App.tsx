@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useState } from "react";
+import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
+import { createRound, decide, viewRound } from "./api";
+import { CandleChart } from "./components/CandleChart";
+import { DailyContextChart } from "./components/DailyContextChart";
+import { DecisionBar } from "./components/DecisionBar";
+import { RevealPanel } from "./components/RevealPanel";
+import type { Bar, DecisionResult, RoundCreated, UserAction, ViewResponse } from "./types";
+
+type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+
+function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
+  const markers: SeriesMarker<Time>[] = [];
+  if (result.entry_time) {
+    markers.push({
+      time: result.entry_time as UTCTimestamp,
+      position: "belowBar",
+      shape: "arrowUp",
+      color: "#3182f6",
+      text: "매수",
+    });
+  }
+  if (result.exit_time) {
+    const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
+    markers.push({
+      time: result.exit_time as UTCTimestamp,
+      position: "aboveBar",
+      shape: "arrowDown",
+      color: isSell ? "#f04452" : "#8b95a1",
+      text: isSell ? "매도" : "패스",
+    });
+  }
+  return markers;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "잠시 연결이 어려워요. 다시 시도해 주세요.";
+}
+
+export default function App() {
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [round, setRound] = useState<RoundCreated | null>(null);
+  const [view, setView] = useState<ViewResponse | null>(null);
+  const [bars, setBars] = useState<Bar[]>([]);
+  const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const startRound = useCallback(async () => {
+    setPhase("loading");
+    setError(null);
+    setRound(null);
+    setView(null);
+    setBars([]);
+    setMarkers([]);
+    try {
+      const created = await createRound();
+      setRound(created);
+      setBars(created.context_bars);
+      setPhase("playing");
+    } catch (err) {
+      setError(messageOf(err));
+      setPhase("idle");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "playing" && phase !== "long") return;
+    const roundId = round?.round_id;
+    if (!roundId) return;
+
+    let cancelled = false;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      void viewRound(roundId)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.new_bars.length > 0) {
+            setBars((previous) => [...previous, ...res.new_bars]);
+          }
+          if (res.result) setMarkers(buildResultMarkers(res.result));
+          setView(res);
+          setPhase(res.status);
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) setError(messageOf(err));
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [phase, round?.round_id]);
+
+  const result = view?.result ?? null;
+
+  useEffect(() => {
+    if (!result) return;
+    setBars((previous) => {
+      const lastTime = previous[previous.length - 1]?.time ?? -1;
+      const future = result.future_bars.filter((bar) => bar.time > lastTime);
+      return future.length > 0 ? [...previous, ...future] : previous;
+    });
+  }, [result]);
+
+  const handleDecide = async (action: UserAction) => {
+    if (!round || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await decide(round.round_id, action);
+      if (res.new_bars.length > 0) {
+        setBars((previous) => [...previous, ...res.new_bars]);
+      }
+      if (action === "BUY" && res.status === "long") {
+        const entryBar = res.new_bars[res.new_bars.length - 1] ?? bars[bars.length - 1];
+        if (entryBar) {
+          setMarkers((previous) => [
+            ...previous,
+            {
+              time: entryBar.time as UTCTimestamp,
+              position: "belowBar",
+              shape: "arrowUp",
+              color: "#3182f6",
+              text: "매수",
+            },
+          ]);
+        }
+      }
+      if (res.result) setMarkers(buildResultMarkers(res.result));
+      setView(res);
+      setPhase("revealed");
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const currentPrice = view?.current_price ?? round?.decision_price ?? 0;
+  const currentTime = view?.current_time ?? round?.decision_time ?? "";
+  const remainingBars = view?.remaining_bars ?? round?.replay_bars ?? 0;
+  const holding = phase === "long";
+  const revealed = phase === "revealed";
+
+  return (
+    <main className="app">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">MOD practice · 모의 연습</p>
+          <h1>타이밍 드릴</h1>
+        </div>
+        <p className="page-intro">
+          랜덤 종목, 랜덤 시점. 미래는 보이지 않아요. 1봉이 1초로 흐를 때 언제 사고 언제 팔지 연습해 보세요.
+        </p>
+      </header>
+
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="text-button" onClick={() => void startRound()}>
+            다시 시도하기
+          </button>
+        </div>
+      )}
+
+      {phase === "idle" && (
+        <section className="start-card">
+          <h2>한 판 시작할까요?</h2>
+          <p>매수·매도·패스 버튼만 있어요. 시드는 판마다 1천만원으로 새로 시작하고, 실제 주문은 나가지 않아요.</p>
+          <button type="button" className="action-button primary start-button" onClick={() => void startRound()}>
+            연습 시작하기
+          </button>
+        </section>
+      )}
+
+      {phase === "loading" && (
+        <section className="skeleton-card" aria-label="라운드를 준비하고 있어요">
+          <div className="skeleton-line short" />
+          <div className="skeleton-chart" />
+          <p className="loading-note">랜덤 종목과 시점을 고르고 있어요…</p>
+        </section>
+      )}
+
+      {round && phase !== "idle" && phase !== "loading" && (
+        <>
+          <section className="round-head">
+            <div className="round-title">
+              <strong className="symbol">{round.symbol}</strong>
+              <span className="stock-name">{round.name}</span>
+              <span className={`market-badge ${round.market.toLowerCase()}`}>
+                {round.market === "KR" ? "한국" : "미국"}
+              </span>
+            </div>
+            <div className="round-stats">
+              <span className="stat">
+                <span className="stat-label">현재 시각</span>
+                <strong>{currentTime}</strong>
+              </span>
+              <span className="stat">
+                <span className="stat-label">현재가</span>
+                <strong>{currentPrice.toLocaleString("ko-KR")}</strong>
+              </span>
+              <span className="stat">
+                <span className="stat-label">남은 봉</span>
+                <strong>{remainingBars.toLocaleString("ko-KR")}</strong>
+              </span>
+              <span className={`stat status-${phase}`}>
+                <span className="stat-label">상태</span>
+                <strong>{holding ? "보유 중" : revealed ? "해답 공개" : "관망 중"}</strong>
+              </span>
+            </div>
+          </section>
+
+          <section className="daily-card">
+            <div className="card-head">
+              <h2>최근 120일 큰 흐름</h2>
+              <span className="card-caption">동그라미가 지금 시점이에요</span>
+            </div>
+            <DailyContextChart
+              dailyBars={round.daily_bars}
+              decisionTime={round.decision_time}
+              resetKey={round.round_id}
+            />
+          </section>
+
+          <section className="chart-card">
+            <div className="card-head">
+              <h2>5분봉 · 1봉 = 1초</h2>
+              <span className="card-caption">
+                {revealed ? "해답 공개 — 이후 흐름까지 모두 표시했어요" : "미래 캔들은 아직 없어요"}
+              </span>
+            </div>
+            <CandleChart
+              bars={bars}
+              markers={markers}
+              entryPrice={view?.entry_price ?? result?.entry_price ?? null}
+              revealed={revealed}
+              resetKey={round.round_id}
+            />
+          </section>
+
+          <div aria-live="polite">
+            {revealed && result ? (
+              <RevealPanel result={result} onNext={() => void startRound()} />
+            ) : (
+              <DecisionBar
+                status={holding ? "long" : "playing"}
+                busy={busy}
+                onDecide={(action) => void handleDecide(action)}
+              />
+            )}
+          </div>
+        </>
+      )}
+
+      <footer>시드 1천만원 · 모의 연습 · 저장되는 기록 없음</footer>
+    </main>
+  );
+}
