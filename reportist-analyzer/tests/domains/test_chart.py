@@ -3,6 +3,7 @@
 """
 import pytest
 from httpx import ASGITransport, AsyncClient
+
 from app.domains.screener.chart_service import ChartService, normalize_yahoo_ticker
 from app.domains.screener.models import StockChartResponse
 from app.main import app
@@ -14,22 +15,31 @@ def test_normalize_yahoo_ticker_handles_share_classes():
     assert normalize_yahoo_ticker("AAPL") == "AAPL"
 
 
+def test_normalize_yahoo_ticker_preserves_global_exchange_suffixes():
+    """해외 종목은 점 접미사를 유지해야 Yahoo 차트를 찾을 수 있다."""
+    assert normalize_yahoo_ticker("7203.T") == "7203.T"
+    assert normalize_yahoo_ticker("0700.HK") == "0700.HK"
+    assert normalize_yahoo_ticker("VOW3.DE") == "VOW3.DE"
+    assert normalize_yahoo_ticker("ITUB4.SA") == "ITUB4.SA"
+    assert normalize_yahoo_ticker("005930.KS") == "005930.KS"
+
+
 def test_calculate_bollinger_bands_logic():
     service = ChartService()
     # 25일치 인위적인 종가 데이터
     # 100부터 124까지 순차 증가
     closes = [100.0 + i for i in range(25)]
     dates = [f"2026-01-{i+1:02d}" for i in range(25)]
-    
+
     bollinger_points = service.calculate_bollinger(dates, closes, period=20, k=2.0)
-    
+
     assert len(bollinger_points) == 25
     # 첫 19개는 20일 데이터가 부족하므로 upper/middle/lower가 None
     for i in range(19):
         assert bollinger_points[i].middle is None
         assert bollinger_points[i].upper is None
         assert bollinger_points[i].lower is None
-    
+
     # 20번째 (index 19)부터 계산되어야 함
     # 0~19: 값 100~119, 평균 = (100+119)/2 = 109.5
     p20 = bollinger_points[19]
@@ -42,27 +52,27 @@ def test_calculate_bollinger_bands_logic():
 
 def test_determine_bollinger_status():
     service = ChartService()
-    
+
     # 1. 상단 돌파 (close > upper, percent_b > 1.0)
     s1 = service.determine_status(close=125.0, upper=120.0, middle=110.0, lower=100.0)
     assert s1.status == "UPPER_BREAK"
     assert "돌파" in s1.status_label
-    
+
     # 2. 상단 근접 (percent_b >= 0.8)
     s2 = service.determine_status(close=118.0, upper=120.0, middle=110.0, lower=100.0)
     assert s2.status == "UPPER_NEAR"
     assert "상단" in s2.status_label
-    
+
     # 3. 중심선 영역 (0.2 < percent_b < 0.8)
     s3 = service.determine_status(close=110.0, upper=120.0, middle=110.0, lower=100.0)
     assert s3.status == "MIDDLE"
     assert "중심선" in s3.status_label
-    
+
     # 4. 하단 근접 (0.0 <= percent_b <= 0.2)
     s4 = service.determine_status(close=102.0, upper=120.0, middle=110.0, lower=100.0)
     assert s4.status == "LOWER_NEAR"
     assert "하단" in s4.status_label
-    
+
     # 5. 하단 이탈 (close < lower, percent_b < 0.0)
     s5 = service.determine_status(close=95.0, upper=120.0, middle=110.0, lower=100.0)
     assert s5.status == "LOWER_BREAK"
@@ -72,7 +82,7 @@ def test_determine_bollinger_status():
 @pytest.mark.asyncio
 async def test_get_stock_chart_mocked(monkeypatch):
     service = ChartService()
-    
+
     fake_yahoo_resp = {
         "chart": {
             "result": [
@@ -95,12 +105,12 @@ async def test_get_stock_chart_mocked(monkeypatch):
             "error": None,
         }
     }
-    
+
     async def fake_fetch(ticker: str, range_period: str = "6mo", interval: str = "1d"):
         return fake_yahoo_resp
-        
+
     monkeypatch.setattr(service, "fetch_raw_yahoo_chart", fake_fetch)
-    
+
     chart_res = await service.get_stock_chart("AAPL")
     assert isinstance(chart_res, StockChartResponse)
     assert chart_res.ticker == "AAPL"

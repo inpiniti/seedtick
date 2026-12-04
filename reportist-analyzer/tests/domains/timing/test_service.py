@@ -412,6 +412,36 @@ async def test_benchmark_computes_sp500_10y_return_and_caches(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_global_market_round_keeps_market_and_fx_rate(monkeypatch):
+    """해외 종목도 시장 코드·환율을 해답에 담아 공개한다."""
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo")), 86_400)
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        return raw_daily
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("7203.T", "Toyota", "JP")
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
+    monkeypatch.setattr(
+        "app.domains.timing.service.pick_start_index",
+        lambda total_bars, context_bars, replay_bars, rng=None, latest_start=None: 700,
+    )
+    svc = TimingService()
+
+    created = await svc.create_round(market="ANY", interval="1d", rng=random.Random(7))
+    state = svc._rounds[created.round_id]
+
+    assert created.fx_rate == 9.2
+    revealed = svc.decide(created.round_id, "PASS", now=state.created_at + 3)
+    assert revealed.result is not None
+    assert revealed.result.identity is not None
+    assert revealed.result.identity.symbol == "7203.T"
+    assert revealed.result.identity.market == "JP"
+
+
+@pytest.mark.asyncio
 async def test_advance_rejected_in_auto_mode(service):
     created = await service.create_round(market="US", rng=random.Random(7), mode="3s")
     with pytest.raises(ValueError):

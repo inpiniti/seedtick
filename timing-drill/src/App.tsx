@@ -9,6 +9,7 @@ import type {
   Bar,
   BenchmarkInfo,
   DecisionResult,
+  Market,
   RoundCreated,
   TimingMode,
   UserAction,
@@ -26,6 +27,31 @@ const MODES: { value: TimingMode; label: string; caption: string }[] = [
 
 function speedLabel(mode: TimingMode): string {
   return mode === "manual" ? "수동 진행" : `1봉 = ${mode.replace("s", "")}초`;
+}
+
+const MARKET_LABELS: Record<Market, string> = {
+  US: "미국", KR: "한국", JP: "일본", CN: "중국", HK: "홍콩", TW: "대만",
+  IN: "인도", SG: "싱가포르", AU: "호주", DE: "독일", GB: "영국", FR: "프랑스",
+  CH: "스위스", NL: "네덜란드", IT: "이탈리아", ES: "스페인", SE: "스웨덴",
+  CA: "캐나다", BR: "브라질", MX: "멕시코", ZA: "남아프리카", ID: "인도네시아",
+  TR: "튀르키예", NZ: "뉴질랜드",
+};
+
+const ASIAN_MARKETS: Market[] = ["JP", "CN", "HK", "TW", "IN", "SG", "ID", "TR"];
+const EUROPEAN_MARKETS: Market[] = ["DE", "GB", "FR", "CH", "NL", "IT", "ES", "SE"];
+const OCEANIAN_MARKETS: Market[] = ["AU", "NZ"];
+const AMERICAS_MARKETS: Market[] = ["CA", "BR", "MX"];
+
+function marketBadgeClass(market: Market | undefined): string {
+  if (!market) return "hidden";
+  if (market === "KR") return "kr";
+  if (market === "US") return "us";
+  if (ASIAN_MARKETS.includes(market)) return "asia";
+  if (EUROPEAN_MARKETS.includes(market)) return "europe";
+  if (OCEANIAN_MARKETS.includes(market)) return "oceania";
+  if (AMERICAS_MARKETS.includes(market)) return "americas";
+  if (market === "ZA") return "africa";
+  return "global";
 }
 
 function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
@@ -283,7 +309,7 @@ export default function App() {
   const identity = revealed ? result?.identity ?? null : null;
   const shownSymbol = identity?.symbol ?? "???";
   const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
-  const marketLabel = identity ? (identity.market === "KR" ? "한국" : "미국") : "비공개";
+  const marketLabel = identity ? MARKET_LABELS[identity.market] : "비공개";
   const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
 
   const handleRestart = () => {
@@ -301,7 +327,7 @@ export default function App() {
           <h1>타이밍 드릴</h1>
         </div>
         <p className="page-intro">
-          랜덤 종목, 랜덤 시점. 미래는 보이지 않아요. 봉 진행 속도를 골라 언제 사고 언제 팔지 연습해 보세요.
+          미국·한국을 넘어 전 세계 증시에서 랜덤 종목과 시점을 뽑아요. 미래는 보이지 않아요. 봉 진행 속도를 골라 언제 사고 언제 팔지 연습해 보세요.
         </p>
       </header>
 
@@ -344,7 +370,7 @@ export default function App() {
         <section className="start-card">
           <h2>어떤 속도로 연습할까요?</h2>
           <p>
-            일봉 120봉을 과거 컨텍스트로 보여드리고, 최대 10년 전까지 랜덤으로 시점을 골라요. 누적{" "}
+            일봉 120봉을 과거 컨텍스트로 보여드리고, 전 세계 증시에서 종목을 고른 뒤 최대 10년 전까지 랜덤으로 시점을 골라요. 누적{" "}
             {GAME_TOTAL_DAYS.toLocaleString("ko-KR")}거래일(약 10년)을 채우면 게임이 끝나고, S&P 500
             10년 상승률보다 높으면 승리예요. 실제 주문은 나가지 않아요.
           </p>
@@ -383,7 +409,7 @@ export default function App() {
             <div className="round-title">
               <strong className="symbol">{shownSymbol}</strong>
               <span className="stock-name">{shownName}</span>
-              <span className={`market-badge ${identity?.market.toLowerCase() ?? "hidden"}`}>
+              <span className={`market-badge ${marketBadgeClass(identity?.market)}`}>
                 {marketLabel}
               </span>
             </div>

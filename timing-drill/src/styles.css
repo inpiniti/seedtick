@@ -374,6 +374,36 @@ h2 {
   color: #c83848;
 }
 
+.market-badge.asia {
+  background: #eef4ff;
+  color: #3b62bd;
+}
+
+.market-badge.europe {
+  background: #edf7f4;
+  color: #1f7a63;
+}
+
+.market-badge.americas {
+  background: #fff3e8;
+  color: #a8561b;
+}
+
+.market-badge.oceania {
+  background: #f2f0ff;
+  color: #5b4bb5;
+}
+
+.market-badge.africa {
+  background: #fdf6e3;
+  color: #8a6a17;
+}
+
+.market-badge.global {
+  background: #f2f4f6;
+  color: var(--sub);
+}
+
 .market-badge.hidden {
   background: #f2f4f6;
   color: var(--muted);

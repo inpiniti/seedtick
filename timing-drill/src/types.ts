@@ -12,6 +12,11 @@ export interface Bar {
 
 export type Interval = "1m" | "5m" | "1d";
 
+/** 전 세계 주요 증시. 미국·한국뿐 아니라 아시아·유럽·아메리카·오세아니아를 포함한다. */
+export type Market =
+  | "US" | "KR" | "JP" | "CN" | "HK" | "TW" | "IN" | "SG" | "AU" | "DE" | "GB" | "FR"
+  | "CH" | "NL" | "IT" | "ES" | "SE" | "CA" | "BR" | "MX" | "ZA" | "ID" | "TR" | "NZ";
+
 /** 봉 진행 방식: 1s/3s/5s는 자동, manual은 플레이어가 직접 봉을 넘긴다. */
 export type TimingMode = "1s" | "3s" | "5s" | "manual";
 
@@ -22,7 +27,7 @@ export type UserAction = "BUY" | "SELL" | "PASS";
 export interface RoundIdentity {
   symbol: string;
   name: string;
-  market: "KR" | "US";
+  market: Market;
   decision_time: string;
 }
 

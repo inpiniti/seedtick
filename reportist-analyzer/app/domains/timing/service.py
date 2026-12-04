@@ -17,6 +17,7 @@ from app.domains.timing.models import (
     BenchmarkResponse,
     DecisionResult,
     Interval,
+    Market,
     RoundCreated,
     RoundIdentity,
     TimingBar,
@@ -49,8 +50,19 @@ SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
 # 일봉에서 데이터 끝에서 480거래일(약 2년) 이내가 뽑히면 미래 구간이 짧아
 # 기다릴 의미가 없으므로 즉시 자동 매도하고 해답을 공개한다.
 RECENT_ROUND_WINDOW_BARS = 480
-USD_KRW = 1_350.0
+# 시장별 통화의 원화 환율(참고용). 손익률은 현지 통화 기준 비율이라 자산에는
+# 환율을 곱하지 않는다. fx_rate는 응답에 표시할 정보로만 쓴다.
+FX_RATE_KRW: dict[Market, float] = {
+    "US": 1_350.0, "KR": 1.0, "JP": 9.2, "CN": 190.0, "HK": 173.0,
+    "TW": 44.0, "IN": 16.0, "SG": 1_050.0, "AU": 900.0, "DE": 1_450.0,
+    "GB": 1_750.0, "FR": 1_450.0, "CH": 1_600.0, "NL": 1_450.0,
+    "IT": 1_450.0, "ES": 1_450.0, "SE": 130.0, "CA": 980.0,
+    "BR": 250.0, "MX": 70.0, "ZA": 75.0, "ID": 0.083, "TR": 38.0,
+    "NZ": 820.0,
+}
 ROUND_TTL_SECONDS = 1800
+# 전 세계 유니버스에서는 상장 역사가 짧은 종목도 섞이므로 후보를 더 많이 본다.
+MAX_ROUND_CANDIDATES = 12
 MAX_ROUNDS = 200
 RAW_CACHE_TTL_SECONDS = 3600
 RAW_CACHE_MAX = 120
@@ -82,7 +94,7 @@ class RoundState:
     round_id: str
     symbol: str
     name: str
-    market: Literal["KR", "US"]
+    market: Market
     interval: Interval
     bars: list[TimingBar]
     daily_bars: list[TimingBar]
@@ -130,7 +142,7 @@ class TimingService:
 
     async def create_round(
         self,
-        market: Literal["KR", "US", "ANY"] = "ANY",
+        market: Market | Literal["ANY"] = "ANY",
         interval: Interval = "5m",
         rng: random.Random | None = None,
         capital_krw: int | None = None,
@@ -144,7 +156,7 @@ class TimingService:
         replay_bars = cfg["replay"]
         last_error: Exception | None = None
 
-        for _ in range(3):
+        for _ in range(MAX_ROUND_CANDIDATES):
             symbol, name, selected_market = await pick_symbol(market=market, rng=rng)
             try:
                 bars: list[TimingBar] = []
@@ -230,7 +242,7 @@ class TimingService:
             speed_ms=speed_ms,
             mode=mode,
             capital_krw=state.capital_krw,
-            fx_rate=USD_KRW,
+            fx_rate=FX_RATE_KRW.get(selected_market, 1.0),
             replay_bars=replay_bars,
             total_bars=len(bars),
             slippage_pct=SLIPPAGE_PCT,

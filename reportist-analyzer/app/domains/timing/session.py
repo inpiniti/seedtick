@@ -7,22 +7,38 @@ from zoneinfo import ZoneInfo
 
 from app.domains.timing.models import TimingBar
 
-MARKET_TIMEZONE = {"US": "America/New_York", "KR": "Asia/Seoul"}
+MARKET_TIMEZONE = {
+    "US": "America/New_York", "KR": "Asia/Seoul", "JP": "Asia/Tokyo",
+    "CN": "Asia/Shanghai", "HK": "Asia/Hong_Kong", "TW": "Asia/Taipei",
+    "IN": "Asia/Kolkata", "SG": "Asia/Singapore", "AU": "Australia/Sydney",
+    "DE": "Europe/Berlin", "GB": "Europe/London", "FR": "Europe/Paris",
+    "CH": "Europe/Zurich", "NL": "Europe/Amsterdam", "IT": "Europe/Rome",
+    "ES": "Europe/Madrid", "SE": "Europe/Stockholm", "CA": "America/Toronto",
+    "BR": "America/Sao_Paulo", "MX": "America/Mexico_City", "ZA": "Africa/Johannesburg",
+    "ID": "Asia/Jakarta", "TR": "Europe/Istanbul", "NZ": "Pacific/Auckland",
+}
 REGULAR_HOURS = {
-    # (시작 시, 시작 분, 종료 시, 종료 분)
-    "US": (9, 30, 16, 0),
-    "KR": (9, 0, 15, 30),
+    # (시작 시, 시작 분, 종료 시, 종료 분) — 분봉 정규장 필터용.
+    "US": (9, 30, 16, 0), "KR": (9, 0, 15, 30), "JP": (9, 0, 15, 30),
+    "CN": (9, 30, 15, 0), "HK": (9, 30, 16, 0), "TW": (9, 0, 13, 30),
+    "IN": (9, 15, 15, 30), "SG": (9, 0, 17, 0), "AU": (10, 0, 16, 0),
+    "DE": (9, 0, 17, 30), "GB": (8, 0, 16, 30), "FR": (9, 0, 17, 30),
+    "CH": (9, 0, 17, 30), "NL": (9, 0, 17, 30), "IT": (9, 0, 17, 30),
+    "ES": (9, 0, 17, 30), "SE": (9, 0, 17, 30), "CA": (9, 30, 16, 0),
+    "BR": (10, 0, 17, 0), "MX": (8, 30, 15, 0), "ZA": (9, 0, 17, 0),
+    "ID": (9, 0, 16, 0), "TR": (10, 0, 18, 0), "NZ": (10, 0, 17, 0),
 }
 
 
 def _timezone(raw: dict, market: str) -> ZoneInfo:
     result = ((raw.get("chart") or {}).get("result") or [{}])[0]
     meta = result.get("meta") or {}
-    name = str(meta.get("exchangeTimezoneName") or MARKET_TIMEZONE[market])
+    fallback = MARKET_TIMEZONE.get(market, "UTC")
+    name = str(meta.get("exchangeTimezoneName") or fallback)
     try:
         return ZoneInfo(name)
     except Exception:
-        return ZoneInfo(MARKET_TIMEZONE[market])
+        return ZoneInfo(fallback)
 
 
 def _raw_series(raw: dict) -> tuple[list[int], dict]:
@@ -44,7 +60,7 @@ def parse_bars(raw: dict, market: str) -> list[TimingBar]:
     """분봉 원본을 정규장 시간대 봉으로 정제한다 (시간대/서머타임 포함)."""
     timestamps, quote = _raw_series(raw)
     tz = _timezone(raw, market)
-    start_h, start_m, end_h, end_m = REGULAR_HOURS[market]
+    start_h, start_m, end_h, end_m = REGULAR_HOURS.get(market, (0, 0, 24, 0))
     opens = quote.get("open") or []
     highs = quote.get("high") or []
     lows = quote.get("low") or []

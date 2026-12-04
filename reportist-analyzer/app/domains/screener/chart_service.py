@@ -5,6 +5,7 @@ import logging
 import math
 import time
 from datetime import datetime
+
 import httpx
 
 from app.domains.screener.models import (
@@ -36,14 +37,26 @@ def clear_chart_cache():
     _KR_SYMBOL_CACHE.clear()
 
 
+# Yahoo Chart API는 해외 거래소 접미사에 점(.)을 그대로 쓴다. 미국 클래스주
+# (BRK.B 등)만 하이픈(-)이 필요하므로, 국가/거래소 접미사는 보존한다.
+YAHOO_MARKET_SUFFIXES = frozenset({
+    "KS", "KQ", "T", "SS", "SZ", "HK", "TW", "TWO", "NS", "BO", "SI", "JK", "IS", "JO",
+    "DE", "L", "PA", "AS", "MI", "MC", "ST", "SW", "VI", "WA", "PR", "HE", "IC", "OL", "CO",
+    "TO", "V", "MX", "SA", "NZ", "AX", "AQ", "BR",
+})
+
+
 def normalize_yahoo_ticker(ticker: str) -> str:
-    """Yahoo Finance는 미국 클래스형 종목을 점(.) 대신 하이픈(-)으로 요구하나, 한국(.KS, .KQ)은 점(.)을 유지해야 한다."""
+    """해외 거래소 접미사는 유지하고 미국 클래스주만 점을 하이픈으로 바꾼다."""
     symbol = (ticker or "").strip().upper()
     if not symbol:
         return symbol
-    if symbol.endswith(".KS") or symbol.endswith(".KQ"):
-        return symbol
-    return symbol.replace(".", "-").replace(" ", "")
+    if "." in symbol:
+        base, suffix = symbol.rsplit(".", 1)
+        if suffix in YAHOO_MARKET_SUFFIXES:
+            return f"{base}.{suffix}".replace(" ", "")
+        return f"{base}-{suffix}".replace(" ", "")
+    return symbol.replace(" ", "")
 
 
 class ChartService:
@@ -198,7 +211,7 @@ class ChartService:
         clean_ticker = ticker.upper().strip()
         # 토스 종목코드(예: US19890516001, NAS0250224006)가 들어온 경우 심볼로 자동 역변환
         resolved_ticker = clean_ticker
-        from app.domains.screener.clients.toss_wts import is_toss_stock_code, TossWtsClient
+        from app.domains.screener.clients.toss_wts import TossWtsClient, is_toss_stock_code
         if is_toss_stock_code(clean_ticker):
             sym = await TossWtsClient.resolve_stock_code_async(clean_ticker)
             if sym:
@@ -240,11 +253,11 @@ class ChartService:
             c = closes[i] if i < len(closes) else None
             o = opens[i] if i < len(opens) else None
             h = highs[i] if i < len(highs) else None
-            l = lows[i] if i < len(lows) else None
+            low = lows[i] if i < len(lows) else None
             v = volumes[i] if i < len(volumes) else None
 
             # 결측치 정제
-            if c is None or o is None or h is None or l is None:
+            if c is None or o is None or h is None or low is None:
                 continue
 
             last_valid_close = float(c)
@@ -255,7 +268,7 @@ class ChartService:
                     time=date_str,
                     open=round(float(o), 2),
                     high=round(float(h), 2),
-                    low=round(float(l), 2),
+                    low=round(float(low), 2),
                     close=round(float(c), 2),
                     volume=int(v) if v is not None else 0,
                 )

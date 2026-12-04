@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field
 Interval = Literal["1m", "5m", "1d"]
 # 봉 진행 방식: 1s/3s/5s 자동 진행, manual은 플레이어가 직접 봉을 넘긴다.
 TimingMode = Literal["1s", "3s", "5s", "manual"]
+# 타이밍 연습 유니버스: 미국·한국을 포함한 전 세계 주요 증시.
+Market = Literal[
+    "US", "KR", "JP", "CN", "HK", "TW", "IN", "SG", "AU", "DE", "GB", "FR",
+    "CH", "NL", "IT", "ES", "SE", "CA", "BR", "MX", "ZA", "ID", "TR", "NZ",
+]
 
 
 class TimingBar(BaseModel):
@@ -30,7 +35,7 @@ class RoundIdentity(BaseModel):
 
     symbol: str
     name: str
-    market: Literal["KR", "US"]
+    market: Market
     decision_time: str
 
 

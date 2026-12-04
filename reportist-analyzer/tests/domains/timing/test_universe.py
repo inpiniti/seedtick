@@ -1,4 +1,4 @@
-"""전 시장 랜덤 유니버스 테스트: 스크리너 기반 균등 선택·캐시·폴백."""
+"""전 세계 랜덤 유니버스 테스트: 스크리너 기반 균등 선택·캐시·폴백."""
 import random
 
 import pytest
@@ -13,6 +13,21 @@ def clear_cache():
     yield
     universe._SIZE_CACHE.clear()
     universe._QUERY_CACHE.clear()
+
+
+def flatten(query):
+    """EquityQuery를 재귀적으로 펼쳐 (연산자, 필드, 값...) 튜플을 만든다."""
+    if query.operator == "EQ":
+        return [("EQ", *query.operands)]
+    if query.operator in {"GT", "LT", "GTE", "LTE", "BTWN"}:
+        return [(query.operator, *query.operands)]
+    if query.operator == "IS-IN":
+        return [("IS-IN", *query.operands)]
+    flat = []
+    for operand in query.operands:
+        if hasattr(operand, "operands"):
+            flat.extend(flatten(operand))
+    return flat
 
 
 @pytest.mark.asyncio
@@ -89,17 +104,49 @@ async def test_falls_back_only_when_screener_fails(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_market_any_chooses_both_markets(monkeypatch):
+async def test_market_any_chooses_all_over_the_world(monkeypatch):
+    """ANY는 미국·한국뿐 아니라 전 세계 증시에서 골고루 뽑는다."""
     async def fake_screen(query, offset, size):
-        market = "KR" if query is universe.market_query("KR") else "US"
+        market = next(
+            (m for m in universe.MARKETS if query is universe.market_query(m)),
+            "US",
+        )
         return {"total": 1000, "quotes": [{"symbol": f"{market}-{offset}"}]}
 
     monkeypatch.setattr(universe, "_screen", fake_screen)
 
     rng = random.Random(11)
     markets = [
-        (await universe.pick_symbol(market="ANY", rng=rng))[2] for _ in range(60)
+        (await universe.pick_symbol(market="ANY", rng=rng))[2] for _ in range(300)
     ]
 
-    assert set(markets) == {"KR", "US"}
-    assert 20 <= markets.count("KR") <= 40
+    assert set(markets) <= set(universe.MARKETS)
+    # 미국·한국만 나오지 않고 아시아·유럽·아메리카·오세아니아가 섞여야 한다.
+    assert {"US", "KR", "JP", "DE", "BR", "AU"} <= set(markets)
+    assert len(set(markets)) >= 18
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("market", ["JP", "CN", "DE", "GB", "IN", "BR", "SG", "NZ"])
+async def test_fallback_pick_supports_global_markets(monkeypatch, market):
+    """해외 시장도 스크리너 실패 시 자체 폴백 풀이 있다."""
+    async def broken_screen(query, offset, size):
+        raise RuntimeError("screener down")
+
+    monkeypatch.setattr(universe, "_screen", broken_screen)
+
+    symbol, name, selected = await universe.pick_symbol(
+        market=market, rng=random.Random(3)
+    )
+
+    assert selected == market
+    assert (symbol, name) in universe.FALLBACK_SYMBOLS[market]
+
+
+def test_market_query_filters_region_exchange_and_liquidity():
+    """거래소·거래량 필터가 모든 시장에 적용된다."""
+    for market, (region, exchanges) in universe.MARKET_REGIONS.items():
+        flat = flatten(universe.market_query(market))
+        assert ("EQ", "region", region) in flat
+        assert ("IS-IN", "exchange", *exchanges) in flat
+        assert ("GT", "avgdailyvol3m", universe.MIN_AVG_VOLUME) in flat
