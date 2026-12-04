@@ -169,3 +169,46 @@ async def test_server_clock_does_not_duplicate_bars(service):
     assert len(first.new_bars) == 4
     assert second.new_bars == []
     assert len(third.new_bars) == 2
+
+
+@pytest.mark.asyncio
+async def test_created_round_carries_interval(monkeypatch):
+    async def fake_fetch(self, symbol, range_period, interval):
+        return make_raw(600, datetime(2026, 11, 2, 9, 30, tzinfo=ET), 300, SESSION_BARS)
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    monkeypatch.setattr(
+        "app.domains.timing.service.pick_symbol",
+        lambda market="ANY", rng=None: ("AAPL", "AAPL", "US"),
+    )
+    svc = TimingService()
+
+    created = await svc.create_round(market="US", rng=random.Random(7))
+    assert created.interval == "5m"
+    assert created.interval_label == "5분봉"
+
+
+@pytest.mark.asyncio
+async def test_daily_interval_picks_date_from_long_history(monkeypatch):
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        return raw_daily
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    monkeypatch.setattr(
+        "app.domains.timing.service.pick_symbol",
+        lambda market="ANY", rng=None: ("AAPL", "AAPL", "US"),
+    )
+    svc = TimingService()
+
+    created = await svc.create_round(market="US", interval="1d", rng=random.Random(7))
+    state = svc._rounds[created.round_id]
+    decision_label = state.bars[state.decision_idx].label
+
+    assert created.interval == "1d"
+    assert created.interval_label == "일봉"
+    assert created.daily_bars == []
+    assert " " not in decision_label
+    assert int(decision_label[:4]) <= 2023
+    assert state.decision_idx < len(state.bars) - 200

@@ -10,6 +10,8 @@ export interface Bar {
   volume: number;
 }
 
+export type Interval = "1m" | "5m" | "1d";
+
 export type Tone = "good" | "ok" | "miss";
 export type DecisionAction = "SELL" | "PASS" | "AUTO_SELL" | "AUTO_PASS";
 export type UserAction = "BUY" | "SELL" | "PASS";
@@ -45,6 +47,8 @@ export interface DecisionResult {
 
 export interface RoundCreated {
   round_id: string;
+  interval: Interval;
+  interval_label: string;
   decision_price: number;
   context_bars: Bar[];
   daily_bars: Bar[];

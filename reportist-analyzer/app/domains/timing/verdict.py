@@ -36,7 +36,7 @@ def build_result(
     worst_return = return_pct(worst_price, reference)
     pnl_pct = return_pct(exit_price, entry_price) if is_sell and entry_price else 0.0
     pnl_krw = round(capital_krw * pnl_pct / 100)
-    future_days = len({bar.label[:5] for bar in future_bars})
+    future_days = len({bar.label[:10] for bar in future_bars})
 
     if is_sell:
         verdict, tone = _sell_verdict(pnl_pct, best_return, worst_return, best_price, exit_price)

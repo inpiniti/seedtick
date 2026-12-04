@@ -1,4 +1,4 @@
-import type { RoundCreated, UserAction, ViewResponse } from "./types";
+import type { Interval, RoundCreated, UserAction, ViewResponse } from "./types";
 
 const ANALYZER_URL = "https://younginpiniti-coin-bridge.hf.space";
 
@@ -30,8 +30,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function createRound(): Promise<RoundCreated> {
-  return request<RoundCreated>("/api/timing/rounds", { method: "POST" });
+export function createRound(interval: Interval): Promise<RoundCreated> {
+  return request<RoundCreated>("/api/timing/rounds", {
+    method: "POST",
+    body: JSON.stringify({ interval }),
+  });
 }
 
 export function viewRound(roundId: string): Promise<ViewResponse> {

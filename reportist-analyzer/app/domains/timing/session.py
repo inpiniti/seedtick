@@ -69,7 +69,7 @@ def parse_bars(raw: dict, market: str) -> list[TimingBar]:
         bars.append(
             TimingBar(
                 time=ts,
-                label=local.strftime("%m-%d %H:%M"),
+                label=local.strftime("%Y-%m-%d %H:%M"),
                 open=float(open_v),
                 high=float(high_v),
                 low=float(low_v),

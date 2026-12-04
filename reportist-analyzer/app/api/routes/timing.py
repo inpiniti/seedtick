@@ -5,16 +5,22 @@
 """
 from fastapi import APIRouter, HTTPException
 
-from app.domains.timing.models import DecisionRequest, RoundCreated, ViewResponse
+from app.domains.timing.models import (
+    DecisionRequest,
+    RoundCreated,
+    RoundRequest,
+    ViewResponse,
+)
 from app.domains.timing.service import timing_service
 
 router = APIRouter(prefix="/api/timing", tags=["timing"])
 
 
 @router.post("/rounds", response_model=RoundCreated, summary="타이밍 연습 라운드 시작 (과거 봉만 제공)")
-async def create_round() -> RoundCreated:
+async def create_round(request: RoundRequest | None = None) -> RoundCreated:
     try:
-        return await timing_service.create_round()
+        interval = request.interval if request else "5m"
+        return await timing_service.create_round(interval=interval)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"라운드를 만들지 못했어요: {exc}") from exc
 

@@ -3,6 +3,7 @@ import {
   CandlestickSeries,
   ColorType,
   HistogramSeries,
+  LineSeries,
   LineStyle,
   createChart,
   createSeriesMarkers,
@@ -14,6 +15,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { MA_LINES } from "../ma";
 import type { Bar } from "../types";
 
 interface CandleChartProps {
@@ -42,6 +44,19 @@ function toVolume(bar: Bar) {
     value: bar.volume,
     color: bar.close >= bar.open ? "rgba(240, 68, 82, 0.28)" : "rgba(3, 178, 108, 0.28)",
   };
+}
+
+function movingAverage(bars: Bar[], period: number): { time: UTCTimestamp; value: number }[] {
+  const points: { time: UTCTimestamp; value: number }[] = [];
+  let sum = 0;
+  for (let i = 0; i < bars.length; i += 1) {
+    sum += bars[i].close;
+    if (i >= period) sum -= bars[i - period].close;
+    if (i >= period - 1) {
+      points.push({ time: bars[i].time as UTCTimestamp, value: sum / period });
+    }
+  }
+  return points;
 }
 
 const FOCUS_PAD_BARS = 30;
@@ -79,6 +94,7 @@ export function CandleChart({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const maSeriesRef = useRef<Partial<Record<number, ISeriesApi<"Line">>>>({});
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
@@ -137,6 +153,16 @@ export function CandleChart({
     });
     volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
+    for (const line of MA_LINES) {
+      maSeriesRef.current[line.period] = chart.addSeries(LineSeries, {
+        color: line.color,
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+    }
+
     chartRef.current = chart;
     seriesRef.current = series;
     volumeSeriesRef.current = volumeSeries;
@@ -152,6 +178,7 @@ export function CandleChart({
       chartRef.current = null;
       seriesRef.current = null;
       volumeSeriesRef.current = null;
+      maSeriesRef.current = {};
       markersRef.current = null;
       priceLineRef.current = null;
     };
@@ -163,6 +190,7 @@ export function CandleChart({
     if (!series || !volumeSeries) return;
     series.setData([]);
     volumeSeries.setData([]);
+    for (const maSeries of Object.values(maSeriesRef.current)) maSeries?.setData([]);
     lastTimeRef.current = -1;
     markersRef.current?.setMarkers([]);
     if (priceLineRef.current) {
@@ -189,6 +217,10 @@ export function CandleChart({
       }
     }
     lastTimeRef.current = fresh[fresh.length - 1].time;
+
+    for (const line of MA_LINES) {
+      maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
+    }
 
     if (!revealed) {
       chart.timeScale().scrollToRealTime();

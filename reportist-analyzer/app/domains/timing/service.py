@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import random
 import time
@@ -16,6 +15,7 @@ from typing import Literal
 from app.domains.screener.chart_service import ChartService
 from app.domains.timing.models import (
     DecisionResult,
+    Interval,
     RoundCreated,
     RoundIdentity,
     TimingBar,
@@ -43,6 +43,20 @@ MAX_ROUNDS = 200
 RAW_CACHE_TTL_SECONDS = 3600
 RAW_CACHE_MAX = 120
 
+# Yahoo가 제공하는 기간 제한에 맞춰 간격별 데이터 범위를 둔다.
+# 일봉은 10년치를 받아 전체 구간에서 시점을 뽑는다.
+INTERVALS: dict[Interval, dict] = {
+    "1m": {"label": "1분봉", "ranges": ("7d",), "daily_range": "60d", "context": 120, "replay": 150},
+    "5m": {"label": "5분봉", "ranges": ("60d",), "daily_range": "120d", "context": 120, "replay": 150},
+    "1d": {
+        "label": "일봉",
+        "ranges": ("10y", "5y", "max"),
+        "daily_range": None,
+        "context": 120,
+        "replay": 120,
+    },
+}
+
 RawCacheKey = tuple[str, str, str]
 
 
@@ -52,6 +66,7 @@ class RoundState:
     symbol: str
     name: str
     market: Literal["KR", "US"]
+    interval: Interval
     bars: list[TimingBar]
     daily_bars: list[TimingBar]
     context_start: int
@@ -94,26 +109,42 @@ class TimingService:
     async def create_round(
         self,
         market: Literal["KR", "US", "ANY"] = "ANY",
+        interval: Interval = "5m",
         rng: random.Random | None = None,
     ) -> RoundCreated:
         """랜덤 종목·시점 라운드를 만들고 과거 봉만 반환한다."""
         self._purge(time.monotonic())
+        cfg = INTERVALS[interval]
+        context_bars = cfg["context"]
+        replay_bars = cfg["replay"]
         last_error: Exception | None = None
 
         for _ in range(3):
             symbol, name, selected_market = pick_symbol(market=market, rng=rng)
             try:
-                raw_5m, raw_1d = await asyncio.gather(
-                    self._fetch_raw(symbol, "60d", "5m"),
-                    self._fetch_raw(symbol, "120d", "1d"),
-                )
-                bars = parse_bars(raw_5m, selected_market)
-                daily_bars = parse_daily_bars(raw_1d, selected_market)
-                if len(bars) < CONTEXT_BARS + REPLAY_BARS + 10:
-                    raise ValueError("유효한 5분봉이 부족해요.")
-                latest_start = max(CONTEXT_BARS, len(bars) // 3)
+                bars: list[TimingBar] = []
+                for range_period in cfg["ranges"]:
+                    raw = await self._fetch_raw(symbol, range_period, interval)
+                    bars = (
+                        parse_daily_bars(raw, selected_market)
+                        if interval == "1d"
+                        else parse_bars(raw, selected_market)
+                    )
+                    if len(bars) >= context_bars + replay_bars + 10:
+                        break
+                if len(bars) < context_bars + replay_bars + 10:
+                    raise ValueError(f"유효한 {cfg['label']} 봉이 부족해요.")
+
+                if cfg["daily_range"]:
+                    raw_daily = await self._fetch_raw(symbol, cfg["daily_range"], "1d")
+                    daily_bars = parse_daily_bars(raw_daily, selected_market)
+                else:
+                    daily_bars = []
+
+                # 전체 구간에서 골고루 뽑되, 해답 보여줄 미래 봉은 충분히 남긴다.
+                latest_start = max(context_bars, len(bars) - replay_bars * 3)
                 start_idx = pick_start_index(
-                    len(bars), CONTEXT_BARS, REPLAY_BARS, rng=rng, latest_start=latest_start
+                    len(bars), context_bars, replay_bars, rng=rng, latest_start=latest_start
                 )
                 break
             except Exception as exc:
@@ -128,9 +159,10 @@ class TimingService:
             symbol=symbol,
             name=name,
             market=selected_market,
+            interval=interval,
             bars=bars,
             daily_bars=daily_bars,
-            context_start=start_idx - CONTEXT_BARS,
+            context_start=start_idx - context_bars,
             decision_idx=start_idx,
             cursor=start_idx,
             end_idx=len(bars) - 1,
@@ -149,6 +181,8 @@ class TimingService:
         )
         return RoundCreated(
             round_id=round_id,
+            interval=interval,
+            interval_label=cfg["label"],
             decision_price=round(decision_bar.close, 2),
             context_bars=mask_bars(
                 bars[state.context_start : start_idx + 1], state.context_start, start_idx
@@ -157,7 +191,7 @@ class TimingService:
             speed_ms=SPEED_MS,
             capital_krw=CAPITAL_KRW,
             fx_rate=USD_KRW,
-            replay_bars=REPLAY_BARS,
+            replay_bars=replay_bars,
             total_bars=len(bars),
         )
 

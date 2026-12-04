@@ -43,7 +43,7 @@ def test_parse_bars_filters_extended_hours():
         datetime(2026, 12, 2, 16, 30, tzinfo=ET).timestamp(),
     ]
     bars = parse_bars(make_raw(stamps), "US")
-    assert [bar.label for bar in bars] == ["12-02 09:30", "12-02 10:00"]
+    assert [bar.label for bar in bars] == ["2026-12-02 09:30", "2026-12-02 10:00"]
     assert bars[0].time == int(stamps[1])
 
 

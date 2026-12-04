@@ -5,9 +5,16 @@ import { CandleChart } from "./components/CandleChart";
 import { DailyContextChart } from "./components/DailyContextChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { RevealPanel } from "./components/RevealPanel";
-import type { Bar, DecisionResult, RoundCreated, UserAction, ViewResponse } from "./types";
+import { MA_LINES } from "./ma";
+import type { Bar, DecisionResult, Interval, RoundCreated, UserAction, ViewResponse } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+
+const INTERVAL_OPTIONS: { value: Interval; label: string; description: string }[] = [
+  { value: "1m", label: "1분봉", description: "최근 7일에서 뽑아요" },
+  { value: "5m", label: "5분봉", description: "최근 60일에서 뽑아요" },
+  { value: "1d", label: "일봉", description: "최대 10년 전까지 뽑아요" },
+];
 
 function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
   const markers: SeriesMarker<Time>[] = [];
@@ -51,6 +58,7 @@ export default function App() {
   const [bars, setBars] = useState<Bar[]>([]);
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
+  const [interval, setInterval] = useState<Interval>("5m");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
@@ -65,7 +73,7 @@ export default function App() {
     setMarkers([]);
     setRevealView("full");
     try {
-      const created = await createRound();
+      const created = await createRound(interval);
       setRound(created);
       setBars(created.context_bars);
       setPhase("playing");
@@ -73,7 +81,7 @@ export default function App() {
       setError(messageOf(err));
       setPhase("idle");
     }
-  }, []);
+  }, [interval]);
 
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
@@ -195,7 +203,22 @@ export default function App() {
       {phase === "idle" && (
         <section className="start-card">
           <h2>한 판 시작할까요?</h2>
-          <p>매수·매도·패스 버튼만 있어요. 시드는 판마다 1천만원으로 새로 시작하고, 실제 주문은 나가지 않아요.</p>
+          <p>봉 간격을 고르면 랜덤 종목과 시점을 골라요. 매수·매도·패스 버튼만 있고, 실제 주문은 나가지 않아요.</p>
+          <div className="interval-picker" role="radiogroup" aria-label="봉 간격">
+            {INTERVAL_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={interval === option.value}
+                className={`interval-option${interval === option.value ? " active" : ""}`}
+                onClick={() => setInterval(option.value)}
+              >
+                <strong>{option.label}</strong>
+                <span>{option.description}</span>
+              </button>
+            ))}
+          </div>
           <button type="button" className="action-button primary start-button" onClick={() => void startRound()}>
             연습 시작하기
           </button>
@@ -240,17 +263,19 @@ export default function App() {
             </div>
           </section>
 
-          <section className="daily-card">
-            <div className="card-head">
-              <h2>결정 시점까지의 큰 흐름</h2>
-              <span className="card-caption">미래 일봉은 해답 후에 공개돼요</span>
-            </div>
-            <DailyContextChart dailyBars={round.daily_bars} resetKey={round.round_id} />
-          </section>
+          {round.interval !== "1d" && (
+            <section className="daily-card">
+              <div className="card-head">
+                <h2>결정 시점까지의 큰 흐름</h2>
+                <span className="card-caption">미래 일봉은 해답 후에 공개돼요</span>
+              </div>
+              <DailyContextChart dailyBars={round.daily_bars} resetKey={round.round_id} />
+            </section>
+          )}
 
           <section className="chart-card">
             <div className="card-head">
-              <h2>5분봉 · 1봉 = 1초</h2>
+              <h2>{round.interval_label} · 1봉 = 1초</h2>
               <span className="card-caption">
                 {revealed
                   ? "해답 공개 — 이후 흐름을 끝까지 확인해 보세요"
@@ -277,6 +302,15 @@ export default function App() {
                 </button>
               </div>
             )}
+            <div className="ma-legend" aria-label="이동평균선">
+              <span className="ma-legend-title">이평선</span>
+              {MA_LINES.map((line) => (
+                <span key={line.period} className="ma-legend-item">
+                  <i style={{ backgroundColor: line.color }} />
+                  {line.period}
+                </span>
+              ))}
+            </div>
             <CandleChart
               bars={bars}
               markers={markers}

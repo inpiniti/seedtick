@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+Interval = Literal["1m", "5m", "1d"]
+
 
 class TimingBar(BaseModel):
     """차트 한 봉. time은 epoch 초, label은 결정 전에는 상대 라벨(T-120 등)이다."""
@@ -58,6 +60,8 @@ class RoundCreated(BaseModel):
     """라운드 생성 응답: 과거 봉만, 식별 정보 없이 제공한다."""
 
     round_id: str
+    interval: Interval
+    interval_label: str
     decision_price: float
     context_bars: list[TimingBar]
     daily_bars: list[TimingBar]
@@ -79,6 +83,10 @@ class ViewResponse(BaseModel):
     remaining_bars: int
     entry_price: float | None = None
     result: DecisionResult | None = None
+
+
+class RoundRequest(BaseModel):
+    interval: Interval = "5m"
 
 
 class DecisionRequest(BaseModel):
