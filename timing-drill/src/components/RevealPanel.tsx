@@ -26,6 +26,10 @@ function signed(value: number, suffix = ""): string {
   return `${value > 0 ? "+" : ""}${value.toLocaleString("ko-KR")}${suffix}`;
 }
 
+function signedPct(value: number): string {
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
 export function RevealPanel({
   result,
   entryLabel,
@@ -42,14 +46,22 @@ export function RevealPanel({
   onRestart,
 }: RevealPanelProps) {
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
-  const pnlText = result.instant
-    ? "기록에 반영하지 않아요"
-    : isSell
-      ? `${signed(result.pnl_pct, "%")} · ${signed(result.pnl_krw)}원`
-      : "진입하지 않았어요";
   const entryFill = result.entry_fill_price ?? result.entry_price;
   const exitFill = result.exit_fill_price ?? result.exit_price;
   const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
+  const pnlTone = result.pnl_pct > 0 ? "up" : result.pnl_pct < 0 ? "down" : "";
+  // 구버전 분석기는 game_days를 보내지 않는다. 누적 일수와 같은 최소 1일 기준을 쓴다.
+  const usedDays = Math.max(1, result.game_days);
+  const turnReturnText = result.instant
+    ? "반영 없음"
+    : isSell
+      ? signedPct(result.pnl_pct)
+      : "0.00%";
+  const turnMoneyText = result.instant
+    ? "기록에 반영하지 않아요"
+    : isSell
+      ? `${signed(result.pnl_krw)}원`
+      : "진입하지 않았어요";
 
   return (
     <section className={`reveal tone-${result.tone}`} aria-label="해답">
@@ -115,8 +127,28 @@ export function RevealPanel({
       )}
       <div className="reveal-grid">
         <div className="reveal-item">
-          <span className="reveal-label">내 결과</span>
-          <strong className="reveal-value">{pnlText}</strong>
+          <span className="reveal-label">이번 턴 수익률</span>
+          <strong className={`reveal-value ${pnlTone}`}>{turnReturnText}</strong>
+          <span className="reveal-sub">{turnMoneyText}</span>
+        </div>
+        <div className="reveal-item">
+          <span className="reveal-label">소모한 기간</span>
+          <strong className="reveal-value">
+            {result.instant ? "—" : `${usedDays.toLocaleString("ko-KR")}거래일`}
+          </strong>
+          <span className="reveal-sub">
+            {result.instant
+              ? "기록에 반영하지 않아요"
+              : isSell
+                ? `그중 보유 ${result.holding_bars}거래일`
+                : "매수 없이 관망"}
+          </span>
+        </div>
+        <div className="reveal-item">
+          <span className="reveal-label">지켜본 기간</span>
+          <strong className="reveal-value">
+            {result.future_days}거래일 · {result.future_bars.length.toLocaleString("ko-KR")}봉
+          </strong>
         </div>
         <div className="reveal-item">
           <span className="reveal-label">이후 최고</span>
@@ -127,12 +159,6 @@ export function RevealPanel({
           <span className="reveal-label">이후 최저</span>
           <strong className="reveal-value down">{signed(result.worst_return_pct, "%")}</strong>
           <span className="reveal-sub">{result.worst_price.toLocaleString("ko-KR")}</span>
-        </div>
-        <div className="reveal-item">
-          <span className="reveal-label">지켜본 기간</span>
-          <strong className="reveal-value">
-            {result.future_days}거래일 · {result.future_bars.length.toLocaleString("ko-KR")}봉
-          </strong>
         </div>
         <div className="reveal-item">
           <span className="reveal-label">누적 자산</span>
