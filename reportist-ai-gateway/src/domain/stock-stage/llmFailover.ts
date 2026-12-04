@@ -49,6 +49,8 @@ export interface AttemptResult {
   model: string;
   elapsedMs: number;
   degraded: boolean;
+  /** 이번 호출에서 실제로 실패한 모델 목록 (세션 단위 스킵에 사용). */
+  failedModels: string[];
 }
 
 export function asRecord(value: unknown): Record<string, unknown> {
@@ -77,6 +79,24 @@ export function extractJsonRecord(text: string): Record<string, unknown> | null 
   if (start < 0 || end <= start) return null;
   try {
     return asRecord(JSON.parse(candidate.slice(start, end + 1)));
+  } catch {
+    return null;
+  }
+}
+
+/** 데스크 배치 호출용 JSON 배열 파서. 코드블록·앞뒤 설명이 붙어도 배열만 추출한다. */
+export function extractJsonArray(text: string): Record<string, unknown>[] | null {
+  let candidate = text.trim();
+  if (candidate.startsWith('```')) {
+    candidate = candidate.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  }
+  const start = candidate.indexOf('[');
+  const end = candidate.lastIndexOf(']');
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed: unknown = JSON.parse(candidate.slice(start, end + 1));
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((item) => item !== null && typeof item === 'object').map(asRecord);
   } catch {
     return null;
   }
@@ -151,11 +171,15 @@ export async function callLlmWithFailover(params: {
   policy: ModelPolicy;
   timeoutMs: number;
   skipDeepseek: boolean;
+  skipModels?: Set<string>;
   fallbackText: string;
 }): Promise<AttemptResult> {
-  const { llm, messages, policy, timeoutMs, skipDeepseek, fallbackText } = params;
-  let degraded = skipDeepseek;
-  const chain = MODEL_CHAINS[policy].filter((model) => !(skipDeepseek && model === DEEPSEEK_MODEL));
+  const { llm, messages, policy, timeoutMs, skipDeepseek, skipModels, fallbackText } = params;
+  const skipped = new Set<string>(skipModels ?? []);
+  if (skipDeepseek) skipped.add(DEEPSEEK_MODEL);
+  let degraded = skipped.size > 0;
+  const chain = MODEL_CHAINS[policy].filter((model) => !skipped.has(model));
+  const failedModels = new Set<string>();
 
   for (const model of chain) {
     let responseModel = model;
@@ -185,7 +209,13 @@ export async function callLlmWithFailover(params: {
           }),
         ]);
         if (timer !== undefined) clearTimeout(timer);
-        return { text, model: responseModel, elapsedMs: Date.now() - startedAt, degraded };
+        return {
+          text,
+          model: responseModel,
+          elapsedMs: Date.now() - startedAt,
+          degraded,
+          failedModels: [...failedModels],
+        };
       } catch (error) {
         const failedFast = Date.now() - startedAt < 2000;
         const category = error instanceof RelayLlmError ? error.category : undefined;
@@ -193,6 +223,7 @@ export async function callLlmWithFailover(params: {
         if (timer !== undefined) clearTimeout(timer);
         controller.abort();
         if (noRetry || timedOut || !failedFast || attempt === 1) {
+          failedModels.add(model);
           if (model === DEEPSEEK_MODEL) degraded = true;
           break;
         }
@@ -204,6 +235,7 @@ export async function callLlmWithFailover(params: {
     text: fallbackText,
     model: 'local-fallback',
     elapsedMs: 0,
-    degraded,
+    degraded: true,
+    failedModels: [...failedModels],
   };
 }

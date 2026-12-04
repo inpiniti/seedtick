@@ -2,7 +2,6 @@ import {
   DEFAULT_NOTICE,
   parseSceneplay,
   type AnimalSpecies,
-  type SceneStep,
   type Sceneplay,
 } from '@seedtick/dialogue-engine';
 import { SWING_KOREAN_ANIMAL, SWING_SPECIALISTS } from './data/specialists.ts';
@@ -29,7 +28,7 @@ const ANCHOR_KOREAN: Record<Anchor, string> = {
   gather: '한가운데',
 };
 
-function field(value: string | number | undefined): string {
+function field(value: string | number | undefined | null): string {
   return String(value ?? '')
     .replace(/\|/g, '/')
     .replace(/[\r\n]+/g, ' ')
@@ -40,6 +39,7 @@ function field(value: string | number | undefined): string {
 function castCommitteeRoles(): Record<string, AnimalSpecies> {
   const roles: Record<string, AnimalSpecies> = {};
   // 19명 전원을 고정 순서로 등록해 라이브 스트리밍 중 캔버스가 리마운트되지 않게 한다.
+  // 주의: dialogue-engine 파서는 ROLE|<species>|<역할이름> 순서를 기대한다.
   for (const specialist of SWING_SPECIALISTS) {
     const species = ALLOWED_SPECIES.has(specialist.species)
       ? (specialist.species as AnimalSpecies)
@@ -63,42 +63,37 @@ export function swingStepsToSceneplay(
   const time = '장 마감 후 심의';
   const roles = castCommitteeRoles();
 
-  const rows: string[] = [`TITLE|${title}`, `SCENE|${place}|${time}`];
-  for (const [role, species] of Object.entries(roles)) {
-    rows.push(`ROLE|${role}|${species}`);
-  }
+  const evidence = ordered
+    .flatMap((step) => step.evidence ?? [])
+    .filter(Boolean)
+    .slice(0, 6)
+    .join(' · ');
+  const rows: string[] = [
+    `TITLE|${title}`,
+    `SCENE|${place}|${time}`,
+    ...Object.entries(roles).map(([role, species]) => `ROLE|${species}|${role}`),
+    // SOURCE는 파서의 필수 항목이다. 근거 칩이 없으면 심의 자체를 출처로 명시한다.
+    `SOURCE|${evidence || 'AI 스윙 위원회 실시간 심의 근거'}`,
+    `SUMMARY|${field(ordered[0]?.line) || title}`,
+  ];
 
   for (const step of ordered) {
     const species = ALLOWED_SPECIES.has(step.species) ? step.species : 'penguin';
     const actor = field(step.animal || SWING_KOREAN_ANIMAL[species] || species);
     const anchor: Anchor = ALLOWED_ANCHORS.has(step.anchor) ? step.anchor : 'center';
-    const emotion = step.verdict === '경계' ? 'alert' : step.verdict === '우호' ? 'happy' : 'calm';
+    const addressee = field(step.addressee);
+    const lineText =
+      field(step.line) || field(step.handoffNote) || '심의 의견을 남깁니다.';
 
+    // 파서 규격: BEAT|배우|앵커|지시문 / TO|수신자 / LINE|화자|대사
     rows.push(
-      `BEAT|${field(step.deskLabel)} · ${actor}(${field(step.role)})가 ${ANCHOR_KOREAN[anchor]}으로 나옵니다|${actor}:${anchor}`
+      `BEAT|${actor}|${anchor}|${field(step.deskLabel)} · ${actor}(${field(step.role)})가 ${ANCHOR_KOREAN[anchor]}으로 나옵니다`
     );
-
-    const addresseePart = step.addressee ? `TO=${field(step.addressee)}|` : '';
-    const lineText = field(step.line) || field(step.handoffNote) || '심의 의견을 남깁니다.';
-    rows.push(`LINE|${actor}|${addresseePart}EMOTION=${emotion}|${lineText}`);
+    if (addressee) rows.push(`TO|${addressee}`);
+    rows.push(`LINE|${actor}|${lineText}`);
   }
 
   rows.push(`NOTICE|${DEFAULT_NOTICE}`);
 
-  const parsed = parseSceneplay(rows.join('\n'));
-  if (!parsed) return null;
-
-  const rawRoles = new Map(
-    ordered.map((item) => [
-      field(item.animal || SWING_KOREAN_ANIMAL[item.species] || item.species),
-      field(item.deskLabel),
-    ])
-  );
-  const patchedSteps: SceneStep[] = parsed.steps.map((sceneStep) => {
-    if (sceneStep.kind !== 'line') return sceneStep;
-    const deskName = rawRoles.get(sceneStep.role);
-    return deskName ? sceneStep : sceneStep;
-  });
-
-  return { ...parsed, steps: patchedSteps };
+  return parseSceneplay(rows.join('\n'));
 }

@@ -75,6 +75,59 @@ from app.infrastructure.supabase_repo import supabase_repo
 
 logger = logging.getLogger("swing_tools")
 
+
+def normalize_focus_sectors(values: list[str] | None) -> list[str]:
+    """섹터 ETF 티커(XLP 등)를 유니버스 내부 섹터 라벨(ConsStpl 등)로 바꾼다."""
+    etf_to_label = dict(SECTOR_ETFS)
+    labels: list[str] = []
+    for raw in values or []:
+        token = str(raw).strip()
+        if not token:
+            continue
+        label = etf_to_label.get(token.upper(), token)
+        if label not in labels:
+            labels.append(label)
+    return labels
+
+
+def balanced_universe_sample(
+    focus_sectors: list[str] | None, size: int = 28
+) -> list[tuple[str, str, str]]:
+    """주도 섹터 우선 + 11개 섹터 균등 샘플 (Tech 편중 방지)."""
+    by_sector: dict[str, list[tuple[str, str, str]]] = {}
+    for row in DEFAULT_US_UNIVERSE:
+        by_sector.setdefault(row[2].lower(), []).append(row)
+
+    picked: list[tuple[str, str, str]] = []
+    focus = normalize_focus_sectors(focus_sectors)
+    focus_quota = max(2, size // max(1, len(focus))) if focus else 0
+    for label in focus:
+        for row in by_sector.get(label.lower(), [])[:focus_quota]:
+            if row not in picked:
+                picked.append(row)
+
+    sectors = list(by_sector)
+    cursors = {sector: 0 for sector in sectors}
+    round_robin = list(sectors)
+    while len(picked) < size and round_robin:
+        progressed = False
+        for sector in round_robin:
+            rows = by_sector[sector]
+            pos = cursors[sector]
+            if pos >= len(rows):
+                continue
+            row = rows[pos]
+            cursors[sector] = pos + 1
+            if row not in picked:
+                picked.append(row)
+                progressed = True
+            if len(picked) >= size:
+                break
+        if not progressed:
+            break
+    return picked[:size]
+
+
 _SWING_CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL_SEC = 1800.0  # 당일 30분~수시간 온디맨드 캐시
 _DATAROMA_CACHE: tuple[float, dict[str, int]] | None = None
@@ -438,13 +491,14 @@ class SwingToolsService:
     ) -> SwingScanResponse:
         mkt = "KR" if (market or "US").upper() == "KR" else "US"
         watchlist_only = season.upper() == "ICE_AGE"
+        focus = normalize_focus_sectors(focus_sectors)
 
         # 1) Supabase 스냅샷에 저장된 전체 후보가 있으면 필터링 후 즉시 반환
         snap = supabase_repo.get_latest_swing_market_snapshot(mkt)
         if snap and isinstance(snap.get("candidates_json"), list) and snap["candidates_json"]:
             try:
                 all_cands = [SwingCandidateItem(**row) for row in snap["candidates_json"]]
-                focus_set = {s.strip().lower() for s in (focus_sectors or []) if s.strip()}
+                focus_set = {s.strip().lower() for s in focus if s.strip()}
                 if focus_set:
                     prioritized = sorted(
                         all_cands,
@@ -465,9 +519,9 @@ class SwingToolsService:
             except Exception:
                 pass
 
-        # 2) 온디맨드 스캔 (기본 대표 대형주 28종목)
+        # 2) 온디맨드 스캔: Tech 26종목만 훑지 않도록 주도 섹터 우선 + 전 섹터 균등 28종목
         sem = asyncio.Semaphore(6)
-        sample = DEFAULT_US_UNIVERSE[:28]
+        sample = balanced_universe_sample(focus, 28)
 
         async def _load(sym: str) -> tuple[str, list[dict[str, Any]]]:
             async with sem:
@@ -482,7 +536,7 @@ class SwingToolsService:
             bars_map,
             spy_bars,
             season=season,
-            focus_sectors=focus_sectors,
+            focus_sectors=focus,
             limit=limit,
         )
         return SwingScanResponse(

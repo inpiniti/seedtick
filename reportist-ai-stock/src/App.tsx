@@ -223,6 +223,17 @@ export default function App() {
 
   const currentExposure = portfolio?.current_exposure_pct ?? 0;
   const targetExposure = plan?.target_equity_exposure_pct ?? Math.round((season.exposure_min_pct + season.exposure_max_pct) / 2);
+  const portfolioAvailable = portfolio?.available === true;
+  const shadowMode = (portfolio?.mode ?? mode) === 'SHADOW';
+  const lastSyncedAt = portfolio?.synced_at
+    ? new Date(portfolio.synced_at).toLocaleString('ko-KR', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
+  const latestStep = steps.at(-1);
 
   return (
     <div className="ai-app">
@@ -305,15 +316,17 @@ export default function App() {
         <article className="sw-strip-card">
           <div className="sw-strip-head">
             <strong>로컬 집행 계좌 · toss-broker</strong>
-            <span className={`sw-mode-pill ${mode === 'LIVE' ? 'is-live' : ''}`}>
-              {portfolio?.mode ?? mode}
+            <span className={`sw-mode-pill ${shadowMode ? '' : 'is-live'}`}>
+              {shadowMode ? 'SHADOW · 가상 원장' : 'LIVE · 실계좌'}
             </span>
-            <span className={`sw-sync-badge ${portfolio && !portfolio.is_stale ? 'is-ok' : ''}`}>
-              {dashboard?.analyzer_available
-                ? portfolio && !portfolio.is_stale
-                  ? '동기화 완료'
-                  : '잔고 대기 중'
-                : '데모/로컬 모드'}
+            <span
+              className={`sw-sync-badge ${portfolioAvailable && !portfolio?.is_stale ? 'is-ok' : ''}`}
+            >
+              {!portfolioAvailable
+                ? '집행기 미연결'
+                : portfolio?.is_stale
+                  ? '동기화 대기 중'
+                  : '동기화 완료'}
             </span>
           </div>
 
@@ -321,23 +334,36 @@ export default function App() {
             <div>
               <span>총 평가자산</span>
               <strong>
-                ${(portfolio?.total_equity_usd ?? 10000).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                {portfolioAvailable
+                  ? `$${portfolio!.total_equity_usd.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                  : '—'}
               </strong>
             </div>
             <div>
               <span>가용 현금</span>
               <strong>
-                ${(portfolio?.cash_usd ?? 10000).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                {portfolioAvailable
+                  ? `$${portfolio!.cash_usd.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                  : '—'}
               </strong>
             </div>
             <div>
               <span>보유 종목</span>
-              <strong>{portfolio?.holdings.length ?? 0}종목</strong>
+              <strong>{portfolioAvailable ? `${portfolio!.holdings.length}종목` : '—'}</strong>
             </div>
           </div>
 
           <div className="sw-chip-list">
-            {portfolio && portfolio.holdings.length > 0 ? (
+            <span className="sw-fact-chip">
+              {lastSyncedAt ? `마지막 동기화 ${lastSyncedAt}` : '동기화 이력 없음'}
+            </span>
+            <span className="sw-fact-chip">
+              최신 플랜 {plan ? (plan.status ?? 'PENDING') : '없음'}
+            </span>
+            {shadowMode ? (
+              <span className="sw-fact-chip">SHADOW · 실주문 없이 가상 원장으로 검증 중</span>
+            ) : null}
+            {portfolioAvailable && portfolio.holdings.length > 0 ? (
               portfolio.holdings.map((holding) => (
                 <button
                   key={`hold-${holding.symbol}`}
@@ -357,7 +383,11 @@ export default function App() {
                 </button>
               ))
             ) : (
-              <span className="sw-fact-chip">보유 종목 없음 · 100% 현금으로 대기 중이에요</span>
+              <span className="sw-fact-chip">
+                {portfolioAvailable
+                  ? '보유 종목 없음 · 100% 현금으로 대기 중이에요'
+                  : '집행기 연결 후 잔고가 표시돼요'}
+              </span>
             )}
           </div>
         </article>
@@ -504,7 +534,33 @@ export default function App() {
 
       <main className="ai-layout">
         <section className="ai-stage-wrap" aria-label="19동물 AI 스윙 위원회 무대">
-          {play ? (
+          {!play && running ? (
+            <div className="ai-empty sw-running">
+              <div className="sw-running-spinner" aria-hidden="true" />
+              <h2>위원회 심의를 시작했어요</h2>
+              <p>
+                {steps.length} / {meta?.total ?? 18}단계 도착
+                {latestStep ? ` · ${latestStep.deskLabel} 심의 중` : ' · 데이터 수집 중'}
+              </p>
+              <div
+                className="sw-running-track"
+                role="progressbar"
+                aria-valuenow={steps.length}
+                aria-valuemin={0}
+                aria-valuemax={meta?.total ?? 18}
+              >
+                <div
+                  className="sw-running-fill"
+                  style={{
+                    width: `${Math.min(100, (steps.length / (meta?.total ?? 18)) * 100)}%`,
+                  }}
+                />
+              </div>
+              <p className="sw-running-note">
+                동물이 도착하는 대로 무대에 올라갈게요. 잠시만 기다려 주세요.
+              </p>
+            </div>
+          ) : play ? (
             <DialogueStage
               play={play}
               dark={dark}

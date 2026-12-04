@@ -22,6 +22,7 @@ from app.domains.stock_tools.swing_quant import (
     detect_chart_patterns,
     detect_distribution_and_ftd,
 )
+from app.domains.stock_tools.swing_service import balanced_universe_sample, normalize_focus_sectors
 
 
 def _make_uptrend_candles(days: int = 230, start_px: float = 100.0, step: float = 0.4):
@@ -238,3 +239,24 @@ def test_synthetic_fear_greed_and_macro_calendar():
     events = get_upcoming_macro_events(today=date(2026, 12, 7), days=5)
     names = [e.name for e in events]
     assert "FOMC 금리 결정" in names
+
+
+def test_focus_sector_etf_tickers_map_to_universe_labels():
+    assert normalize_focus_sectors(["XLP", "XLY", "XLU", "Tech"]) == [
+        "ConsStpl",
+        "ConsDisc",
+        "Utilities",
+        "Tech",
+    ]
+
+
+def test_on_demand_sample_covers_all_sectors_instead_of_only_tech():
+    sample = balanced_universe_sample(["XLP", "XLY", "XLU"], 28)
+    symbols = [row[0] for row in sample]
+    sectors = {row[2] for row in sample}
+
+    assert len(symbols) == 28
+    assert len(set(symbols)) == 28
+    assert len(sectors) >= 8
+    assert "COST" in symbols or "WMT" in symbols  # XLP → ConsStpl 우선 포함
+

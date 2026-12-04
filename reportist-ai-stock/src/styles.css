@@ -923,6 +923,46 @@ button {
   line-height: 1.6;
 }
 
+.sw-running-spinner {
+  width: 44px;
+  height: 44px;
+  border: 3px solid var(--dt-line);
+  border-top-color: var(--dt-accent);
+  border-radius: 50%;
+  animation: sw-running-spin 0.9s linear infinite;
+}
+
+@keyframes sw-running-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sw-running-track {
+  width: min(320px, 80%);
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--dt-line);
+}
+
+.sw-running-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dt-accent);
+  transition: width 0.35s ease;
+}
+
+.sw-running-note {
+  font-size: 12px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-running-spinner {
+    animation: none;
+  }
+}
+
 .ai-footer {
   display: flex;
   justify-content: space-between;

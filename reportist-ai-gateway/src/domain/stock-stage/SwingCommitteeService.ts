@@ -6,6 +6,7 @@ import {
   asRecord,
   callLlmWithFailover,
   defaultGatewayLlm,
+  extractJsonArray,
   extractJsonRecord,
   fetchJsonWithTimeout,
   pickNumber,
@@ -191,8 +192,9 @@ export class SwingCommitteeService {
     policy: ModelPolicy;
     profile?: TraderProfile;
     skipDeepseek: boolean;
+    skipModels?: Set<string>;
     targetSymbolInEvent?: string;
-  }): Promise<{ step: SwingStepEvent; usedDeepseekFailed: boolean }> {
+  }): Promise<{ step: SwingStepEvent; usedDeepseekFailed: boolean; failedModels: string[] }> {
     const spec = SWING_SPECIALIST_BY_ID[params.species];
     if (!spec) {
       throw new Error(`Unknown swing specialist: ${params.species}`);
@@ -226,6 +228,7 @@ export class SwingCommitteeService {
       policy: params.policy,
       timeoutMs: this.timeoutMs,
       skipDeepseek: params.skipDeepseek,
+      skipModels: params.skipModels,
       fallbackText: fallback.line,
     });
 
@@ -259,7 +262,135 @@ export class SwingCommitteeService {
       ...(attempt.degraded ? { degraded: true } : {}),
     };
 
-    return { step, usedDeepseekFailed: attempt.degraded };
+    return { step, usedDeepseekFailed: attempt.degraded, failedModels: attempt.failedModels };
+  }
+
+  /** 데스크 단위 배치 호출: N마리 역할을 한 번의 LLM 호출로 심의하고 개별 step으로 되돌린다. */
+  private async evaluateDesk(params: {
+    species: string[];
+    symbol: string;
+    market: 'US' | 'KR';
+    seasonSummary: SwingSeasonSummary;
+    toolDataBySpecies: Record<string, Record<string, unknown>>;
+    focusSectors?: string[];
+    priorNotes: string[];
+    policy: ModelPolicy;
+    profile?: TraderProfile;
+    skipModels: Set<string>;
+    targetSymbols?: Record<string, string>;
+  }): Promise<{
+    steps: SwingStepEvent[];
+    failedModels: string[];
+    degraded: boolean;
+  }> {
+    const specs = params.species.map((species) => SWING_SPECIALIST_BY_ID[species]);
+    if (specs.some((spec) => !spec)) {
+      throw new Error(`Unknown swing specialist in desk: ${params.species.join(',')}`);
+    }
+
+    const common = [
+      `시장: ${params.market} | 대상 종목: ${params.symbol}`,
+      `오늘 계절 예비 판정: ${params.seasonSummary.emoji} ${params.seasonSummary.ko_label} (${params.seasonSummary.market_season})`,
+      params.priorNotes.length > 0
+        ? `앞선 데스크 인계 메모: ${params.priorNotes.slice(-4).join(' / ')}`
+        : '',
+      profileInstruction(params.profile),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const roleBlocks = specs.map((spec, index) => {
+      const species = params.species[index] ?? '';
+      const toolData = params.toolDataBySpecies[species] ?? {};
+      return [
+        `[${index + 1}] ${species} (${spec?.deskLabel ?? species}) / ${spec?.role ?? ''}`,
+        `역할 지시: ${spec?.systemPrompt ?? ''}`,
+        `도구 팩트: ${summarizeRecord(toolData)}`,
+        params.focusSectors?.length ? `주도 섹터 후보: ${params.focusSectors.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    });
+
+    const systemPrompt = [
+      '당신은 AI 스윙 위원회의 여러 전문가를 순서대로 연기합니다.',
+      '각 역할의 지시를 모두 반영해 아래 JSON 배열로만 답하세요. 다른 텍스트는 쓰지 마세요.',
+      `반드시 ${specs.length}개의 객체를 포함하고 순서는 제시된 번호와 같아야 합니다.`,
+      '각 객체 필드: verdict("우호"|"중립"|"경계"), confidence(0~1), line(한국어 한 문장), handoffNote, evidence(근거 문자열 배열), result(역할별 구조화 결과 객체).',
+      '앞선 역할의 판단을 다음 역할이 인계받아 더 날카롭게 심의하세요.',
+    ].join('\n');
+
+    const fallbackText = JSON.stringify(
+      params.species.map((species) =>
+        buildSpecialistFallback({
+          species,
+          symbol: params.symbol,
+          seasonSummary: params.seasonSummary,
+          toolData: params.toolDataBySpecies[species] ?? {},
+          focusSectors: params.focusSectors,
+        })
+      )
+    );
+
+    const attempt = await callLlmWithFailover({
+      llm: this.llm,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: `${common}\n\n${roleBlocks.join('\n\n')}` },
+      ],
+      policy: params.policy,
+      timeoutMs: this.timeoutMs,
+      skipDeepseek: false,
+      skipModels: params.skipModels,
+      fallbackText,
+    });
+
+    const array = extractJsonArray(attempt.text);
+    const single = array === null ? extractJsonRecord(attempt.text) : null;
+    const steps = params.species.flatMap((species, index) => {
+      const spec = SWING_SPECIALIST_BY_ID[species];
+      if (!spec) return [];
+      const parsed = array?.[index] ?? (single && array === null ? single : null);
+      const fallback = buildSpecialistFallback({
+        species,
+        symbol: params.symbol,
+        seasonSummary: params.seasonSummary,
+        toolData: params.toolDataBySpecies[species] ?? {},
+        focusSectors: params.focusSectors,
+      });
+      const normalized = normalizeStepResult(species, attempt.text, fallback, {
+        parsed,
+        targetSymbol: params.targetSymbols?.[species],
+      });
+      const targetSymbol = params.targetSymbols?.[species];
+      return [
+        {
+          type: 'step' as const,
+          order: spec.order,
+          desk: spec.desk,
+          deskLabel: spec.deskLabel,
+          animal: SWING_KOREAN_ANIMAL[spec.species] ?? spec.species,
+          species: spec.species,
+          role: spec.role,
+          book: spec.book,
+          tool: spec.tools.join(', ') || 'synthesis',
+          ...(targetSymbol ? { targetSymbol } : {}),
+          line: normalized.line,
+          anchor: ANCHOR_BY_VERDICT[normalized.verdict],
+          addressee: pickAddressee(spec.species, spec.desk),
+          handoffNote: normalized.handoffNote,
+          verdict: normalized.verdict,
+          confidence: normalized.confidence,
+          evidence: normalized.evidence,
+          result: normalized.result,
+          model: attempt.model,
+          elapsedMs: attempt.elapsedMs,
+          ...(attempt.degraded ? { degraded: true } : {}),
+        },
+      ];
+    });
+
+    return { steps, failedModels: attempt.failedModels, degraded: attempt.degraded };
   }
 
   async getLatestPlan(): Promise<{ plan: SwingPlan | null; logs: SwingStepEvent[] }> {
@@ -425,6 +556,11 @@ export class SwingCommitteeService {
           const usDate = getUsTradingDateIso();
           const planId = `swing-${usDate}-${crypto.randomUUID().slice(0, 8)}`;
           let skipDeepseek = false;
+          // 이번 심의 세션에서 한 번이라도 실패한 모델은 이후 호출에서 제외한다.
+          const skipModels = new Set<string>();
+          const rememberFailedModels = (models: string[]) => {
+            for (const model of models) skipModels.add(model);
+          };
           const logs: SwingStepEvent[] = [];
           const priorNotes: string[] = [];
 
@@ -499,34 +635,31 @@ export class SwingCommitteeService {
           });
           emit({ type: 'season', data: seasonSummary });
 
-          // 3) Desk A (1~5) 병렬 LLM 평가 후 순서대로 송출
-          const deskATools: Array<{ species: string; data: Record<string, unknown> }> = [
-            { species: 'owl', data: stage },
-            { species: 'polar-bear', data: distribution },
-            { species: 'deer', data: breadth },
-            { species: 'panda', data: { ...macro, ...calendar } },
-            { species: 'frog', data: sentiment },
-          ];
-          const deskAResults = await Promise.all(
-            deskATools.map((item) =>
-              this.evaluateSpecialist({
-                species: item.species,
-                symbol: targetSymbol,
-                market,
-                seasonSummary,
-                toolData: item.data,
-                priorNotes,
-                policy,
-                profile,
-                skipDeepseek,
-              })
-            )
-          );
-          for (const res of deskAResults) {
-            if (res.usedDeepseekFailed) skipDeepseek = true;
-            logs.push(res.step);
-            priorNotes.push(`${res.step.animal}: ${res.step.handoffNote}`);
-            emit(res.step);
+          // 3) Desk A (1~5)를 한 번의 LLM 호출로 심의하고 순서대로 송출
+          const deskASpecies = ['owl', 'polar-bear', 'deer', 'panda', 'frog'];
+          const deskA = await this.evaluateDesk({
+            species: deskASpecies,
+            symbol: targetSymbol,
+            market,
+            seasonSummary,
+            toolDataBySpecies: {
+              owl: stage,
+              'polar-bear': distribution,
+              deer: breadth,
+              panda: { ...macro, ...calendar },
+              frog: sentiment,
+            },
+            priorNotes,
+            policy,
+            profile,
+            skipModels,
+          });
+          rememberFailedModels(deskA.failedModels);
+          if (deskA.degraded) skipDeepseek = true;
+          for (const step of deskA.steps) {
+            logs.push(step);
+            priorNotes.push(`${step.animal}: ${step.handoffNote}`);
+            emit(step);
           }
 
           // 4) Desk B (6 토끼 -> 7 강아지)
@@ -541,7 +674,9 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
           });
+          rememberFailedModels(rabbitRes.failedModels);
           if (rabbitRes.usedDeepseekFailed) skipDeepseek = true;
           logs.push(rabbitRes.step);
           priorNotes.push(`토끼: ${rabbitRes.step.handoffNote}`);
@@ -562,8 +697,10 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
             targetSymbolInEvent: targetSymbol,
           });
+          rememberFailedModels(dogRes.failedModels);
           if (dogRes.usedDeepseekFailed) skipDeepseek = true;
 
           const taggedCandidates = candidates.map((c) => ({
@@ -584,7 +721,7 @@ export class SwingCommitteeService {
           priorNotes.push(`강아지: ${dogRes.step.handoffNote}`);
           emit(dogRes.step);
 
-          // 5) Desk C (8~13) 데이터 병렬 조회 후 6마리 병렬 평가
+          // 5) Desk C (8~13) 데이터 병렬 조회 후 6마리 배치 평가
           const encSym = encodeURIComponent(targetSymbol);
           const [
             patternsTool,
@@ -604,35 +741,32 @@ export class SwingCommitteeService {
             this.getTool(`/api/tools/swing/stock/${encSym}/events`),
           ]);
 
-          const deskCTools: Array<{ species: string; data: Record<string, unknown> }> = [
-            { species: 'cat', data: patternsTool },
-            { species: 'raccoon', data: maTool },
-            { species: 'squirrel', data: levelsTool },
-            { species: 'fox', data: volumeTool },
-            { species: 'bear', data: { fundamental: fundamentalTool, guru: guruTool } },
-            { species: 'koala', data: eventsTool },
-          ];
-          const deskCResults = await Promise.all(
-            deskCTools.map((item) =>
-              this.evaluateSpecialist({
-                species: item.species,
-                symbol: targetSymbol,
-                market,
-                seasonSummary,
-                toolData: item.data,
-                priorNotes,
-                policy,
-                profile,
-                skipDeepseek,
-                targetSymbolInEvent: targetSymbol,
-              })
-            )
-          );
-          for (const res of deskCResults) {
-            if (res.usedDeepseekFailed) skipDeepseek = true;
-            logs.push(res.step);
-            priorNotes.push(`${res.step.animal}: ${res.step.handoffNote}`);
-            emit(res.step);
+          const deskCSpecies = ['cat', 'raccoon', 'squirrel', 'fox', 'bear', 'koala'];
+          const deskC = await this.evaluateDesk({
+            species: deskCSpecies,
+            symbol: targetSymbol,
+            market,
+            seasonSummary,
+            toolDataBySpecies: {
+              cat: patternsTool,
+              raccoon: maTool,
+              squirrel: levelsTool,
+              fox: volumeTool,
+              bear: { fundamental: fundamentalTool, guru: guruTool },
+              koala: eventsTool,
+            },
+            priorNotes,
+            policy,
+            profile,
+            skipModels,
+            targetSymbols: Object.fromEntries(deskCSpecies.map((s) => [s, targetSymbol])),
+          });
+          rememberFailedModels(deskC.failedModels);
+          if (deskC.degraded) skipDeepseek = true;
+          for (const step of deskC.steps) {
+            logs.push(step);
+            priorNotes.push(`${step.animal}: ${step.handoffNote}`);
+            emit(step);
           }
 
           // 6) Desk D (14 고슴도치 -> 15 거북이 -> 16 코끼리 순차)
@@ -662,8 +796,10 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
             targetSymbolInEvent: targetSymbol,
           });
+          rememberFailedModels(hedgehogRes.failedModels);
           if (hedgehogRes.usedDeepseekFailed) skipDeepseek = true;
           logs.push(hedgehogRes.step);
           priorNotes.push(`고슴도치: ${hedgehogRes.step.handoffNote}`);
@@ -699,8 +835,10 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
             targetSymbolInEvent: targetSymbol,
           });
+          rememberFailedModels(turtleRes.failedModels);
           if (turtleRes.usedDeepseekFailed) skipDeepseek = true;
           logs.push(turtleRes.step);
           priorNotes.push(`거북이: ${turtleRes.step.handoffNote}`);
@@ -723,8 +861,10 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
             ...(firstHolding ? { targetSymbolInEvent: firstHolding.symbol } : {}),
           });
+          rememberFailedModels(elephantRes.failedModels);
           if (elephantRes.usedDeepseekFailed) skipDeepseek = true;
           logs.push(elephantRes.step);
           priorNotes.push(`코끼리: ${elephantRes.step.handoffNote}`);
@@ -745,8 +885,10 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
             targetSymbolInEvent: targetSymbol,
           });
+          rememberFailedModels(eagleRes.failedModels);
           if (eagleRes.usedDeepseekFailed) skipDeepseek = true;
           logs.push(eagleRes.step);
           priorNotes.push(`독수리: ${eagleRes.step.handoffNote}`);
@@ -769,8 +911,10 @@ export class SwingCommitteeService {
             policy,
             profile,
             skipDeepseek,
+            skipModels,
             targetSymbolInEvent: targetSymbol,
           });
+          rememberFailedModels(penguinRes.failedModels);
           logs.push(penguinRes.step);
           emit(penguinRes.step);
 
@@ -789,7 +933,9 @@ export class SwingCommitteeService {
               policy,
               profile,
               skipDeepseek,
+              skipModels,
             });
+            rememberFailedModels(beaverRes.failedModels);
             logs.push(beaverRes.step);
             emit(beaverRes.step);
           }

@@ -3,7 +3,12 @@
 import { describe, expect, it } from 'bun:test';
 import { app } from '../src/app.ts';
 import { SwingCommitteeService } from '../src/domain/stock-stage/SwingCommitteeService.ts';
-import { DEEPSEEK_MODEL, HY4_MODEL, RelayLlmError } from '../src/domain/stock-stage/llmFailover.ts';
+import {
+  DEEPSEEK_MODEL,
+  HY4_MODEL,
+  RelayLlmError,
+  extractJsonArray,
+} from '../src/domain/stock-stage/llmFailover.ts';
 import { assembleSwingPlan, deriveSeasonSummary } from '../src/domain/stock-stage/swingBuilders.ts';
 import {
   SWING_SPECIALISTS,
@@ -478,6 +483,93 @@ describe('SwingCommitteeService 오케스트레이션 및 페일오버', () => {
     const review = await service.runWeeklyReview('auto', 14);
     expect(review.step.species).toBe('beaver');
     expect(review.days).toBe(14);
+  });
+
+  it('extractJsonArray는 코드블록·앞뒤 설명이 붙은 배열도 파싱한다', () => {
+    const parsed = extractJsonArray(
+      '설명입니다\n```json\n[{"verdict":"우호"},{"verdict":"중립"}]\n```\n끝'
+    );
+    expect(parsed).toHaveLength(2);
+    expect(parsed?.[0]?.verdict).toBe('우호');
+    expect(extractJsonArray('배열이 없는 응답')).toBeNull();
+  });
+
+  it('Desk A·C 배치 호출로도 18단계 순서와 역할별 의견이 유지된다', async () => {
+    let batchCalls = 0;
+    const llm: LlmClient = async (call) => {
+      call.onModel?.(call.model);
+      const system = call.messages[0]?.content ?? '';
+      if (!system.includes('JSON 배열')) {
+        return JSON.stringify({ verdict: '우호', confidence: 0.8, line: '개별 의견', result: {} });
+      }
+      batchCalls += 1;
+      const user = call.messages[1]?.content ?? '';
+      const count = user.match(/\[\d+\] /g)?.length ?? 0;
+      return JSON.stringify(
+        Array.from({ length: count }, (_, i) => ({
+          verdict: '중립',
+          confidence: 0.6,
+          line: `일괄 의견 ${i + 1}`,
+          handoffNote: `인계 ${i + 1}`,
+          evidence: [],
+          result: {},
+        }))
+      );
+    };
+    const service = new SwingCommitteeService({
+      analyzerBaseUrl: 'http://mock-analyzer',
+      llm,
+      fetchImpl: makeMockAnalyzerFetch({ seasonMode: 'BOOM' }),
+    });
+
+    const { events } = await readSse(
+      service.streamDeliberation({ query: 'NVDA', market: 'US', policy: 'auto' })
+    );
+    const steps = events.filter((e): e is SwingStepEvent => e.type === 'step');
+
+    expect(batchCalls).toBe(2);
+    expect(steps).toHaveLength(18);
+    expect(steps.slice(0, 5).map((s) => s.line)).toEqual([
+      '일괄 의견 1',
+      '일괄 의견 2',
+      '일괄 의견 3',
+      '일괄 의견 4',
+      '일괄 의견 5',
+    ]);
+    expect(steps.slice(7, 13).map((s) => s.line)).toEqual([
+      '일괄 의견 1',
+      '일괄 의견 2',
+      '일괄 의견 3',
+      '일괄 의견 4',
+      '일괄 의견 5',
+      '일괄 의견 6',
+    ]);
+    expect(steps[17]?.species).toBe('penguin');
+  });
+
+  it('세션 중 실패한 모델은 이후 심의 호출에서 다시 시도하지 않는다', async () => {
+    const attempted: string[] = [];
+    const llm: LlmClient = async (call) => {
+      attempted.push(call.model);
+      if (call.model === DEEPSEEK_MODEL) {
+        throw new RelayLlmError('429 exhausted', 'daily_exhausted');
+      }
+      call.onModel?.(HY4_MODEL);
+      return JSON.stringify({ verdict: '우호', confidence: 0.8, line: '정상 응답', result: {} });
+    };
+    const service = new SwingCommitteeService({
+      analyzerBaseUrl: 'http://mock-analyzer',
+      llm,
+      fetchImpl: makeMockAnalyzerFetch({ seasonMode: 'BOOM' }),
+    });
+
+    const { events } = await readSse(
+      service.streamDeliberation({ query: 'NVDA', market: 'US', policy: 'deep' })
+    );
+    const steps = events.filter((e): e is SwingStepEvent => e.type === 'step');
+
+    expect(steps).toHaveLength(18);
+    expect(attempted.filter((model) => model === DEEPSEEK_MODEL)).toHaveLength(1);
   });
 });
 
