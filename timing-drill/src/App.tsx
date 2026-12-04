@@ -50,6 +50,7 @@ export default function App() {
   const [view, setView] = useState<ViewResponse | null>(null);
   const [bars, setBars] = useState<Bar[]>([]);
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
+  const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
@@ -62,6 +63,7 @@ export default function App() {
     setView(null);
     setBars([]);
     setMarkers([]);
+    setRevealView("full");
     try {
       const created = await createRound();
       setRound(created);
@@ -251,15 +253,36 @@ export default function App() {
               <h2>5분봉 · 1봉 = 1초</h2>
               <span className="card-caption">
                 {revealed
-                  ? "해답 공개 — 실제 날짜와 종목도 함께 공개했어요"
+                  ? "해답 공개 — 이후 흐름을 끝까지 확인해 보세요"
                   : "종목·날짜·미래 캔들은 결정 후 공개해요"}
               </span>
             </div>
+            {revealed && (
+              <div className="view-toggle" role="group" aria-label="차트 보기">
+                <button
+                  type="button"
+                  className={revealView === "full" ? "active" : ""}
+                  aria-pressed={revealView === "full"}
+                  onClick={() => setRevealView("full")}
+                >
+                  전체 흐름
+                </button>
+                <button
+                  type="button"
+                  className={revealView === "trade" ? "active" : ""}
+                  aria-pressed={revealView === "trade"}
+                  onClick={() => setRevealView("trade")}
+                >
+                  매수·매도 확대
+                </button>
+              </div>
+            )}
             <CandleChart
               bars={bars}
               markers={markers}
               entryPrice={view?.entry_price ?? result?.entry_price ?? null}
               revealed={revealed}
+              revealView={revealView}
               resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
               labelByTime={labelByTime}
             />

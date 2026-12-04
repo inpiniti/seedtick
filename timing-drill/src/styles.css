@@ -287,6 +287,47 @@ h2 {
   font-size: 11px;
 }
 
+.view-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  background: #f2f4f6;
+}
+
+.view-toggle button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.view-toggle button:hover {
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.view-toggle button:active {
+  transform: scale(0.98);
+}
+
+.view-toggle button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.view-toggle button.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
 .daily-chart {
   height: 88px;
   width: 100%;
@@ -643,6 +684,15 @@ footer {
 
   .card-caption {
     font-size: 10px;
+  }
+
+  .view-toggle {
+    margin-bottom: 6px;
+  }
+
+  .view-toggle button {
+    padding: 0 12px;
+    font-size: 12px;
   }
 
   .daily-chart {

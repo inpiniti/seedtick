@@ -21,6 +21,7 @@ interface CandleChartProps {
   markers: SeriesMarker<Time>[];
   entryPrice: number | null;
   revealed: boolean;
+  revealView: "full" | "trade";
   resetKey: string;
   labelByTime: Map<number, string>;
 }
@@ -55,7 +56,7 @@ function focusTradeZone(chart: IChartApi, bars: Bar[], markers: SeriesMarker<Tim
     return;
   }
 
-  // fitContent은 최소 봉 간격 때문에 전체 기간을 담지 못해 매수·매도 지점이 화면 밖으로 밀린다.
+  // 전체 흐름에서는 봉이 촘촘해지므로 거래 지점 주변만 확대해 화살표를 또렷하게 보여준다.
   const fromBar = bars[Math.max(0, Math.min(...indices) - FOCUS_PAD_BARS)];
   const toBar = bars[Math.min(bars.length - 1, Math.max(...indices) + FOCUS_PAD_BARS)];
   chart.timeScale().setVisibleRange({
@@ -69,6 +70,7 @@ export function CandleChart({
   markers,
   entryPrice,
   revealed,
+  revealView,
   resetKey,
   labelByTime,
 }: CandleChartProps) {
@@ -114,6 +116,7 @@ export function CandleChart({
         tickMarkFormatter: (time: Time) => labelsRef.current.get(Number(time)) ?? "",
         rightOffset: 3,
         barSpacing: 6,
+        minBarSpacing: 0.1,
       },
       handleScale: { axisPressedMouseMove: false },
     });
@@ -187,12 +190,20 @@ export function CandleChart({
     }
     lastTimeRef.current = fresh[fresh.length - 1].time;
 
-    if (revealed) {
-      focusTradeZone(chart, bars, markers);
-    } else {
+    if (!revealed) {
       chart.timeScale().scrollToRealTime();
     }
-  }, [bars, revealed, markers]);
+  }, [bars, revealed]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !revealed) return;
+    if (revealView === "trade") {
+      focusTradeZone(chart, bars, markers);
+    } else {
+      chart.timeScale().fitContent();
+    }
+  }, [bars, markers, revealed, revealView]);
 
   useEffect(() => {
     const series = seriesRef.current;
