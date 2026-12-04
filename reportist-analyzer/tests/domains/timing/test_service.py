@@ -242,8 +242,8 @@ async def test_daily_interval_picks_date_from_long_history(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_recent_daily_round_instantly_auto_sells(monkeypatch):
-    """최근 날짜가 뽑히면 기다리지 않고 생성 응답에 해답을 담아준다."""
+async def test_daily_round_never_picks_recent_date_without_play(monkeypatch):
+    """데이터 끝에 너무 가까운 시점은 뽑지 않아 플레이 없는 자동 청산이 없다."""
     raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
 
     async def fake_fetch(self, symbol, range_period, interval):
@@ -255,28 +255,24 @@ async def test_recent_daily_round_instantly_auto_sells(monkeypatch):
         return ("AAPL", "Apple Inc.", "US")
 
     monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
-    monkeypatch.setattr(
-        "app.domains.timing.service.pick_start_index",
-        lambda total_bars, context_bars, replay_bars, rng=None, latest_start=None: total_bars - 200,
-    )
+    captured = {}
+
+    def fake_pick_start(total_bars, context_bars, replay_bars, rng=None, latest_start=None):
+        captured["latest_start"] = latest_start
+        # 선택 가능한 가장 최근 시점으로 경계값을 검증한다.
+        return latest_start
+
+    monkeypatch.setattr("app.domains.timing.service.pick_start_index", fake_pick_start)
 
     svc = TimingService()
     created = await svc.create_round(market="US", interval="1d", rng=random.Random(7))
     state = svc._rounds[created.round_id]
 
-    assert state.status == "revealed"
-    assert created.result is not None
-    assert created.result.instant
-    assert created.result.action == "AUTO_SELL"
-    assert created.result.auto_closed
-    assert created.result.entry_price == round(state.bars[state.decision_idx].close, 2)
-    assert created.result.exit_time == state.bars[state.end_idx].time
-    # 결정 시점(포함)부터 마지막 봉까지 실제로 플레이한 구간만 누적한다.
-    assert created.result.game_days == 200
-    assert created.result.identity is not None
-    assert created.result.identity.symbol == "AAPL"
-    assert len(created.result.reveal_bars) == len(state.bars)
-    assert "최근 시점이라 바로 자동 매도" in created.result.verdict
+    assert created.result is None
+    assert state.status == "playing"
+    assert state.result is None
+    assert state.end_idx - state.decision_idx >= 480
+    assert captured["latest_start"] == 2600 - 481
     # 생성 응답의 과거 봉에는 미래가 섞이지 않는다.
     assert all(not bar.label.startswith("D+") for bar in created.daily_bars)
 

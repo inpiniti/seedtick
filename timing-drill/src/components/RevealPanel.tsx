@@ -42,9 +42,11 @@ export function RevealPanel({
   onRestart,
 }: RevealPanelProps) {
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
-  const pnlText = isSell
-    ? `${signed(result.pnl_pct, "%")} · ${signed(result.pnl_krw)}원`
-    : "진입하지 않았어요";
+  const pnlText = result.instant
+    ? "기록에 반영하지 않아요"
+    : isSell
+      ? `${signed(result.pnl_pct, "%")} · ${signed(result.pnl_krw)}원`
+      : "진입하지 않았어요";
   const entryFill = result.entry_fill_price ?? result.entry_price;
   const exitFill = result.exit_fill_price ?? result.exit_price;
   const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
@@ -106,6 +108,11 @@ export function RevealPanel({
         <span className="tone-badge">{TONE_LABEL[result.tone]}</span>
         <p className="reveal-verdict">{result.verdict}</p>
       </div>
+      {result.instant && (
+        <p className="reveal-detail">
+          최근 시점이라 매수할 틈 없이 해답만 공개했어요. 자산과 누적 일수는 그대로예요.
+        </p>
+      )}
       <div className="reveal-grid">
         <div className="reveal-item">
           <span className="reveal-label">내 결과</span>

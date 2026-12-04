@@ -229,6 +229,8 @@ export default function App() {
   useEffect(() => {
     if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
     settledRoundsRef.current.add(round.round_id);
+    // 플레이 없이 자동 청산된 라운드(구버전 분석기 응답)는 손익·일수에 반영하지 않는다.
+    if (result.instant) return;
     setCapitalKrw((previous) => Math.max(0, previous + result.pnl_krw));
     // 구버전 분석기는 game_days를 보내지 않으므로 최소 1일만 인정한다.
     setCumulativeDays((previous) => previous + (result.game_days || 1));

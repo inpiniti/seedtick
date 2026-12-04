@@ -47,9 +47,9 @@ MODE_SPEED_MS: dict[TimingMode, int] = {
 }
 CAPITAL_KRW = 10_000_000
 SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
-# 일봉에서 데이터 끝에서 480거래일(약 2년) 이내가 뽑히면 미래 구간이 짧아
-# 기다릴 의미가 없으므로 즉시 자동 매도하고 해답을 공개한다.
-RECENT_ROUND_WINDOW_BARS = 480
+# 일봉에서 결정 시점 뒤에 남길 최소 미래 봉 수. 이보다 적으면 플레이할
+# 구간이 없으므로 그런 시점은 뽑지 않는다(플레이 없이 손익이 생기는 라운드 방지).
+MIN_DAILY_FUTURE_BARS = 480
 # 시장별 통화의 원화 환율(참고용). 손익률은 현지 통화 기준 비율이라 자산에는
 # 환율을 곱하지 않는다. fx_rate는 응답에 표시할 정보로만 쓴다.
 FX_RATE_KRW: dict[Market, float] = {
@@ -178,8 +178,13 @@ class TimingService:
                 else:
                     daily_bars = []
 
-                # 전체 구간에서 골고루 뽑되, 해답 보여줄 미래 봉은 충분히 남긴다.
-                latest_start = max(context_bars, len(bars) - replay_bars * 3)
+                # 전체 구간에서 골고루 뽑되, 플레이할 미래 봉은 충분히 남긴다.
+                # 특히 일봉은 데이터 끝에 너무 가까운 시점을 제외해, 사용자가
+                # 매수·매도할 틈 없이 자동 청산되는 라운드가 생기지 않게 한다.
+                min_future_bars = (
+                    MIN_DAILY_FUTURE_BARS if interval == "1d" else replay_bars * 3
+                )
+                latest_start = max(context_bars, len(bars) - min_future_bars - 1)
                 start_idx = pick_start_index(
                     len(bars), context_bars, replay_bars, rng=rng, latest_start=latest_start
                 )
@@ -215,15 +220,6 @@ class TimingService:
                 self._rounds.pop(old_id, None)
 
         decision_bar = bars[start_idx]
-
-        # 최근 날짜가 지정된 라운드는 플레이 없이 바로 자동 매도·결과 공개한다.
-        # 결정 시점에 매수한 것으로 보고 마지막 봉에서 청산해 손익도 남는다.
-        instant = interval == "1d" and state.end_idx - start_idx <= RECENT_ROUND_WINDOW_BARS
-        if instant:
-            state.status = "long"
-            state.entry_idx = start_idx
-            state.entry_price = round(decision_bar.close, 2)
-            self._finalize(state, "AUTO_SELL", state.end_idx, auto_closed=True, instant=True)
 
         # 결정 시점 이후 일봉은 가격이 그대로 노출되므로 아예 보내지 않는다.
         daily_anchor = max(
