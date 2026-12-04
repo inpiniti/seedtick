@@ -36,7 +36,10 @@ from app.domains.timing.verdict import build_result
 
 logger = logging.getLogger("timing")
 
-CONTEXT_BARS = 120          # 라운드 시작 시 보여주는 과거 봉 (약 10시간)
+DECISION_CONTEXT_BARS = 120  # 라운드 시작 시 매수·매도 판단에 쓰는 최근 과거 봉 수
+# 프론트의 최대 이평선(120봉)을 결정 구간 첫 봉부터 그릴 수 있도록 앞에 더 보여줄 봉 수.
+MA_WARMUP_BARS = 120
+CONTEXT_BARS = DECISION_CONTEXT_BARS + MA_WARMUP_BARS  # 240
 REPLAY_BARS = 150           # 라이브 재생 봉 수 (1봉 = 1초 → 2분 30초)
 # 봉 진행 속도. 0은 수동 모드로, 서버 시계가 봉을 밀어주지 않는다.
 MODE_SPEED_MS: dict[TimingMode, int] = {
@@ -75,13 +78,13 @@ BENCHMARK_TTL_SECONDS = 24 * 60 * 60
 # Yahoo가 제공하는 기간 제한에 맞춰 간격별 데이터 범위를 둔다.
 # 일봉은 10년치를 받아 전체 구간에서 시점을 뽑는다.
 INTERVALS: dict[Interval, dict] = {
-    "1m": {"label": "1분봉", "ranges": ("7d",), "daily_range": "60d", "context": 120, "replay": 150},
-    "5m": {"label": "5분봉", "ranges": ("60d",), "daily_range": "120d", "context": 120, "replay": 150},
+    "1m": {"label": "1분봉", "ranges": ("7d",), "daily_range": "60d", "context": CONTEXT_BARS, "replay": 150},
+    "5m": {"label": "5분봉", "ranges": ("60d",), "daily_range": "120d", "context": CONTEXT_BARS, "replay": 150},
     "1d": {
         "label": "일봉",
         "ranges": ("10y", "5y", "max"),
         "daily_range": None,
-        "context": 120,
+        "context": CONTEXT_BARS,
         "replay": 120,
     },
 }

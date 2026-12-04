@@ -67,7 +67,7 @@ async def test_create_round_only_exposes_past(service):
     created = await service.create_round(market="US", rng=random.Random(7))
     state = service._rounds[created.round_id]
 
-    assert len(created.context_bars) == 121
+    assert len(created.context_bars) == 241
     assert created.decision_price == state.bars[state.decision_idx].close
     assert not hasattr(created, "future_bars")
     assert not hasattr(created, "symbol")
@@ -76,7 +76,9 @@ async def test_create_round_only_exposes_past(service):
     assert not hasattr(created, "decision_time")
     assert created.context_bars[-1].label == "지금"
     assert created.context_bars[-1].time == PLAY_TIME_BASE + state.decision_idx
-    assert created.context_bars[0].label == "T-120"
+    # 앞 120봉은 120일선 계산용, 뒤 120봉이 실제 판단 구간이다.
+    assert created.context_bars[0].label == "T-240"
+    assert created.context_bars[120].label == "T-120"
     assert created.daily_bars[-1].label == "D0"
     assert all(not bar.label.startswith("D+") for bar in created.daily_bars)
     assert state.end_idx - state.decision_idx > 150
