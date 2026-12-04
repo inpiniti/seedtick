@@ -498,31 +498,189 @@ footer {
 
 @media (max-width: 720px) {
   .app {
-    padding: 20px 12px 36px;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 10px 10px 12px;
+  }
+
+  /* 결정 버튼이 하단에 고정되므로 그 높이만큼만 아래 여백을 남긴다. */
+  .app.with-dock {
+    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   }
 
   .page-header {
     align-items: flex-start;
+    gap: 0;
+    margin-bottom: 8px;
+  }
+
+  .eyebrow {
+    margin-bottom: 2px;
+    font-size: 10px;
+  }
+
+  h1 {
+    font-size: 21px;
+  }
+
+  h2 {
+    font-size: 13px;
+  }
+
+  .page-intro {
+    display: none;
+  }
+
+  .error-banner {
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+
+  .start-card {
+    padding: 28px 20px;
+  }
+
+  .start-card h2 {
+    font-size: 18px;
+  }
+
+  .start-card p {
+    margin-bottom: 20px;
+    font-size: 13px;
+  }
+
+  .skeleton-card {
+    padding: 16px;
+  }
+
+  .skeleton-chart {
+    height: 260px;
+  }
+
+  .round-head {
+    gap: 6px 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+
+  .symbol {
+    font-size: 17px;
+  }
+
+  .stock-name {
+    font-size: 11px;
   }
 
   .round-stats {
-    gap: 14px;
+    gap: 6px 14px;
+    width: 100%;
+  }
+
+  .stat-label {
+    font-size: 10px;
+  }
+
+  .stat strong {
+    font-size: 12px;
+  }
+
+  .daily-card,
+  .chart-card {
+    padding: 8px 10px 10px;
+    margin-bottom: 8px;
+  }
+
+  .card-head {
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .card-caption {
+    font-size: 10px;
+  }
+
+  .daily-chart {
+    height: 64px;
+  }
+
+  /* 남은 화면 높이를 차트가 채워 스크롤 없이 매수·매도·패스에 접근한다. */
+  .chart-card {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 220px;
   }
 
   .candle-chart {
-    height: 340px;
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 200px;
+  }
+
+  .decision {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.1);
+  }
+
+  .decision-hint {
+    display: none;
+  }
+
+  .decision-buttons {
+    gap: 8px;
+  }
+
+  .action-button {
+    min-height: 48px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+
+  .reveal {
+    padding: 12px;
+  }
+
+  .reveal-identity {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    font-size: 12px;
+  }
+
+  .reveal-head {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .reveal-verdict {
+    font-size: 16px;
   }
 
   .reveal-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
-  .decision-buttons {
-    gap: 6px;
+  .reveal-item {
+    padding: 10px;
   }
 
-  .action-button {
-    padding: 0 10px;
-    font-size: 14px;
+  .reveal-detail {
+    margin: 10px 0 12px;
+    font-size: 12px;
+  }
+
+  footer {
+    display: none;
   }
 }

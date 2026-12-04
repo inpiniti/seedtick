@@ -145,6 +145,7 @@ export default function App() {
   const remainingBars = view?.remaining_bars ?? round?.replay_bars ?? 0;
   const holding = phase === "long";
   const revealed = phase === "revealed";
+  const docked = phase === "playing" || holding;
 
   const identity = revealed ? result?.identity ?? null : null;
   const shownSymbol = identity?.symbol ?? "???";
@@ -153,7 +154,7 @@ export default function App() {
   const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
 
   return (
-    <main className="app">
+    <main className={`app${docked ? " with-dock" : ""}`}>
       <header className="page-header">
         <div>
           <p className="eyebrow">MOD practice · 모의 연습</p>
