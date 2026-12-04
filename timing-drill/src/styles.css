@@ -295,22 +295,24 @@ h2 {
 
 .view-toggle {
   display: inline-flex;
-  gap: 4px;
-  padding: 3px;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
   margin-bottom: 10px;
   border-radius: 999px;
   background: #f2f4f6;
 }
 
 .view-toggle button {
-  min-height: 44px;
-  padding: 0 16px;
+  min-height: 30px;
+  padding: 0 14px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--sub);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.15s, color 0.15s;
 }
@@ -726,7 +728,6 @@ footer {
 
   .view-toggle button {
     padding: 0 12px;
-    font-size: 12px;
   }
 
   .daily-chart {
