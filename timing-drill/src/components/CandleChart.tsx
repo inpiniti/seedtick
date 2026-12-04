@@ -43,6 +43,27 @@ function toVolume(bar: Bar) {
   };
 }
 
+const FOCUS_PAD_BARS = 30;
+
+function focusTradeZone(chart: IChartApi, bars: Bar[], markers: SeriesMarker<Time>[]): void {
+  const markerTimes = new Set(markers.map((marker) => Number(marker.time)));
+  const indices = bars
+    .map((bar, index) => (markerTimes.has(bar.time) ? index : -1))
+    .filter((index) => index >= 0);
+  if (indices.length === 0 || bars.length === 0) {
+    chart.timeScale().fitContent();
+    return;
+  }
+
+  // fitContent은 최소 봉 간격 때문에 전체 기간을 담지 못해 매수·매도 지점이 화면 밖으로 밀린다.
+  const fromBar = bars[Math.max(0, Math.min(...indices) - FOCUS_PAD_BARS)];
+  const toBar = bars[Math.min(bars.length - 1, Math.max(...indices) + FOCUS_PAD_BARS)];
+  chart.timeScale().setVisibleRange({
+    from: fromBar.time as UTCTimestamp,
+    to: toBar.time as UTCTimestamp,
+  });
+}
+
 export function CandleChart({
   bars,
   markers,
@@ -167,11 +188,11 @@ export function CandleChart({
     lastTimeRef.current = fresh[fresh.length - 1].time;
 
     if (revealed) {
-      chart.timeScale().fitContent();
+      focusTradeZone(chart, bars, markers);
     } else {
       chart.timeScale().scrollToRealTime();
     }
-  }, [bars, revealed]);
+  }, [bars, revealed, markers]);
 
   useEffect(() => {
     const series = seriesRef.current;
