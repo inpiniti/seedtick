@@ -123,7 +123,7 @@ class TimingService:
         last_error: Exception | None = None
 
         for _ in range(3):
-            symbol, name, selected_market = pick_symbol(market=market, rng=rng)
+            symbol, name, selected_market = await pick_symbol(market=market, rng=rng)
             try:
                 bars: list[TimingBar] = []
                 for range_period in cfg["ranges"]:

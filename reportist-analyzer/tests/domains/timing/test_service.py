@@ -54,10 +54,11 @@ def service(monkeypatch):
         return raw_5m if interval == "5m" else raw_1d
 
     monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
-    monkeypatch.setattr(
-        "app.domains.timing.service.pick_symbol",
-        lambda market="ANY", rng=None: ("AAPL", "AAPL", "US"),
-    )
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("AAPL", "Apple Inc.", "US")
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
     return TimingService()
 
 
@@ -197,10 +198,11 @@ async def test_created_round_carries_interval(monkeypatch):
         return make_raw(600, datetime(2026, 11, 2, 9, 30, tzinfo=ET), 300, SESSION_BARS)
 
     monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
-    monkeypatch.setattr(
-        "app.domains.timing.service.pick_symbol",
-        lambda market="ANY", rng=None: ("AAPL", "AAPL", "US"),
-    )
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("AAPL", "Apple Inc.", "US")
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
     svc = TimingService()
 
     created = await svc.create_round(market="US", rng=random.Random(7))
@@ -216,10 +218,11 @@ async def test_daily_interval_picks_date_from_long_history(monkeypatch):
         return raw_daily
 
     monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
-    monkeypatch.setattr(
-        "app.domains.timing.service.pick_symbol",
-        lambda market="ANY", rng=None: ("AAPL", "AAPL", "US"),
-    )
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("AAPL", "Apple Inc.", "US")
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
     svc = TimingService()
 
     created = await svc.create_round(market="US", interval="1d", rng=random.Random(7))
