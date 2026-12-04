@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CandlestickSeries,
   ColorType,
+  type CandlestickData,
   HistogramSeries,
   LineSeries,
   LineStyle,
@@ -28,6 +29,20 @@ interface CandleChartProps {
   revealView: "full" | "trade";
   resetKey: string;
   labelByTime: Map<number, string>;
+  /** 해답 공개 후에만 툴팁을 켠다. 결정 전 날짜는 비공개이기 때문이다. */
+  hoverTooltip: boolean;
+  /** 툴팁 등락률을 계산할 기준이 되는 패스가/매도가. */
+  hoverBasePrice: number | null;
+  hoverBaseLabel: string;
+}
+
+interface HoverTooltipInfo {
+  x: number;
+  y: number;
+  label: string;
+  close: number;
+  pct: number;
+  baseLabel: string;
 }
 
 function toCandle(bar: Bar) {
@@ -92,8 +107,17 @@ export function CandleChart({
   revealView,
   resetKey,
   labelByTime,
+  hoverTooltip,
+  hoverBasePrice,
+  hoverBaseLabel,
 }: CandleChartProps) {
   const labelsRef = useRef(labelByTime);
+  const hoverConfigRef = useRef({
+    enabled: hoverTooltip,
+    price: hoverBasePrice,
+    label: hoverBaseLabel,
+  });
+  const [hover, setHover] = useState<HoverTooltipInfo | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -107,6 +131,15 @@ export function CandleChart({
   useEffect(() => {
     labelsRef.current = labelByTime;
   }, [labelByTime]);
+
+  useEffect(() => {
+    hoverConfigRef.current = {
+      enabled: hoverTooltip,
+      price: hoverBasePrice,
+      label: hoverBaseLabel,
+    };
+    setHover(null);
+  }, [hoverTooltip, hoverBasePrice, hoverBaseLabel, resetKey]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -171,6 +204,32 @@ export function CandleChart({
     chartRef.current = chart;
     seriesRef.current = series;
     volumeSeriesRef.current = volumeSeries;
+
+    chart.subscribeCrosshairMove((param) => {
+      const config = hoverConfigRef.current;
+      const bar = param.seriesData.get(series) as CandlestickData<Time> | undefined;
+      if (
+        !config.enabled ||
+        config.price === null ||
+        !param.time ||
+        !param.point ||
+        !bar ||
+        typeof bar.close !== "number"
+      ) {
+        setHover(null);
+        return;
+      }
+      const label = labelsRef.current.get(Number(param.time)) ?? "";
+      setHover({
+        // 차트 오른쪽·아래 끝에서는 툴팁이 밖으로 나가지 않게 좌표를 제한한다.
+        x: Math.max(4, Math.min(param.point.x + 12, container.clientWidth - 176)),
+        y: Math.max(4, Math.min(param.point.y + 12, container.clientHeight - 84)),
+        label,
+        close: bar.close,
+        pct: ((bar.close - config.price) / config.price) * 100,
+        baseLabel: config.label,
+      });
+    });
 
     const observer = new ResizeObserver(() => {
       chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
@@ -291,5 +350,24 @@ export function CandleChart({
     }
   }, [entryPrice, exitPrice, exitTitle]);
 
-  return <div ref={containerRef} className="candle-chart" />;
+  return (
+    <div className="chart-wrap">
+      <div ref={containerRef} className="candle-chart" />
+      {hover && (
+        <div className="chart-tooltip" style={{ left: hover.x, top: hover.y }} aria-hidden="true">
+          <strong className="tooltip-date">{hover.label}</strong>
+          <span className="tooltip-row">
+            <span>종가</span>
+            <b>{hover.close.toLocaleString("ko-KR")}</b>
+          </span>
+          <span className="tooltip-row">
+            <span>{hover.baseLabel} 대비</span>
+            <b className={hover.pct > 0 ? "up" : hover.pct < 0 ? "down" : ""}>
+              {`${hover.pct > 0 ? "+" : ""}${hover.pct.toFixed(2)}%`}
+            </b>
+          </span>
+        </div>
+      )}
+    </div>
+  );
 }

@@ -219,6 +219,8 @@ export default function App() {
   const result = view?.result ?? null;
   const entryLabel = result ? labelAt(result.reveal_bars, result.entry_time) : null;
   const exitLabel = result ? labelAt(result.reveal_bars, result.exit_time) : null;
+  const exitTitle =
+    result && result.action !== "PASS" && result.action !== "AUTO_PASS" ? "매도가" : "패스가";
 
   useEffect(() => {
     if (!result || result.reveal_bars.length === 0) return;
@@ -440,7 +442,7 @@ export default function App() {
               <h2>{round.interval_label} · {speedLabel(round.mode)}</h2>
               <span className="card-caption">
                 {revealed
-                  ? "해답 공개 — 이후 흐름을 끝까지 확인해 보세요"
+                  ? "해답 공개 — 봉에 마우스를 올리면 날짜·종가·내 가격 대비 등락률을 보여줘요"
                   : "종목·날짜·미래 캔들은 결정 후 공개해요"}
               </span>
             </div>
@@ -478,15 +480,14 @@ export default function App() {
               markers={markers}
               entryPrice={view?.entry_price ?? result?.entry_price ?? null}
               exitPrice={result?.exit_price ?? null}
-              exitTitle={
-                result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                  ? "매도가"
-                  : "패스가"
-              }
+              exitTitle={exitTitle}
               revealed={revealed}
               revealView={revealView}
               resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
               labelByTime={labelByTime}
+              hoverTooltip={revealed && !!result}
+              hoverBasePrice={result?.exit_price ?? null}
+              hoverBaseLabel={exitTitle}
             />
           </section>
 

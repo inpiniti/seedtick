@@ -550,12 +550,63 @@ h2 {
   width: 100%;
 }
 
+.chart-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-height: 120px;
+}
+
 .candle-chart {
   /* basis 0: 캔버스 크기가 부모 높이를 다시 밀어 ResizeObserver 루프가 생기지 않게 한다. */
   flex: 1 1 0;
   width: 100%;
   min-height: 120px;
   height: auto;
+}
+
+.chart-tooltip {
+  position: absolute;
+  z-index: 2;
+  min-width: 148px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.tooltip-date {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.tooltip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.tooltip-row b {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.tooltip-row b.up {
+  color: var(--up);
+}
+
+.tooltip-row b.down {
+  color: var(--down);
 }
 
 .decision {
@@ -1021,6 +1072,7 @@ footer {
     height: 64px;
   }
 
+  .chart-wrap,
   .candle-chart {
     min-height: 100px;
   }
@@ -1149,6 +1201,7 @@ footer {
     margin-bottom: 4px;
   }
 
+  .chart-wrap,
   .candle-chart {
     min-height: 80px;
   }
