@@ -146,60 +146,6 @@ h2 {
   line-height: 1.7;
 }
 
-.interval-picker {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  max-width: 560px;
-  margin: 0 auto 24px;
-}
-
-.interval-option {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-height: 72px;
-  padding: 12px 8px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--sub);
-  cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-
-.interval-option strong {
-  color: var(--text);
-  font-size: 14px;
-}
-
-.interval-option span {
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.interval-option:hover {
-  border-color: #c9d2dc;
-}
-
-.interval-option:active {
-  transform: scale(0.98);
-}
-
-.interval-option:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-.interval-option.active {
-  border-color: var(--primary);
-  background: #f5f9ff;
-}
-
-.interval-option.active strong {
-  color: var(--primary);
-}
-
 .start-button {
   min-width: 200px;
 }
@@ -722,24 +668,6 @@ footer {
   .start-card p {
     margin-bottom: 20px;
     font-size: 13px;
-  }
-
-  .interval-picker {
-    gap: 6px;
-    margin-bottom: 20px;
-  }
-
-  .interval-option {
-    min-height: 68px;
-    padding: 10px 6px;
-  }
-
-  .interval-option strong {
-    font-size: 13px;
-  }
-
-  .interval-option span {
-    font-size: 10px;
   }
 
   .skeleton-card {

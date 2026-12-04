@@ -2,41 +2,36 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
 import { createRound, decide, viewRound } from "./api";
 import { CandleChart } from "./components/CandleChart";
-import { DailyContextChart } from "./components/DailyContextChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { RevealPanel } from "./components/RevealPanel";
 import { MA_LINES } from "./ma";
-import type { Bar, DecisionResult, Interval, RoundCreated, UserAction, ViewResponse } from "./types";
+import type { Bar, DecisionResult, RoundCreated, UserAction, ViewResponse } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
 
-const INTERVAL_OPTIONS: { value: Interval; label: string; description: string }[] = [
-  { value: "1m", label: "1분봉", description: "최근 7일에서 뽑아요" },
-  { value: "5m", label: "5분봉", description: "최근 60일에서 뽑아요" },
-  { value: "1d", label: "일봉", description: "최대 10년 전까지 뽑아요" },
-];
-
 function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
   const markers: SeriesMarker<Time>[] = [];
-  if (result.entry_time) {
+  const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
+  if (result.entry_time && result.entry_price !== null) {
     markers.push({
       time: result.entry_time as UTCTimestamp,
-      position: "belowBar",
+      position: "atPriceBottom",
       shape: "arrowUp",
       color: "#3182f6",
       text: "매수",
       size: 2,
+      price: result.entry_price,
     });
   }
   if (result.exit_time) {
-    const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
     markers.push({
       time: result.exit_time as UTCTimestamp,
-      position: "aboveBar",
+      position: "atPriceTop",
       shape: "arrowDown",
       color: isSell ? "#f04452" : "#8b95a1",
       text: isSell ? "매도" : "패스",
       size: 2,
+      price: result.exit_price,
     });
   }
   return markers;
@@ -58,7 +53,6 @@ export default function App() {
   const [bars, setBars] = useState<Bar[]>([]);
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
-  const [interval, setInterval] = useState<Interval>("5m");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
@@ -73,7 +67,7 @@ export default function App() {
     setMarkers([]);
     setRevealView("full");
     try {
-      const created = await createRound(interval);
+      const created = await createRound("1d");
       setRound(created);
       setBars(created.context_bars);
       setPhase("playing");
@@ -81,7 +75,7 @@ export default function App() {
       setError(messageOf(err));
       setPhase("idle");
     }
-  }, [interval]);
+  }, []);
 
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
@@ -203,22 +197,7 @@ export default function App() {
       {phase === "idle" && (
         <section className="start-card">
           <h2>한 판 시작할까요?</h2>
-          <p>봉 간격을 고르면 랜덤 종목과 시점을 골라요. 매수·매도·패스 버튼만 있고, 실제 주문은 나가지 않아요.</p>
-          <div className="interval-picker" role="radiogroup" aria-label="봉 간격">
-            {INTERVAL_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={interval === option.value}
-                className={`interval-option${interval === option.value ? " active" : ""}`}
-                onClick={() => setInterval(option.value)}
-              >
-                <strong>{option.label}</strong>
-                <span>{option.description}</span>
-              </button>
-            ))}
-          </div>
+          <p>일봉 120봉을 과거 컨텍스트로 보여드리고, 최대 10년 전까지 랜덤으로 시점을 골라요. 매수·매도·패스 버튼만 있고, 실제 주문은 나가지 않아요.</p>
           <button type="button" className="action-button primary start-button" onClick={() => void startRound()}>
             연습 시작하기
           </button>
@@ -263,16 +242,6 @@ export default function App() {
             </div>
           </section>
 
-          {round.interval !== "1d" && (
-            <section className="daily-card">
-              <div className="card-head">
-                <h2>결정 시점까지의 큰 흐름</h2>
-                <span className="card-caption">미래 일봉은 해답 후에 공개돼요</span>
-              </div>
-              <DailyContextChart dailyBars={round.daily_bars} resetKey={round.round_id} />
-            </section>
-          )}
-
           <section className="chart-card">
             <div className="card-head">
               <h2>{round.interval_label} · 1봉 = 1초</h2>
@@ -315,6 +284,12 @@ export default function App() {
               bars={bars}
               markers={markers}
               entryPrice={view?.entry_price ?? result?.entry_price ?? null}
+              exitPrice={result?.exit_price ?? null}
+              exitTitle={
+                result && result.action !== "PASS" && result.action !== "AUTO_PASS"
+                  ? "매도가"
+                  : "패스가"
+              }
               revealed={revealed}
               revealView={revealView}
               resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}

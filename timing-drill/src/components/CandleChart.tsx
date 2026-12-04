@@ -22,6 +22,8 @@ interface CandleChartProps {
   bars: Bar[];
   markers: SeriesMarker<Time>[];
   entryPrice: number | null;
+  exitPrice: number | null;
+  exitTitle: string;
   revealed: boolean;
   revealView: "full" | "trade";
   resetKey: string;
@@ -84,6 +86,8 @@ export function CandleChart({
   bars,
   markers,
   entryPrice,
+  exitPrice,
+  exitTitle,
   revealed,
   revealView,
   resetKey,
@@ -97,6 +101,7 @@ export function CandleChart({
   const maSeriesRef = useRef<Partial<Record<number, ISeriesApi<"Line">>>>({});
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLineRef = useRef<IPriceLine | null>(null);
+  const exitPriceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
 
   useEffect(() => {
@@ -181,6 +186,7 @@ export function CandleChart({
       maSeriesRef.current = {};
       markersRef.current = null;
       priceLineRef.current = null;
+      exitPriceLineRef.current = null;
     };
   }, []);
 
@@ -196,6 +202,10 @@ export function CandleChart({
     if (priceLineRef.current) {
       series.removePriceLine(priceLineRef.current);
       priceLineRef.current = null;
+    }
+    if (exitPriceLineRef.current) {
+      series.removePriceLine(exitPriceLineRef.current);
+      exitPriceLineRef.current = null;
     }
   }, [resetKey]);
 
@@ -243,9 +253,10 @@ export function CandleChart({
     if (!markersRef.current) {
       markersRef.current = createSeriesMarkers<Time>(series, markers);
     } else {
+      // 실제 봉으로 데이터를 교체한 뒤에도 마커를 다시 적용해 위치가 밀리지 않게 한다.
       markersRef.current.setMarkers(markers);
     }
-  }, [markers]);
+  }, [bars, markers, revealed]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -253,6 +264,10 @@ export function CandleChart({
     if (priceLineRef.current) {
       series.removePriceLine(priceLineRef.current);
       priceLineRef.current = null;
+    }
+    if (exitPriceLineRef.current) {
+      series.removePriceLine(exitPriceLineRef.current);
+      exitPriceLineRef.current = null;
     }
     if (entryPrice !== null) {
       priceLineRef.current = series.createPriceLine({
@@ -264,7 +279,17 @@ export function CandleChart({
         title: "매수가",
       });
     }
-  }, [entryPrice]);
+    if (exitPrice !== null) {
+      exitPriceLineRef.current = series.createPriceLine({
+        price: exitPrice,
+        color: "#8b95a1",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: exitTitle,
+      });
+    }
+  }, [entryPrice, exitPrice, exitTitle]);
 
   return <div ref={containerRef} className="candle-chart" />;
 }
