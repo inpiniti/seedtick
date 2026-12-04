@@ -109,7 +109,7 @@ export function RevealPanel({
 
       <p className="reveal-detail">
         {isSell
-          ? `${entryFill?.toLocaleString("ko-KR")}에 사서 ${exitFill.toLocaleString("ko-KR")}에 팔았어요. 슬리피지 ${slippagePct}% 반영 · ${result.holding_bars}봉 보유.`
+          ? `${entryFill?.toLocaleString("ko-KR")}에 사서 ${exitFill.toLocaleString("ko-KR")}에 팔았어요. 슬리피지 ${slippagePct}%를 반영했고, ${result.holding_bars}봉 들고 있었어요.`
           : `${result.exit_price.toLocaleString("ko-KR")}에서 넘겼어요. 이후 가격이 어떻게 움직였는지 위 차트에서 확인해 보세요.`}
       </p>
 
