@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
 import { createRound, decide, viewRound } from "./api";
 import { CandleChart } from "./components/CandleChart";
@@ -45,6 +45,8 @@ export default function App() {
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
+  const decisionSeqRef = useRef(0);
 
   const startRound = useCallback(async () => {
     setPhase("loading");
@@ -74,9 +76,10 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (inFlight || cancelled) return;
       inFlight = true;
+      const seq = decisionSeqRef.current;
       void viewRound(roundId)
         .then((res) => {
-          if (cancelled) return;
+          if (cancelled || decisionSeqRef.current !== seq) return;
           if (res.new_bars.length > 0) {
             setBars((previous) => [...previous, ...res.new_bars]);
           }
@@ -108,6 +111,7 @@ export default function App() {
 
   const handleDecide = async (action: UserAction) => {
     if (!round || busy) return;
+    const seq = ++decisionSeqRef.current;
     setBusy(true);
     setError(null);
     try {
@@ -131,8 +135,10 @@ export default function App() {
         }
       }
       if (res.result) setMarkers(buildResultMarkers(res.result));
+      if (decisionSeqRef.current !== seq) return;
       setView(res);
-      setPhase("revealed");
+      // 매수는 "long"을 유지해야 봉이 계속 흐르고 매도 버튼이 활성화된다.
+      setPhase(res.status);
     } catch (err) {
       setError(messageOf(err));
     } finally {
