@@ -26,6 +26,7 @@ def build_result(
     holding_bars: int = 0,
     auto_closed: bool = False,
     slippage_pct: float = 0.0,
+    game_days: int = 0,
 ) -> DecisionResult:
     """해답 계산. PASS는 entry_price가 None이고 exit_price가 결정 시점 가격이다.
 
@@ -79,6 +80,7 @@ def build_result(
         best_return_pct=best_return,
         worst_return_pct=worst_return,
         future_days=future_days,
+        game_days=game_days,
         verdict=verdict,
         tone=tone,
         auto_closed=auto_closed,

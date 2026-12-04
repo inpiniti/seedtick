@@ -112,6 +112,7 @@ async def test_buy_then_sell_reveals_future(service):
     assert sold.result.exit_time == state.bars[state.decision_idx + 10].time
     assert sold.result.future_bars
     assert len(sold.result.future_bars) == state.end_idx - (state.decision_idx + 10)
+    assert sold.result.game_days == state.end_idx - state.decision_idx + 1
     assert sold.remaining_bars == 0
     assert sold.result.identity is not None
     assert sold.result.identity.symbol == "AAPL"
@@ -314,6 +315,29 @@ async def test_manual_buy_then_last_bar_auto_sells(service):
     assert bought.result is not None
     assert bought.result.action == "AUTO_SELL"
     assert bought.result.entry_price is not None
+
+
+@pytest.mark.asyncio
+async def test_benchmark_computes_sp500_10y_return_and_caches(monkeypatch):
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
+    calls = []
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        calls.append((symbol, range_period, interval))
+        return raw_daily
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    svc = TimingService()
+
+    first = await svc.benchmark()
+    second = await svc.benchmark()
+
+    assert first.symbol == "SPY"
+    assert first.years == 10
+    assert first.return_pct == 259.9
+    assert first.start_date == "2016-01-04"
+    assert second == first
+    assert calls == [("SPY", "10y", "1d")]
 
 
 @pytest.mark.asyncio

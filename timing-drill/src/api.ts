@@ -1,4 +1,11 @@
-import type { Interval, RoundCreated, TimingMode, UserAction, ViewResponse } from "./types";
+import type {
+  BenchmarkInfo,
+  Interval,
+  RoundCreated,
+  TimingMode,
+  UserAction,
+  ViewResponse,
+} from "./types";
 
 const ANALYZER_URL = "https://younginpiniti-coin-bridge.hf.space";
 
@@ -28,6 +35,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return (await response.json()) as T;
+}
+
+/** 최종 승패 비교 기준: S&P 500 10년 가격 상승률. */
+export function fetchBenchmark(): Promise<BenchmarkInfo> {
+  return request<BenchmarkInfo>("/api/timing/benchmark");
 }
 
 export function createRound(

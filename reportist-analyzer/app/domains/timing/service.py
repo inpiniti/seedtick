@@ -14,6 +14,7 @@ from typing import Literal
 
 from app.domains.screener.chart_service import ChartService
 from app.domains.timing.models import (
+    BenchmarkResponse,
     DecisionResult,
     Interval,
     RoundCreated,
@@ -50,6 +51,11 @@ ROUND_TTL_SECONDS = 1800
 MAX_ROUNDS = 200
 RAW_CACHE_TTL_SECONDS = 3600
 RAW_CACHE_MAX = 120
+
+# S&P 500 10년 상승률 벤치마크 (SPY 가격). 하루 한 번만 재조회한다.
+BENCHMARK_SYMBOL = "SPY"
+BENCHMARK_RANGE = "10y"
+BENCHMARK_TTL_SECONDS = 24 * 60 * 60
 
 # Yahoo가 제공하는 기간 제한에 맞춰 간격별 데이터 범위를 둔다.
 # 일봉은 10년치를 받아 전체 구간에서 시점을 뽑는다.
@@ -98,6 +104,7 @@ class TimingService:
     def __init__(self) -> None:
         self._rounds: dict[str, RoundState] = {}
         self._raw_cache: dict[RawCacheKey, tuple[float, dict]] = {}
+        self._benchmark_cache: tuple[float, BenchmarkResponse] | None = None
         self._chart = ChartService()
 
     # ── 데이터 수집 ──────────────────────────────────────────────────
@@ -216,6 +223,32 @@ class TimingService:
             slippage_pct=SLIPPAGE_PCT,
         )
 
+    async def benchmark(self) -> BenchmarkResponse:
+        """S&P 500(SPY) 10년 가격 상승률을 계산해 캐시한다."""
+        now = time.monotonic()
+        cached = self._benchmark_cache
+        if cached and now - cached[0] < BENCHMARK_TTL_SECONDS:
+            return cached[1]
+
+        raw = await self._fetch_raw(BENCHMARK_SYMBOL, BENCHMARK_RANGE, "1d")
+        bars = parse_daily_bars(raw, "US")
+        if len(bars) < 2:
+            raise ValueError("S&P 500 10년 기준을 만들 일봉이 부족해요.")
+        first, last = bars[0], bars[-1]
+        if first.close <= 0:
+            raise ValueError("S&P 500 기준 시작 가격이 올바르지 않아요.")
+
+        result = BenchmarkResponse(
+            symbol=BENCHMARK_SYMBOL,
+            name="S&P 500",
+            years=10,
+            return_pct=round((last.close / first.close - 1) * 100, 2),
+            start_date=first.label,
+            end_date=last.label,
+        )
+        self._benchmark_cache = (now, result)
+        return result
+
     # ── 내부 헬퍼 ────────────────────────────────────────────────────
     def _get_round(self, round_id: str) -> RoundState:
         state = self._rounds.get(round_id)
@@ -286,6 +319,7 @@ class TimingService:
             holding_bars=idx - state.entry_idx if is_sell and state.entry_idx is not None else 0,
             auto_closed=auto_closed,
             slippage_pct=SLIPPAGE_PCT,
+            game_days=state.end_idx - state.decision_idx + 1,
         )
         result.identity = RoundIdentity(
             symbol=state.symbol,

@@ -53,6 +53,8 @@ class DecisionResult(BaseModel):
     best_return_pct: float
     worst_return_pct: float
     future_days: int
+    # 라운드에서 진행한 거래일 수 (일봉 기준). 10년 챌린지 누적 일수에 더한다.
+    game_days: int = 0
     verdict: str
     tone: Literal["good", "ok", "miss"]
     auto_closed: bool = False
@@ -89,6 +91,17 @@ class ViewResponse(BaseModel):
     remaining_bars: int
     entry_price: float | None = None
     result: DecisionResult | None = None
+
+
+class BenchmarkResponse(BaseModel):
+    """S&P 500 10년 가격 상승률. 클라이언트가 최종 승패를 비교하는 기준."""
+
+    symbol: str
+    name: str
+    years: int
+    return_pct: float
+    start_date: str
+    end_date: str
 
 
 class RoundRequest(BaseModel):

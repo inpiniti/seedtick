@@ -6,6 +6,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app.domains.timing.models import (
+    BenchmarkResponse,
     DecisionRequest,
     RoundCreated,
     RoundRequest,
@@ -14,6 +15,18 @@ from app.domains.timing.models import (
 from app.domains.timing.service import timing_service
 
 router = APIRouter(prefix="/api/timing", tags=["timing"])
+
+
+@router.get(
+    "/benchmark",
+    response_model=BenchmarkResponse,
+    summary="S&P 500 10년 상승률 (최종 승패 기준)",
+)
+async def get_benchmark() -> BenchmarkResponse:
+    try:
+        return await timing_service.benchmark()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"벤치마크를 불러오지 못했어요: {exc}") from exc
 
 
 @router.post("/rounds", response_model=RoundCreated, summary="타이밍 연습 라운드 시작 (과거 봉만 제공)")

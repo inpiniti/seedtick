@@ -44,6 +44,8 @@ export interface DecisionResult {
   best_return_pct: number;
   worst_return_pct: number;
   future_days: number;
+  /** 이 라운드에서 진행한 거래일 수. 누적 일수에 더해 10년 완주를 판단한다. */
+  game_days: number;
   verdict: string;
   tone: Tone;
   auto_closed: boolean;
@@ -65,6 +67,15 @@ export interface RoundCreated {
   replay_bars: number;
   total_bars: number;
   slippage_pct: number;
+}
+
+export interface BenchmarkInfo {
+  symbol: string;
+  name: string;
+  years: number;
+  return_pct: number;
+  start_date: string;
+  end_date: string;
 }
 
 export interface ViewResponse {

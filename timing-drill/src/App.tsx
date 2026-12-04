@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
-import { advanceRound, createRound, decide, viewRound } from "./api";
+import { advanceRound, createRound, decide, fetchBenchmark, viewRound } from "./api";
 import { CandleChart } from "./components/CandleChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { RevealPanel } from "./components/RevealPanel";
 import { MA_LINES } from "./ma";
-import type { Bar, DecisionResult, RoundCreated, TimingMode, UserAction, ViewResponse } from "./types";
+import type {
+  Bar,
+  BenchmarkInfo,
+  DecisionResult,
+  RoundCreated,
+  TimingMode,
+  UserAction,
+  ViewResponse,
+} from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
 
@@ -58,6 +66,18 @@ function labelAt(bars: Bar[], time: number | null): string | null {
 }
 
 const INITIAL_CAPITAL_KRW = 10_000_000;
+const TRADING_DAYS_PER_YEAR = 250;
+/** 10년 챌린지 종료 시점. 거래일 2,500일 ≈ 10년. */
+const GAME_TOTAL_DAYS = TRADING_DAYS_PER_YEAR * 10;
+/** 벤치마크 조회 실패 시 쓰는 S&P 500 10년 가격 상승 추정치. */
+const FALLBACK_BENCHMARK: BenchmarkInfo = {
+  symbol: "SPY",
+  name: "S&P 500 (추정)",
+  years: 10,
+  return_pct: 200,
+  start_date: "",
+  end_date: "",
+};
 
 function signedPct(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
@@ -74,14 +94,16 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드에도 그대로 유지한다.
   const [selectedMode, setSelectedMode] = useState<TimingMode>("1s");
-  // 다음 라운드로 넘어가도 자산은 브라우저 세션 동안 유지한다.
+  // 다음 라운드로 넘어가도 자산과 진행 일수는 브라우저 세션 동안 유지한다.
   const [capitalKrw, setCapitalKrw] = useState(INITIAL_CAPITAL_KRW);
+  const [cumulativeDays, setCumulativeDays] = useState(0);
+  const [benchmark, setBenchmark] = useState<BenchmarkInfo>(FALLBACK_BENCHMARK);
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
   const settledRoundsRef = useRef<Set<string>>(new Set());
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
   const decisionSeqRef = useRef(0);
 
-  const startRound = useCallback(async () => {
+  const startRound = useCallback(async (nextCapital?: number) => {
     setPhase("loading");
     setError(null);
     setRound(null);
@@ -90,7 +112,7 @@ export default function App() {
     setMarkers([]);
     setRevealView("full");
     try {
-      const created = await createRound("1d", capitalKrw, selectedMode);
+      const created = await createRound("1d", nextCapital ?? capitalKrw, selectedMode);
       setRound(created);
       setBars(created.context_bars);
       setPhase("playing");
@@ -99,6 +121,20 @@ export default function App() {
       setPhase("idle");
     }
   }, [capitalKrw, selectedMode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchBenchmark()
+      .then((info) => {
+        if (!cancelled) setBenchmark(info);
+      })
+      .catch(() => {
+        // 조회 실패 시 추정치를 그대로 사용해 승패 판정은 가능하게 둔다.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
@@ -151,6 +187,8 @@ export default function App() {
     if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
     settledRoundsRef.current.add(round.round_id);
     setCapitalKrw((previous) => Math.max(0, previous + result.pnl_krw));
+    // 구버전 분석기는 game_days를 보내지 않으므로 일봉 기본 재생 구간(120일)으로 대체한다.
+    setCumulativeDays((previous) => previous + (result.game_days || 120));
   }, [result, round]);
 
   const handleDecide = async (action: UserAction) => {
@@ -221,12 +259,22 @@ export default function App() {
   const totalReturnPct = ((capitalKrw - INITIAL_CAPITAL_KRW) / INITIAL_CAPITAL_KRW) * 100;
   const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
   const slippagePct = round?.slippage_pct ?? 0.5;
+  const gameOver = cumulativeDays >= GAME_TOTAL_DAYS;
+  const gameProgressPct = Math.min(100, (cumulativeDays / GAME_TOTAL_DAYS) * 100);
+  const isWinner = totalReturnPct > benchmark.return_pct;
 
   const identity = revealed ? result?.identity ?? null : null;
   const shownSymbol = identity?.symbol ?? "???";
   const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
   const marketLabel = identity ? (identity.market === "KR" ? "한국" : "미국") : "비공개";
   const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
+
+  const handleRestart = () => {
+    settledRoundsRef.current.clear();
+    setCapitalKrw(INITIAL_CAPITAL_KRW);
+    setCumulativeDays(0);
+    void startRound(INITIAL_CAPITAL_KRW);
+  };
 
   return (
     <main className="app">
@@ -244,8 +292,27 @@ export default function App() {
         <span className="account-label">내 자산</span>
         <strong className="account-value">{capitalKrw.toLocaleString("ko-KR")}원</strong>
         <span className={`account-return ${returnTone}`}>누적 {signedPct(totalReturnPct)}</span>
-        <span className="account-note">매수·매도 슬리피지 {slippagePct}%</span>
+        <span className="account-days">
+          누적 <strong>{cumulativeDays.toLocaleString("ko-KR")}일</strong>
+          <span className="account-days-total">
+            {" "}
+            / 약 10년({GAME_TOTAL_DAYS.toLocaleString("ko-KR")}일)
+          </span>
+        </span>
+        <span className="account-note">
+          S&P 500 10년 {signedPct(benchmark.return_pct)} · 슬리피지 {slippagePct}%
+        </span>
       </section>
+      <div
+        className="game-progress"
+        role="progressbar"
+        aria-label="10년 챌린지 진행률"
+        aria-valuenow={cumulativeDays}
+        aria-valuemin={0}
+        aria-valuemax={GAME_TOTAL_DAYS}
+      >
+        <div className="game-progress-fill" style={{ width: `${gameProgressPct}%` }} />
+      </div>
 
       {error && (
         <div className="error-banner" role="alert">
@@ -259,7 +326,11 @@ export default function App() {
       {phase === "idle" && (
         <section className="start-card">
           <h2>어떤 속도로 연습할까요?</h2>
-          <p>일봉 120봉을 과거 컨텍스트로 보여드리고, 최대 10년 전까지 랜덤으로 시점을 골라요. 원하는 진행 방식을 고르면 바로 시작해요. 실제 주문은 나가지 않아요.</p>
+          <p>
+            일봉 120봉을 과거 컨텍스트로 보여드리고, 최대 10년 전까지 랜덤으로 시점을 골라요. 누적{" "}
+            {GAME_TOTAL_DAYS.toLocaleString("ko-KR")}거래일(약 10년)을 채우면 게임이 끝나고, S&P 500
+            10년 상승률보다 높으면 승리예요. 실제 주문은 나가지 않아요.
+          </p>
           <div className="mode-select" role="radiogroup" aria-label="봉 진행 방식">
             {MODES.map((option) => (
               <button
@@ -381,9 +452,15 @@ export default function App() {
                 entryLabel={entryLabel}
                 exitLabel={exitLabel}
                 capitalKrw={capitalKrw}
+                cumulativeDays={cumulativeDays}
+                totalDays={GAME_TOTAL_DAYS}
                 totalReturnPct={totalReturnPct}
+                benchmark={benchmark}
+                gameOver={gameOver}
+                isWinner={isWinner}
                 slippagePct={slippagePct}
                 onNext={() => void startRound()}
+                onRestart={handleRestart}
               />
             ) : (
               <DecisionBar
@@ -400,7 +477,7 @@ export default function App() {
       )}
 
       <footer>
-        시드 1천만원 · 매수·매도 슬리피지 0.5% · 자산은 라운드 간 유지돼요 · 새로고침하면 초기화돼요
+        시드 1천만원 · 매수·매도 슬리피지 0.5% · 자산·일수는 라운드 간 유지돼요 · 새로고침하면 초기화돼요
       </footer>
     </main>
   );

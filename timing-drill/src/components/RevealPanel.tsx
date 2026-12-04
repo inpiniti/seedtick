@@ -1,13 +1,19 @@
-import type { DecisionResult, Tone } from "../types";
+import type { BenchmarkInfo, DecisionResult, Tone } from "../types";
 
 interface RevealPanelProps {
   result: DecisionResult;
   entryLabel: string | null;
   exitLabel: string | null;
   capitalKrw: number;
+  cumulativeDays: number;
+  totalDays: number;
   totalReturnPct: number;
+  benchmark: BenchmarkInfo;
+  gameOver: boolean;
+  isWinner: boolean;
   slippagePct: number;
   onNext: () => void;
+  onRestart: () => void;
 }
 
 const TONE_LABEL: Record<Tone, string> = {
@@ -25,9 +31,15 @@ export function RevealPanel({
   entryLabel,
   exitLabel,
   capitalKrw,
+  cumulativeDays,
+  totalDays,
   totalReturnPct,
+  benchmark,
+  gameOver,
+  isWinner,
   slippagePct,
   onNext,
+  onRestart,
 }: RevealPanelProps) {
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlText = isSell
@@ -45,6 +57,25 @@ export function RevealPanel({
           {result.identity.market === "KR" ? "한국" : "미국"} · {result.identity.decision_time}
         </p>
       )}
+
+      {gameOver && (
+        <div className={`game-over ${isWinner ? "win" : "lose"}`} role="status">
+          <p className="game-over-label">10년 완주 결과</p>
+          <strong className="game-over-verdict">{isWinner ? "승리" : "패배"}</strong>
+          <p className="game-over-compare">
+            내 누적 수익률 <strong>{signed(totalReturnPct, "%")}</strong> vs S&P 500 10년{" "}
+            <strong>{signed(benchmark.return_pct, "%")}</strong>
+          </p>
+          <p className="game-over-note">
+            {benchmark.name} 기준 · 누적 {cumulativeDays.toLocaleString("ko-KR")}일
+            {benchmark.start_date ? ` (${benchmark.start_date} ~ ${benchmark.end_date})` : " (추정치)"}
+          </p>
+          <button type="button" className="action-button primary next-button" onClick={onRestart}>
+            새 게임 시작하기
+          </button>
+        </div>
+      )}
+
       <div className="trade-path">
         <div className={`trade-point${isSell ? " entry" : ""}`}>
           <span className="trade-label">매수</span>
@@ -102,6 +133,14 @@ export function RevealPanel({
           <strong className="reveal-value">{capitalKrw.toLocaleString("ko-KR")}원</strong>
         </div>
         <div className="reveal-item">
+          <span className="reveal-label">누적 기간</span>
+          <strong className="reveal-value">{cumulativeDays.toLocaleString("ko-KR")}일</strong>
+          <span className="reveal-sub">
+            약 {(cumulativeDays / (totalDays / 10)).toFixed(1)}년 · 목표{" "}
+            {totalDays.toLocaleString("ko-KR")}일
+          </span>
+        </div>
+        <div className="reveal-item">
           <span className="reveal-label">누적 수익률</span>
           <strong className={`reveal-value ${returnTone}`}>{signed(totalReturnPct, "%")}</strong>
         </div>
@@ -113,9 +152,11 @@ export function RevealPanel({
           : `${result.exit_price.toLocaleString("ko-KR")}에서 넘겼어요. 이후 가격이 어떻게 움직였는지 위 차트에서 확인해 보세요.`}
       </p>
 
-      <button type="button" className="action-button primary next-button" onClick={onNext}>
-        다음 라운드 시작하기
-      </button>
+      {!gameOver && (
+        <button type="button" className="action-button primary next-button" onClick={onNext}>
+          다음 라운드 시작하기
+        </button>
+      )}
     </section>
   );
 }
