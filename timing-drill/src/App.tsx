@@ -101,12 +101,9 @@ export default function App() {
   const result = view?.result ?? null;
 
   useEffect(() => {
-    if (!result) return;
-    setBars((previous) => {
-      const lastTime = previous[previous.length - 1]?.time ?? -1;
-      const future = result.future_bars.filter((bar) => bar.time > lastTime);
-      return future.length > 0 ? [...previous, ...future] : previous;
-    });
+    if (!result || result.reveal_bars.length === 0) return;
+    // 결정 후에만 실제 날짜·시간 축으로 바꿔 다시 그린다.
+    setBars(result.reveal_bars);
   }, [result]);
 
   const handleDecide = async (action: UserAction) => {
@@ -144,10 +141,16 @@ export default function App() {
   };
 
   const currentPrice = view?.current_price ?? round?.decision_price ?? 0;
-  const currentTime = view?.current_time ?? round?.decision_time ?? "";
+  const currentTime = view?.current_time ?? "지금";
   const remainingBars = view?.remaining_bars ?? round?.replay_bars ?? 0;
   const holding = phase === "long";
   const revealed = phase === "revealed";
+
+  const identity = revealed ? result?.identity ?? null : null;
+  const shownSymbol = identity?.symbol ?? "???";
+  const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
+  const marketLabel = identity ? (identity.market === "KR" ? "한국" : "미국") : "비공개";
+  const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
 
   return (
     <main className="app">
@@ -192,16 +195,16 @@ export default function App() {
         <>
           <section className="round-head">
             <div className="round-title">
-              <strong className="symbol">{round.symbol}</strong>
-              <span className="stock-name">{round.name}</span>
-              <span className={`market-badge ${round.market.toLowerCase()}`}>
-                {round.market === "KR" ? "한국" : "미국"}
+              <strong className="symbol">{shownSymbol}</strong>
+              <span className="stock-name">{shownName}</span>
+              <span className={`market-badge ${identity?.market.toLowerCase() ?? "hidden"}`}>
+                {marketLabel}
               </span>
             </div>
             <div className="round-stats">
               <span className="stat">
-                <span className="stat-label">현재 시각</span>
-                <strong>{currentTime}</strong>
+                <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
+                <strong>{identity?.decision_time ?? currentTime}</strong>
               </span>
               <span className="stat">
                 <span className="stat-label">현재가</span>
@@ -223,18 +226,16 @@ export default function App() {
               <h2>최근 120일 큰 흐름</h2>
               <span className="card-caption">동그라미가 지금 시점이에요</span>
             </div>
-            <DailyContextChart
-              dailyBars={round.daily_bars}
-              decisionTime={round.decision_time}
-              resetKey={round.round_id}
-            />
+            <DailyContextChart dailyBars={round.daily_bars} resetKey={round.round_id} />
           </section>
 
           <section className="chart-card">
             <div className="card-head">
               <h2>5분봉 · 1봉 = 1초</h2>
               <span className="card-caption">
-                {revealed ? "해답 공개 — 이후 흐름까지 모두 표시했어요" : "미래 캔들은 아직 없어요"}
+                {revealed
+                  ? "해답 공개 — 실제 날짜와 종목도 함께 공개했어요"
+                  : "종목·날짜·미래 캔들은 결정 후 공개해요"}
               </span>
             </div>
             <CandleChart
@@ -242,7 +243,8 @@ export default function App() {
               markers={markers}
               entryPrice={view?.entry_price ?? result?.entry_price ?? null}
               revealed={revealed}
-              resetKey={round.round_id}
+              resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
+              labelByTime={labelByTime}
             />
           </section>
 

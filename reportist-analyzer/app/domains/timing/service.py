@@ -17,10 +17,17 @@ from app.domains.screener.chart_service import ChartService
 from app.domains.timing.models import (
     DecisionResult,
     RoundCreated,
+    RoundIdentity,
     TimingBar,
     ViewResponse,
 )
-from app.domains.timing.session import parse_bars, parse_daily_bars, pick_start_index
+from app.domains.timing.session import (
+    mask_bars,
+    parse_bars,
+    parse_daily_bars,
+    pick_start_index,
+    relative_label,
+)
 from app.domains.timing.universe import pick_symbol
 from app.domains.timing.verdict import build_result
 
@@ -135,15 +142,17 @@ class TimingService:
                 self._rounds.pop(old_id, None)
 
         decision_bar = bars[start_idx]
+        daily_anchor = next(
+            (i for i, bar in enumerate(daily_bars) if bar.label.endswith(decision_bar.label[:5])),
+            0,
+        )
         return RoundCreated(
             round_id=round_id,
-            symbol=symbol,
-            name=name,
-            market=selected_market,
-            decision_time=decision_bar.label,
             decision_price=round(decision_bar.close, 2),
-            context_bars=bars[state.context_start : start_idx + 1],
-            daily_bars=daily_bars,
+            context_bars=mask_bars(
+                bars[state.context_start : start_idx + 1], state.context_start, start_idx
+            ),
+            daily_bars=mask_bars(daily_bars, 0, daily_anchor, prefix="D"),
             speed_ms=SPEED_MS,
             capital_krw=CAPITAL_KRW,
             fx_rate=USD_KRW,
@@ -177,7 +186,7 @@ class TimingService:
             status=state.status,
             new_bars=new_bars,
             current_price=round(current.close, 2),
-            current_time=current.label,
+            current_time=relative_label(state.cursor, state.decision_idx),
             elapsed_bars=state.cursor - state.decision_idx,
             remaining_bars=max(0, state.end_idx - state.cursor),
             entry_price=state.entry_price,
@@ -203,6 +212,13 @@ class TimingService:
             holding_bars=idx - state.entry_idx if is_sell and state.entry_idx is not None else 0,
             auto_closed=auto_closed,
         )
+        result.identity = RoundIdentity(
+            symbol=state.symbol,
+            name=state.name,
+            market=state.market,
+            decision_time=state.bars[state.decision_idx].label,
+        )
+        result.reveal_bars = list(state.bars)
         state.status = "revealed"
         state.result = result
         state.cursor = state.end_idx
@@ -217,7 +233,8 @@ class TimingService:
             return self._response(state, [])
 
         allowed = self._allowed_idx(state, current_now)
-        new_bars = state.bars[state.cursor + 1 : allowed + 1]
+        start = state.cursor + 1
+        new_bars = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
         state.cursor = allowed
 
         if allowed >= state.end_idx:
@@ -240,7 +257,8 @@ class TimingService:
 
         current_now = now if now is not None else time.monotonic()
         allowed = self._allowed_idx(state, current_now)
-        catchup = state.bars[state.cursor + 1 : allowed + 1]
+        start = state.cursor + 1
+        catchup = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
         state.cursor = allowed
 
         if action == "BUY":

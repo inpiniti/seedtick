@@ -14,8 +14,16 @@ export type Tone = "good" | "ok" | "miss";
 export type DecisionAction = "SELL" | "PASS" | "AUTO_SELL" | "AUTO_PASS";
 export type UserAction = "BUY" | "SELL" | "PASS";
 
+export interface RoundIdentity {
+  symbol: string;
+  name: string;
+  market: "KR" | "US";
+  decision_time: string;
+}
+
 export interface DecisionResult {
   action: DecisionAction;
+  identity: RoundIdentity | null;
   entry_price: number | null;
   entry_time: number | null;
   exit_price: number;
@@ -32,14 +40,11 @@ export interface DecisionResult {
   tone: Tone;
   auto_closed: boolean;
   future_bars: Bar[];
+  reveal_bars: Bar[];
 }
 
 export interface RoundCreated {
   round_id: string;
-  symbol: string;
-  name: string;
-  market: "KR" | "US";
-  decision_time: string;
   decision_price: number;
   context_bars: Bar[];
   daily_bars: Bar[];

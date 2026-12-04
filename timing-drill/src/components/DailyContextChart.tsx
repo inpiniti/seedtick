@@ -15,11 +15,10 @@ import type { Bar } from "../types";
 
 interface DailyContextChartProps {
   dailyBars: Bar[];
-  decisionTime: string;
   resetKey: string;
 }
 
-export function DailyContextChart({ dailyBars, decisionTime, resetKey }: DailyContextChartProps) {
+export function DailyContextChart({ dailyBars, resetKey }: DailyContextChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -78,8 +77,7 @@ export function DailyContextChart({ dailyBars, decisionTime, resetKey }: DailyCo
     series.setData(dailyBars.map((bar) => ({ time: bar.time as UTCTimestamp, value: bar.close })));
     markersRef.current?.setMarkers([]);
 
-    const targetDate = decisionTime.slice(0, 5);
-    const target = dailyBars.find((bar) => bar.label.endsWith(targetDate));
+    const target = dailyBars.find((bar) => bar.label === "D0");
     const markers: SeriesMarker<Time>[] = target
       ? [
           {
@@ -99,7 +97,7 @@ export function DailyContextChart({ dailyBars, decisionTime, resetKey }: DailyCo
       markersRef.current.setMarkers(markers);
     }
     chart.timeScale().fitContent();
-  }, [dailyBars, decisionTime, resetKey]);
+  }, [dailyBars, resetKey]);
 
   return <div ref={containerRef} className="daily-chart" />;
 }

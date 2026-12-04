@@ -1,6 +1,6 @@
 """타이밍 연습 도메인 모델 (Pydantic).
 
-미래 캔드는 결정(매도/패스) 이전에 절대 직렬화하지 않는다.
+결정(매도/패스) 이전에는 미래 캔들뿐 아니라 종목·시장·날짜도 절대 직렬화하지 않는다.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 
 class TimingBar(BaseModel):
-    """ 차트 한 봉. time은 epoch 초, label은 거래소 현지 시간 문자열. """
+    """차트 한 봉. time은 epoch 초, label은 결정 전에는 상대 라벨(T-120 등)이다."""
 
     time: int
     label: str
@@ -21,10 +21,20 @@ class TimingBar(BaseModel):
     volume: int
 
 
+class RoundIdentity(BaseModel):
+    """결정 이후에만 공개되는 종목·시점 정보."""
+
+    symbol: str
+    name: str
+    market: Literal["KR", "US"]
+    decision_time: str
+
+
 class DecisionResult(BaseModel):
     """매도·패스 이후에만 공개되는 해답."""
 
     action: Literal["SELL", "PASS", "AUTO_SELL", "AUTO_PASS"]
+    identity: RoundIdentity | None = None
     entry_price: float | None = None
     entry_time: int | None = None
     exit_price: float
@@ -41,16 +51,13 @@ class DecisionResult(BaseModel):
     tone: Literal["good", "ok", "miss"]
     auto_closed: bool = False
     future_bars: list[TimingBar] = Field(default_factory=list)
+    reveal_bars: list[TimingBar] = Field(default_factory=list)
 
 
 class RoundCreated(BaseModel):
-    """라운드 생성 응답: 과거 봉만 포함한다."""
+    """라운드 생성 응답: 과거 봉만, 식별 정보 없이 제공한다."""
 
     round_id: str
-    symbol: str
-    name: str
-    market: Literal["KR", "US"]
-    decision_time: str
     decision_price: float
     context_bars: list[TimingBar]
     daily_bars: list[TimingBar]

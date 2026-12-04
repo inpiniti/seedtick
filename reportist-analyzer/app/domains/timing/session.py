@@ -116,6 +116,38 @@ def parse_daily_bars(raw: dict, market: str) -> list[TimingBar]:
     return bars
 
 
+def relative_label(index: int, anchor: int, prefix: str = "T") -> str:
+    """결정 시점을 0으로 두고 상대 라벨을 만든다 (T-120, T+3, 지금)."""
+    delta = index - anchor
+    if delta == 0:
+        return "지금" if prefix == "T" else f"{prefix}0"
+    return f"{prefix}{delta:+d}"
+
+
+PLAY_TIME_BASE = 1_000_000
+
+
+def mask_bars(
+    bars: list[TimingBar],
+    start_index: int,
+    anchor: int,
+    prefix: str = "T",
+) -> list[TimingBar]:
+    """실제 날짜·시각과 epoch를 모두 가린 복사본을 반환한다.
+
+    결정 전 응답에는 상대 라벨과 인덱스 기반 가짜 시간만 실린다.
+    """
+    return [
+        bar.model_copy(
+            update={
+                "label": relative_label(start_index + i, anchor, prefix),
+                "time": PLAY_TIME_BASE + start_index + i,
+            }
+        )
+        for i, bar in enumerate(bars)
+    ]
+
+
 def pick_start_index(
     total_bars: int,
     context_bars: int,

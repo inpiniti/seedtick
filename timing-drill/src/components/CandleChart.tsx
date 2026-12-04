@@ -21,6 +21,7 @@ interface CandleChartProps {
   entryPrice: number | null;
   revealed: boolean;
   resetKey: string;
+  labelByTime: Map<number, string>;
 }
 
 function toCandle(bar: Bar) {
@@ -33,13 +34,25 @@ function toCandle(bar: Bar) {
   };
 }
 
-export function CandleChart({ bars, markers, entryPrice, revealed, resetKey }: CandleChartProps) {
+export function CandleChart({
+  bars,
+  markers,
+  entryPrice,
+  revealed,
+  resetKey,
+  labelByTime,
+}: CandleChartProps) {
+  const labelsRef = useRef(labelByTime);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
+
+  useEffect(() => {
+    labelsRef.current = labelByTime;
+  }, [labelByTime]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -67,6 +80,7 @@ export function CandleChart({ bars, markers, entryPrice, revealed, resetKey }: C
         borderColor: "#e5e8eb",
         timeVisible: true,
         secondsVisible: false,
+        tickMarkFormatter: (time: Time) => labelsRef.current.get(Number(time)) ?? "",
         rightOffset: 3,
         barSpacing: 6,
       },

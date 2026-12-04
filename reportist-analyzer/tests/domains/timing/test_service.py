@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.domains.timing.service import TimingService
+from app.domains.timing.session import PLAY_TIME_BASE
 
 ET = ZoneInfo("America/New_York")
 BARS_COUNT = 600
@@ -66,11 +67,17 @@ async def test_create_round_only_exposes_past(service):
     state = service._rounds[created.round_id]
 
     assert len(created.context_bars) == 121
-    assert created.context_bars[-1].time == state.bars[state.decision_idx].time
     assert created.decision_price == state.bars[state.decision_idx].close
     assert not hasattr(created, "future_bars")
+    assert not hasattr(created, "symbol")
+    assert not hasattr(created, "name")
+    assert not hasattr(created, "market")
+    assert not hasattr(created, "decision_time")
+    assert created.context_bars[-1].label == "지금"
+    assert created.context_bars[-1].time == PLAY_TIME_BASE + state.decision_idx
+    assert created.context_bars[0].label == "T-120"
+    assert any(bar.label == "D0" for bar in created.daily_bars)
     assert state.end_idx - state.decision_idx > 150
-    assert created.daily_bars
 
 
 @pytest.mark.asyncio
@@ -82,6 +89,9 @@ async def test_buy_then_sell_reveals_future(service):
 
     viewed = service.view(rid, now=base + 2)
     assert len(viewed.new_bars) == 2
+    assert viewed.new_bars[0].label == "T+1"
+    assert viewed.new_bars[0].time == PLAY_TIME_BASE + state.decision_idx + 1
+    assert viewed.current_time == "T+2"
     assert viewed.result is None
     assert viewed.status == "playing"
 
@@ -99,6 +109,11 @@ async def test_buy_then_sell_reveals_future(service):
     assert sold.result.future_bars
     assert len(sold.result.future_bars) == state.end_idx - (state.decision_idx + 10)
     assert sold.remaining_bars == 0
+    assert sold.result.identity is not None
+    assert sold.result.identity.symbol == "AAPL"
+    assert sold.result.identity.decision_time == state.bars[state.decision_idx].label
+    assert len(sold.result.reveal_bars) == len(state.bars)
+    assert sold.result.reveal_bars[0].time == state.bars[0].time
 
     after = service.view(rid, now=base + 20)
     assert after.new_bars == []

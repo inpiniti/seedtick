@@ -23,6 +23,12 @@ export function RevealPanel({ result, onNext }: RevealPanelProps) {
 
   return (
     <section className={`reveal tone-${result.tone}`} aria-label="해답">
+      {result.identity && (
+        <p className="reveal-identity">
+          {result.identity.symbol} · {result.identity.name} ·{" "}
+          {result.identity.market === "KR" ? "한국" : "미국"} · {result.identity.decision_time}
+        </p>
+      )}
       <div className="reveal-head">
         <span className="tone-badge">{TONE_LABEL[result.tone]}</span>
         <p className="reveal-verdict">{result.verdict}</p>
