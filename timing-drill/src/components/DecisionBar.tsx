@@ -3,14 +3,15 @@ import type { UserAction } from "../types";
 interface DecisionBarProps {
   status: "playing" | "long";
   busy: boolean;
+  slippagePct: number;
   onDecide: (action: UserAction) => void;
 }
 
-export function DecisionBar({ status, busy, onDecide }: DecisionBarProps) {
+export function DecisionBar({ status, busy, slippagePct, onDecide }: DecisionBarProps) {
   const holding = status === "long";
   const hint = holding
-    ? "지금 가격으로 전량 매도해요."
-    : "지금 가격으로 전량 매수하거나, 그냥 넘어갈 수 있어요.";
+    ? `지금 가격에서 ${slippagePct}% 슬리피지를 반영해 전량 매도해요.`
+    : `지금 가격에서 ${slippagePct}% 슬리피지를 반영해 전량 매수하거나, 그냥 넘어갈 수 있어요.`;
 
   return (
     <section className="decision" aria-label="매매 결정">

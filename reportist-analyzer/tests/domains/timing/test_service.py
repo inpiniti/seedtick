@@ -172,6 +172,26 @@ async def test_server_clock_does_not_duplicate_bars(service):
 
 
 @pytest.mark.asyncio
+async def test_round_uses_client_capital_and_slippage(service):
+    created = await service.create_round(
+        market="US", rng=random.Random(7), capital_krw=5_000_000
+    )
+    state = service._rounds[created.round_id]
+    base = state.created_at
+
+    assert created.capital_krw == 5_000_000
+    assert created.slippage_pct == 0.5
+
+    service.decide(created.round_id, "BUY", now=base + 2)
+    sold = service.decide(created.round_id, "SELL", now=base + 5)
+    result = sold.result
+    assert result is not None
+    assert result.entry_fill_price == round(state.entry_price * 1.005, 2)
+    assert result.exit_fill_price == round(state.bars[state.decision_idx + 5].close * 0.995, 2)
+    assert result.pnl_krw == round(5_000_000 * result.pnl_pct / 100)
+
+
+@pytest.mark.asyncio
 async def test_created_round_carries_interval(monkeypatch):
     async def fake_fetch(self, symbol, range_period, interval):
         return make_raw(600, datetime(2026, 11, 2, 9, 30, tzinfo=ET), 300, SESSION_BARS)

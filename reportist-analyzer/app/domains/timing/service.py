@@ -37,6 +37,7 @@ CONTEXT_BARS = 120          # 라운드 시작 시 보여주는 과거 봉 (약 
 REPLAY_BARS = 150           # 라이브 재생 봉 수 (1봉 = 1초 → 2분 30초)
 SPEED_MS = 1000
 CAPITAL_KRW = 10_000_000
+SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
 USD_KRW = 1_350.0
 ROUND_TTL_SECONDS = 1800
 MAX_ROUNDS = 200
@@ -74,6 +75,7 @@ class RoundState:
     cursor: int
     end_idx: int
     created_at: float
+    capital_krw: int = CAPITAL_KRW
     status: Literal["playing", "long", "revealed"] = "playing"
     entry_idx: int | None = None
     entry_price: float | None = None
@@ -111,6 +113,7 @@ class TimingService:
         market: Literal["KR", "US", "ANY"] = "ANY",
         interval: Interval = "5m",
         rng: random.Random | None = None,
+        capital_krw: int | None = None,
     ) -> RoundCreated:
         """랜덤 종목·시점 라운드를 만들고 과거 봉만 반환한다."""
         self._purge(time.monotonic())
@@ -167,6 +170,7 @@ class TimingService:
             cursor=start_idx,
             end_idx=len(bars) - 1,
             created_at=time.monotonic(),
+            capital_krw=capital_krw if capital_krw is not None else CAPITAL_KRW,
         )
         self._rounds[round_id] = state
         if len(self._rounds) > MAX_ROUNDS:
@@ -189,10 +193,11 @@ class TimingService:
             ),
             daily_bars=mask_bars(daily_bars[: daily_anchor + 1], 0, daily_anchor, prefix="D"),
             speed_ms=SPEED_MS,
-            capital_krw=CAPITAL_KRW,
+            capital_krw=state.capital_krw,
             fx_rate=USD_KRW,
             replay_bars=replay_bars,
             total_bars=len(bars),
+            slippage_pct=SLIPPAGE_PCT,
         )
 
     # ── 내부 헬퍼 ────────────────────────────────────────────────────
@@ -249,9 +254,10 @@ class TimingService:
             exit_price=price,
             exit_time=state.bars[idx].time,
             future_bars=state.bars[idx + 1 :],
-            capital_krw=CAPITAL_KRW,
+            capital_krw=state.capital_krw,
             holding_bars=idx - state.entry_idx if is_sell and state.entry_idx is not None else 0,
             auto_closed=auto_closed,
+            slippage_pct=SLIPPAGE_PCT,
         )
         result.identity = RoundIdentity(
             symbol=state.symbol,

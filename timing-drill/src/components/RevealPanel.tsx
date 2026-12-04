@@ -4,6 +4,9 @@ interface RevealPanelProps {
   result: DecisionResult;
   entryLabel: string | null;
   exitLabel: string | null;
+  capitalKrw: number;
+  totalReturnPct: number;
+  slippagePct: number;
   onNext: () => void;
 }
 
@@ -17,11 +20,22 @@ function signed(value: number, suffix = ""): string {
   return `${value > 0 ? "+" : ""}${value.toLocaleString("ko-KR")}${suffix}`;
 }
 
-export function RevealPanel({ result, entryLabel, exitLabel, onNext }: RevealPanelProps) {
+export function RevealPanel({
+  result,
+  entryLabel,
+  exitLabel,
+  capitalKrw,
+  totalReturnPct,
+  slippagePct,
+  onNext,
+}: RevealPanelProps) {
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlText = isSell
     ? `${signed(result.pnl_pct, "%")} · ${signed(result.pnl_krw)}원`
     : "진입하지 않았어요";
+  const entryFill = result.entry_fill_price ?? result.entry_price;
+  const exitFill = result.exit_fill_price ?? result.exit_price;
+  const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
 
   return (
     <section className={`reveal tone-${result.tone}`} aria-label="해답">
@@ -35,9 +49,7 @@ export function RevealPanel({ result, entryLabel, exitLabel, onNext }: RevealPan
         <div className={`trade-point${isSell ? " entry" : ""}`}>
           <span className="trade-label">매수</span>
           <strong className="trade-price">
-            {isSell && result.entry_price !== null
-              ? result.entry_price.toLocaleString("ko-KR")
-              : "—"}
+            {isSell && entryFill !== null ? entryFill.toLocaleString("ko-KR") : "—"}
           </strong>
           <span className="trade-time">{isSell ? entryLabel ?? "" : "진입 없음"}</span>
         </div>
@@ -46,10 +58,18 @@ export function RevealPanel({ result, entryLabel, exitLabel, onNext }: RevealPan
         </span>
         <div className="trade-point exit">
           <span className="trade-label">{isSell ? "매도" : "패스"}</span>
-          <strong className="trade-price">{result.exit_price.toLocaleString("ko-KR")}</strong>
+          <strong className="trade-price">
+            {(isSell ? exitFill : result.exit_price).toLocaleString("ko-KR")}
+          </strong>
           <span className="trade-time">{exitLabel ?? ""}</span>
         </div>
       </div>
+
+      {isSell && (
+        <p className="slippage-note">
+          매수 +{slippagePct}% · 매도 −{slippagePct}% 슬리피지 반영 체결가예요.
+        </p>
+      )}
 
       <div className="reveal-head">
         <span className="tone-badge">{TONE_LABEL[result.tone]}</span>
@@ -77,11 +97,19 @@ export function RevealPanel({ result, entryLabel, exitLabel, onNext }: RevealPan
             {result.future_days}거래일 · {result.future_bars.length.toLocaleString("ko-KR")}봉
           </strong>
         </div>
+        <div className="reveal-item">
+          <span className="reveal-label">누적 자산</span>
+          <strong className="reveal-value">{capitalKrw.toLocaleString("ko-KR")}원</strong>
+        </div>
+        <div className="reveal-item">
+          <span className="reveal-label">누적 수익률</span>
+          <strong className={`reveal-value ${returnTone}`}>{signed(totalReturnPct, "%")}</strong>
+        </div>
       </div>
 
       <p className="reveal-detail">
         {isSell
-          ? `${result.entry_price?.toLocaleString("ko-KR")}에서 사서 ${result.exit_price.toLocaleString("ko-KR")}에 팔았어요. ${result.holding_bars}봉 들고 있었어요.`
+          ? `${entryFill?.toLocaleString("ko-KR")}에 사서 ${exitFill.toLocaleString("ko-KR")}에 팔았어요. 슬리피지 ${slippagePct}% 반영 · ${result.holding_bars}봉 보유.`
           : `${result.exit_price.toLocaleString("ko-KR")}에서 넘겼어요. 이후 가격이 어떻게 움직였는지 위 차트에서 확인해 보세요.`}
       </p>
 

@@ -46,6 +46,12 @@ function labelAt(bars: Bar[], time: number | null): string | null {
   return bars.find((bar) => bar.time === time)?.label ?? null;
 }
 
+const INITIAL_CAPITAL_KRW = 10_000_000;
+
+function signedPct(value: number): string {
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
 export default function App() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [round, setRound] = useState<RoundCreated | null>(null);
@@ -55,6 +61,10 @@ export default function App() {
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 다음 라운드로 넘어가도 자산은 브라우저 세션 동안 유지한다.
+  const [capitalKrw, setCapitalKrw] = useState(INITIAL_CAPITAL_KRW);
+  // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
+  const settledRoundsRef = useRef<Set<string>>(new Set());
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
   const decisionSeqRef = useRef(0);
 
@@ -67,7 +77,7 @@ export default function App() {
     setMarkers([]);
     setRevealView("full");
     try {
-      const created = await createRound("1d");
+      const created = await createRound("1d", capitalKrw);
       setRound(created);
       setBars(created.context_bars);
       setPhase("playing");
@@ -75,7 +85,7 @@ export default function App() {
       setError(messageOf(err));
       setPhase("idle");
     }
-  }, []);
+  }, [capitalKrw]);
 
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
@@ -122,6 +132,12 @@ export default function App() {
     setBars(result.reveal_bars);
   }, [result]);
 
+  useEffect(() => {
+    if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
+    settledRoundsRef.current.add(round.round_id);
+    setCapitalKrw((previous) => Math.max(0, previous + result.pnl_krw));
+  }, [result, round]);
+
   const handleDecide = async (action: UserAction) => {
     if (!round || busy) return;
     const seq = ++decisionSeqRef.current;
@@ -167,6 +183,10 @@ export default function App() {
   const revealed = phase === "revealed";
   const docked = phase === "playing" || holding;
 
+  const totalReturnPct = ((capitalKrw - INITIAL_CAPITAL_KRW) / INITIAL_CAPITAL_KRW) * 100;
+  const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
+  const slippagePct = round?.slippage_pct ?? 0.5;
+
   const identity = revealed ? result?.identity ?? null : null;
   const shownSymbol = identity?.symbol ?? "???";
   const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
@@ -184,6 +204,13 @@ export default function App() {
           랜덤 종목, 랜덤 시점. 미래는 보이지 않아요. 1봉이 1초로 흐를 때 언제 사고 언제 팔지 연습해 보세요.
         </p>
       </header>
+
+      <section className="account-bar" aria-label="누적 계좌">
+        <span className="account-label">내 자산</span>
+        <strong className="account-value">{capitalKrw.toLocaleString("ko-KR")}원</strong>
+        <span className={`account-return ${returnTone}`}>누적 {signedPct(totalReturnPct)}</span>
+        <span className="account-note">매수·매도 슬리피지 {slippagePct}%</span>
+      </section>
 
       {error && (
         <div className="error-banner" role="alert">
@@ -303,12 +330,16 @@ export default function App() {
                 result={result}
                 entryLabel={entryLabel}
                 exitLabel={exitLabel}
+                capitalKrw={capitalKrw}
+                totalReturnPct={totalReturnPct}
+                slippagePct={slippagePct}
                 onNext={() => void startRound()}
               />
             ) : (
               <DecisionBar
                 status={holding ? "long" : "playing"}
                 busy={busy}
+                slippagePct={slippagePct}
                 onDecide={(action) => void handleDecide(action)}
               />
             )}
@@ -316,7 +347,9 @@ export default function App() {
         </>
       )}
 
-      <footer>시드 1천만원 · 모의 연습 · 저장되는 기록 없음</footer>
+      <footer>
+        시드 1천만원 · 매수·매도 슬리피지 0.5% · 자산은 라운드 간 유지 · 새로고침하면 초기화
+      </footer>
     </main>
   );
 }

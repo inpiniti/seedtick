@@ -25,16 +25,33 @@ def build_result(
     exit_time: int = 0,
     holding_bars: int = 0,
     auto_closed: bool = False,
+    slippage_pct: float = 0.0,
 ) -> DecisionResult:
-    """해답 계산. PASS는 entry_price가 None이고 exit_price가 결정 시점 가격이다."""
+    """해답 계산. PASS는 entry_price가 None이고 exit_price가 결정 시점 가격이다.
+
+    slippage_pct는 매수·매도 체결가에 각각 적용한다 (매수 +, 매도 -).
+    이후 최고/최저는 가격 자체의 움직임을 보여주므로 슬리피지를 적용하지 않는다.
+    """
     is_sell = action in ("SELL", "AUTO_SELL")
     best_price = max((bar.high for bar in future_bars), default=exit_price)
     worst_price = min((bar.low for bar in future_bars), default=exit_price)
     reference = entry_price if is_sell and entry_price else exit_price
+    has_entry = is_sell and entry_price is not None
+
+    entry_fill = (
+        round(entry_price * (1 + slippage_pct / 100), 2)
+        if has_entry and entry_price is not None
+        else None
+    )
+    exit_fill = round(exit_price * (1 - slippage_pct / 100), 2) if is_sell else None
 
     best_return = return_pct(best_price, reference)
     worst_return = return_pct(worst_price, reference)
-    pnl_pct = return_pct(exit_price, entry_price) if is_sell and entry_price else 0.0
+    pnl_pct = (
+        return_pct(exit_fill, entry_fill)
+        if entry_fill is not None and exit_fill is not None
+        else 0.0
+    )
     pnl_krw = round(capital_krw * pnl_pct / 100)
     future_days = len({bar.label[:10] for bar in future_bars})
 
@@ -51,6 +68,8 @@ def build_result(
         entry_price=entry_price,
         entry_time=entry_time,
         exit_price=round(exit_price, 2),
+        entry_fill_price=entry_fill,
+        exit_fill_price=exit_fill,
         exit_time=exit_time,
         pnl_pct=pnl_pct,
         pnl_krw=pnl_krw,

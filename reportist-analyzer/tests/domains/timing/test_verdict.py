@@ -81,6 +81,38 @@ def test_sell_good_stop_loss():
     assert "손절 잘했네요" in result.verdict
 
 
+def test_slippage_applies_to_entry_and_exit_only():
+    result = build_result(
+        action="SELL",
+        entry_price=100.0,
+        exit_price=102.0,
+        future_bars=make_bars([(103, 108, 101), (107, 112, 105)]),
+        capital_krw=10_000_000,
+        slippage_pct=0.5,
+    )
+    assert result.entry_fill_price == 100.5
+    assert result.exit_fill_price == 101.49
+    assert result.pnl_pct == 0.99
+    assert result.pnl_krw == 99_000
+    # 이후 최고/최저는 슬리피지 없이 가격 자체의 움직임을 보여준다.
+    assert result.best_return_pct == 12.0
+
+
+def test_slippage_does_not_apply_to_pass():
+    result = build_result(
+        action="PASS",
+        entry_price=None,
+        exit_price=100.0,
+        future_bars=make_bars([(101, 104, 99)]),
+        capital_krw=10_000_000,
+        slippage_pct=0.5,
+    )
+    assert result.entry_fill_price is None
+    assert result.exit_fill_price is None
+    assert result.pnl_pct == 0.0
+    assert result.pnl_krw == 0
+
+
 def test_auto_closed_note():
     result = build_result(
         action="AUTO_SELL",

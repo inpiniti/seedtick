@@ -29,6 +29,9 @@ export interface DecisionResult {
   entry_price: number | null;
   entry_time: number | null;
   exit_price: number;
+  /** 슬리피지 반영 체결가. 차트 마커는 원래 가격(entry_price/exit_price)을 쓴다. */
+  entry_fill_price: number | null;
+  exit_fill_price: number | null;
   exit_time: number;
   pnl_pct: number;
   pnl_krw: number;
@@ -57,6 +60,7 @@ export interface RoundCreated {
   fx_rate: number;
   replay_bars: number;
   total_bars: number;
+  slippage_pct: number;
 }
 
 export interface ViewResponse {

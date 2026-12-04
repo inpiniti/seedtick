@@ -40,6 +40,8 @@ class DecisionResult(BaseModel):
     entry_price: float | None = None
     entry_time: int | None = None
     exit_price: float
+    entry_fill_price: float | None = None
+    exit_fill_price: float | None = None
     exit_time: int = 0
     pnl_pct: float
     pnl_krw: int
@@ -70,6 +72,7 @@ class RoundCreated(BaseModel):
     fx_rate: float
     replay_bars: int
     total_bars: int
+    slippage_pct: float = 0.0
 
 
 class ViewResponse(BaseModel):
@@ -87,6 +90,8 @@ class ViewResponse(BaseModel):
 
 class RoundRequest(BaseModel):
     interval: Interval = "5m"
+    # 클라이언트가 들고 있는 누적 자산을 넘기면 해당 금액 기준으로 손익을 계산한다.
+    capital_krw: int | None = Field(default=None, gt=0)
 
 
 class DecisionRequest(BaseModel):

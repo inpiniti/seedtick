@@ -30,10 +30,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function createRound(interval: Interval): Promise<RoundCreated> {
+export function createRound(interval: Interval, capitalKrw?: number): Promise<RoundCreated> {
   return request<RoundCreated>("/api/timing/rounds", {
     method: "POST",
-    body: JSON.stringify({ interval }),
+    body: JSON.stringify({
+      interval,
+      ...(capitalKrw !== undefined ? { capital_krw: capitalKrw } : {}),
+    }),
   });
 }
 

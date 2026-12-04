@@ -82,6 +82,49 @@ h2 {
   line-height: 1.6;
 }
 
+.account-bar {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.account-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.account-value {
+  font-size: 18px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-return {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-return.up {
+  color: var(--up);
+}
+
+.account-return.down {
+  color: var(--down);
+}
+
+.account-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .error-banner {
   display: flex;
   align-items: center;
@@ -523,6 +566,12 @@ h2 {
   font-size: 18px;
 }
 
+.slippage-note {
+  margin: -8px 0 14px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .reveal-head {
   display: flex;
   align-items: center;
@@ -560,7 +609,7 @@ h2 {
 
 .reveal-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -650,6 +699,25 @@ footer {
 
   .page-intro {
     display: none;
+  }
+
+  .account-bar {
+    gap: 4px 8px;
+    margin-bottom: 8px;
+    padding: 8px 10px;
+  }
+
+  .account-value {
+    font-size: 16px;
+  }
+
+  .account-return {
+    font-size: 13px;
+  }
+
+  .account-note {
+    width: 100%;
+    margin-left: 0;
   }
 
   .error-banner {
@@ -795,6 +863,10 @@ footer {
 
   .trade-price {
     font-size: 14px;
+  }
+
+  .slippage-note {
+    margin: -6px 0 10px;
   }
 
   .reveal-head {

@@ -20,7 +20,8 @@ router = APIRouter(prefix="/api/timing", tags=["timing"])
 async def create_round(request: RoundRequest | None = None) -> RoundCreated:
     try:
         interval = request.interval if request else "5m"
-        return await timing_service.create_round(interval=interval)
+        capital_krw = request.capital_krw if request else None
+        return await timing_service.create_round(interval=interval, capital_krw=capital_krw)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"라운드를 만들지 못했어요: {exc}") from exc
 
