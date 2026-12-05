@@ -87,11 +87,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "잠시 연결이 어려워요. 다시 시도해 주세요.";
 }
 
-function labelAt(bars: Bar[], time: number | null): string | null {
-  if (time === null) return null;
-  return bars.find((bar) => bar.time === time)?.label ?? null;
-}
-
 const INITIAL_CAPITAL_KRW = 10_000_000;
 const TRADING_DAYS_PER_YEAR = 250;
 /** 10년 챌린지 종료 시점. 거래일 2,500일 ≈ 10년. */
@@ -254,8 +249,6 @@ export default function App() {
   }, [phase, round?.round_id, round?.mode]);
 
   const result = view?.result ?? null;
-  const entryLabel = result ? labelAt(result.reveal_bars, result.entry_time) : null;
-  const exitLabel = result ? labelAt(result.reveal_bars, result.exit_time) : null;
   const exitTitle =
     result && result.action !== "PASS" && result.action !== "AUTO_PASS" ? "매도가" : "패스가";
 
@@ -542,16 +535,11 @@ export default function App() {
             {revealed && result ? (
               <RevealPanel
                 result={result}
-                entryLabel={entryLabel}
-                exitLabel={exitLabel}
-                capitalKrw={capitalKrw}
                 cumulativeDays={cumulativeDays}
-                totalDays={GAME_TOTAL_DAYS}
                 totalReturnPct={totalReturnPct}
                 benchmark={benchmark}
                 gameOver={gameOver}
                 isWinner={isWinner}
-                slippagePct={slippagePct}
                 onNext={() => void startRound()}
                 onRestart={handleRestart}
               />

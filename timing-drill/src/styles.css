@@ -450,8 +450,8 @@ h2 {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  /* 해답 공개 시 결과 패널에 밀려 차트가 사라지지 않도록 최소 높이를 둔다. */
-  min-height: 200px;
+  /* 날짜 축까지 카드 안에 들어오도록 결과 패널과 나눠 가지는 최소 높이를 둔다. */
+  min-height: 260px;
 }
 
 .action-slot {
@@ -469,9 +469,17 @@ h2 {
   margin-bottom: 10px;
 }
 
+.card-head h2 {
+  white-space: nowrap;
+}
+
 .card-caption {
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .view-toggle {
@@ -734,15 +742,6 @@ h2 {
   padding: 20px;
 }
 
-.reveal-identity {
-  margin: 0 0 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
-  color: var(--sub);
-  font-size: 13px;
-  font-weight: 700;
-}
-
 .game-over {
   margin: 0 0 16px;
   padding: 16px;
@@ -789,92 +788,9 @@ h2 {
   font-size: 11px;
 }
 
-.trade-path {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.trade-point {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: #f7f9fc;
-}
-
-.trade-label,
-.trade-time {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.trade-price {
-  font-size: 16px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.trade-point.entry .trade-price {
-  color: var(--primary);
-}
-
-.trade-point.exit .trade-price {
-  color: var(--up);
-}
-
-.trade-arrow {
-  color: var(--muted);
-  font-size: 18px;
-}
-
-.slippage-note {
-  margin: -8px 0 14px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.reveal-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-
-.tone-badge {
-  padding: 5px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  background: #f2f4f6;
-  color: var(--sub);
-}
-
-.tone-good .tone-badge {
-  background: #e7f8f1;
-  color: #04875a;
-}
-
-.tone-miss .tone-badge {
-  background: #fff3e8;
-  color: #b8650a;
-}
-
-.reveal-verdict {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.4;
-}
-
 .reveal-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -911,15 +827,9 @@ h2 {
   font-size: 11px;
 }
 
-.reveal-detail {
-  margin: 14px 0 18px;
-  color: var(--sub);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
 .next-button {
   width: 100%;
+  margin-top: 12px;
 }
 
 footer {
@@ -1051,13 +961,18 @@ footer {
     margin-bottom: 8px;
   }
 
+  .chart-card {
+    min-height: 200px;
+  }
+
   .card-head {
     gap: 6px;
     margin-bottom: 6px;
   }
 
+  /* 모바일에서는 긴 안내 문구를 접어 헤더가 두 줄로 접히지 않게 한다. */
   .card-caption {
-    font-size: 10px;
+    display: none;
   }
 
   .view-toggle {
@@ -1099,12 +1014,6 @@ footer {
     padding: 12px;
   }
 
-  .reveal-identity {
-    margin-bottom: 8px;
-    padding-bottom: 8px;
-    font-size: 12px;
-  }
-
   .game-over {
     margin-bottom: 10px;
     padding: 12px;
@@ -1114,34 +1023,7 @@ footer {
     font-size: 22px;
   }
 
-  .trade-path {
-    gap: 6px;
-    margin-bottom: 12px;
-  }
-
-  .trade-point {
-    padding: 8px 10px;
-  }
-
-  .trade-price {
-    font-size: 14px;
-  }
-
-  .slippage-note {
-    margin: -6px 0 10px;
-  }
-
-  .reveal-head {
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-
-  .reveal-verdict {
-    font-size: 16px;
-  }
-
   .reveal-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
 
@@ -1149,9 +1031,8 @@ footer {
     padding: 10px;
   }
 
-  .reveal-detail {
-    margin: 10px 0 12px;
-    font-size: 12px;
+  .next-button {
+    margin-top: 10px;
   }
 
   footer {
@@ -1191,7 +1072,7 @@ footer {
   }
 
   .chart-card {
-    min-height: 140px;
+    min-height: 165px;
     padding: 6px 10px;
     margin-bottom: 6px;
   }

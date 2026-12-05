@@ -162,13 +162,15 @@ export function CandleChart({
         vertLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: false },
         horzLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: false },
       },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.12 } },
+      // 아래 여백을 넓혀 체결가 라벨이 날짜 축과 겹치지 않게 한다.
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.22 } },
       timeScale: {
         borderColor: "#e5e8eb",
         timeVisible: true,
         secondsVisible: false,
         tickMarkFormatter: (time: Time) => labelsRef.current.get(Number(time)) ?? "",
-        rightOffset: 3,
+        // 마지막 날짜 라벨이 오른쪽 끝에서 잘리지 않도록 봉 여유를 둔다.
+        rightOffset: 6,
         barSpacing: 6,
         minBarSpacing: 0.1,
       },
