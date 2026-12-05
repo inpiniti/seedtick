@@ -5,6 +5,7 @@ import { CandleChart } from "./components/CandleChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { RevealPanel } from "./components/RevealPanel";
 import { MA_LINES } from "./ma";
+import { usePersistedState } from "./usePersistedState";
 import type {
   Bar,
   BenchmarkInfo,
@@ -104,6 +105,8 @@ const FALLBACK_BENCHMARK: BenchmarkInfo = {
   start_date: "",
   end_date: "",
 };
+/** 새 봉 조회가 여러 번 연달아 실패했을 때만 알려준다. 폴링은 계속 재시도한다. */
+const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요.";
 
 function signedPct(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
@@ -118,16 +121,33 @@ export default function App() {
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드에도 그대로 유지한다.
-  const [selectedMode, setSelectedMode] = useState<TimingMode>("1s");
-  // 다음 라운드로 넘어가도 자산과 진행 일수는 브라우저 세션 동안 유지한다.
-  const [capitalKrw, setCapitalKrw] = useState(INITIAL_CAPITAL_KRW);
-  const [cumulativeDays, setCumulativeDays] = useState(0);
+  // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드와 새로고침 후에도 유지한다.
+  const [selectedMode, setSelectedMode] = usePersistedState<TimingMode>(
+    "timing-drill:v1:mode",
+    "1s",
+    (value): value is TimingMode =>
+      value === "1s" || value === "3s" || value === "5s" || value === "manual",
+  );
+  // 자산과 진행 일수는 라운드가 바뀌거나 새로고침해도 유지한다.
+  const [capitalKrw, setCapitalKrw] = usePersistedState(
+    "timing-drill:v1:capital",
+    INITIAL_CAPITAL_KRW,
+    (value): value is number =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  const [cumulativeDays, setCumulativeDays] = usePersistedState(
+    "timing-drill:v1:days",
+    0,
+    (value): value is number =>
+      typeof value === "number" && Number.isInteger(value) && value >= 0,
+  );
   const [benchmark, setBenchmark] = useState<BenchmarkInfo>(FALLBACK_BENCHMARK);
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
   const settledRoundsRef = useRef<Set<string>>(new Set());
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
   const decisionSeqRef = useRef(0);
+  // 오류 배너의 '다시 시도하기'가 실패한 요청을 다시 보내도록 한다.
+  const retryRef = useRef<() => void>(() => {});
 
   const startRound = useCallback(async (nextCapital?: number) => {
     setPhase("loading");
@@ -160,6 +180,7 @@ export default function App() {
       setBars(created.context_bars);
       setPhase("playing");
     } catch (err) {
+      retryRef.current = () => void startRound(nextCapital);
       setError(messageOf(err));
       setPhase("idle");
     }
@@ -188,13 +209,17 @@ export default function App() {
 
     let cancelled = false;
     let inFlight = false;
-    const timer = window.setInterval(() => {
+    let failures = 0;
+
+    const poll = () => {
       if (inFlight || cancelled) return;
       inFlight = true;
       const seq = decisionSeqRef.current;
       void viewRound(roundId)
         .then((res) => {
           if (cancelled || decisionSeqRef.current !== seq) return;
+          failures = 0;
+          setError((current) => (current === POLL_ERROR ? null : current));
           if (res.new_bars.length > 0) {
             setBars((previous) => [...previous, ...res.new_bars]);
           }
@@ -202,13 +227,25 @@ export default function App() {
           setView(res);
           setPhase(res.status);
         })
-        .catch((err: unknown) => {
-          if (!cancelled) setError(messageOf(err));
+        .catch(() => {
+          if (cancelled) return;
+          // 폴링은 다음 주기에 자동으로 다시 시도한다. 연달아 실패할 때만 알려준다.
+          failures += 1;
+          if (failures === 4) {
+            retryRef.current = () => {
+              failures = 0;
+              setError(null);
+              poll();
+            };
+            setError(POLL_ERROR);
+          }
         })
         .finally(() => {
           inFlight = false;
         });
-    }, 250);
+    };
+
+    const timer = window.setInterval(poll, 250);
 
     return () => {
       cancelled = true;
@@ -270,6 +307,8 @@ export default function App() {
       // 매수는 "long"을 유지해야 봉이 계속 흐르고 매도 버튼이 활성화된다.
       setPhase(res.status);
     } catch (err) {
+      // 라운드를 버리지 않고 실패한 결정만 다시 시도할 수 있게 한다.
+      retryRef.current = () => void handleDecide(action);
       setError(messageOf(err));
     } finally {
       setBusy(false);
@@ -291,6 +330,7 @@ export default function App() {
       setView(res);
       setPhase(res.status);
     } catch (err) {
+      retryRef.current = () => void handleAdvance();
       setError(messageOf(err));
     } finally {
       setBusy(false);
@@ -364,7 +404,14 @@ export default function App() {
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
-          <button type="button" className="text-button" onClick={() => void startRound()}>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              setError(null);
+              retryRef.current();
+            }}
+          >
             다시 시도하기
           </button>
         </div>
@@ -523,7 +570,7 @@ export default function App() {
       )}
 
       <footer>
-        시드 1천만원 · 매수·매도 슬리피지 0.5% · 자산·일수는 라운드 간 유지돼요 · 새로고침하면 초기화돼요
+        시드 1천만원 · 매수·매도 슬리피지 0.5% · 자산·일수는 라운드 간·새로고침 후에도 유지돼요
       </footer>
     </main>
   );
