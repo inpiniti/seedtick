@@ -6,22 +6,43 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from app.domains.screener.chart_service import ChartService
+from app.domains.timing.grading import (
+    CHALLENGE_YEARS,
+    ChallengeYears,
+    cagr_pct,
+    excess_cagr_pct,
+    grade_tier,
+    normalize_nickname,
+    target_days,
+)
 from app.domains.timing.models import (
     BenchmarkResponse,
+    BenchmarksResponse,
     DecisionResult,
+    GameSession,
     Interval,
+    LeaderboardEntry,
+    LeaderboardPeriod,
+    LeaderboardResponse,
+    LeaderboardStats,
     Market,
+    MyRank,
+    RecordResponse,
     RoundCreated,
     RoundIdentity,
     TimingBar,
     TimingMode,
+    TimingRecord,
     ViewResponse,
 )
 from app.domains.timing.session import (
@@ -33,8 +54,15 @@ from app.domains.timing.session import (
     relative_label,
     week52_range,
 )
+from app.domains.timing.token import (
+    TOKEN_TTL_SECONDS,
+    TOKEN_VERSION,
+    issue_game_token,
+    verify_game_token,
+)
 from app.domains.timing.universe import pick_symbol
 from app.domains.timing.verdict import build_result
+from app.infrastructure.supabase_repo import supabase_repo
 
 logger = logging.getLogger("timing")
 
@@ -76,6 +104,11 @@ RAW_CACHE_MAX = 120
 BENCHMARK_SYMBOL = "SPY"
 BENCHMARK_RANGE = "10y"
 BENCHMARK_TTL_SECONDS = 24 * 60 * 60
+# SPY 10년 일봉 한 번으로 1/3/5/10년 벤치마크를 모두 만든다.
+BENCHMARKS_CACHE_TTL_SECONDS = 24 * 60 * 60
+KST = ZoneInfo("Asia/Seoul")
+# Supabase 미설정 환경(로컬)에서도 기록·순위 흐름을 시험할 수 있는 인메모리 폴백.
+MAX_LOCAL_RECORDS = 2000
 
 # Yahoo가 제공하는 기간 제한에 맞춰 간격별 데이터 범위를 둔다.
 # 일봉은 10년치를 받아 전체 구간에서 시점을 뽑는다.
@@ -116,6 +149,8 @@ class RoundState:
     mode: TimingMode = "1s"
     speed_ms: int = 1000
     is_manual: bool = False
+    # 무로그인 챌린지 세션(서명된 상태). 없으면 기존 자유 연습 모드다.
+    game: dict | None = None
 
 
 class TimingService:
@@ -125,6 +160,9 @@ class TimingService:
         self._rounds: dict[str, RoundState] = {}
         self._raw_cache: dict[RawCacheKey, tuple[float, dict]] = {}
         self._benchmark_cache: tuple[float, BenchmarkResponse] | None = None
+        self._benchmarks_cache: tuple[float, BenchmarksResponse] | None = None
+        self._game_tokens: dict[str, str] = {}
+        self._local_records: list[dict] = []
         self._chart = ChartService()
 
     # ── 데이터 수집 ──────────────────────────────────────────────────
@@ -152,8 +190,18 @@ class TimingService:
         rng: random.Random | None = None,
         capital_krw: int | None = None,
         mode: TimingMode = "1s",
+        game_token: str | None = None,
     ) -> RoundCreated:
-        """랜덤 종목·시점 라운드를 만들고 과거 봉만 반환한다."""
+        """랜덤 종목·시점 라운드를 만들고 과거 봉만 반환한다.
+
+        유효한 게임 토큰이 있으면 자산·모드는 토큰 값을 우선해 클라이언트 조작을 막는다.
+        """
+        game = verify_game_token(game_token)
+        if game_token and game is None:
+            raise ValueError("게임 세션이 만료됐어요. 새 챌린지를 시작해 주세요.")
+        if game:
+            # 서명된 상태가 우선이다. 클라이언트가 모드·자산을 바꿔 보내도 무시한다.
+            mode = game["mode"]
         self._purge(time.monotonic())
         speed_ms = MODE_SPEED_MS[mode]
         cfg = INTERVALS[interval]
@@ -221,12 +269,17 @@ class TimingService:
             cursor=start_idx,
             end_idx=len(bars) - 1,
             created_at=time.monotonic(),
-            capital_krw=capital_krw if capital_krw is not None else CAPITAL_KRW,
+            capital_krw=int(game["capital"]) if game else (
+                capital_krw if capital_krw is not None else CAPITAL_KRW
+            ),
             mode=mode,
             speed_ms=speed_ms,
             is_manual=(mode == "manual"),
+            game=dict(game) if game else None,
         )
         self._rounds[round_id] = state
+        if game:
+            self._touch_game(state)
         if len(self._rounds) > MAX_ROUNDS:
             for old_id in sorted(self._rounds, key=lambda rid: self._rounds[rid].created_at)[:20]:
                 self._rounds.pop(old_id, None)
@@ -258,35 +311,149 @@ class TimingService:
             week52_low=week52[0] if week52 else None,
             week52_high=week52[1] if week52 else None,
             result=state.result,
+            game=self._session_of(state),
         )
 
-    async def benchmark(self) -> BenchmarkResponse:
-        """S&P 500(SPY) 10년 가격 상승률을 계산해 캐시한다."""
+    def start_game(self, years: ChallengeYears, mode: TimingMode) -> GameSession:
+        """무로그인 챌린지 세션을 만들고 서명된 토큰을 발급한다."""
+        capital = CAPITAL_KRW
+        payload = {
+            "v": TOKEN_VERSION,
+            "gid": uuid.uuid4().hex,
+            "years": years,
+            "mode": mode,
+            "initial": capital,
+            "capital": capital,
+            "target": target_days(years),
+            "days": 0,
+            "rounds": 0,
+            "trades": 0,
+            "win_trades": 0,
+            "iat": int(time.time()),
+            "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+        }
+        token = issue_game_token(payload)
+        self._game_tokens[payload["gid"]] = token
+        return self._session_from(payload, token)
+
+    async def benchmark(self, years: ChallengeYears = 10) -> BenchmarkResponse:
+        """S&P 500(SPY) 기간별 가격 상승률을 계산해 캐시한다.
+
+        years=None 없이 호출하면 기존과 동일하게 10년 기준을 돌려준다.
+        """
         now = time.monotonic()
-        cached = self._benchmark_cache
-        if cached and now - cached[0] < BENCHMARK_TTL_SECONDS:
-            return cached[1]
+        multi = self._benchmarks_cache
+        if multi and now - multi[0] < BENCHMARKS_CACHE_TTL_SECONDS:
+            return multi[1].items[CHALLENGE_YEARS.index(years)]
+        if years == 10:
+            cached = self._benchmark_cache
+            if cached and now - cached[0] < BENCHMARK_TTL_SECONDS:
+                return cached[1]
 
         raw = await self._fetch_raw(BENCHMARK_SYMBOL, BENCHMARK_RANGE, "1d")
         bars = parse_daily_bars(raw, "US")
+        items = [self._build_benchmark(bars, year) for year in CHALLENGE_YEARS]
+        self._benchmarks_cache = (now, BenchmarksResponse(items=items))
+        result = items[CHALLENGE_YEARS.index(years)]
+        if years == 10:
+            self._benchmark_cache = (now, result)
+        return result
+
+    @staticmethod
+    def _build_benchmark(bars: list[TimingBar], years: ChallengeYears) -> BenchmarkResponse:
+        """10년 일봉을 잘라 1/3/5/10년 benchmark을 만든다."""
         if len(bars) < 2:
-            raise ValueError("S&P 500 10년 기준을 만들 일봉이 부족해요.")
-        first, last = bars[0], bars[-1]
+            raise ValueError("S&P 500 기준을 만들 일봉이 부족해요.")
+        if years == 10:
+            # 전체 구간 사용 (기존 10년 기준과 하위 호환).
+            first = bars[0]
+        else:
+            cutoff = bars[-1].time - years * 365 * 24 * 60 * 60
+            index = next((i for i, bar in enumerate(bars) if bar.time >= cutoff), 0)
+            first = bars[min(index, len(bars) - 2)]
+        last = bars[-1]
         if first.close <= 0:
             raise ValueError("S&P 500 기준 시작 가격이 올바르지 않아요.")
-
-        result = BenchmarkResponse(
+        return BenchmarkResponse(
             symbol=BENCHMARK_SYMBOL,
             name="S&P 500",
-            years=10,
+            years=years,
             return_pct=round((last.close / first.close - 1) * 100, 2),
             start_date=first.label,
             end_date=last.label,
         )
-        self._benchmark_cache = (now, result)
+
+    async def benchmarks(self) -> BenchmarksResponse:
+        """1/3/5/10년 벤치마크를 한 번의 조회로 모두 만든다."""
+        now = time.monotonic()
+        cached = self._benchmarks_cache
+        if cached and now - cached[0] < BENCHMARKS_CACHE_TTL_SECONDS:
+            return cached[1]
+        raw = await self._fetch_raw(BENCHMARK_SYMBOL, BENCHMARK_RANGE, "1d")
+        bars = parse_daily_bars(raw, "US")
+        result = BenchmarksResponse(
+            items=[self._build_benchmark(bars, years) for years in CHALLENGE_YEARS]
+        )
+        self._benchmarks_cache = (now, result)
         return result
 
     # ── 내부 헬퍼 ────────────────────────────────────────────────────
+    @staticmethod
+    def _session_from(payload: dict, token: str) -> GameSession:
+        return GameSession(
+            game_id=payload["gid"],
+            challenge_years=payload["years"],
+            mode=payload["mode"],
+            initial_capital_krw=payload["initial"],
+            capital_krw=payload["capital"],
+            target_days=payload["target"],
+            cumulative_days=payload["days"],
+            rounds_played=payload["rounds"],
+            trades_count=payload["trades"],
+            win_trades_count=payload["win_trades"],
+            game_token=token,
+        )
+
+    def _session_of(self, state: RoundState) -> GameSession | None:
+        if not state.game:
+            return None
+        token = self._game_tokens.get(state.game["gid"])
+        if not token:
+            token = issue_game_token(state.game)
+            self._game_tokens[state.game["gid"]] = token
+        return self._session_from(state.game, token)
+
+    def _save_game(self, state: RoundState, changes: dict) -> None:
+        if not state.game:
+            return
+        game = dict(state.game)
+        game.update(changes)
+        game["exp"] = int(time.time()) + TOKEN_TTL_SECONDS
+        token = issue_game_token(game)
+        state.game = game
+        self._game_tokens[game["gid"]] = token
+
+    def _touch_game(self, state: RoundState) -> None:
+        """라운드 생성 시 라운드 수만 갱신한다."""
+        if not state.game:
+            return
+        self._save_game(state, {"rounds": int(state.game["rounds"]) + 1})
+
+    def _apply_result_to_game(self, state: RoundState, result: DecisionResult) -> None:
+        """라운드 확정 결과를 서명된 게임 상태에 반영한다."""
+        if not state.game:
+            return
+        is_sell = result.action in ("SELL", "AUTO_SELL")
+        self._save_game(
+            state,
+            {
+                "capital": max(0, int(state.game["capital"]) + result.pnl_krw),
+                "days": int(state.game["days"]) + (result.game_days or 1),
+                "trades": int(state.game["trades"]) + (1 if is_sell else 0),
+                "win_trades": int(state.game["win_trades"]) + (1 if is_sell and result.pnl_krw > 0 else 0),
+            },
+        )
+
     def _get_round(self, round_id: str) -> RoundState:
         state = self._rounds.get(round_id)
         if state is None:
@@ -333,6 +500,7 @@ class TimingService:
             week52_low=week52[0] if week52 else None,
             week52_high=week52[1] if week52 else None,
             result=state.result,
+            game=self._session_of(state),
         )
 
     def _finalize(
@@ -375,6 +543,7 @@ class TimingService:
         state.status = "revealed"
         state.result = result
         state.cursor = state.end_idx
+        self._apply_result_to_game(state, result)
         return result
 
     # ── 공개 API ─────────────────────────────────────────────────────
@@ -446,6 +615,217 @@ class TimingService:
             self._finalize(state, "PASS", allowed)
 
         return self._response(state, catchup)
+
+
+    # ── 무로그인 기록 / 리더보드 ────────────────────────────────────
+    @staticmethod
+    def _period_since(period: LeaderboardPeriod) -> datetime | None:
+        """KST 기준 오늘/이번주/이번달 시작 시각. 전체는 None."""
+        now = datetime.now(KST)
+        midnight = datetime(now.year, now.month, now.day, tzinfo=KST)
+        if period == "today":
+            return midnight
+        if period == "week":
+            return midnight - timedelta(days=now.weekday())
+        if period == "month":
+            return datetime(now.year, now.month, 1, tzinfo=KST)
+        return None
+
+    def _rows_for(self, years: ChallengeYears, period: LeaderboardPeriod) -> list[dict]:
+        since = self._period_since(period)
+        if supabase_repo.is_connected():
+            rows = supabase_repo.list_timing_records(years, since.isoformat() if since else None)
+            if rows:
+                return rows
+        cutoff = since.timestamp() if since else None
+        local: list[dict] = []
+        for row in self._local_records:
+            if int(row.get("challenge_years", 0)) != years:
+                continue
+            if cutoff is not None:
+                try:
+                    if datetime.fromisoformat(str(row["created_at"])).timestamp() < cutoff:
+                        continue
+                except ValueError:
+                    continue
+            local.append(row)
+        return local
+
+    @staticmethod
+    def _sorted_rows(rows: list[dict]) -> list[dict]:
+        """수익률 DESC → 거래 수 DESC → 선착순(created_at ASC)."""
+        return sorted(
+            rows,
+            key=lambda row: (
+                -float(row.get("total_return_pct") or 0),
+                -int(row.get("trades_count") or 0),
+                str(row.get("created_at") or ""),
+            ),
+        )
+
+    @staticmethod
+    def _to_record(row: dict) -> TimingRecord:
+        return TimingRecord(
+            game_id=str(row["game_id"]),
+            nickname=str(row.get("nickname") or normalize_nickname(None)),
+            challenge_years=int(row["challenge_years"]),  # type: ignore[arg-type]
+            target_days=int(row["target_days"]),
+            cumulative_days=int(row["cumulative_days"]),
+            speed_mode=str(row["speed_mode"]),  # type: ignore[arg-type]
+            initial_capital_krw=int(row["initial_capital_krw"]),
+            final_capital_krw=int(row["final_capital_krw"]),
+            total_return_pct=float(row["total_return_pct"]),
+            benchmark_return_pct=float(row["benchmark_return_pct"]),
+            alpha_pct=float(row["alpha_pct"]),
+            cagr_pct=float(row["cagr_pct"]),
+            excess_cagr_pct=float(row["excess_cagr_pct"]),
+            is_win=bool(row["is_win"]),
+            tier=str(row["tier"]),  # type: ignore[arg-type]
+            rounds_played=int(row.get("rounds_played") or 0),
+            trades_count=int(row.get("trades_count") or 0),
+            win_trades_count=int(row.get("win_trades_count") or 0),
+            created_at=str(row.get("created_at") or ""),
+        )
+
+    async def save_record(self, game_token: str, nickname: str) -> RecordResponse:
+        """완주한 게임을 기록한다. 서명된 상태만 믿고 수익률은 서버가 다시 계산한다."""
+        game = verify_game_token(game_token)
+        if game is None:
+            raise ValueError("게임 세션이 만료됐어요. 새 챌린지를 시작해 주세요.")
+        years: ChallengeYears = game["years"]
+        if int(game["days"]) < int(game["target"]):
+            raise ValueError("아직 챌린지를 완주하지 않았어요.")
+
+        gid = game["gid"]
+        existing = supabase_repo.get_timing_record(gid)
+        if existing is None:
+            existing = next((row for row in self._local_records if row["game_id"] == gid), None)
+        if existing is not None:
+            return RecordResponse(
+                record=self._to_record(existing),
+                my_rank=self.leaderboard(years, "all", gid).me,
+            )
+
+        benchmark = await self.benchmark(years)
+        initial = int(game["initial"])
+        capital = int(game["capital"])
+        total_return = round((capital / initial - 1) * 100, 2) if initial > 0 else 0.0
+        is_win = total_return > benchmark.return_pct
+        row = {
+            "game_id": gid,
+            "nickname": normalize_nickname(nickname),
+            "challenge_years": years,
+            "target_days": int(game["target"]),
+            "cumulative_days": int(game["days"]),
+            "speed_mode": game["mode"],
+            "initial_capital_krw": initial,
+            "final_capital_krw": capital,
+            "total_return_pct": total_return,
+            "benchmark_return_pct": benchmark.return_pct,
+            "alpha_pct": round(total_return - benchmark.return_pct, 2),
+            "cagr_pct": cagr_pct(total_return, years),
+            "excess_cagr_pct": excess_cagr_pct(total_return, benchmark.return_pct, years),
+            "is_win": is_win,
+            "tier": grade_tier(total_return, benchmark.return_pct, years),
+            "rounds_played": int(game["rounds"]),
+            "trades_count": int(game["trades"]),
+            "win_trades_count": int(game["win_trades"]),
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        saved = supabase_repo.insert_timing_record(row)
+        if saved is None:
+            if supabase_repo.is_connected():
+                raise RuntimeError("기록을 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+            if len(self._local_records) >= MAX_LOCAL_RECORDS:
+                self._local_records.pop(0)
+            self._local_records.append(row)
+            saved = row
+        return RecordResponse(
+            record=self._to_record(saved),
+            my_rank=self.leaderboard(years, "all", gid).me,
+        )
+
+    async def update_nickname(
+        self, game_id: str, game_token: str, nickname: str
+    ) -> RecordResponse:
+        """완주 기록의 닉네임만 수정한다 (토큰의 game_id와 경로가 같아야 한다)."""
+        game = verify_game_token(game_token)
+        if game is None or game["gid"] != game_id:
+            raise ValueError("게임 세션이 일치하지 않아요. 새로고침 뒤 다시 시도해 주세요.")
+        name = normalize_nickname(nickname)
+        row = supabase_repo.get_timing_record(game_id) if supabase_repo.is_connected() else None
+        local = next((item for item in self._local_records if item["game_id"] == game_id), None)
+        if row is None and local is None:
+            raise ValueError("기록을 찾지 못했어요. 먼저 완주 기록을 남겨 주세요.")
+        if local is not None:
+            local["nickname"] = name
+        if row is not None:
+            updated = supabase_repo.update_timing_nickname(game_id, name)
+            if updated:
+                row = updated
+            else:
+                row["nickname"] = name
+        record = self._to_record(row or local or {})
+        return RecordResponse(
+            record=record,
+            my_rank=self.leaderboard(record.challenge_years, "all", game_id).me,
+        )
+
+    def leaderboard(
+        self,
+        years: ChallengeYears,
+        period: LeaderboardPeriod,
+        game_id: str | None = None,
+    ) -> LeaderboardResponse:
+        """기간(1/3/5/10년) × 집계(오늘/주/월/전체) 순위표."""
+        rows = self._sorted_rows(self._rows_for(years, period))
+        total = len(rows)
+        entries = [
+            LeaderboardEntry(
+                rank=index + 1,
+                game_id=str(row["game_id"]),
+                nickname=str(row.get("nickname") or normalize_nickname(None)),
+                tier=str(row["tier"]),  # type: ignore[arg-type]
+                is_win=bool(row["is_win"]),
+                total_return_pct=float(row["total_return_pct"]),
+                challenge_years=years,
+                speed_mode=str(row["speed_mode"]),  # type: ignore[arg-type]
+                trades_count=int(row.get("trades_count") or 0),
+                cumulative_days=int(row.get("cumulative_days") or 0),
+                target_days=int(row.get("target_days") or target_days(years)),
+                created_at=str(row.get("created_at") or ""),
+                is_mine=game_id is not None and str(row["game_id"]) == game_id,
+            )
+            for index, row in enumerate(rows[:50])
+        ]
+        stats = LeaderboardStats(
+            count=total,
+            avg_return_pct=(
+                round(sum(float(row.get("total_return_pct") or 0) for row in rows) / total, 2)
+                if total else 0.0
+            ),
+            win_rate_pct=(
+                round(sum(1 for row in rows if bool(row["is_win"])) / total * 100, 1)
+                if total else 0.0
+            ),
+        )
+        me: MyRank | None = None
+        if game_id:
+            for index, row in enumerate(rows):
+                if str(row["game_id"]) == game_id:
+                    me = MyRank(
+                        rank=index + 1,
+                        total=total,
+                        percentile=math.ceil((index + 1) / total * 100) if total else 0,
+                    )
+                    break
+        return LeaderboardResponse(
+            years=years,
+            period=period,
+            entries=entries,
+            stats=stats,
+            me=me,
+        )
 
 
 timing_service = TimingService()

@@ -97,6 +97,8 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str = ""
     # 로컬 toss-broker가 일일 배치 스냅샷을 호출할 때 쓰는 서비스 토큰
     SWING_BATCH_TOKEN: str = ""
+    # 타이밍 드릴 무로그인 게임 세션 HMAC 서명 키 (미설정 시 개발용 기본값)
+    TIMING_GAME_SECRET: str = ""
 
     # 알림
     DISCORD_WEBHOOK_URL: str = ""

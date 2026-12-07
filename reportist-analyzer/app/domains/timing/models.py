@@ -93,6 +93,8 @@ class RoundCreated(BaseModel):
     week52_low: float | None = None
     week52_high: float | None = None
     result: DecisionResult | None = None
+    # 유효한 게임 세션 토큰을 넘겼으면 갱신된 상태와 토큰을 함께 돌려준다.
+    game: GameSession | None = None
 
 
 class ViewResponse(BaseModel):
@@ -109,6 +111,8 @@ class ViewResponse(BaseModel):
     week52_low: float | None = None
     week52_high: float | None = None
     result: DecisionResult | None = None
+    # 유효한 게임 세션 토큰을 넘겼으면 갱신된 상태와 토큰을 함께 돌려준다.
+    game: GameSession | None = None
 
 
 class BenchmarkResponse(BaseModel):
@@ -126,8 +130,117 @@ class RoundRequest(BaseModel):
     interval: Interval = "5m"
     mode: TimingMode = "1s"
     # 클라이언트가 들고 있는 누적 자산을 넘기면 해당 금액 기준으로 손익을 계산한다.
+    # 게임 세션 토큰이 있으면 서명된 자산이 우선한다(조작 방지).
     capital_krw: int | None = Field(default=None, gt=0)
+    game_token: str | None = None
 
 
 class DecisionRequest(BaseModel):
     action: Literal["BUY", "SELL", "PASS"]
+
+
+# ── 다기간 챌린지 · 무로그인 기록 · 리더보드 ────────────────────────
+ChallengeYears = Literal[1, 3, 5, 10]
+Tier = Literal["챌린저", "마스터", "다이아몬드", "플래티넘", "골드", "실버", "브론즈"]
+LeaderboardPeriod = Literal["today", "week", "month", "all"]
+
+
+class GameSession(BaseModel):
+    """서버가 서명한 게임 상태. 토큰은 클라이언트가 그대로 들고 있다가 기록 등록에 쓴다."""
+
+    game_id: str
+    challenge_years: ChallengeYears
+    mode: TimingMode
+    initial_capital_krw: int
+    capital_krw: int
+    target_days: int
+    cumulative_days: int
+    rounds_played: int
+    trades_count: int
+    win_trades_count: int
+    game_token: str
+
+
+class GameStartRequest(BaseModel):
+    challenge_years: ChallengeYears = 3
+    mode: TimingMode = "1s"
+
+
+class BenchmarksResponse(BaseModel):
+    """1/3/5/10년 벤치마크를 한 번에 반환."""
+
+    items: list[BenchmarkResponse]
+
+
+class TimingRecord(BaseModel):
+    game_id: str
+    nickname: str
+    challenge_years: ChallengeYears
+    target_days: int
+    cumulative_days: int
+    speed_mode: TimingMode
+    initial_capital_krw: int
+    final_capital_krw: int
+    total_return_pct: float
+    benchmark_return_pct: float
+    alpha_pct: float
+    cagr_pct: float
+    excess_cagr_pct: float
+    is_win: bool
+    tier: Tier
+    rounds_played: int
+    trades_count: int
+    win_trades_count: int
+    created_at: str
+
+
+class MyRank(BaseModel):
+    rank: int
+    total: int
+    # 상위 N% (내 순위 / 전체 인원, 올림)
+    percentile: int
+
+
+class LeaderboardEntry(BaseModel):
+    rank: int
+    game_id: str
+    nickname: str
+    tier: Tier
+    is_win: bool
+    total_return_pct: float
+    challenge_years: ChallengeYears
+    speed_mode: TimingMode
+    trades_count: int
+    cumulative_days: int
+    target_days: int
+    created_at: str
+    is_mine: bool = False
+
+
+class LeaderboardStats(BaseModel):
+    count: int
+    avg_return_pct: float
+    win_rate_pct: float
+
+
+class LeaderboardResponse(BaseModel):
+    years: ChallengeYears
+    period: LeaderboardPeriod
+    entries: list[LeaderboardEntry]
+    stats: LeaderboardStats
+    me: MyRank | None = None
+
+
+class RecordCreateRequest(BaseModel):
+    game_token: str
+    nickname: str = "아무개"
+
+
+class RecordUpdateRequest(BaseModel):
+    game_token: str
+    nickname: str
+
+
+class RecordResponse(BaseModel):
+    record: TimingRecord
+    my_rank: MyRank | None = None

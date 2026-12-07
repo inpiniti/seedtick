@@ -446,6 +446,30 @@ async def test_benchmark_computes_sp500_10y_return_and_caches(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_benchmarks_for_all_challenge_years(monkeypatch):
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
+    calls = []
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        calls.append((symbol, range_period, interval))
+        return raw_daily
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    svc = TimingService()
+
+    all_years = await svc.benchmarks()
+    assert [item.years for item in all_years.items] == [1, 3, 5, 10]
+    assert [item.symbol for item in all_years.items] == ["SPY"] * 4
+    assert len({item.return_pct for item in all_years.items}) > 1
+    # 10년 기준은 기존 하위 호환(전체 구간)을 유지한다.
+    single = await svc.benchmark()
+    assert single.years == 10
+    assert single.return_pct == all_years.items[-1].return_pct
+    # 벤치마크는 SPY 일봉 한 번만 조회한다(캐시).
+    assert calls.count(("SPY", "10y", "1d")) == 1
+
+
+@pytest.mark.asyncio
 async def test_global_market_round_keeps_market_and_fx_rate(monkeypatch):
     """해외 종목도 시장 코드·환율을 해답에 담아 공개한다."""
     raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo")), 86_400)

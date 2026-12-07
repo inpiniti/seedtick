@@ -807,6 +807,81 @@ class SupabaseRepo:
             return []
 
 
+    # ── 타이밍 드릴 기록 / 리더보드 ──────────────────────────────
+    def insert_timing_record(self, row: dict) -> dict | None:
+        """public.timing_records에 완주 기록 1건을 저장한다."""
+        if not self._client:
+            return None
+        try:
+            res = self._client.table("timing_records").insert(row).execute()
+            return (res.data or [row])[0]
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_records 저장 실패 ({row.get('game_id')}): {e}")
+            return None
+
+    def get_timing_record(self, game_id: str) -> dict | None:
+        """game_id로 단일 기록을 조회한다."""
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_records")
+                .select("*")
+                .eq("game_id", game_id)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_records 조회 실패 ({game_id}): {e}")
+            return None
+
+    def update_timing_nickname(self, game_id: str, nickname: str) -> dict | None:
+        """완주 기록의 닉네임만 갱신한다."""
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_records")
+                .update({"nickname": nickname})
+                .eq("game_id", game_id)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_records 닉네임 수정 실패 ({game_id}): {e}")
+            return None
+
+    def list_timing_records(
+        self,
+        years: int,
+        since_iso: str | None = None,
+        limit: int = 5000,
+    ) -> list[dict]:
+        """기간(연도)·시작 시각 기준 기록 목록. 정렬은 서비스에서 일괄 처리한다."""
+        if not self._client:
+            return []
+        try:
+            query = (
+                self._client.table("timing_records")
+                .select("*")
+                .eq("challenge_years", years)
+            )
+            if since_iso:
+                query = query.gte("created_at", since_iso)
+            res = (
+                query.order("total_return_pct", desc=True)
+                .order("trades_count", desc=True)
+                .order("created_at", desc=False)
+                .limit(max(1, min(limit, 10000)))
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_records 리더보드 조회 실패 ({years}년): {e}")
+            return []
+
+
 supabase_repo = SupabaseRepo()
 
 

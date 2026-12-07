@@ -7,7 +7,15 @@ from fastapi import APIRouter, HTTPException
 
 from app.domains.timing.models import (
     BenchmarkResponse,
+    BenchmarksResponse,
     DecisionRequest,
+    GameSession,
+    GameStartRequest,
+    LeaderboardPeriod,
+    LeaderboardResponse,
+    RecordCreateRequest,
+    RecordResponse,
+    RecordUpdateRequest,
     RoundCreated,
     RoundRequest,
     ViewResponse,
@@ -20,13 +28,34 @@ router = APIRouter(prefix="/api/timing", tags=["timing"])
 @router.get(
     "/benchmark",
     response_model=BenchmarkResponse,
-    summary="S&P 500 10년 상승률 (최종 승패 기준)",
+    summary="S&P 500 기간별 상승률 (최종 승패 기준, 기본 10년)",
 )
-async def get_benchmark() -> BenchmarkResponse:
+async def get_benchmark(years: int = 10) -> BenchmarkResponse:
+    if years not in (1, 3, 5, 10):
+        raise HTTPException(status_code=400, detail="기간은 1 / 3 / 5 / 10년만 선택할 수 있어요.")
     try:
-        return await timing_service.benchmark()
+        return await timing_service.benchmark(years)  # type: ignore[arg-type]
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"벤치마크를 불러오지 못했어요: {exc}") from exc
+
+
+@router.get(
+    "/benchmarks",
+    response_model=BenchmarksResponse,
+    summary="S&P 500 1/3/5/10년 상승률 일괄 조회",
+)
+async def get_benchmarks() -> BenchmarksResponse:
+    try:
+        return await timing_service.benchmarks()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"벤치마크를 불러오지 못했어요: {exc}") from exc
+
+
+@router.post("/games", response_model=GameSession, summary="무로그인 챌린지 게임 세션 시작")
+async def start_game(request: GameStartRequest | None = None) -> GameSession:
+    years = request.challenge_years if request else 3
+    mode = request.mode if request else "1s"
+    return timing_service.start_game(years=years, mode=mode)
 
 
 @router.post("/rounds", response_model=RoundCreated, summary="타이밍 연습 라운드 시작 (과거 봉만 제공)")
@@ -35,9 +64,15 @@ async def create_round(request: RoundRequest | None = None) -> RoundCreated:
         interval = request.interval if request else "5m"
         mode = request.mode if request else "1s"
         capital_krw = request.capital_krw if request else None
+        game_token = request.game_token if request else None
         return await timing_service.create_round(
-            interval=interval, capital_krw=capital_krw, mode=mode
+            interval=interval,
+            capital_krw=capital_krw,
+            mode=mode,
+            game_token=game_token,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"라운드를 만들지 못했어요: {exc}") from exc
 
@@ -80,3 +115,41 @@ async def decide_round(round_id: str, request: DecisionRequest) -> ViewResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/records", response_model=RecordResponse, summary="완주 기록 등록 (승·패 모두, 자동)")
+async def create_record(request: RecordCreateRequest) -> RecordResponse:
+    try:
+        return await timing_service.save_record(request.game_token, request.nickname)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"기록을 저장하지 못했어요: {exc}") from exc
+
+
+@router.patch("/records/{game_id}", response_model=RecordResponse, summary="완주 기록 닉네임 수정")
+async def patch_record(game_id: str, request: RecordUpdateRequest) -> RecordResponse:
+    try:
+        return await timing_service.update_nickname(game_id, request.game_token, request.nickname)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"닉네임을 수정하지 못했어요: {exc}") from exc
+
+
+@router.get("/leaderboard", response_model=LeaderboardResponse, summary="기간별 타이밍 드릴 순위표")
+async def get_leaderboard(
+    years: int = 3,
+    period: LeaderboardPeriod = "all",
+    game_id: str | None = None,
+) -> LeaderboardResponse:
+    if years not in (1, 3, 5, 10):
+        raise HTTPException(status_code=400, detail="기간은 1 / 3 / 5 / 10년만 선택할 수 있어요.")
+    try:
+        return timing_service.leaderboard(years, period, game_id)  # type: ignore[arg-type]
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"순위표를 불러오지 못했어요: {exc}") from exc
