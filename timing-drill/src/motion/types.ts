@@ -23,4 +23,6 @@ export interface FxEvent {
   point: ChartPoint;
   label?: string;
   tone?: "up" | "down" | "neutral";
+  /** 대박 익절처럼 강한 타격감이 필요한 순간에만 사용한다. */
+  intensity?: "normal" | "critical";
 }

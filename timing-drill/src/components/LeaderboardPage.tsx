@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchLeaderboard } from "../api";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
+import { useOdometer } from "../motion/useOdometer";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import { tierClass } from "../tier";
 import type {
@@ -69,6 +70,19 @@ export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPag
   const yearsPillRef = useSlidingIndicator(tabsRef, "button.active", [years]);
   const periodPillRef = useSlidingIndicator(filtersRef, "button.active", [period]);
 
+  // 요약 수치는 로딩 → 데이터 도착 시 0에서 목표값으로 카운트업한다.
+  const summaryCountRef = useOdometer(
+    data?.stats.count ?? 0,
+    (value) => Math.round(value).toLocaleString("ko-KR"),
+    0,
+  );
+  const summaryAvgRef = useOdometer(data?.stats.avg_return_pct ?? 0, signed, 0);
+  const summaryWinRef = useOdometer(
+    data?.stats.win_rate_pct ?? 0,
+    (value) => `${value.toFixed(1)}%`,
+    0,
+  );
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -90,14 +104,46 @@ export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPag
     };
   }, [years, period, gameId, retryKey]);
 
+  // 페이지 진입: 헤더·탭·필터·요약 바를 리듬감 있게 스태거 슬라이드인한다.
   useGSAP(
     () => {
-      if (!pageRef.current || prefersReducedMotion()) return;
+      const page = pageRef.current;
+      if (!page || prefersReducedMotion()) return;
       gsap.fromTo(
-        pageRef.current.querySelectorAll(".lb-row"),
-        { x: 22, opacity: 0 },
-        { x: 0, opacity: 1, stagger: 0.035, duration: 0.36, ease: "power3.out" },
+        page.querySelectorAll(".lb-page-head > *, .lb-tabs, .lb-filter-row, .lb-summary"),
+        { y: 16, opacity: 0 },
+        { y: 0, opacity: 1, stagger: 0.06, duration: 0.46, ease: EASE.slide, clearProps: "transform,opacity" },
       );
+    },
+    { scope: pageRef },
+  );
+
+  useGSAP(
+    () => {
+      const page = pageRef.current;
+      if (!page || prefersReducedMotion()) return;
+      gsap.fromTo(
+        page.querySelectorAll(".lb-row"),
+        { x: 22, opacity: 0 },
+        { x: 0, opacity: 1, stagger: 0.035, duration: 0.36, ease: "power3.out", clearProps: "transform,opacity" },
+      );
+      // 내 기록은 목록 정착 후 한 번 네온 펄스로 하이라이트한다.
+      const mine = page.querySelector<HTMLElement>(".lb-row.mine");
+      if (mine) {
+        gsap.fromTo(
+          mine,
+          { boxShadow: "0 0 0 0 rgba(77, 141, 255, 0)" },
+          {
+            boxShadow: "0 0 22px 2px rgba(77, 141, 255, 0.42)",
+            duration: 0.34,
+            delay: 0.5,
+            yoyo: true,
+            repeat: 1,
+            ease: "power2.out",
+            clearProps: "boxShadow",
+          },
+        );
+      }
     },
     { scope: pageRef, dependencies: [data?.entries], revertOnUpdate: true },
   );
@@ -162,13 +208,13 @@ export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPag
         {data && !loading && !error ? (
           <>
             <span>
-              총 <strong>{data.stats.count.toLocaleString("ko-KR")}</strong>건
+              총 <strong ref={summaryCountRef}>{data.stats.count.toLocaleString("ko-KR")}</strong>건
             </span>
             <span>
-              평균 <strong>{signed(data.stats.avg_return_pct)}</strong>
+              평균 <strong ref={summaryAvgRef}>{signed(data.stats.avg_return_pct)}</strong>
             </span>
             <span>
-              승률 <strong>{data.stats.win_rate_pct.toFixed(1)}%</strong>
+              승률 <strong ref={summaryWinRef}>{data.stats.win_rate_pct.toFixed(1)}%</strong>
             </span>
           </>
         ) : (

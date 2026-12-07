@@ -569,6 +569,7 @@
   }
 
   .finish-chart-tabs {
+    position: relative;
     display: inline-flex;
     align-self: flex-start;
     gap: 2px;
@@ -579,6 +580,8 @@
   }
 
   .finish-chart-tabs button {
+    position: relative;
+    z-index: 1;
     min-height: 28px;
     padding: 0 14px;
     border: 0;
@@ -590,8 +593,13 @@
     cursor: pointer;
   }
 
+  .finish-chart-tabs .sliding-pill {
+    border-radius: 999px;
+    background: rgba(77, 141, 255, 0.14);
+  }
+
   .finish-chart-tabs button.active {
-    background: var(--surface-2);
+    background: transparent;
     color: var(--primary-dark);
   }
 

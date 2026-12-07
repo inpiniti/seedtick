@@ -13,7 +13,9 @@ export type SfxName =
   | "pass"
   | "reveal"
   | "stamp"
-  | "tier";
+  | "tier"
+  | "combo"
+  | "critical";
 
 const SOUND_KEY = "timing-drill:v1:sound";
 
@@ -85,7 +87,8 @@ function tone(spec: ToneSpec): void {
   oscillator.stop(end + 0.02);
 }
 
-export function playSfx(name: SfxName): void {
+/** variation: 콤보 연승처럼 같은音效을 점점 높게 올릴 때 쓰는 반음 단계. */
+export function playSfx(name: SfxName, variation = 0): void {
   if (!enabled) return;
   switch (name) {
     case "tick":
@@ -125,6 +128,19 @@ export function playSfx(name: SfxName): void {
       tone({ freq: 659, at: 0.1, duration: 0.2, gain: 0.035, type: "triangle" });
       tone({ freq: 784, at: 0.2, duration: 0.24, gain: 0.035, type: "triangle" });
       tone({ freq: 1047, at: 0.32, duration: 0.34, gain: 0.04, type: "triangle" });
+      break;
+    case "combo": {
+      // 연승이 쌓일수록 피치를 살짝 올려 상승감을 준다.
+      const lift = 1 + Math.max(0, Math.min(8, variation)) * 0.055;
+      tone({ freq: 660 * lift, duration: 0.09, gain: 0.022, type: "triangle" });
+      tone({ freq: 880 * lift, at: 0.05, duration: 0.1, gain: 0.022, type: "triangle" });
+      tone({ freq: 1320 * lift, at: 0.1, duration: 0.16, gain: 0.026, type: "sine" });
+      break;
+    }
+    case "critical":
+      tone({ freq: 190, to: 64, duration: 0.32, gain: 0.055, type: "sawtooth" });
+      tone({ freq: 1200, to: 420, duration: 0.16, gain: 0.018, type: "square" });
+      tone({ freq: 1568, at: 0.08, duration: 0.3, gain: 0.02, type: "triangle" });
       break;
   }
 }

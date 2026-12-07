@@ -1,9 +1,12 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DispositionInsight } from "../analytics";
+import { useFinishChoreography } from "../motion/useFinishChoreography";
 import { MODE_LABELS } from "../shareCard";
 import { decodeSharedResult } from "../sharePayload";
+import type { Tier } from "../types";
 import { FinishResultCard } from "./FinishResultCard";
 import { ThemeToggle } from "./ThemeToggle";
+import { TierConfetti } from "./TierConfetti";
 
 function signed(value: number, suffix = "%"): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
@@ -58,6 +61,45 @@ function SharedError() {
 /** `/r?d=...` 공유 링크를 앱과 동일한 다크 아레나 화면으로 렌더링한다. */
 export function SharedResultPage() {
   const result = useMemo(() => decodeSharedResult(readShareToken()), []);
+  const finaleRef = useRef<HTMLElement | null>(null);
+  const percentileRef = useRef<HTMLSpanElement | null>(null);
+  const [confettiTrigger, setConfettiTrigger] = useState(0);
+  const onTierSlam = useCallback(() => setConfettiTrigger((value) => value + 1), []);
+
+  const winTrades = result ? Math.round((result.tradesCount * result.winRatePct) / 100) : 0;
+  const disposition: DispositionInsight = {
+    winTrades,
+    lossTrades: result ? Math.max(0, result.tradesCount - winTrades) : 0,
+    avgWinHold: result?.avgWinHold ?? 0,
+    avgLossHold: result?.avgLossHold ?? 0,
+    ratio:
+      result && result.avgWinHold > 0 ? result.avgLossHold / result.avgWinHold : null,
+    message: result?.dispositionMessage ?? "",
+    tag: result?.dispositionTag ?? "",
+  };
+
+  const tier: Tier = result?.tier ?? "브론즈";
+  const isWin = result?.isWin ?? false;
+  const percentile = result?.percentile ?? null;
+  const totalReturnPct = result?.totalReturnPct ?? 0;
+  const benchmarkReturnPct = result?.benchmarkReturnPct ?? 0;
+  const maxHold = Math.max(disposition.avgWinHold, disposition.avgLossHold, 1);
+  const winWidth = (disposition.avgWinHold / maxHold) * 100;
+  const lossWidth = (disposition.avgLossHold / maxHold) * 100;
+  const mineRace = Math.max(0, Math.min(100, totalReturnPct));
+  const benchRace = Math.max(0, Math.min(100, benchmarkReturnPct));
+
+  useFinishChoreography({
+    scopeRef: finaleRef,
+    percentileRef,
+    isWin,
+    percentile,
+    mineRace,
+    benchRace,
+    winWidth,
+    lossWidth,
+    onTierSlam,
+  });
 
   useEffect(() => {
     if (result) {
@@ -67,16 +109,6 @@ export function SharedResultPage() {
 
   if (!result) return <SharedError />;
 
-  const winTrades = Math.round((result.tradesCount * result.winRatePct) / 100);
-  const disposition: DispositionInsight = {
-    winTrades,
-    lossTrades: Math.max(0, result.tradesCount - winTrades),
-    avgWinHold: result.avgWinHold,
-    avgLossHold: result.avgLossHold,
-    ratio: result.avgWinHold > 0 ? result.avgLossHold / result.avgWinHold : null,
-    message: result.dispositionMessage,
-    tag: result.dispositionTag,
-  };
   const returnTone = result.totalReturnPct > 0 ? "up" : result.totalReturnPct < 0 ? "down" : "";
   const targetDays = result.years * 250;
 
@@ -108,7 +140,9 @@ export function SharedResultPage() {
         <section
           className={`finish-card ${result.isWin ? "win" : "lose"}`}
           aria-label={`${result.nickname}님의 완주 결과`}
+          ref={finaleRef}
         >
+          <TierConfetti tier={result.tier} isWin={result.isWin} trigger={confettiTrigger} />
           <FinishResultCard
             years={result.years}
             tier={result.tier}
@@ -125,6 +159,7 @@ export function SharedResultPage() {
             rank={result.rank}
             totalPlayers={result.totalPlayers}
             percentile={result.percentile}
+            percentileRef={percentileRef}
             heading={`${result.nickname}님의 ${result.years}년 완주 결과 · ${MODE_LABELS[result.mode]}`}
           />
         </section>

@@ -1,13 +1,15 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { EquityPoint } from "../analytics";
 import { spawnButtonRipple } from "../motion/buttonRipple";
-import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
+import { useFinishChoreography } from "../motion/useFinishChoreography";
+import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import type { ShareCardData } from "../shareCard";
-import { tierClass, tierOf } from "../tier";
+import { tierOf } from "../tier";
 import type { Bar, BenchmarkInfo, ChallengeYears, RecordResponse } from "../types";
 import { FinishResultCard } from "./FinishResultCard";
 import { ShareCardModal } from "./ShareCardModal";
 import { Sparkline } from "./Sparkline";
+import { TierConfetti } from "./TierConfetti";
 
 interface FinishPanelProps {
   years: ChallengeYears;
@@ -55,8 +57,12 @@ export function FinishPanel({
   const [name, setName] = useState(nickname);
   const [shareOpen, setShareOpen] = useState(false);
   const [chartTab, setChartTab] = useState<"equity" | "round">("equity");
+  const [confettiTrigger, setConfettiTrigger] = useState(0);
   const finaleRef = useRef<HTMLElement | null>(null);
+  const chartTabsRef = useRef<HTMLDivElement | null>(null);
   const percentileRef = useRef<HTMLSpanElement | null>(null);
+  const chartTabsPillRef = useSlidingIndicator(chartTabsRef, "button.active", [chartTab]);
+  const onTierSlam = useCallback(() => setConfettiTrigger((value) => value + 1), []);
   const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
   const isWin = record?.record.is_win ?? totalReturnPct > benchmark.return_pct;
   const alphaPct = record?.record.alpha_pct ?? totalReturnPct - benchmark.return_pct;
@@ -74,76 +80,17 @@ export function FinishPanel({
   const totalPlayers = record?.my_rank?.total ?? null;
   const percentile = record?.my_rank?.percentile ?? null;
 
-  useGSAP(
-    () => {
-      const card = finaleRef.current;
-      if (!card || prefersReducedMotion()) return;
-      const timeline = gsap.timeline();
-      timeline
-        .fromTo(
-          card.querySelectorAll(".race-fill.mine"),
-          { width: "0%" },
-          { width: `${mineRace}%`, duration: 1, ease: "power3.out" },
-          0,
-        )
-        .fromTo(
-          card.querySelectorAll(".race-fill.bench"),
-          { width: "0%" },
-          { width: `${benchRace}%`, duration: 1, ease: "power3.out" },
-          0.08,
-        )
-        .fromTo(
-          card.querySelector(".tier-badge.large"),
-          { scale: 2.2, opacity: 0, rotation: -14 },
-          { scale: 1, opacity: 1, rotation: 0, duration: 0.5, ease: "back.out(2.2)" },
-          0.3,
-        )
-        .fromTo(
-          card.querySelectorAll(".tier-spark"),
-          { scale: 0, opacity: 1 },
-          { scale: 1.5, opacity: 0, duration: 0.65, stagger: 0.045, ease: "power2.out" },
-          0.55,
-        )
-        .fromTo(
-          card.querySelectorAll(".hold-fill.win"),
-          { width: "0%" },
-          { width: `${winWidth}%`, duration: 0.68, ease: "power3.out" },
-          0.62,
-        )
-        .fromTo(
-          card.querySelectorAll(".hold-fill.loss"),
-          { width: "0%" },
-          { width: `${lossWidth}%`, duration: 0.68, ease: "power3.out" },
-          0.7,
-        );
-      if (isWin) {
-        timeline.fromTo(
-          card.querySelector(".alpha-flash"),
-          { opacity: 0, scaleX: 0.6 },
-          { opacity: 1, scaleX: 1, duration: 0.24, yoyo: true, repeat: 1 },
-          0.85,
-        );
-      }
-      if (percentile !== null && percentileRef.current) {
-        const proxy = { value: 100 };
-        timeline.to(
-          proxy,
-          {
-            value: percentile,
-            duration: 0.9,
-            ease: "power2.out",
-            onUpdate: () => {
-              if (percentileRef.current) {
-                percentileRef.current.textContent = String(Math.round(proxy.value));
-              }
-            },
-          },
-          0.4,
-        );
-      }
-    },
-    { scope: finaleRef, dependencies: [tier, isWin, percentile, winWidth, lossWidth], revertOnUpdate: true },
-  );
+  useFinishChoreography({
+    scopeRef: finaleRef,
+    percentileRef,
+    isWin,
+    percentile,
+    mineRace,
+    benchRace,
+    winWidth,
+    lossWidth,
+    onTierSlam,
+  });
 
   return (
     <>
@@ -152,9 +99,11 @@ export function FinishPanel({
         aria-label="완주 결과"
         ref={finaleRef}
       >
+        <TierConfetti tier={tier} isWin={isWin} trigger={confettiTrigger} />
         <div className="finish-main">
           <aside className="finish-chart-pane" aria-label="완주 차트">
-            <div className="finish-chart-tabs" role="group" aria-label="차트 보기">
+            <div className="finish-chart-tabs" ref={chartTabsRef} role="group" aria-label="차트 보기">
+              <span className="sliding-pill" ref={chartTabsPillRef} aria-hidden="true" />
               <button
                 type="button"
                 className={chartTab === "equity" ? "active" : ""}
@@ -175,18 +124,22 @@ export function FinishPanel({
             <div className="finish-chart-stage">
               {chartTab === "equity" ? (
                 <Sparkline
+                  key="equity"
                   values={equityCurve.map((point) => point.returnPct)}
                   width={520}
                   height={210}
                   color={isWin ? "var(--up)" : "var(--down)"}
+                  animateMode="sweep"
                   ariaLabel="전체 자산 수익률 곡선"
                 />
               ) : (
                 <Sparkline
+                  key="round"
                   values={lastRoundBars.map((bar) => bar.close)}
                   width={520}
                   height={210}
                   color="var(--primary)"
+                  animateMode="sweep"
                   ariaLabel="마지막 라운드 종가 흐름"
                 />
               )}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
+import { playSfx } from "../motion/sfx";
 import type { ChartBridge, FxEvent } from "../motion/types";
 import { useTheme } from "./ThemeProvider";
 
@@ -53,7 +54,10 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
     const root = rootRef.current;
     if (!root || !fx || prefersReducedMotion()) return;
     const rgb = palette.fxRgb[fx.type];
+    const critical = fx.intensity === "critical";
     const nodes: HTMLElement[] = [];
+    let shake: gsap.core.Timeline | null = null;
+    if (critical) playSfx("critical");
 
     const ring = document.createElement("span");
     ring.className = "fx-ring";
@@ -63,16 +67,30 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
     root.appendChild(ring);
     nodes.push(ring);
 
-    const particles = Array.from({ length: fx.type === "pass" ? 6 : 10 }, (_, index) => {
-      const particle = document.createElement("i");
-      particle.className = "fx-particle";
-      particle.style.left = `${fx.point.x}px`;
-      particle.style.top = `${fx.point.y}px`;
-      particle.style.backgroundColor = `rgba(${rgb}, 0.95)`;
-      root.appendChild(particle);
-      nodes.push(particle);
-      return particle;
-    });
+    // 크리티컬 체결은 이중 쇼크웨이브로 한 박자 더 울린다.
+    if (critical) {
+      const echo = document.createElement("span");
+      echo.className = "fx-ring is-echo";
+      echo.style.left = `${fx.point.x}px`;
+      echo.style.top = `${fx.point.y}px`;
+      echo.style.borderColor = `rgba(255, 181, 71, 0.7)`;
+      root.appendChild(echo);
+      nodes.push(echo);
+    }
+
+    const particles = Array.from(
+      { length: critical ? 18 : fx.type === "pass" ? 6 : 10 },
+      (_, index) => {
+        const particle = document.createElement("i");
+        particle.className = "fx-particle";
+        particle.style.left = `${fx.point.x}px`;
+        particle.style.top = `${fx.point.y}px`;
+        particle.style.backgroundColor = `rgba(${rgb}, 0.95)`;
+        root.appendChild(particle);
+        nodes.push(particle);
+        return particle;
+      },
+    );
 
     // 체결 지점 위로 떠오르는 플로팅 라벨(BUY / SELL +12.4% / PASS)
     const width = root.clientWidth || 320;
@@ -92,9 +110,31 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
     timeline.fromTo(
       ring,
       { scale: 0.15, opacity: 0.95 },
-      { scale: 1, opacity: 0, duration: 0.55, ease: "power3.out" },
+      { scale: 1, opacity: 0, duration: critical ? 0.68 : 0.55, ease: "power3.out" },
       0,
     );
+    if (critical) {
+      const echo = nodes.find((node) => node.classList.contains("is-echo"));
+      if (echo) {
+        timeline.fromTo(
+          echo,
+          { scale: 0.1, opacity: 0.85 },
+          { scale: 1.35, opacity: 0, duration: 0.62, ease: "power2.out" },
+          0.08,
+        );
+      }
+      // 방향성 마이크로 셰이크: 차트 카드만 0.24초 흔들고 최종 위치로 복귀한다.
+      const card = root.closest<HTMLElement>(".chart-card");
+      if (card) {
+        const axis = fx.tone === "down" || fx.type === "sell" ? "x" : "y";
+        shake = gsap.timeline();
+        shake
+          .to(card, { [axis]: -4, duration: 0.045, ease: "power2.out" })
+          .to(card, { [axis]: 3, duration: 0.055, ease: "power2.inOut" })
+          .to(card, { [axis]: -2, duration: 0.05, ease: "power2.inOut" })
+          .to(card, { [axis]: 0, duration: 0.06, ease: "power2.out", clearProps: "transform" });
+      }
+    }
     timeline.fromTo(
       floatTag,
       { y: -4, scale: 0.82, opacity: 0 },
@@ -126,6 +166,7 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
 
     return () => {
       timeline.kill();
+      shake?.kill();
       nodes.forEach((node) => node.remove());
     };
   }, [fx, palette]);

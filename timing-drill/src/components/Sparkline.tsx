@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
+import { gsap, motionDuration } from "../motion/gsapSetup";
 
 interface SparklineProps {
   values: number[];
@@ -8,6 +9,8 @@ interface SparklineProps {
   fill?: boolean;
   className?: string;
   ariaLabel?: string;
+  /** sweep: 전체를 좌→우로 그린다. append: 직전 길이에서 끝까지 연장한다. none: 즉시 표시. */
+  animateMode?: "sweep" | "append" | "none";
 }
 
 /** 세션 트래커·완주 대시보드에서 쓰는 가벼운 SVG 추이 곡선. */
@@ -19,10 +22,44 @@ export function Sparkline({
   fill = true,
   className = "",
   ariaLabel = "추이 곡선",
+  animateMode = "none",
 }: SparklineProps) {
   const gradientId = useId().replace(/:/g, "");
+  const clipId = `${gradientId}-clip`;
+  const clipRef = useRef<SVGRectElement | null>(null);
+  const previousLengthRef = useRef(0);
   const clean = values.filter((value) => Number.isFinite(value));
-  if (clean.length < 2) {
+  const length = clean.length;
+  const lastValue = length > 0 ? clean[length - 1] : 0;
+
+  useEffect(() => {
+    const rect = clipRef.current;
+    if (!rect) return;
+    if (length < 2 || animateMode === "none" || motionDuration(0.001) === 0) {
+      gsap.set(rect, { attr: { width } });
+      previousLengthRef.current = length;
+      return;
+    }
+    const previous = previousLengthRef.current;
+    previousLengthRef.current = length;
+    const from =
+      animateMode === "append" && previous >= 2 && previous <= length
+        ? ((previous - 1) / (length - 1)) * width
+        : 0;
+    gsap.fromTo(
+      rect,
+      { attr: { width: Math.max(0, from) } },
+      {
+        attr: { width },
+        duration: animateMode === "append" ? 0.34 : 0.72,
+        ease: "power2.out",
+        overwrite: true,
+        onComplete: () => gsap.set(rect, { attr: { width } }),
+      },
+    );
+  }, [length, lastValue, width, animateMode]);
+
+  if (length < 2) {
     return <div className={`sparkline-empty ${className}`.trim()}>기록이 쌓이면 곡선이 그려져요</div>;
   }
 
@@ -52,10 +89,26 @@ export function Sparkline({
           <stop offset="0%" stopColor={color} stopOpacity="0.34" />
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
+        <clipPath id={clipId}>
+          <rect ref={clipRef} x="0" y="0" width={width} height={height} />
+        </clipPath>
       </defs>
-      {fill && <path d={area} fill={`url(#${gradientId})`} />}
-      <path d={line} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-      <circle cx={lastX} cy={lastY} r="3" fill={color} />
+      <g clipPath={`url(#${clipId})`}>
+        {fill && <path d={area} fill={`url(#${gradientId})`} />}
+        <path d={line} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        <circle cx={lastX} cy={lastY} r="3" fill={color} />
+      </g>
+      {animateMode !== "none" && (
+        <circle
+          key={`ping-${length}-${lastValue}`}
+          className="sparkline-ping"
+          cx={lastX}
+          cy={lastY}
+          r="3"
+          fill={color}
+          aria-hidden="true"
+        />
+      )}
     </svg>
   );
 }

@@ -1,6 +1,7 @@
 import { prefersReducedMotion } from "./gsapSetup";
 
 const keyPressTimers = new WeakMap<HTMLElement, number>();
+const keyHintTimers = new WeakMap<HTMLElement, number>();
 
 /** 버튼 클릭 지점(또는 키보드 입력 시 중앙)에서 퍼지는 리플을 생성한다. */
 export function spawnButtonRipple(
@@ -55,4 +56,22 @@ export function triggerHotkeyFeedback(root: HTMLElement | null, hotkey: string):
     keyPressTimers.delete(button);
   }, 160);
   keyPressTimers.set(button, timer);
+
+  // 사이드바 키캡처럼 실제 버튼이 아닌 힌트 배지도 함께 점등한다.
+  // `data-hotkey-hint="buy sell"`처럼 여러 키를 공백으로 묶어 쓸 수 있다.
+  root.querySelectorAll<HTMLElement>("[data-hotkey-hint]").forEach((hint) => {
+    if (!(hint.textContent ?? "").trim()) return;
+    const keys = (hint.dataset.hotkeyHint ?? "").split(/\s+/);
+    if (!keys.includes(hotkey)) return;
+    const previous = keyHintTimers.get(hint);
+    if (previous !== undefined) window.clearTimeout(previous);
+    hint.classList.remove("is-key-lit");
+    void hint.offsetWidth;
+    hint.classList.add("is-key-lit");
+    const hintTimer = window.setTimeout(() => {
+      hint.classList.remove("is-key-lit");
+      keyHintTimers.delete(hint);
+    }, 220);
+    keyHintTimers.set(hint, hintTimer);
+  });
 }

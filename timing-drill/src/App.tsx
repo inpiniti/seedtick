@@ -21,6 +21,7 @@ import { ChartFxOverlay } from "./components/ChartFxOverlay";
 import { DecisionBar } from "./components/DecisionBar";
 import { FeedbackModal } from "./components/FeedbackModal";
 import { FinishPanel } from "./components/FinishPanel";
+import { KineticCutin, type CutinEvent } from "./components/KineticCutin";
 import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
@@ -281,6 +282,13 @@ export default function App() {
   // 로딩 셔터가 정상 진입(락온)인지 에러 복귀(즉시 닫힘)인지 구분한다.
   const [shutterOutcome, setShutterOutcome] = useState<ShutterOutcome>("success");
   const [fx, setFx] = useState<FxEvent | null>(null);
+  // 새 봉 도착 때마다 박자 게이지의 CSS 애니메이션을 다시 시작하는 키.
+  const [beatKey, setBeatKey] = useState(0);
+  const [cutin, setCutin] = useState<CutinEvent | null>(null);
+  const [streakView, setStreakView] = useState<{ value: number; breaking: boolean }>({
+    value: 0,
+    breaking: false,
+  });
   const [streamCount, setStreamCount] = useState(0);
   const [capitalDelta, setCapitalDelta] = useState<{ id: number; amount: number } | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
@@ -294,7 +302,11 @@ export default function App() {
   const stockNameRef = useRef<HTMLSpanElement | null>(null);
   const deltaRef = useRef<HTMLSpanElement | null>(null);
   const chartBridgeRef = useRef<ChartBridge | null>(null);
+  const streakBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const streakTimerRef = useRef<number | null>(null);
   const fxIdRef = useRef(0);
+  const cutinIdRef = useRef(0);
+  const wasGameOverRef = useRef(false);
   const deltaIdRef = useRef(0);
   const lastBeatRef = useRef<string | null>(null);
   const tierSfxPlayedRef = useRef(false);
@@ -362,6 +374,37 @@ export default function App() {
     };
   }, []);
 
+  // 같은 결과가 여러 번 폴링돼도 컷인은 한 번만 발사한다.
+  const firedCutinKeysRef = useRef<Set<string>>(new Set());
+  const maybeFireResultCutin = useCallback((result: DecisionResult | null) => {
+    if (!result) return;
+    const isTrade = result.action === "SELL" || result.action === "AUTO_SELL";
+    const isPass = result.action === "PASS" || result.action === "AUTO_PASS";
+    const key = `${result.action}:${result.entry_time ?? 0}:${result.pnl_pct.toFixed(3)}`;
+    if (firedCutinKeysRef.current.has(key)) return;
+    if (isTrade && result.pnl_pct >= 12) {
+      firedCutinKeysRef.current.add(key);
+      setCutin({
+        id: ++cutinIdRef.current,
+        label: `CRITICAL EXIT ${signedPct(result.pnl_pct)}`,
+        sub: result.action === "AUTO_SELL" ? "자동 익절" : "대박 익절",
+        tone: "hot",
+      });
+    } else if (
+      isPass &&
+      result.tone === "good" &&
+      result.worst_return_pct <= -10
+    ) {
+      firedCutinKeysRef.current.add(key);
+      setCutin({
+        id: ++cutinIdRef.current,
+        label: "CLUTCH DODGE",
+        sub: `최악 ${signedPct(result.worst_return_pct)} 회피`,
+        tone: "cool",
+      });
+    }
+  }, []);
+
   // 폴링·결정·수동 진행이 같은 응답 처리 로직을 공유한다.
   const applyView = useCallback(
     (res: ViewResponse) => {
@@ -369,12 +412,13 @@ export default function App() {
         setBars((previous) => [...previous, ...res.new_bars]);
       }
       if (res.result) setMarkers(buildResultMarkers(res.result));
+      maybeFireResultCutin(res.result);
       if (res.game) setGameSession(res.game);
       setPaused(res.paused);
       setView(res);
       setPhase(res.status);
     },
-    [setGameSession],
+    [maybeFireResultCutin, setGameSession],
   );
 
   // 진행 상태만 종료하고 자산·일수·게임 세션은 유지한다(이어하기 가능).
@@ -819,6 +863,7 @@ export default function App() {
         point,
         label,
         tone: fxTone,
+        intensity: action === "SELL" && livePct !== null && livePct >= 12 ? "critical" : "normal",
       });
     }
     try {
@@ -844,6 +889,8 @@ export default function App() {
       }
       if (res.result) setMarkers(buildResultMarkers(res.result));
       if (decisionSeqRef.current !== seq) return;
+      // 하드코어 임팩트가 필요한 세 지점에서만 컷인을 발사한다.
+      maybeFireResultCutin(res.result);
       if (res.game) setGameSession(res.game);
       setPaused(res.paused);
       setView(res);
@@ -1162,14 +1209,33 @@ export default function App() {
     const time = view?.current_time;
     if (!time || time === lastBeatRef.current) return;
     lastBeatRef.current = time;
+    setBeatKey((value) => value + 1);
     if ((phase === "playing" || phase === "long") && !paused && recovery === null) {
       playSfx("beat");
     }
   }, [view?.current_time, phase, paused, recovery]);
 
-  // 새 게임이 시작되면 완주 스텝·티어 효과음 플래그를 초기화한다.
+  // 새 게임이 시작되면 완주 스텝·티어 효과음 플래그를 초기화하고,
+  // 완주에 최초 도달하면 컷인과 결과 탭 펄스로 챕터 전환을 알린다.
   useEffect(() => {
-    if (!gameOver) {
+    if (gameOver && !wasGameOverRef.current) {
+      wasGameOverRef.current = true;
+      setCutin({
+        id: ++cutinIdRef.current,
+        label: "CHALLENGE COMPLETE",
+        sub: "완주 결과를 확인해 보세요",
+        tone: "win",
+      });
+      const resultTab = finishStepsRef.current?.querySelector<HTMLElement>("button:last-child");
+      if (resultTab && !prefersReducedMotion()) {
+        gsap.fromTo(
+          resultTab,
+          { scale: 1 },
+          { scale: 1.14, duration: 0.2, yoyo: true, repeat: 2, ease: "power2.out", clearProps: "transform" },
+        );
+      }
+    } else if (!gameOver) {
+      wasGameOverRef.current = false;
       setFinishStep("chart");
       tierSfxPlayedRef.current = false;
     }
@@ -1319,6 +1385,104 @@ export default function App() {
     () => (gameId ? history.filter((row) => row.gameId === gameId) : history),
     [gameId, history],
   );
+
+  // 실제 매도 거래 기준 연속 익절. 관망(PASS)은 콤보를 유지하고 손절은 0으로 초기화한다.
+  const currentStreak = useMemo(() => {
+    let streak = 0;
+    for (const row of gameHistory) {
+      if (row.action === "SELL" || row.action === "AUTO_SELL") {
+        streak = row.pnlPct > 0 ? streak + 1 : 0;
+      }
+    }
+    return streak;
+  }, [gameHistory]);
+
+  useEffect(() => {
+    if (currentStreak > streakView.value) {
+      if (streakTimerRef.current !== null) {
+        window.clearTimeout(streakTimerRef.current);
+        streakTimerRef.current = null;
+      }
+      setStreakView({ value: currentStreak, breaking: false });
+      playSfx("combo", currentStreak - 2);
+    } else if (currentStreak < streakView.value && !streakView.breaking) {
+      if (streakView.value >= 2) {
+        setStreakView((previous) => ({ ...previous, breaking: true }));
+        streakTimerRef.current = window.setTimeout(() => {
+          setStreakView({ value: currentStreak, breaking: false });
+          streakTimerRef.current = null;
+        }, 260);
+      } else {
+        setStreakView({ value: currentStreak, breaking: false });
+      }
+    }
+  }, [currentStreak, streakView.value, streakView.breaking]);
+
+  useEffect(() => {
+    if (streakView.breaking || streakView.value < 2) return;
+    const badge = streakBadgeRef.current;
+    if (!badge || prefersReducedMotion()) return;
+    gsap.fromTo(
+      badge,
+      { scale: 1.45, rotation: -6 },
+      { scale: 1, rotation: 0, duration: 0.42, ease: EASE.slam, clearProps: "transform" },
+    );
+  }, [streakView.value, streakView.breaking]);
+
+  useEffect(
+    () => () => {
+      if (streakTimerRef.current !== null) window.clearTimeout(streakTimerRef.current);
+    },
+    [],
+  );
+
+  const handleCutinDone = useCallback((id: number) => {
+    setCutin((current) => (current?.id === id ? null : current));
+  }, []);
+
+  // 자동 모드에서만 다음 봉까지의 박자를 카드 상단 2px 라인으로 체감시킨다.
+  const activeMode = round?.mode ?? selectedMode;
+  const showBeatCharge =
+    activeMode !== "manual" &&
+    !!round &&
+    !revealed &&
+    recovery === null &&
+    !gameOver &&
+    (phase === "playing" || phase === "long");
+  const beatTone = holding
+    ? holdingPct > 0
+      ? "up"
+      : holdingPct < 0
+        ? "down"
+        : ""
+    : (view?.remaining_bars ?? 99) <= 5
+      ? "urgent"
+      : "";
+
+  // 완주 2스텝 전환 시 진입 패널에 챕터감을 부여한다.
+  useGSAP(
+    () => {
+      if (!showFinishFlow || prefersReducedMotion() || !rootRef.current) return;
+      const panel = rootRef.current.querySelector<HTMLElement>(
+        finishStep === "result" ? ".action-slot.is-finish-result" : ".arena-workspace",
+      );
+      if (!panel) return;
+      gsap.fromTo(
+        panel,
+        { y: 12, scale: 0.985, opacity: 0 },
+        {
+          y: 0,
+          scale: 1,
+          opacity: 1,
+          duration: 0.36,
+          ease: "power3.out",
+          clearProps: "transform,opacity",
+        },
+      );
+    },
+    { scope: rootRef, dependencies: [showFinishFlow, finishStep], revertOnUpdate: true },
+  );
+
   const analytics = useMemo(() => buildAnalytics(gameHistory, INITIAL_CAPITAL_KRW), [gameHistory]);
   const roundsPlayed =
     record?.record.rounds_played ??
@@ -1470,6 +1634,15 @@ export default function App() {
             >
               {capitalDelta.amount > 0 ? "+" : ""}
               {krw(capitalDelta.amount)}
+            </span>
+          )}
+          {streakView.value >= 2 && (
+            <span
+              ref={streakBadgeRef}
+              className={`streak-badge ${streakView.breaking ? "is-breaking" : ""} ${streakView.value >= 5 ? "hot" : ""}`.trim()}
+              aria-label={`${streakView.value}연속 익절`}
+            >
+              {streakView.value >= 5 ? "5+ ON FIRE" : `${streakView.value} STREAK`}
             </span>
           )}
         </span>
@@ -1787,6 +1960,22 @@ export default function App() {
                 </section>
 
                 <section className="chart-card" ref={chartCardRef}>
+                  {showBeatCharge && (
+                    <div
+                      className={`beat-charge-track ${beatTone}`}
+                      style={{ "--beat-ms": `${MODE_BEAT_MS[activeMode]}ms` } as CSSProperties}
+                      aria-hidden="true"
+                    >
+                      <span
+                        key={beatKey}
+                        className="beat-charge-fill"
+                        style={{
+                          animationDuration: `${MODE_BEAT_MS[activeMode]}ms`,
+                          animationPlayState: paused ? "paused" : "running",
+                        }}
+                      />
+                    </div>
+                  )}
                   <CandleChart
                     bars={displayBars}
                     markers={markers}
@@ -1866,6 +2055,7 @@ export default function App() {
                   roundsPlayed={roundsPlayed}
                   cumulativeDays={cumulativeDays}
                   targetDays={totalTargetDays}
+                  streak={currentStreak}
                 />
               </aside>
             </div>
@@ -1875,6 +2065,8 @@ export default function App() {
 
         </> 
       )}
+
+      <KineticCutin event={cutin} onDone={handleCutinDone} />
 
       <MatchmakingShutter
         active={phase === "loading"}
