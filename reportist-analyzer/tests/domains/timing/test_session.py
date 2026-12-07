@@ -1,9 +1,16 @@
 """Yahoo 원본 파싱·정규장 필터·랜덤 시점 선택 테스트."""
 import random
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.domains.timing.session import parse_bars, parse_daily_bars, pick_start_index
+from app.domains.timing.models import TimingBar
+from app.domains.timing.session import (
+    first_52w_index,
+    parse_bars,
+    parse_daily_bars,
+    pick_start_index,
+    week52_range,
+)
 
 ET = ZoneInfo("America/New_York")
 
@@ -87,3 +94,44 @@ def test_pick_start_index_rejects_short_series():
     except ValueError:
         return
     raise AssertionError("봉이 부족한데 예외가 발생하지 않았어요.")
+
+
+def make_daily_bars(pairs: list[tuple[float, float]]) -> list[TimingBar]:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    return [
+        TimingBar(
+            time=int((start + timedelta(days=index)).timestamp()),
+            label=(start + timedelta(days=index)).strftime("%Y-%m-%d"),
+            open=low,
+            high=high,
+            low=low,
+            close=low,
+            volume=100,
+        )
+        for index, (low, high) in enumerate(pairs)
+    ]
+
+
+def test_first_52w_index_needs_full_year():
+    pairs = [(100.0, 101.0)] * 400
+    bars = make_daily_bars(pairs)
+
+    assert first_52w_index(bars) == 365
+    assert first_52w_index(bars[:100]) is None
+
+
+def test_week52_range_rolls_and_expires_old_extreme():
+    # 첫 봉에만 52주 최저·최고를 크게 벗어난 봉을 둔다.
+    pairs = [(90.0, 200.0)] + [(100.0 + i * 0.1, 101.0 + i * 0.1) for i in range(1, 400)]
+    bars = make_daily_bars(pairs)
+
+    assert week52_range(bars, 365) == (90.0, 200.0)
+    # 366일째에는 첫 봉이 52주 밖으로 밀려나 최저·최고가 모두 갱신된다.
+    assert week52_range(bars, 366) == (100.1, 137.6)
+    assert week52_range(bars, 400) is None
+
+
+def test_week52_range_handles_flat_and_empty():
+    bars = make_daily_bars([(100.0, 100.0)])
+    assert week52_range(bars, 0) == (100.0, 100.0)
+    assert week52_range([], 0) is None

@@ -89,6 +89,9 @@ class RoundCreated(BaseModel):
     total_bars: int
     mode: TimingMode = "1s"
     slippage_pct: float = 0.0
+    # 일봉 라운드의 결정 시점 52주(365일) 최저·최고가. 분봉에서는 None.
+    week52_low: float | None = None
+    week52_high: float | None = None
     result: DecisionResult | None = None
 
 
@@ -102,6 +105,9 @@ class ViewResponse(BaseModel):
     elapsed_bars: int
     remaining_bars: int
     entry_price: float | None = None
+    # 현재 커서 기준 52주 범위. 봉이 흐를 때마다 갱신된다(일봉만 해당).
+    week52_low: float | None = None
+    week52_high: float | None = None
     result: DecisionResult | None = None
 
 

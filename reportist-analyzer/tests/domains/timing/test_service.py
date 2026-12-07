@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.domains.timing.service import TimingService
-from app.domains.timing.session import PLAY_TIME_BASE
+from app.domains.timing.session import PLAY_TIME_BASE, first_52w_index, week52_range
 
 ET = ZoneInfo("America/New_York")
 BARS_COUNT = 600
@@ -241,6 +241,42 @@ async def test_daily_interval_picks_date_from_long_history(monkeypatch):
     assert " " not in decision_label
     assert int(decision_label[:4]) <= 2023
     assert state.decision_idx < len(state.bars) - 200
+
+
+@pytest.mark.asyncio
+async def test_daily_round_gauge_rolls_with_cursor(monkeypatch):
+    """일봉 라운드는 52주 데이터가 있는 시점만 고르고, 봉 진행에 맞춰 범위가 갱신된다."""
+    raw_daily = make_raw(2600, datetime(2016, 1, 4, 9, 30, tzinfo=ET), 86_400)
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        return raw_daily
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("AAPL", "Apple Inc.", "US")
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
+    svc = TimingService()
+
+    created = await svc.create_round(market="US", interval="1d", rng=random.Random(7))
+    state = svc._rounds[created.round_id]
+    assert state.decision_idx >= first_52w_index(state.bars)
+    start_range = week52_range(state.bars, state.decision_idx)
+    assert start_range is not None
+    assert (created.week52_low, created.week52_high) == start_range
+
+    advanced = svc.view(created.round_id, now=state.created_at + 2)
+    moved_range = week52_range(state.bars, state.cursor)
+    assert moved_range is not None
+    assert (advanced.week52_low, advanced.week52_high) == moved_range
+    # 상승하는 시계열이라 커서가 진행될수록 52주 최저·최고가 함께 올라간다.
+    assert advanced.week52_low > created.week52_low
+    assert advanced.week52_high > created.week52_high
+
+    # 분봉 라운드는 52주 범위를 보내지 않는다.
+    minute = await svc.create_round(market="US", rng=random.Random(7))
+    assert minute.week52_low is None
+    assert minute.week52_high is None
 
 
 @pytest.mark.asyncio

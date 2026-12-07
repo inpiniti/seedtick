@@ -74,6 +74,9 @@ export interface RoundCreated {
   replay_bars: number;
   total_bars: number;
   slippage_pct: number;
+  /** 일봉 라운드의 결정 시점 52주 최저·최고가. 구버전 서버에서는 없을 수 있다. */
+  week52_low?: number | null;
+  week52_high?: number | null;
   /** 최근 시점이 뽑히면 생성 즉시 자동 매도된 해답이 함께 온다. */
   result: DecisionResult | null;
 }
@@ -95,5 +98,8 @@ export interface ViewResponse {
   elapsed_bars: number;
   remaining_bars: number;
   entry_price: number | null;
+  /** 봉 진행에 따라 롤링되는 52주 최저·최고가(일봉만 해당). */
+  week52_low?: number | null;
+  week52_high?: number | null;
   result: DecisionResult | null;
 }

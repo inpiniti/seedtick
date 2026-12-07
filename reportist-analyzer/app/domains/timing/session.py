@@ -141,6 +141,8 @@ def relative_label(index: int, anchor: int, prefix: str = "T") -> str:
 
 
 PLAY_TIME_BASE = 1_000_000
+# 52주(달력 365일) 가격 범위. 일중 고가·저가 기준으로 계산한다.
+WEEK52_SECONDS = 365 * 24 * 60 * 60
 
 
 def mask_bars(
@@ -184,3 +186,35 @@ def pick_start_index(
         raise ValueError("랜덤 시점을 고할 구간이 부족해요.")
     chooser = rng or random
     return chooser.randint(context_bars, upper)
+
+
+def first_52w_index(bars: list[TimingBar]) -> int | None:
+    """첫 봉부터 365일 이상 경과해 52주 구간을 온전히 만들 수 있는 첫 인덱스."""
+    if not bars:
+        return None
+    threshold = bars[0].time + WEEK52_SECONDS
+    for index, bar in enumerate(bars):
+        if bar.time >= threshold:
+            return index
+    return None
+
+
+def week52_range(bars: list[TimingBar], idx: int) -> tuple[float, float] | None:
+    """idx 시점 기준 최근 365일의 (최저가, 최고가).
+
+    봉이 진행되면 52주 전 고점·저점이 기간 만료로 빠지는 것까지 반영된다.
+    """
+    if idx < 0 or idx >= len(bars):
+        return None
+    cutoff = bars[idx].time - WEEK52_SECONDS
+    low: float | None = None
+    high: float | None = None
+    for i in range(idx, -1, -1):
+        bar = bars[i]
+        if bar.time < cutoff:
+            break
+        low = bar.low if low is None else min(low, bar.low)
+        high = bar.high if high is None else max(high, bar.high)
+    if low is None or high is None:
+        return None
+    return round(low, 2), round(high, 2)

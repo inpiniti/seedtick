@@ -4,6 +4,7 @@ import { advanceRound, createRound, decide, fetchBenchmark, viewRound } from "./
 import { CandleChart } from "./components/CandleChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { RevealPanel } from "./components/RevealPanel";
+import { Week52Gauge } from "./components/Week52Gauge";
 import { MA_LINES } from "./ma";
 import { usePersistedState } from "./usePersistedState";
 import type {
@@ -327,6 +328,10 @@ export default function App() {
   };
 
   const currentTime = view?.current_time ?? "지금";
+  // 서버가 52주 값을 주기 전(구버전 과도기)에는 게이지를 숨긴다.
+  const week52Low = view?.week52_low ?? round?.week52_low ?? null;
+  const week52High = view?.week52_high ?? round?.week52_high ?? null;
+  const week52Current = view?.current_price ?? round?.decision_price ?? null;
   const holding = phase === "long";
   const revealed = phase === "revealed";
 
@@ -512,14 +517,21 @@ export default function App() {
                 onRestart={handleRestart}
               />
             ) : (
-              <DecisionBar
-                status={holding ? "long" : "playing"}
-                busy={busy}
-                slippagePct={slippagePct}
-                mode={round.mode}
-                onDecide={(action) => void handleDecide(action)}
-                onAdvance={() => void handleAdvance()}
-              />
+              <>
+                <Week52Gauge
+                  low={week52Low}
+                  high={week52High}
+                  current={week52Current}
+                />
+                <DecisionBar
+                  status={holding ? "long" : "playing"}
+                  busy={busy}
+                  slippagePct={slippagePct}
+                  mode={round.mode}
+                  onDecide={(action) => void handleDecide(action)}
+                  onAdvance={() => void handleAdvance()}
+                />
+              </>
             )}
           </div>
         </>

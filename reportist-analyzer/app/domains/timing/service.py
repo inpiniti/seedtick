@@ -25,11 +25,13 @@ from app.domains.timing.models import (
     ViewResponse,
 )
 from app.domains.timing.session import (
+    first_52w_index,
     mask_bars,
     parse_bars,
     parse_daily_bars,
     pick_start_index,
     relative_label,
+    week52_range,
 )
 from app.domains.timing.universe import pick_symbol
 from app.domains.timing.verdict import build_result
@@ -187,9 +189,16 @@ class TimingService:
                 min_future_bars = (
                     MIN_DAILY_FUTURE_BARS if interval == "1d" else replay_bars * 3
                 )
-                latest_start = max(context_bars, len(bars) - min_future_bars - 1)
+                # 일봉은 결정 시점 앞에 52주 데이터가 온전히 있어야 게이지를 만들 수 있다.
+                # 과거가 부족한 종목은 아래 랜덤 선택에서 걸러져 다음 후보로 넘어간다.
+                min_start = context_bars
+                if interval == "1d":
+                    first_52w = first_52w_index(bars)
+                    if first_52w is not None:
+                        min_start = max(context_bars, first_52w)
+                latest_start = max(min_start, len(bars) - min_future_bars - 1)
                 start_idx = pick_start_index(
-                    len(bars), context_bars, replay_bars, rng=rng, latest_start=latest_start
+                    len(bars), min_start, replay_bars, rng=rng, latest_start=latest_start
                 )
                 break
             except Exception as exc:
@@ -223,6 +232,7 @@ class TimingService:
                 self._rounds.pop(old_id, None)
 
         decision_bar = bars[start_idx]
+        week52 = week52_range(bars, start_idx) if interval == "1d" else None
 
         # 결정 시점 이후 일봉은 가격이 그대로 노출되므로 아예 보내지 않는다.
         daily_anchor = max(
@@ -245,6 +255,8 @@ class TimingService:
             replay_bars=replay_bars,
             total_bars=len(bars),
             slippage_pct=SLIPPAGE_PCT,
+            week52_low=week52[0] if week52 else None,
+            week52_high=week52[1] if week52 else None,
             result=state.result,
         )
 
@@ -307,7 +319,9 @@ class TimingService:
         self._finalize(state, action, idx, auto_closed=True)
 
     def _response(self, state: RoundState, new_bars: list[TimingBar]) -> ViewResponse:
-        current = state.bars[min(state.cursor, state.end_idx)]
+        cursor = min(state.cursor, state.end_idx)
+        current = state.bars[cursor]
+        week52 = week52_range(state.bars, cursor) if state.interval == "1d" else None
         return ViewResponse(
             status=state.status,
             new_bars=new_bars,
@@ -316,6 +330,8 @@ class TimingService:
             elapsed_bars=state.cursor - state.decision_idx,
             remaining_bars=max(0, state.end_idx - state.cursor),
             entry_price=state.entry_price,
+            week52_low=week52[0] if week52 else None,
+            week52_high=week52[1] if week52 else None,
             result=state.result,
         )
 

@@ -191,6 +191,7 @@ h2 {
 .round-head,
 .daily-card,
 .chart-card,
+.week52,
 .decision,
 .reveal {
   background: var(--surface);
@@ -439,6 +440,7 @@ h2 {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
+  gap: 8px;
   min-height: 0;
 }
 
@@ -575,6 +577,91 @@ h2 {
 
 .tooltip-row b.down {
   color: var(--down);
+}
+
+/* 52주 위치 게이지: 결정 전에도 시장·날짜를 밝히지 않고 범위만 보여준다. */
+.week52 {
+  flex: 0 0 auto;
+  padding: 7px 16px 8px;
+  border-radius: 12px;
+}
+
+.week52-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.week52-title {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.week52-position {
+  color: var(--primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.week52-track {
+  position: relative;
+  height: 5px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: #e5e8eb;
+}
+
+.week52-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #b8d4ff;
+}
+
+.week52-marker {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transform: translate(-50%, -50%);
+}
+
+.week52-labels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.week52-col {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.week52-col.center {
+  justify-content: center;
+}
+
+.week52-col.right {
+  justify-content: flex-end;
+}
+
+.week52-label {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.week52-col strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .decision {
@@ -942,6 +1029,30 @@ footer {
     min-height: 100px;
   }
 
+  .action-slot {
+    gap: 6px;
+  }
+
+  .week52 {
+    padding: 5px 10px 6px;
+  }
+
+  .week52-head {
+    margin-bottom: 4px;
+  }
+
+  .week52-track {
+    margin-bottom: 5px;
+  }
+
+  .week52-label {
+    font-size: 9px;
+  }
+
+  .week52-col strong {
+    font-size: 11px;
+  }
+
   .decision {
     padding: 8px 10px 10px;
   }
@@ -1034,6 +1145,22 @@ footer {
   .chart-wrap,
   .candle-chart {
     min-height: 80px;
+  }
+
+  .action-slot {
+    gap: 5px;
+  }
+
+  .week52 {
+    padding: 4px 10px 5px;
+  }
+
+  .week52-head {
+    margin-bottom: 3px;
+  }
+
+  .week52-track {
+    margin-bottom: 4px;
   }
 
   .decision {
