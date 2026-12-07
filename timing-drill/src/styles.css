@@ -62,14 +62,6 @@ button {
   margin-bottom: 14px;
 }
 
-.eyebrow {
-  margin: 0 0 6px;
-  color: var(--primary);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
 h1 {
   margin: 0;
   font-size: 26px;
@@ -140,12 +132,6 @@ h2 {
 }
 
 .account-days-total {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.account-note {
-  margin-left: auto;
   color: var(--muted);
   font-size: 11px;
 }
@@ -411,8 +397,11 @@ h2 {
 
 .round-stats {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 20px;
+  margin-left: auto;
 }
 
 .stat {
@@ -429,14 +418,6 @@ h2 {
 .stat strong {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
-}
-
-.status-long strong {
-  color: var(--primary);
-}
-
-.status-revealed strong {
-  color: var(--warn);
 }
 
 .daily-card,
@@ -461,45 +442,24 @@ h2 {
   min-height: 0;
 }
 
-.card-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.card-head h2 {
-  white-space: nowrap;
-}
-
-.card-caption {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .view-toggle {
   display: inline-flex;
   align-self: flex-start;
   gap: 2px;
   padding: 2px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   border-radius: 999px;
   background: #f2f4f6;
 }
 
 .view-toggle button {
-  min-height: 30px;
-  padding: 0 14px;
+  min-height: 24px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--sub);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -851,11 +811,6 @@ footer {
     margin-bottom: 8px;
   }
 
-  .eyebrow {
-    margin-bottom: 2px;
-    font-size: 10px;
-  }
-
   h1 {
     font-size: 21px;
   }
@@ -880,11 +835,6 @@ footer {
 
   .account-return {
     font-size: 13px;
-  }
-
-  .account-note {
-    width: 100%;
-    margin-left: 0;
   }
 
   .game-progress {
@@ -929,9 +879,21 @@ footer {
   }
 
   .round-head {
+    flex-wrap: nowrap;
     gap: 6px 10px;
     padding: 10px 12px;
     margin-bottom: 8px;
+  }
+
+  .round-title {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .symbol,
+  .market-badge,
+  .round-stats {
+    flex-shrink: 0;
   }
 
   .symbol {
@@ -939,12 +901,10 @@ footer {
   }
 
   .stock-name {
+    overflow: hidden;
     font-size: 11px;
-  }
-
-  .round-stats {
-    gap: 6px 14px;
-    width: 100%;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .stat-label {
@@ -965,22 +925,12 @@ footer {
     min-height: 200px;
   }
 
-  .card-head {
-    gap: 6px;
-    margin-bottom: 6px;
-  }
-
-  /* 모바일에서는 긴 안내 문구를 접어 헤더가 두 줄로 접히지 않게 한다. */
-  .card-caption {
-    display: none;
-  }
-
   .view-toggle {
     margin-bottom: 6px;
   }
 
   .view-toggle button {
-    padding: 0 12px;
+    padding: 0 10px;
   }
 
   .daily-chart {
@@ -1052,7 +1002,6 @@ footer {
   }
 
   .page-intro,
-  .eyebrow,
   .decision-hint,
   footer {
     display: none;

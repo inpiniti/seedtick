@@ -26,10 +26,6 @@ const MODES: { value: TimingMode; label: string; caption: string }[] = [
   { value: "manual", label: "수동", caption: "봉을 직접 넘겨요" },
 ];
 
-function speedLabel(mode: TimingMode): string {
-  return mode === "manual" ? "수동 진행" : `1봉 = ${mode.replace("s", "")}초`;
-}
-
 const MARKET_LABELS: Record<Market, string> = {
   US: "미국", KR: "한국", JP: "일본", CN: "중국", HK: "홍콩", TW: "대만",
   IN: "인도", SG: "싱가포르", AU: "호주", DE: "독일", GB: "영국", FR: "프랑스",
@@ -330,9 +326,7 @@ export default function App() {
     }
   };
 
-  const currentPrice = view?.current_price ?? round?.decision_price ?? 0;
   const currentTime = view?.current_time ?? "지금";
-  const remainingBars = view?.remaining_bars ?? round?.replay_bars ?? 0;
   const holding = phase === "long";
   const revealed = phase === "revealed";
 
@@ -359,10 +353,7 @@ export default function App() {
   return (
     <main className="app">
       <header className="page-header">
-        <div>
-          <p className="eyebrow">MOD practice · 모의 연습</p>
-          <h1>타이밍 드릴</h1>
-        </div>
+        <h1>타이밍 드릴</h1>
         <p className="page-intro">
           미국·한국을 넘어 전 세계 증시에서 랜덤 종목과 시점을 뽑아요. 미래는 보이지 않아요. 봉 진행 속도를 골라 언제 사고 언제 팔지 연습해 보세요.
         </p>
@@ -378,9 +369,6 @@ export default function App() {
             {" "}
             / 약 10년({GAME_TOTAL_DAYS.toLocaleString("ko-KR")}일)
           </span>
-        </span>
-        <span className="account-note">
-          S&P 500 10년 {signedPct(benchmark.return_pct)} · 슬리피지 {slippagePct}%
         </span>
       </section>
       <div
@@ -462,30 +450,10 @@ export default function App() {
                 <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
                 <strong>{identity?.decision_time ?? currentTime}</strong>
               </span>
-              <span className="stat">
-                <span className="stat-label">현재가</span>
-                <strong>{currentPrice.toLocaleString("ko-KR")}</strong>
-              </span>
-              <span className="stat">
-                <span className="stat-label">남은 봉</span>
-                <strong>{remainingBars.toLocaleString("ko-KR")}</strong>
-              </span>
-              <span className={`stat status-${phase}`}>
-                <span className="stat-label">상태</span>
-                <strong>{holding ? "보유 중" : revealed ? "해답 공개" : "관망 중"}</strong>
-              </span>
             </div>
           </section>
 
           <section className="chart-card">
-            <div className="card-head">
-              <h2>{round.interval_label} · {speedLabel(round.mode)}</h2>
-              <span className="card-caption">
-                {revealed
-                  ? "해답 공개 — 봉에 마우스를 올리면 날짜·종가·내 가격 대비 등락률을 보여줘요"
-                  : "종목·날짜·미래 캔들은 결정 후 공개해요"}
-              </span>
-            </div>
             {revealed && (
               <div className="view-toggle" role="group" aria-label="차트 보기">
                 <button
