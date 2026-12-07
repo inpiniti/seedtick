@@ -42,9 +42,9 @@ interface CandleChartProps {
   canPause: boolean;
   pauseBusy: boolean;
   onTogglePause: () => void;
-  /** 차트 상단 도구 행 왼쪽에 붙는 상태 표시(접힌 HUD 등). */
+  /** 차트 상단 도구 행 왼쪽에 붙는 상태 표시(보유 중 HUD). */
   toolbarStatus?: ReactNode;
-  /** 차트 위에 겹쳐 그리는 FX/HUD 레이어. 차트 높이는 그대로 유지한다. */
+  /** 차트 위에 겹쳐 그리는 FX·판정 레이어. 차트 높이는 그대로 유지한다. */
   overlay?: ReactNode;
   /** time/price → 픽셀 좌표 브릿지를 부모로 넘긴다. */
   onBridge?: (bridge: ChartBridge | null) => void;

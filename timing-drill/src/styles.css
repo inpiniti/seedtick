@@ -2485,40 +2485,18 @@ kbd {
   box-shadow: 0 0 8px currentColor;
 }
 
-/* ── 보유 중 실시간 HUD ── */
-.live-hud {
-  position: absolute;
-  top: 10px;
-  right: 58px;
-  z-index: 4;
-  min-width: 158px;
-  padding: 9px 11px;
-  border: 1px solid rgba(0, 210, 138, 0.35);
-  border-radius: 12px;
-  background: rgba(8, 20, 30, 0.9);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 22px rgba(0, 210, 138, 0.1);
-  pointer-events: none;
-}
-.live-hud.down {
-  border-color: rgba(255, 84, 104, 0.4);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 22px rgba(255, 84, 104, 0.12);
-}
-.live-hud.urgent {
-  animation: hud-alert 0.7s infinite alternate;
-}
-@keyframes hud-alert {
-  from { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); }
-  to { box-shadow: 0 0 28px rgba(255, 181, 71, 0.5); }
-}
-/* 접힌 HUD: 차트 위를 비우고 툴바 왼쪽에 작은 알약으로 붙는다. */
-.hud-dock {
+/* ── 보유 중 실시간 HUD ──
+   차트 캔버스 밖 상단 툴바에 붙여 캔들·이평선·가격축을 절대 가리지 않는다.
+   숫자는 tabular-nums + 최소폭으로 고정해 매 틱마다 줄이 흔들리지 않게 한다. */
+.hud-strip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   min-height: 26px;
-  padding: 2px 4px 2px 9px;
+  padding: 3px 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 10px;
   background: var(--surface);
   color: var(--text);
   font-size: 11px;
@@ -2526,44 +2504,17 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.hud-dock-label {
-  color: var(--muted);
-  font-weight: 600;
+.hud-strip.up { border-color: rgba(0, 210, 138, 0.42); }
+.hud-strip.down { border-color: rgba(255, 84, 104, 0.48); }
+.hud-strip.urgent {
+  border-color: var(--warn);
+  animation: hud-alert 0.7s infinite alternate;
 }
-.hud-dock-pct {
-  font-size: 12px;
-  font-weight: 800;
+@keyframes hud-alert {
+  from { box-shadow: 0 0 0 rgba(255, 181, 71, 0); }
+  to { box-shadow: 0 0 12px rgba(255, 181, 71, 0.45); }
 }
-.hud-dock.up .hud-dock-pct { color: #6fe6b8; }
-.hud-dock.down .hud-dock-pct { color: #ff97a4; }
 
-/* HUD 안의 접기·펼치기 버튼만 포인터 이벤트를 받아 차트 조작은 그대로 통과시킨다. */
-.hud-toggle {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background-color 0.15s, color 0.15s, transform 0.1s;
-}
-.hud-toggle:hover { background: rgba(77, 141, 255, 0.14); color: var(--text); }
-.hud-toggle:active { transform: scale(0.92); }
-.hud-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-
-.hud-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
 .hud-beat {
   width: 7px;
   height: 7px;
@@ -2572,7 +2523,7 @@ kbd {
   box-shadow: 0 0 10px var(--primary);
   animation: beat-blink var(--beat-ms) infinite;
 }
-.live-hud.paused .hud-beat {
+.hud-strip.paused .hud-beat {
   animation: none;
   opacity: 0.4;
 }
@@ -2581,30 +2532,31 @@ kbd {
   color: var(--muted);
 }
 .hud-pct {
-  margin-left: auto;
-  font-size: 18px;
+  min-width: 62px;
+  font-size: 14px;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
-.live-hud.up .hud-pct,
-.live-hud.up .hud-money { color: #6fe6b8; }
-.live-hud.down .hud-pct,
-.live-hud.down .hud-money { color: #ff97a4; }
-.hud-sub {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 2px;
-  font-size: 11px;
+.hud-money {
+  min-width: 96px;
+  text-align: right;
+}
+.hud-strip.up .hud-pct,
+.hud-strip.up .hud-money { color: #6fe6b8; }
+.hud-strip.down .hud-pct,
+.hud-strip.down .hud-money { color: #ff97a4; }
+.hud-bars {
   color: var(--sub);
-  font-variant-numeric: tabular-nums;
 }
+
 .hud-countdown {
-  margin-top: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .hud-countdown-label {
-  display: flex;
-  justify-content: space-between;
+  display: inline-flex;
+  gap: 4px;
   font-size: 10px;
   color: var(--muted);
 }
@@ -2613,8 +2565,9 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 .hud-countdown-track {
+  display: block;
+  width: 52px;
   height: 3px;
-  margin-top: 4px;
   overflow: hidden;
   border-radius: 999px;
   background: #1c2a41;
@@ -2626,7 +2579,7 @@ kbd {
   background: linear-gradient(90deg, var(--primary), #7ad6ff);
   transition: width 0.2s;
 }
-.live-hud.urgent .hud-countdown-track i {
+.hud-strip.urgent .hud-countdown-track i {
   background: linear-gradient(90deg, #ffb547, #ff5468);
 }
 
@@ -2751,12 +2704,14 @@ kbd {
 .tier-spark:nth-child(8) { left: 34%; top: 90%; }
 
 @media (max-width: 720px) {
-  .live-hud {
-    top: 6px;
-    right: 8px;
-    transform: scale(0.88);
-    transform-origin: top right;
+  .hud-strip {
+    gap: 2px 6px;
+    padding: 3px 8px;
+    font-size: 10px;
   }
+  .hud-pct { min-width: 56px; font-size: 13px; }
+  .hud-money { min-width: 84px; }
+  .hud-countdown-track { width: 40px; }
   .verdict-stamp-wrap {
     top: 6px;
     left: 6px;
@@ -2773,7 +2728,7 @@ kbd {
   .fx-beacon::after {
     animation: none !important;
   }
-  .live-hud.urgent {
+  .hud-strip.urgent {
     animation: none !important;
   }
 }
