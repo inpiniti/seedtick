@@ -1,0 +1,33 @@
+# memo
+
+> 자유 메모 입력에서 민감값을 로컬 마스킹한 뒤 AI가 구조화된 JSON 패치로 노드를 정리하고, 태그 선택 시 즉시 결정적 기본 뷰와 온디맨드 AI 브리핑을 제공하는 개인 메모장. AI 호출은 reportist-ai-gateway의 /v1/chat/completions만 사용한다.
+
+현재 상태: M0~M3 구현 완료(`src/core/` 공용 모듈 + `src/cli/` CLI + `src/server/` Elysia BFF/웹 UI + `tests/`). 스택: Bun + TypeScript + Zod + Biome. 검증: `bun run typecheck && bun test && bun run lint`.
+용어는 `원문`, `노드`, `태그`, `패치`, `질문`, `렌더`, `볼트`로 고정한다.
+
+## 문서
+
+- [README](README.md): 프로젝트 개요, 핵심 설계 선택, 스택, 문서 맵
+- [spec](docs/spec.md): 용어 사전, 사용자 시나리오, 기능 요구사항(FR-01~13), 확정 설계 결정(ADR)
+- [architecture](docs/architecture.md): 파이프라인, 게이트웨이 실코드 기반 호출 계약, 로컬 리트리버, 저장소 트랜잭션·보안 경계
+- [data-model](docs/data-model.md): `raw.jsonl`, `patches.jsonl`, `graph.json`, `vault.json`, 질문·패치 JSON 스키마와 검증 규칙
+- [prompts](docs/prompts.md): 질문/패치/AI 브리핑 프롬프트, 날짜·요일 템플릿, 재시도 규칙
+- [roadmap](docs/roadmap.md): M0(완료)~M3 구현 순서와 검증 기준
+
+## 핵심 계약 (요약)
+
+- 보안: LLM 호출 전 로컬 마스커가 비밀번호·토큰·`||...||`을 `@secret_N`으로 치환하고 실제 값은 `data/vault.json`에만 격리(`data/`는 `.gitignore`).
+- 쓰기: `사전 마스킹 → (모호한 task만 질문 1라운드, 건너뛰기 가능) → 로컬 Top-K 리트리버 → JSON 패치(add+tempId/update/tag/link) → diff 승인 → All-or-Nothing 적용`. 전체 문서 재작성 금지.
+- 직접 조작: `done`/`edit`/`archive`/`find`/`undo`/`replay`는 AI 없이 0토큰으로 처리하고 `patches.jsonl`에 기록.
+- 읽기: `태그 선택(archived 기본 제외) → 결정적 기본 뷰(0ms, 0토큰) + 온디맨드 AI 브리핑(태그+노드 revision 해시 캐시)`.
+- 저장: 노드 1개(`kind`, `status`, `tags`, `revision`) + `graphRevision`. `raw.jsonl`·`patches.jsonl` append-only, `graph.json` atomic write → LLM 0회 결정적 리플레이 가능.
+- 게이트웨이: `POST /v1/chat/completions`, `Authorization: Bearer ${GATEWAY_SECRET}`, `x-text-only-models: 1`, `reasoning_effort: "none"`, JSON 호출은 `x-output-language: any`(AI 렌더는 CJK/가나 없을 때만 `ko`, 거부 시 `any` 폴백), 논스트리밍 18초 데드라인, `finish_reason === "length"` 감지 시 `max_tokens` 상향 1회 재시도.
+
+## 코드 맵
+
+- `src/core/schemas.ts`: Zod 스키마 / `masker.ts`: Pre-LLM 볼트 마스킹 / `store.ts`: atomic write·lock·replay·undo
+- `src/core/retriever.ts`: Top-K·전문검색·TF-IDF 유사도 / `gateway.ts`: 게이트웨이 클라이언트·JSON 파서 / `clarify.ts`: 1라운드 질문
+- `src/core/patcher.ts`: 패치 검증·diff·트랜잭션·직접조작 / `renderer.ts`: 결정적 뷰·AI 브리핑 캐시 / `workflow.ts`: CLI/BFF 공유 파이프라인
+- `src/cli/index.ts`: `memo add|view|find|done|edit|tag|link|undo|replay|retry|secret|vocab|relations|serve`
+- `src/server/index.ts` + `public/`: 로컬 BFF API(127.0.0.1 기본)와 토스 디자인 토큰 기반 웹 UI
+- `tests/`: 47개 테스트 — 마스커·파서·리트리버·트랜잭션·리플레이·렌더 캐시·BFF 엔드포인트

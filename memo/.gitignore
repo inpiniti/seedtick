@@ -1,0 +1,13 @@
+# 로컬 개인 메모·패치 로그·시크릿 볼트 (절대 Git에 올리지 않음)
+data/
+
+# 환경 변수 및 시크릿
+.env
+.env.*
+!.env.example
+
+# 런타임·빌드 산출물
+node_modules/
+dist/
+coverage/
+*.log

@@ -1,0 +1,36 @@
+{
+  "name": "memo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI가 정리하는 로컬 개인 메모장 — 사전 마스킹 + JSON 패치 + 결정적 리플레이",
+  "type": "module",
+  "bin": {
+    "memo": "src/cli/index.ts"
+  },
+  "scripts": {
+    "add": "bun src/cli/index.ts add",
+    "view": "bun src/cli/index.ts view",
+    "find": "bun src/cli/index.ts find",
+    "serve": "bun src/server/index.ts",
+    "cli": "bun src/cli/index.ts",
+    "dev": "bun --watch src/server/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check ./src ./tests",
+    "lint:fix": "biome check --write ./src ./tests",
+    "format": "biome format --write ./src ./tests",
+    "check": "bun run typecheck && bun test && bun run lint"
+  },
+  "dependencies": {
+    "elysia": "^1.4.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.0",
+    "@types/bun": "^1.4.2",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  }
+}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>memo — AI가 정리하는 메모장</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">m</span>
+          <div>
+            <h1>memo</h1>
+            <p>생각을 적으면 알아서 정리해요</p>
+          </div>
+        </div>
+        <button id="undo-button" class="ghost-button" type="button">되돌리기</button>
+      </header>
+
+      <section class="card composer" aria-labelledby="composer-title">
+        <h2 id="composer-title" class="section-title">새 메모</h2>
+        <label class="sr-only" for="memo-input">메모 내용</label>
+        <textarea
+          id="memo-input"
+          rows="4"
+          placeholder="예: 김팀장님 계정 ||root-pw-1234|| 내일 오후 3시까지 넘겨주기"
+        ></textarea>
+        <div class="composer-footer">
+          <label class="quick-toggle">
+            <input id="quick-input" type="checkbox" />
+            <span>질문 건너뛰고 바로 정리</span>
+          </label>
+          <button id="submit-button" class="primary-button" type="button">
+            <span class="button-label">정리하기</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="question-card" class="card hidden" aria-labelledby="question-title">
+        <h2 id="question-title" class="section-title">조금 더 알려주세요</h2>
+        <div id="question-list"></div>
+        <div class="card-actions">
+          <button id="skip-button" class="ghost-button" type="button">건너뛰기</button>
+          <button id="answer-button" class="primary-button" type="button">이대로 정리하기</button>
+        </div>
+      </section>
+
+      <section id="diff-card" class="card hidden" aria-labelledby="diff-title">
+        <h2 id="diff-title" class="section-title">이렇게 저장할까요?</h2>
+        <p id="masked-note" class="caption"></p>
+        <ul id="diff-list" class="diff-list"></ul>
+        <p id="warning-note" class="warning-note hidden"></p>
+        <div class="card-actions">
+          <button id="close-diff-button" class="ghost-button" type="button">닫기</button>
+          <button id="approve-button" class="primary-button" type="button">저장하기</button>
+        </div>
+      </section>
+
+      <section class="reader" aria-labelledby="reader-title">
+        <div class="reader-head">
+          <h2 id="reader-title" class="section-title">내 메모</h2>
+          <div class="tabs" role="tablist" aria-label="보기 방식">
+            <button id="tab-default" class="tab active" role="tab" aria-selected="true" type="button">기본 보기</button>
+            <button id="tab-ai" class="tab" role="tab" aria-selected="false" type="button">AI 브리핑</button>
+          </div>
+        </div>
+        <div id="tag-filters" class="tag-filters" aria-label="태그 필터"></div>
+        <div id="list" class="list" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
