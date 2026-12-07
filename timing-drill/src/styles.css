@@ -885,9 +885,17 @@ h2 {
   font-size: 11px;
 }
 
-.next-button {
-  width: 100%;
+.reveal-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   margin-top: 12px;
+}
+
+.next-button,
+.finish-restart {
+  width: 100%;
+  min-width: 0;
 }
 
 footer {
@@ -1093,7 +1101,7 @@ footer {
     padding: 10px;
   }
 
-  .next-button {
+  .reveal-actions {
     margin-top: 10px;
   }
 
@@ -1174,11 +1182,6 @@ footer {
 }
 
 .start-card .start-button + .start-button {
-  margin-top: 8px;
-}
-
-.finish-restart {
-  width: 100%;
   margin-top: 8px;
 }
 

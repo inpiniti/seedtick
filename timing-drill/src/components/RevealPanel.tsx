@@ -53,12 +53,14 @@ export function RevealPanel({ result, onNext, onRestart }: RevealPanelProps) {
         </div>
       </div>
 
-      <button type="button" className="action-button primary next-button" onClick={onNext}>
-        다음 라운드 시작하기
-      </button>
-      <button type="button" className="action-button ghost finish-restart" onClick={onRestart}>
-        새 챌린지 시작하기
-      </button>
+      <div className="reveal-actions">
+        <button type="button" className="action-button primary next-button" onClick={onNext}>
+          다음 라운드 시작하기
+        </button>
+        <button type="button" className="action-button ghost finish-restart" onClick={onRestart}>
+          새 챌린지 시작하기
+        </button>
+      </div>
     </section>
   );
 }
