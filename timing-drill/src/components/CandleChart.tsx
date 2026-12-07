@@ -355,8 +355,10 @@ export function CandleChart({
     latestBarRef.current = bars[bars.length - 1] ?? null;
 
     if (fresh.length > 50) {
-      series.setData(fresh.map(toCandle));
-      volumeSeries.setData(fresh.map(toVolume));
+      // 여러 봉이 한 번에 들어오면(해답 시간 감기 포함) 전체 데이터로 교체해야 한다.
+      // 새 봉만 setData하면 이전 봉이 사라져 마커가 붙을 지점을 잃고 오른쪽 끝으로 밀린다.
+      series.setData(bars.map(toCandle));
+      volumeSeries.setData(bars.map(toVolume));
     } else {
       for (const bar of fresh) {
         series.update(toCandle(bar));
