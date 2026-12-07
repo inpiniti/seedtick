@@ -10,6 +10,8 @@ interface LiveHudProps {
   remainingBars: number | null;
   beatMs: number;
   paused: boolean;
+  /** strip: 차트 툴바(모바일) / panel: 우측 사이드바(데스크탑). */
+  variant?: "strip" | "panel";
 }
 
 const pctFormat = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
@@ -26,8 +28,9 @@ function milestoneBucket(pct: number): number {
 }
 
 /**
- * 보유 중 실시간 손익 상태 바.
- * 차트 캔버스 밖 상단 툴바에 붙어 캔들·이평선·가격축을 가리지 않는다.
+ * 보유 중 실시간 손익 상태.
+ * strip은 차트 툴바(모바일), panel은 우측 트레이딩 사이드바(데스크탑)에 붙어
+ * 캔들·이평선·가격축을 가리지 않는다.
  */
 export function LiveHud({
   active,
@@ -37,6 +40,7 @@ export function LiveHud({
   remainingBars,
   beatMs,
   paused,
+  variant = "strip",
 }: LiveHudProps) {
   const stripRef = useRef<HTMLDivElement | null>(null);
   const pctRef = useOdometer(pnlPct, pctFormat);
@@ -73,7 +77,20 @@ export function LiveHud({
     }
   }, [active, pnlPct, pctRef]);
 
-  if (!active) return null;
+  // 데스크탑 사이드바는 미보유 시에도 같은 높이를 유지해 매수 순간의 레이아웃 시프트를 막는다.
+  if (!active) {
+    if (variant !== "panel") return null;
+    return (
+      <div className="hud-panel empty" aria-label="보유 중인 포지션 없음">
+        <span className="hud-panel-title">POSITION</span>
+        <strong className="hud-panel-empty-value">대기 중</strong>
+        <span className="hud-panel-empty-note">매수하면 실시간 손익이 여기에 표시돼요</span>
+        <span className="hud-panel-empty-ghost" aria-hidden="true">
+          +0.00%
+        </span>
+      </div>
+    );
+  }
 
   const tone = pnlPct > 0 ? "up" : pnlPct < 0 ? "down" : "";
   const urgent = remainingBars !== null && remainingBars <= 15;
@@ -84,7 +101,7 @@ export function LiveHud({
   return (
     <div
       ref={stripRef}
-      className={`hud-strip ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`}
+      className={`${variant === "panel" ? "hud-panel" : "hud-strip"} ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`.trim()}
     >
       <span className="hud-beat" style={beatStyle} aria-hidden="true" />
       <span className="hud-label">보유 중</span>

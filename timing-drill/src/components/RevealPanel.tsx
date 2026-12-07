@@ -7,6 +7,8 @@ import type { DecisionResult } from "../types";
 interface RevealPanelProps {
   result: DecisionResult;
   isGameOver?: boolean;
+  /** 데스크탑 사이드바에서만 판정·체결가·미래 도달률을 추가로 노출한다. */
+  detailed?: boolean;
   onNext: () => void;
   onRestart: () => void;
 }
@@ -19,7 +21,17 @@ function signedPct(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
-export function RevealPanel({ result, isGameOver = false, onNext, onRestart }: RevealPanelProps) {
+function price(value: number | null): string {
+  return value === null ? "—" : value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+}
+
+export function RevealPanel({
+  result,
+  isGameOver = false,
+  detailed = false,
+  onNext,
+  onRestart,
+}: RevealPanelProps) {
   const scope = useRef<HTMLElement | null>(null);
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlTone = result.pnl_pct > 0 ? "up" : result.pnl_pct < 0 ? "down" : "";
@@ -83,6 +95,35 @@ export function RevealPanel({ result, isGameOver = false, onNext, onRestart }: R
           </span>
         </div>
       </div>
+
+      {detailed && (
+        <div className="reveal-extra">
+          <div className="reveal-item compact">
+            <span className="reveal-label">판정</span>
+            <strong className="reveal-value small">{result.verdict || "—"}</strong>
+            <span className="reveal-sub">
+              {result.auto_closed ? "자동 청산" : result.instant ? "즉시 청산" : "직접 결정"}
+            </span>
+          </div>
+          <div className="reveal-item compact">
+            <span className="reveal-label">체결가</span>
+            <strong className="reveal-value small">
+              {price(result.entry_fill_price)} → {price(result.exit_fill_price)}
+            </strong>
+            <span className="reveal-sub">슬리피지 반영가</span>
+          </div>
+          <div className="reveal-item compact">
+            <span className="reveal-label">미래 최고 도달</span>
+            <strong className="reveal-value small up">{signedPct(result.best_return_pct)}</strong>
+            <span className="reveal-sub">{price(result.best_price)}</span>
+          </div>
+          <div className="reveal-item compact">
+            <span className="reveal-label">미래 최저 도달</span>
+            <strong className="reveal-value small down">{signedPct(result.worst_return_pct)}</strong>
+            <span className="reveal-sub">{price(result.worst_price)}</span>
+          </div>
+        </div>
+      )}
 
       <div className="reveal-actions">
         <button

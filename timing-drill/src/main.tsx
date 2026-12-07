@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { preventMobileZoom } from "./preventZoom";
 import "./styles.css";
+import "./styles.desktop.css";
 
 preventMobileZoom();
 

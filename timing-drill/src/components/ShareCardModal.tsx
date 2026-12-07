@@ -3,6 +3,8 @@ import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { buildShareUrl, MODE_LABELS, type ShareCardData } from "../shareCard";
 import { tierClass } from "../tier";
+import { useMediaQuery } from "../useMediaQuery";
+import { Sparkline } from "./Sparkline";
 
 interface ShareCardModalProps {
   open: boolean;
@@ -12,6 +14,7 @@ interface ShareCardModalProps {
 
 type ShareNavigator = Navigator & {
   share?: (payload: { title?: string; text?: string; url?: string }) => Promise<void>;
+  canShare?: (payload: { files?: File[] }) => boolean;
 };
 
 function signed(value: number, suffix = "%"): string {
@@ -34,22 +37,99 @@ function summaryOf(data: ShareCardData, shareUrl: string): string {
   ].join("\n");
 }
 
+/** 데스크탑에서 공유 시트가 없을 때 쓰는 로컬 PNG 저장. */
+function saveShareImage(data: ShareCardData, playerName: string): void {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 630;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const background = ctx.createLinearGradient(0, 0, 1200, 630);
+  background.addColorStop(0, "#0e1728");
+  background.addColorStop(1, "#070c16");
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, 1200, 630);
+  ctx.fillStyle = "#4d8dff";
+  ctx.fillRect(0, 0, 1200, 8);
+
+  ctx.fillStyle = "#6c7a92";
+  ctx.font = "600 24px Pretendard, sans-serif";
+  ctx.fillText("타이밍 드릴", 72, 86);
+  ctx.fillStyle = "#9aa9c0";
+  ctx.font = "500 20px Pretendard, sans-serif";
+  ctx.fillText(`${data.years}년 챌린지 · ${MODE_LABELS[data.mode]}`, 72, 120);
+
+  ctx.fillStyle = "#e8eef8";
+  ctx.font = "800 52px Pretendard, sans-serif";
+  ctx.fillText(playerName, 72, 204);
+
+  ctx.fillStyle = data.isWin ? "#ff6b7d" : "#00d28a";
+  ctx.font = "800 76px Pretendard, sans-serif";
+  ctx.fillText(`${data.isWin ? "승리" : "패배"} ${signed(data.totalReturnPct)}`, 72, 300);
+
+  ctx.fillStyle = "#9aa9c0";
+  ctx.font = "600 24px Pretendard, sans-serif";
+  ctx.fillText(`${data.tier} · S&P 500 대비 ${signed(data.alphaPct)}`, 72, 344);
+
+  const curve = data.equityCurve.map((point) => point.returnPct).filter(Number.isFinite);
+  if (curve.length >= 2) {
+    const min = Math.min(...curve);
+    const max = Math.max(...curve);
+    const span = max - min || 1;
+    ctx.strokeStyle = data.isWin ? "#ff6b7d" : "#00d28a";
+    ctx.lineWidth = 4;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    curve.forEach((value, index) => {
+      const x = 72 + (index / (curve.length - 1)) * 1056;
+      const y = 500 - ((value - min) / span) * 120;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#6c7a92";
+  ctx.font = "500 20px Pretendard, sans-serif";
+  ctx.fillText(
+    `매매 성향 ${data.disposition.tag} · 거래 ${data.tradesCount}회(승률 ${data.winRatePct}%) · MDD -${data.mddPct.toFixed(1)}%`,
+    72,
+    578,
+  );
+
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `timing-drill-${data.years}year-${playerName}.png`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, "image/png");
+}
+
 /** 플레이 기록이 담긴 공유 링크와 요약 텍스트를 공유·복사한다. */
 export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
   const [rendered, setRendered] = useState(open);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [imageSaved, setImageSaved] = useState(false);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const shareUrl = useMemo(() => buildShareUrl(data), [data]);
   const playerName = data.nickname.trim() || "아무개";
+  const supportsShare =
+    typeof navigator !== "undefined" &&
+    typeof (navigator as ShareNavigator).canShare === "function";
 
   useEffect(() => {
     if (open) setRendered(true);
   }, [open]);
 
-  // 바텀시트 형태에 맞춰 아래→위 드로어 슬라이드와 백드롭 디졸브로 여닫는다.
+  // 모바일은 아래→위 드로어, 데스크탑은 중앙 팝인으로 여닫는다.
   useEffect(() => {
     if (!rendered) return;
     const overlay = overlayRef.current;
@@ -65,32 +145,45 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
     if (open) {
       const timeline = gsap.timeline();
       timeline
-        .fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 0)
-        .fromTo(
+        .fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 0);
+      if (isDesktop) {
+        timeline.fromTo(
+          sheet,
+          { yPercent: 0, scale: 0.92, opacity: 0 },
+          { scale: 1, opacity: 1, duration: 0.32, ease: EASE.slide, clearProps: "transform,opacity" },
+          0,
+        );
+      } else {
+        timeline.fromTo(
           sheet,
           { yPercent: 100 },
           { yPercent: 0, duration: 0.36, ease: EASE.slide, clearProps: "transform" },
           0,
         );
+      }
       return () => {
         timeline.kill();
       };
     }
 
     const timeline = gsap.timeline({ onComplete: () => setRendered(false) });
-    timeline
-      .to(overlay, { opacity: 0, duration: 0.2, ease: "power2.in" }, 0)
-      .to(sheet, { yPercent: 100, duration: 0.22, ease: "power2.in" }, 0);
+    timeline.to(overlay, { opacity: 0, duration: 0.2, ease: "power2.in" }, 0);
+    if (isDesktop) {
+      timeline.to(sheet, { scale: 0.96, opacity: 0, duration: 0.2, ease: "power2.in" }, 0);
+    } else {
+      timeline.to(sheet, { yPercent: 100, duration: 0.22, ease: "power2.in" }, 0);
+    }
     return () => {
       timeline.kill();
     };
-  }, [open, rendered]);
+  }, [open, rendered, isDesktop]);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setCopied(false);
     setLinkCopied(false);
+    setImageSaved(false);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
@@ -138,6 +231,13 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
     }
   };
 
+  const handleSaveImage = () => {
+    saveShareImage(data, playerName);
+    setImageSaved(true);
+    setError(null);
+    window.setTimeout(() => setImageSaved(false), 2000);
+  };
+
   if (!rendered) return null;
 
   return (
@@ -160,74 +260,121 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
           링크를 공유하면 내 완주 기록과 매매 성향 리포트를 함께 볼 수 있어요.
         </p>
 
-        <div className="share-summary">
-          <div className="share-summary-top">
-            <span className="share-summary-player">
-              <strong>{playerName}</strong> · {data.years}년 챌린지 ({MODE_LABELS[data.mode]})
-            </span>
-            <span className={`tier-badge ${tierClass(data.tier)}`}>{data.tier}</span>
-          </div>
-          <div className="share-summary-main">
-            <strong className={`share-summary-return ${data.isWin ? "up" : "down"}`}>
+        <div className="share-preview" aria-label="공유 카드 미리보기">
+          <div className="share-preview-card">
+            <div className="share-preview-top">
+              <span>타이밍 드릴 · {data.years}년</span>
+              <span className={`tier-badge ${tierClass(data.tier)}`}>{data.tier}</span>
+            </div>
+            <strong className="share-preview-name">{playerName}</strong>
+            <strong className={`share-preview-return ${data.isWin ? "up" : "down"}`}>
               {data.isWin ? "승리" : "패배"} {signed(data.totalReturnPct)}
             </strong>
-            <span className="share-summary-alpha">S&amp;P 500 대비 {signed(data.alphaPct)}</span>
+            <Sparkline
+              values={data.equityCurve.map((point) => point.returnPct)}
+              width={320}
+              height={72}
+              color={data.isWin ? "#ff6b7d" : "#00d28a"}
+              ariaLabel="누적 수익률 곡선"
+            />
+            <div className="share-preview-foot">
+              <span>{data.disposition.tag}</span>
+              <span>거래 {data.tradesCount}회 · 승률 {data.winRatePct}%</span>
+            </div>
           </div>
-          <div className="share-summary-meta">
-            <span>{data.disposition.tag}</span>
-            <span>
-              거래 {data.tradesCount}회 · 승률 {data.winRatePct}%
-            </span>
-            <span>MDD -{data.mddPct.toFixed(1)}%</span>
-          </div>
+          <p className="share-preview-hint">카톡에 붙여넣으면 성향 미리보기와 함께 내 기록이 열려요.</p>
         </div>
 
-        {error && (
-          <div className="share-error-inline" role="alert">
-            {error}
+        <div className="share-controls">
+          <div className="share-summary">
+            <div className="share-summary-top">
+              <span className="share-summary-player">
+                <strong>{playerName}</strong> · {data.years}년 챌린지 ({MODE_LABELS[data.mode]})
+              </span>
+              <span className={`tier-badge ${tierClass(data.tier)}`}>{data.tier}</span>
+            </div>
+            <div className="share-summary-main">
+              <strong className={`share-summary-return ${data.isWin ? "up" : "down"}`}>
+                {data.isWin ? "승리" : "패배"} {signed(data.totalReturnPct)}
+              </strong>
+              <span className="share-summary-alpha">S&amp;P 500 대비 {signed(data.alphaPct)}</span>
+            </div>
+            <div className="share-summary-meta">
+              <span>{data.disposition.tag}</span>
+              <span>
+                거래 {data.tradesCount}회 · 승률 {data.winRatePct}%
+              </span>
+              <span>MDD -{data.mddPct.toFixed(1)}%</span>
+            </div>
           </div>
-        )}
 
-        <div className="share-link">
-          <span className="share-link-label">공유할 결과 링크</span>
-          <div className="share-link-row">
-            <input
-              className="share-link-url"
-              type="text"
-              readOnly
-              value={shareUrl}
-              onFocus={(event) => event.currentTarget.select()}
-              aria-label="공유할 결과 페이지 주소"
-            />
+          {error && (
+            <div className="share-error-inline" role="alert">
+              {error}
+            </div>
+          )}
+
+          <div className="share-link">
+            <span className="share-link-label">공유할 결과 링크</span>
+            <div className="share-link-row">
+              <input
+                className="share-link-url"
+                type="text"
+                readOnly
+                value={shareUrl}
+                onFocus={(event) => event.currentTarget.select()}
+                aria-label="공유할 결과 페이지 주소"
+              />
+              <button
+                type="button"
+                className="action-button secondary share-link-button"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={() => void copyLinkOnly()}
+              >
+                {linkCopied ? "복사했어요" : "링크 복사"}
+              </button>
+            </div>
+            <p className="share-link-note">카톡에 붙여넣으면 성향 미리보기와 함께 내 기록이 열려요.</p>
+          </div>
+
+          <div className="share-actions">
+            {isDesktop && !supportsShare ? (
+              <button
+                type="button"
+                className="action-button primary"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={handleSaveImage}
+              >
+                {imageSaved ? "저장했어요" : "이미지 저장하기"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="action-button primary"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={() => void handleShareLink()}
+              >
+                링크 공유하기
+              </button>
+            )}
             <button
               type="button"
-              className="action-button secondary share-link-button"
+              className="action-button secondary"
               onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-              onClick={() => void copyLinkOnly()}
+              onClick={() => void handleCopyText()}
             >
-              {linkCopied ? "복사했어요" : "링크 복사"}
+              {copied ? "복사했어요" : "요약 텍스트 복사하기"}
             </button>
+            {isDesktop && !supportsShare && (
+              <button
+                type="button"
+                className="action-button ghost"
+                onClick={() => void handleShareLink()}
+              >
+                링크 공유하기
+              </button>
+            )}
           </div>
-          <p className="share-link-note">카톡에 붙여넣으면 성향 미리보기와 함께 내 기록이 열려요.</p>
-        </div>
-
-        <div className="share-actions">
-          <button
-            type="button"
-            className="action-button primary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={() => void handleShareLink()}
-          >
-            링크 공유하기
-          </button>
-          <button
-            type="button"
-            className="action-button secondary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={() => void handleCopyText()}
-          >
-            {copied ? "복사했어요" : "요약 텍스트 복사하기"}
-          </button>
         </div>
       </section>
     </div>

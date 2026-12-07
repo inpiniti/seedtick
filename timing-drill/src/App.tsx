@@ -24,6 +24,7 @@ import { LeaderboardModal } from "./components/LeaderboardModal";
 import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
+import { SessionTracker } from "./components/SessionTracker";
 import { Week52Gauge } from "./components/Week52Gauge";
 import { spawnButtonRipple, triggerHotkeyFeedback } from "./motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
@@ -34,6 +35,7 @@ import { useScrambleText } from "./motion/useScrambleText";
 import { useSlidingIndicator } from "./motion/useSlidingIndicator";
 import { SHARE_SITE_URL, type ShareCardData } from "./shareCard";
 import { tierOf, targetDays } from "./tier";
+import { useMediaQuery } from "./useMediaQuery";
 import { usePersistedState } from "./usePersistedState";
 import type {
   Bar,
@@ -192,6 +194,8 @@ function isRoundSummary(value: unknown): value is RoundSummary {
 }
 
 export default function App() {
+  // 레이아웃 위치가 달라지는 HUD·해답 패널만 분기하고, 스타일은 CSS가 담당한다.
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [phase, setPhase] = useState<Phase>("idle");
   const [round, setRound] = useState<RoundCreated | null>(null);
   const [view, setView] = useState<ViewResponse | null>(null);
@@ -1303,6 +1307,7 @@ export default function App() {
         <div className="cockpit-spotlight" ref={spotlightRef} />
         <div className="cockpit-scanline" />
       </div>
+      <div className="app-shell">
       <header className="page-header">
         <div className="title-mask">
           <h1>타이밍 드릴</h1>
@@ -1435,14 +1440,37 @@ export default function App() {
 
       {phase === "idle" && (
         <section className="start-card" ref={lobbyRef}>
-          <div className="lobby-anim title-mask">
-            <h2>어떤 챌린지를 도전할까요?</h2>
+          <div className="lobby-brief">
+            <div className="lobby-anim title-mask">
+              <h2>어떤 챌린지를 도전할까요?</h2>
+            </div>
+            <p className="lobby-anim">
+              연 250거래일 기준으로 기간을 골라요. 누적 거래일을 채우면 S&P 500 같은 기간 상승률과
+              비교해 승패와 <strong>티어</strong>가 정해지고, 닉네임으로 순위표에 남아요. 로그인은 필요 없어요.
+              실제 주문은 나가지 않아요.
+            </p>
+            <div className="lobby-metrics lobby-anim">
+              <span className="lobby-metric">
+                <small>목표 수익률</small>
+                <strong>{signedPct(benchmarkOf(selectedYears).return_pct)}</strong>
+              </span>
+              <span className="lobby-metric">
+                <small>목표 거래일</small>
+                <strong>{targetDays(selectedYears).toLocaleString("ko-KR")}일</strong>
+              </span>
+              <span className="lobby-metric">
+                <small>비교 지수</small>
+                <strong>{benchmarkOf(selectedYears).symbol}</strong>
+              </span>
+            </div>
+            <div className="lobby-shortcuts lobby-anim" aria-label="키보드 단축키">
+              <span><kbd>B</kbd> 매수·매도</span>
+              <span><kbd>P</kbd> 패스</span>
+              <span><kbd>K</kbd> 일시정지</span>
+              <span><kbd>→</kbd> 다음 봉</span>
+            </div>
           </div>
-          <p className="lobby-anim">
-            연 250거래일 기준으로 기간을 골라요. 누적 거래일을 채우면 S&P 500 같은 기간 상승률과
-            비교해 승패와 <strong>티어</strong>가 정해지고, 닉네임으로 순위표에 남아요. 로그인은 필요 없어요.
-            실제 주문은 나가지 않아요.
-          </p>
+          <div className="lobby-console">
           <div
             className="years-select lobby-anim"
             ref={yearsSelectRef}
@@ -1521,6 +1549,7 @@ export default function App() {
           >
             {gameOver ? "새 챌린지 시작하기" : inProgress ? "새 챌린지 시작 (기록 초기화)" : "챌린지 시작하기"}
           </button>
+          </div>
         </section>
       )}
 
@@ -1574,134 +1603,146 @@ export default function App() {
             </div>
           )}
 
-          {!isFinishResultStep && (
-            <>
-              <section className="round-head">
-                <div className="round-title">
-                  <strong className="symbol">
-                    {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
-                  </strong>
-                  <span className="stock-name" ref={stockNameRef}>
-                    {shownName}
-                  </span>
-                  <span
-                    className={`market-badge ${marketBadgeClass(identity?.market)}`}
-                    ref={marketBadgeRef}
-                  >
-                    {marketLabel}
-                  </span>
-                </div>
-                <div className="round-stats">
-                  <span className="stat">
-                    <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
-                    <strong>
-                      {revealed && identity ? (
-                        <span ref={decisionTimeRef}>{identity.decision_time}</span>
-                      ) : (
-                        currentTime
-                      )}
+          {isFinishResultStep ? (
+            <div className="action-slot is-finish-result" aria-live="polite">
+              <FinishPanel
+                years={years}
+                nickname={nickname}
+                record={record}
+                busy={recordBusy}
+                error={recordError}
+                totalReturnPct={totalReturnPct}
+                benchmark={benchmark}
+                cumulativeDays={cumulativeDays}
+                tradesCount={tradesCount}
+                winTradesCount={winTradesCount}
+                equityCurve={analytics.equityCurve}
+                lastRoundBars={revealBars ?? bars}
+                shareData={shareData}
+                onSaveNickname={(name) => void handlePatchNickname(name)}
+                onRetryRecord={() => {
+                  if (gameSession) void saveRecordNow(gameSession.game_token, nickname);
+                }}
+                onLeaderboard={() => setLeaderboardOpen(true)}
+                onRestart={() => void startNewGame()}
+              />
+            </div>
+          ) : (
+            <div className="arena-workspace">
+              <div className="arena-main">
+                <section className="round-head">
+                  <div className="round-title">
+                    <strong className="symbol">
+                      {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
                     </strong>
-                  </span>
-                </div>
-              </section>
+                    <span className="stock-name" ref={stockNameRef}>
+                      {shownName}
+                    </span>
+                    <span
+                      className={`market-badge ${marketBadgeClass(identity?.market)}`}
+                      ref={marketBadgeRef}
+                    >
+                      {marketLabel}
+                    </span>
+                  </div>
+                  <div className="round-stats">
+                    <span className="stat">
+                      <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
+                      <strong>
+                        {revealed && identity ? (
+                          <span ref={decisionTimeRef}>{identity.decision_time}</span>
+                        ) : (
+                          currentTime
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+                </section>
 
-              <section className="chart-card" ref={chartCardRef}>
-                <CandleChart
-                  bars={displayBars}
-                  markers={markers}
-                  entryPrice={view?.entry_price ?? result?.entry_price ?? null}
-                  exitPrice={result?.exit_price ?? null}
-                  exitTitle={
-                    result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                      ? "매도가"
-                      : "패스가"
-                  }
-                  revealed={revealed}
-                  revealView={revealView}
-                  onRevealView={setRevealView}
-                  resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
-                  labelByTime={labelByTime}
-                  hoverTooltip={revealed && !!result}
-                  hoverBasePrice={result?.exit_price ?? null}
-                  hoverBaseLabel={
-                    result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                      ? "매도가"
-                      : "패스가"
-                  }
-                  paused={paused}
-                  canPause={!revealed && round.mode !== "manual"}
-                  pauseBusy={pauseBusy}
-                  onTogglePause={() => void handleTogglePause()}
-                  streaming={isStreaming}
-                  onBridge={(bridge) => {
-                    chartBridgeRef.current = bridge;
-                  }}
-                  toolbarStatus={<LiveHud {...hudProps} active={holding} />}
-                  overlay={
-                    <ChartFxOverlay
-                      bridgeRef={chartBridgeRef}
-                      fx={fx}
-                      active={phase === "playing" || phase === "long"}
-                      tone={hudTone}
+                <section className="chart-card" ref={chartCardRef}>
+                  <CandleChart
+                    bars={displayBars}
+                    markers={markers}
+                    entryPrice={view?.entry_price ?? result?.entry_price ?? null}
+                    exitPrice={result?.exit_price ?? null}
+                    exitTitle={
+                      result && result.action !== "PASS" && result.action !== "AUTO_PASS"
+                        ? "매도가"
+                        : "패스가"
+                    }
+                    revealed={revealed}
+                    revealView={revealView}
+                    onRevealView={setRevealView}
+                    resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
+                    labelByTime={labelByTime}
+                    hoverTooltip={revealed && !!result}
+                    hoverBasePrice={result?.exit_price ?? null}
+                    hoverBaseLabel={
+                      result && result.action !== "PASS" && result.action !== "AUTO_PASS"
+                        ? "매도가"
+                        : "패스가"
+                    }
+                    paused={paused}
+                    canPause={!revealed && round.mode !== "manual"}
+                    pauseBusy={pauseBusy}
+                    onTogglePause={() => void handleTogglePause()}
+                    streaming={isStreaming}
+                    onBridge={(bridge) => {
+                      chartBridgeRef.current = bridge;
+                    }}
+                    toolbarStatus={isDesktop ? null : <LiveHud {...hudProps} active={holding} />}
+                    overlay={
+                      <ChartFxOverlay
+                        bridgeRef={chartBridgeRef}
+                        fx={fx}
+                        active={phase === "playing" || phase === "long"}
+                        tone={hudTone}
+                      />
+                    }
+                  />
+                </section>
+              </div>
+
+              <aside className="arena-side" aria-label="트레이딩 사이드바">
+                <LiveHud {...hudProps} active={holding} variant="panel" />
+                {revealed && result ? (
+                  <RevealPanel
+                    result={result}
+                    isGameOver={gameOver}
+                    detailed={isDesktop}
+                    onNext={() => {
+                      if (gameOver) setFinishStep("result");
+                      else void startRound();
+                    }}
+                    onRestart={() => void startNewGame()}
+                  />
+                ) : (
+                  <>
+                    <Week52Gauge low={week52Low} high={week52High} current={week52Current} />
+                    <DecisionBar
+                      status={holding ? "long" : "playing"}
+                      busy={busy}
+                      disabled={recovery !== null}
+                      paused={paused}
+                      slippagePct={slippagePct}
+                      mode={round.mode}
+                      onDecide={(action) => void handleDecide(action)}
+                      onAdvance={() => void handleAdvance()}
                     />
-                  }
-                />
-              </section>
-            </>
-          )}
-
-          <div
-            className={`action-slot ${isFinishResultStep ? "is-finish-result" : ""}`.trim()}
-            aria-live="polite"
-          >
-            {revealed && result ? (
-              isFinishResultStep ? (
-                <FinishPanel
-                  years={years}
-                  nickname={nickname}
-                  record={record}
-                  busy={recordBusy}
-                  error={recordError}
-                  totalReturnPct={totalReturnPct}
-                  benchmark={benchmark}
-                  cumulativeDays={cumulativeDays}
+                  </>
+                )}
+                <SessionTracker
+                  equityCurve={analytics.equityCurve}
+                  history={gameHistory}
+                  winRatePct={winRatePct}
                   tradesCount={tradesCount}
-                  winTradesCount={winTradesCount}
-                  shareData={shareData}
-                  onSaveNickname={(name) => void handlePatchNickname(name)}
-                  onRetryRecord={() => {
-                    if (gameSession) void saveRecordNow(gameSession.game_token, nickname);
-                  }}
-                  onLeaderboard={() => setLeaderboardOpen(true)}
-                  onRestart={() => void startNewGame()}
+                  roundsPlayed={roundsPlayed}
+                  cumulativeDays={cumulativeDays}
+                  targetDays={totalTargetDays}
                 />
-              ) : (
-                <RevealPanel
-                  result={result}
-                  isGameOver={gameOver}
-                  onNext={() => {
-                    if (gameOver) setFinishStep("result");
-                    else void startRound();
-                  }}
-                  onRestart={() => void startNewGame()}
-                />
-              )
-            ) : (
-              <>
-                <Week52Gauge low={week52Low} high={week52High} current={week52Current} />
-                <DecisionBar
-                  status={holding ? "long" : "playing"}
-                  busy={busy}
-                  disabled={recovery !== null}
-                  paused={paused}
-                  slippagePct={slippagePct}
-                  mode={round.mode}
-                  onDecide={(action) => void handleDecide(action)}
-                  onAdvance={() => void handleAdvance()}
-                />
-              </>
-            )}
-          </div>
+              </aside>
+            </div>
+          )}
         </>
       )}
 
@@ -1726,6 +1767,7 @@ export default function App() {
         initialYears={years}
         gameId={leaderboardGameId}
       />
+      </div>
     </main>
   );
 }

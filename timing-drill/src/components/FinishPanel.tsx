@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
+import type { EquityPoint } from "../analytics";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import type { ShareCardData } from "../shareCard";
 import { tierClass, tierOf } from "../tier";
-import type { BenchmarkInfo, ChallengeYears, RecordResponse } from "../types";
+import type { Bar, BenchmarkInfo, ChallengeYears, RecordResponse } from "../types";
 import { ShareCardModal } from "./ShareCardModal";
+import { Sparkline } from "./Sparkline";
 
 interface FinishPanelProps {
   years: ChallengeYears;
@@ -17,6 +19,8 @@ interface FinishPanelProps {
   cumulativeDays: number;
   tradesCount: number;
   winTradesCount: number;
+  equityCurve: EquityPoint[];
+  lastRoundBars: Bar[];
   shareData: ShareCardData;
   onSaveNickname: (name: string) => void;
   onRetryRecord: () => void;
@@ -39,6 +43,8 @@ export function FinishPanel({
   cumulativeDays,
   tradesCount,
   winTradesCount,
+  equityCurve,
+  lastRoundBars,
   shareData,
   onSaveNickname,
   onRetryRecord,
@@ -47,6 +53,7 @@ export function FinishPanel({
 }: FinishPanelProps) {
   const [name, setName] = useState(nickname);
   const [shareOpen, setShareOpen] = useState(false);
+  const [chartTab, setChartTab] = useState<"equity" | "round">("equity");
   const finaleRef = useRef<HTMLElement | null>(null);
   const percentileRef = useRef<HTMLElement | null>(null);
   const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
@@ -142,6 +149,51 @@ export function FinishPanel({
         aria-label="완주 결과"
         ref={finaleRef}
       >
+        <div className="finish-main">
+          <aside className="finish-chart-pane" aria-label="완주 차트">
+            <div className="finish-chart-tabs" role="group" aria-label="차트 보기">
+              <button
+                type="button"
+                className={chartTab === "equity" ? "active" : ""}
+                aria-pressed={chartTab === "equity"}
+                onClick={() => setChartTab("equity")}
+              >
+                전체 자산 곡선
+              </button>
+              <button
+                type="button"
+                className={chartTab === "round" ? "active" : ""}
+                aria-pressed={chartTab === "round"}
+                onClick={() => setChartTab("round")}
+              >
+                마지막 라운드
+              </button>
+            </div>
+            <div className="finish-chart-stage">
+              {chartTab === "equity" ? (
+                <Sparkline
+                  values={equityCurve.map((point) => point.returnPct)}
+                  width={520}
+                  height={210}
+                  color={isWin ? "#ff6b7d" : "#00d28a"}
+                  ariaLabel="전체 자산 수익률 곡선"
+                />
+              ) : (
+                <Sparkline
+                  values={lastRoundBars.map((bar) => bar.close)}
+                  width={520}
+                  height={210}
+                  color="#4d8dff"
+                  ariaLabel="마지막 라운드 종가 흐름"
+                />
+              )}
+            </div>
+            <div className="finish-chart-caption">
+              <span>{chartTab === "equity" ? "누적 자산 수익률" : "마지막 라운드 종가"}</span>
+              <strong>{chartTab === "equity" ? signed(totalReturnPct) : `${lastRoundBars.length}봉`}</strong>
+            </div>
+          </aside>
+          <div className="finish-info-pane">
         <div className="finish-head">
           <span className="game-over-label">{years}년 완주 결과</span>
         </div>
@@ -287,6 +339,8 @@ export function FinishPanel({
           >
             새 게임 시작하기
           </button>
+        </div>
+          </div>
         </div>
       </section>
       <ShareCardModal open={shareOpen} data={shareData} onClose={() => setShareOpen(false)} />
