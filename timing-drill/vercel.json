@@ -1,3 +1,28 @@
 {
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/r",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Kk][Aa][Kk][Aa][Oo][Tt][Aa][Ll][Kk]|[Ff][Aa][Cc][Ee][Bb][Oo][Oo][Kk][Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll][Hh][Ii][Tt]|[Tt][Ww][Ii][Tt][Tt][Ee][Rr][Bb][Oo][Tt]|[Ss][Ll][Aa][Cc][Kk][Bb][Oo][Tt]|[Dd][Ii][Ss][Cc][Oo][Rr][Dd][Bb][Oo][Tt]|[Aa][Pp][Pp][Ll][Ee][Bb][Oo][Tt]|[Ll][Ii][Nn][Ee]|[Gg][Oo][Oo][Gg][Ll][Ee][Bb][Oo][Tt]|[Bb][Ii][Nn][Gg][Bb][Oo][Tt]|[Cc][Ii][Rr][Cc][Ll][Ee]|[Vv][Kk][Oo][Nn][Tt][Aa][Kk][Tt][Ee]|[Ww][Hh][Aa][Tt][Ss][Aa][Pp][Pp]|[Tt][Ee][Ll][Ee][Gg][Rr][Aa][Mm][Bb][Oo][Tt]).*"
+        }
+      ],
+      "destination": "/api/r"
+    },
+    {
+      "source": "/r/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Kk][Aa][Kk][Aa][Oo][Tt][Aa][Ll][Kk]|[Ff][Aa][Cc][Ee][Bb][Oo][Oo][Kk][Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll][Hh][Ii][Tt]|[Tt][Ww][Ii][Tt][Tt][Ee][Rr][Bb][Oo][Tt]|[Ss][Ll][Aa][Cc][Kk][Bb][Oo][Tt]|[Dd][Ii][Ss][Cc][Oo][Rr][Dd][Bb][Oo][Tt]|[Aa][Pp][Pp][Ll][Ee][Bb][Oo][Tt]|[Ll][Ii][Nn][Ee]|[Gg][Oo][Oo][Gg][Ll][Ee][Bb][Oo][Tt]|[Bb][Ii][Nn][Gg][Bb][Oo][Tt]|[Cc][Ii][Rr][Cc][Ll][Ee]|[Vv][Kk][Oo][Nn][Tt][Aa][Kk][Tt][Ee]|[Ww][Hh][Aa][Tt][Ss][Aa][Pp][Pp]|[Tt][Ee][Ll][Ee][Gg][Rr][Aa][Mm][Bb][Oo][Tt]).*"
+        }
+      ],
+      "destination": "/api/r"
+    },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
 }

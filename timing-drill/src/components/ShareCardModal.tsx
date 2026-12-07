@@ -206,11 +206,9 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
     const nav = navigator as ShareNavigator;
     if (nav.share) {
       try {
-        await nav.share({
-          title: `${playerName}님의 타이밍 드릴 결과 · ${data.disposition.tag}`,
-          text: `${data.years}년 챌린지 ${data.isWin ? "승리" : "패배"} ${signed(data.totalReturnPct)} (${data.tier})`,
-          url: shareUrl,
-        });
+        // iOS 공유 시트 → 카카오톡에서 title/text가 별도 말풍선으로 갈라지거나
+        // 링크 미리보기가 억제되는 문제가 있어 순수 URL만 전달한다.
+        await nav.share({ url: shareUrl });
         return;
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
@@ -334,7 +332,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
                 {linkCopied ? "복사했어요" : "링크 복사"}
               </button>
             </div>
-            <p className="share-link-note">카톡에 붙여넣으면 성향 미리보기와 함께 내 기록이 열려요.</p>
+            <p className="share-link-note">카톡으로 보내면 결과 미리보기와 함께 내 기록이 열려요.</p>
           </div>
 
           <div className="share-actions">

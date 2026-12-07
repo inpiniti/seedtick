@@ -4302,3 +4302,65 @@ kbd {
     font-size: 10.5px;
   }
 }
+
+/* ── 공유 결과 페이지 (/r) ──
+   앱의 완주 결과 화면(.app.is-finish-result)과 같은 다크 아레나 레이아웃을 그대로 재사용한다. */
+.shared-result-page .page-header {
+  margin-bottom: 6px;
+}
+
+.shared-result-page .header-actions .action-button {
+  min-height: 36px;
+}
+
+.shared-result-page .action-slot.is-finish-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.shared-result-page .action-slot.is-finish-result .finish-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.shared-cta {
+  flex: 0 0 auto;
+}
+
+.shared-cta .action-button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+}
+
+.shared-error .recovery-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 720px) {
+  .shared-result-page .page-header {
+    margin-bottom: 4px;
+  }
+  .shared-result-page .header-actions .action-button {
+    min-height: 32px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .shared-result-page .account-bar {
+    padding: 6px 10px;
+  }
+  .shared-result-page .action-slot.is-finish-result {
+    gap: 6px;
+  }
+  .shared-cta .action-button {
+    min-height: 42px;
+  }
+}
