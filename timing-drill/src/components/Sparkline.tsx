@@ -15,7 +15,7 @@ export function Sparkline({
   values,
   width = 300,
   height = 72,
-  color = "#4d8dff",
+  color = "var(--primary)",
   fill = true,
   className = "",
   ariaLabel = "추이 곡선",

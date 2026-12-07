@@ -7,6 +7,24 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
     <meta name="theme-color" content="#070c16" />
+    <script>
+      // React 마운트 전에 테마를 확정해 라이트 모드 새로고침 시 다크 화면 번쩍임을 막는다.
+      (function () {
+        try {
+          var raw = window.localStorage.getItem("timing-drill:v1:theme");
+          var saved = raw ? raw.replace(/^"|"$/g, "") : "";
+          var theme = saved === "light" || saved === "dark"
+            ? saved
+            : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", theme === "light" ? "#f7f9fc" : "#070c16");
+        } catch (e) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
     <meta
       name="description"
       content="랜덤 종목, 랜덤 시점에서 매수·매도 타이밍을 연습하는 모의 트레이딩 드릴이에요."

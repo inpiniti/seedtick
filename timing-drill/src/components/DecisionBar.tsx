@@ -2,6 +2,7 @@ import { useEffect, useRef, type PointerEvent } from "react";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import type { TimingMode, UserAction } from "../types";
+import { useTheme } from "./ThemeProvider";
 
 interface DecisionBarProps {
   status: "playing" | "long";
@@ -26,6 +27,7 @@ export function DecisionBar({
   onDecide,
   onAdvance,
 }: DecisionBarProps) {
+  const { palette } = useTheme();
   const holding = status === "long";
   const blocked = busy || disabled || paused;
   const manual = mode === "manual";
@@ -39,10 +41,10 @@ export function DecisionBar({
     if (!wasHolding && holding && sellBtnRef.current && !prefersReducedMotion()) {
       gsap.fromTo(
         sellBtnRef.current,
-        { scale: 0.92, boxShadow: "0 0 0 0 rgba(77, 141, 255, 0)" },
+        { scale: 0.92, boxShadow: `0 0 0 0 rgba(${palette.glowRgb}, 0)` },
         {
           scale: 1,
-          boxShadow: "0 0 24px rgba(77, 141, 255, 0.55)",
+          boxShadow: `0 0 24px rgba(${palette.glowRgb}, ${palette.glowAlpha})`,
           duration: 0.36,
           ease: EASE.slam,
           clearProps: "transform,boxShadow",

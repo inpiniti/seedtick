@@ -37,7 +37,7 @@ export function SessionTracker({
   const recent = [...history].slice(-4).reverse();
   const curve = equityCurve.map((point) => point.returnPct);
   const lastReturn = curve.length > 0 ? curve[curve.length - 1] : 0;
-  const curveColor = lastReturn > 0 ? "#ff6b7d" : lastReturn < 0 ? "#00d28a" : "#4d8dff";
+  const curveColor = lastReturn > 0 ? "var(--up)" : lastReturn < 0 ? "var(--down)" : "var(--primary)";
 
   return (
     <section className="session-tracker" aria-label="세션 추적기">

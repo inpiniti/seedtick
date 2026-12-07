@@ -3,8 +3,10 @@ import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { buildShareUrl, MODE_LABELS, type ShareCardData } from "../shareCard";
 import { tierClass } from "../tier";
+import type { ThemePalette } from "../theme";
 import { useMediaQuery } from "../useMediaQuery";
 import { Sparkline } from "./Sparkline";
+import { useTheme } from "./ThemeProvider";
 
 interface ShareCardModalProps {
   open: boolean;
@@ -38,37 +40,38 @@ function summaryOf(data: ShareCardData, shareUrl: string): string {
 }
 
 /** 데스크탑에서 공유 시트가 없을 때 쓰는 로컬 PNG 저장. */
-function saveShareImage(data: ShareCardData, playerName: string): void {
+function saveShareImage(data: ShareCardData, playerName: string, palette: ThemePalette): void {
   const canvas = document.createElement("canvas");
   canvas.width = 1200;
   canvas.height = 630;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
+  const colors = palette.canvas;
   const background = ctx.createLinearGradient(0, 0, 1200, 630);
-  background.addColorStop(0, "#0e1728");
-  background.addColorStop(1, "#070c16");
+  background.addColorStop(0, colors.bg0);
+  background.addColorStop(1, colors.bg1);
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, 1200, 630);
-  ctx.fillStyle = "#4d8dff";
+  ctx.fillStyle = colors.primary;
   ctx.fillRect(0, 0, 1200, 8);
 
-  ctx.fillStyle = "#6c7a92";
+  ctx.fillStyle = colors.muted;
   ctx.font = "600 24px Pretendard, sans-serif";
   ctx.fillText("타이밍 드릴", 72, 86);
-  ctx.fillStyle = "#9aa9c0";
+  ctx.fillStyle = colors.sub;
   ctx.font = "500 20px Pretendard, sans-serif";
   ctx.fillText(`${data.years}년 챌린지 · ${MODE_LABELS[data.mode]}`, 72, 120);
 
-  ctx.fillStyle = "#e8eef8";
+  ctx.fillStyle = colors.text;
   ctx.font = "800 52px Pretendard, sans-serif";
   ctx.fillText(playerName, 72, 204);
 
-  ctx.fillStyle = data.isWin ? "#ff6b7d" : "#00d28a";
+  ctx.fillStyle = data.isWin ? colors.up : colors.down;
   ctx.font = "800 76px Pretendard, sans-serif";
   ctx.fillText(`${data.isWin ? "승리" : "패배"} ${signed(data.totalReturnPct)}`, 72, 300);
 
-  ctx.fillStyle = "#9aa9c0";
+  ctx.fillStyle = colors.sub;
   ctx.font = "600 24px Pretendard, sans-serif";
   ctx.fillText(`${data.tier} · S&P 500 대비 ${signed(data.alphaPct)}`, 72, 344);
 
@@ -77,7 +80,7 @@ function saveShareImage(data: ShareCardData, playerName: string): void {
     const min = Math.min(...curve);
     const max = Math.max(...curve);
     const span = max - min || 1;
-    ctx.strokeStyle = data.isWin ? "#ff6b7d" : "#00d28a";
+    ctx.strokeStyle = data.isWin ? colors.up : colors.down;
     ctx.lineWidth = 4;
     ctx.lineJoin = "round";
     ctx.beginPath();
@@ -90,7 +93,7 @@ function saveShareImage(data: ShareCardData, playerName: string): void {
     ctx.stroke();
   }
 
-  ctx.fillStyle = "#6c7a92";
+  ctx.fillStyle = colors.muted;
   ctx.font = "500 20px Pretendard, sans-serif";
   ctx.fillText(
     `매매 성향 ${data.disposition.tag} · 거래 ${data.tradesCount}회(승률 ${data.winRatePct}%) · MDD -${data.mddPct.toFixed(1)}%`,
@@ -111,6 +114,7 @@ function saveShareImage(data: ShareCardData, playerName: string): void {
 
 /** 플레이 기록이 담긴 공유 링크와 요약 텍스트를 공유·복사한다. */
 export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
+  const { palette } = useTheme();
   const [rendered, setRendered] = useState(open);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -230,7 +234,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
   };
 
   const handleSaveImage = () => {
-    saveShareImage(data, playerName);
+    saveShareImage(data, playerName, palette);
     setImageSaved(true);
     setError(null);
     window.setTimeout(() => setImageSaved(false), 2000);
@@ -272,7 +276,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
               values={data.equityCurve.map((point) => point.returnPct)}
               width={320}
               height={72}
-              color={data.isWin ? "#ff6b7d" : "#00d28a"}
+              color={data.isWin ? "var(--up)" : "var(--down)"}
               ariaLabel="누적 수익률 곡선"
             />
             <div className="share-preview-foot">

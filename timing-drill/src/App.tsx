@@ -26,6 +26,7 @@ import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
 import { SessionTracker } from "./components/SessionTracker";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { Week52Gauge } from "./components/Week52Gauge";
 import { spawnButtonRipple, triggerHotkeyFeedback } from "./motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
@@ -1424,6 +1425,7 @@ export default function App() {
           >
             {soundOn ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
           </button>
+          <ThemeToggle />
           <button
             type="button"
             className="action-button secondary lb-open"

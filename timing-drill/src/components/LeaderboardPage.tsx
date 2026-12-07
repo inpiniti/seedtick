@@ -9,6 +9,7 @@ import type {
   LeaderboardResponse,
   TimingMode,
 } from "../types";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface LeaderboardPageProps {
   initialYears: ChallengeYears;
@@ -115,6 +116,9 @@ export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPag
         <div className="lb-page-title">
           <h1>순위표</h1>
           <p>로그인 없이 남긴 완주 기록이에요.</p>
+        </div>
+        <div className="lb-page-actions">
+          <ThemeToggle />
         </div>
       </header>
 

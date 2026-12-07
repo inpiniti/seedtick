@@ -178,7 +178,7 @@ export function FinishPanel({
                   values={equityCurve.map((point) => point.returnPct)}
                   width={520}
                   height={210}
-                  color={isWin ? "#ff6b7d" : "#00d28a"}
+                  color={isWin ? "var(--up)" : "var(--down)"}
                   ariaLabel="전체 자산 수익률 곡선"
                 />
               ) : (
@@ -186,7 +186,7 @@ export function FinishPanel({
                   values={lastRoundBars.map((bar) => bar.close)}
                   width={520}
                   height={210}
-                  color="#4d8dff"
+                  color="var(--primary)"
                   ariaLabel="마지막 라운드 종가 흐름"
                 />
               )}

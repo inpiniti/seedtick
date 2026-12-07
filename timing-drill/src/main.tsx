@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { SharedResultPage } from "./components/SharedResultPage";
+import { ThemeProvider } from "./components/ThemeProvider";
 import { preventMobileZoom } from "./preventZoom";
 import "./styles.css";
 import "./styles.desktop.css";
@@ -15,7 +16,7 @@ if (rootElement) {
   const isSharedResult = path === "/r";
   createRoot(rootElement).render(
     <StrictMode>
-      {isSharedResult ? <SharedResultPage /> : <App />}
+      <ThemeProvider>{isSharedResult ? <SharedResultPage /> : <App />}</ThemeProvider>
     </StrictMode>,
   );
 }

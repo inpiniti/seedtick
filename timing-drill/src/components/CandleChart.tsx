@@ -17,12 +17,14 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Pause, Play } from "lucide-react";
-import { MA_LINES } from "../ma";
+import { getMaLines } from "../ma";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import type { ChartBridge, ChartGeometry, ChartPoint } from "../motion/types";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
+import type { ThemePalette } from "../theme";
 import type { Bar } from "../types";
+import { useTheme } from "./ThemeProvider";
 
 interface CandleChartProps {
   bars: Bar[];
@@ -75,11 +77,11 @@ function toCandle(bar: Bar) {
   };
 }
 
-function toVolume(bar: Bar) {
+function toVolume(bar: Bar, palette: ThemePalette) {
   return {
     time: bar.time as UTCTimestamp,
     value: bar.volume,
-    color: bar.close >= bar.open ? "rgba(255, 84, 104, 0.3)" : "rgba(0, 210, 138, 0.3)",
+    color: bar.close >= bar.open ? palette.volumeUp : palette.volumeDown,
   };
 }
 
@@ -146,7 +148,13 @@ export function CandleChart({
     price: hoverBasePrice,
     label: hoverBaseLabel,
   });
+  const { palette } = useTheme();
   const [hover, setHover] = useState<HoverTooltipInfo | null>(null);
+  // 차트 생성 이펙트는 한 번만 실행되므로 최신 테마·데이터는 ref로 참조한다.
+  const paletteRef = useRef(palette);
+  paletteRef.current = palette;
+  const barsRef = useRef(bars);
+  barsRef.current = bars;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -218,28 +226,29 @@ export function CandleChart({
     const container = containerRef.current;
     if (!container) return;
 
+    const initialPalette = paletteRef.current;
     const chart = createChart(container, {
       width: container.clientWidth,
       height: container.clientHeight,
       layout: {
-        background: { type: ColorType.Solid, color: "#0a1120" },
-        textColor: "#7f8ca3",
+        background: { type: ColorType.Solid, color: initialPalette.chartBg },
+        textColor: initialPalette.muted,
         fontFamily: "Pretendard, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#17243a" },
-        horzLines: { color: "#17243a" },
+        vertLines: { color: initialPalette.grid },
+        horzLines: { color: initialPalette.grid },
       },
       crosshair: {
         // 결정 전에는 가짜 epoch가 날짜로 노출되지 않게 세로축 라벨을 끈다.
-        vertLine: { color: "#6f86ad", style: LineStyle.Dotted, labelVisible: false },
-        horzLine: { color: "#6f86ad", style: LineStyle.Dotted, labelVisible: true },
+        vertLine: { color: initialPalette.crosshair, style: LineStyle.Dotted, labelVisible: false },
+        horzLine: { color: initialPalette.crosshair, style: LineStyle.Dotted, labelVisible: true },
       },
       // 아래 여백을 넓혀 체결가 라벨이 날짜 축과 겹치지 않게 한다.
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.22 } },
       timeScale: {
-        borderColor: "#22314b",
+        borderColor: initialPalette.border,
         timeVisible: true,
         secondsVisible: false,
         tickMarkFormatter: (time: Time) => labelsRef.current.get(Number(time)) ?? "",
@@ -251,12 +260,12 @@ export function CandleChart({
       handleScale: { axisPressedMouseMove: false },
     });
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: "#ff5468",
-      downColor: "#00d28a",
-      borderUpColor: "#ff7282",
-      borderDownColor: "#33e3a8",
-      wickUpColor: "#ff5468",
-      wickDownColor: "#00d28a",
+      upColor: initialPalette.candleUp,
+      downColor: initialPalette.candleDown,
+      borderUpColor: initialPalette.candleBorderUp,
+      borderDownColor: initialPalette.candleBorderDown,
+      wickUpColor: initialPalette.candleUp,
+      wickDownColor: initialPalette.candleDown,
     });
 
     const volumeSeries = chart.addSeries(HistogramSeries, {
@@ -267,7 +276,7 @@ export function CandleChart({
     });
     volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
-    for (const line of MA_LINES) {
+    for (const line of getMaLines(initialPalette)) {
       maSeriesRef.current[line.period] = chart.addSeries(LineSeries, {
         color: line.color,
         lineWidth: 1,
@@ -331,6 +340,44 @@ export function CandleChart({
     };
   }, []);
 
+  // 테마가 바뀌어도 차트 인스턴스를 재생성하지 않는다. 옵션만 갱신하고
+  // 거래량 데이터를 새 팔레트로 다시 넣은 뒤 보던 구간을 그대로 복원한다.
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!chart || !series || !volumeSeries) return;
+
+    const visibleRange = chart.timeScale().getVisibleLogicalRange();
+    chart.applyOptions({
+      layout: {
+        background: { type: ColorType.Solid, color: palette.chartBg },
+        textColor: palette.muted,
+      },
+      grid: { vertLines: { color: palette.grid }, horzLines: { color: palette.grid } },
+      crosshair: {
+        vertLine: { color: palette.crosshair },
+        horzLine: { color: palette.crosshair },
+      },
+      timeScale: { borderColor: palette.border },
+    });
+    series.applyOptions({
+      upColor: palette.candleUp,
+      downColor: palette.candleDown,
+      borderUpColor: palette.candleBorderUp,
+      borderDownColor: palette.candleBorderDown,
+      wickUpColor: palette.candleUp,
+      wickDownColor: palette.candleDown,
+    });
+    volumeSeries.setData(barsRef.current.map((bar) => toVolume(bar, palette)));
+    for (const line of getMaLines(palette)) {
+      maSeriesRef.current[line.period]?.applyOptions({ color: line.color });
+    }
+    priceLineRef.current?.applyOptions({ color: palette.markerBuy });
+    exitPriceLineRef.current?.applyOptions({ color: palette.markerPass });
+    if (visibleRange) chart.timeScale().setVisibleLogicalRange(visibleRange);
+  }, [palette]);
+
   useEffect(() => {
     cameraTweenRef.current?.kill();
     cameraTweenRef.current = null;
@@ -367,16 +414,16 @@ export function CandleChart({
       // 여러 봉이 한 번에 들어오면(해답 시간 감기 포함) 전체 데이터로 교체해야 한다.
       // 새 봉만 setData하면 이전 봉이 사라져 마커가 붙을 지점을 잃고 오른쪽 끝으로 밀린다.
       series.setData(bars.map(toCandle));
-      volumeSeries.setData(bars.map(toVolume));
+      volumeSeries.setData(bars.map((bar) => toVolume(bar, paletteRef.current)));
     } else {
       for (const bar of fresh) {
         series.update(toCandle(bar));
-        volumeSeries.update(toVolume(bar));
+        volumeSeries.update(toVolume(bar, paletteRef.current));
       }
     }
     lastTimeRef.current = fresh[fresh.length - 1].time;
 
-    for (const line of MA_LINES) {
+    for (const line of getMaLines(paletteRef.current)) {
       maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
     }
 
@@ -469,7 +516,7 @@ export function CandleChart({
     if (entryPrice !== null) {
       priceLineRef.current = series.createPriceLine({
         price: entryPrice,
-        color: "#3182f6",
+        color: paletteRef.current.markerBuy,
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
@@ -479,7 +526,7 @@ export function CandleChart({
     if (exitPrice !== null) {
       exitPriceLineRef.current = series.createPriceLine({
         price: exitPrice,
-        color: "#8b95a1",
+        color: paletteRef.current.markerPass,
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
@@ -538,7 +585,7 @@ export function CandleChart({
 
       <div className="ma-legend" aria-label="이동평균선">
         <span className="ma-legend-title">이평선</span>
-        {MA_LINES.map((line) => (
+        {getMaLines(palette).map((line) => (
           <span key={line.period} className="ma-legend-item">
             <i style={{ backgroundColor: line.color }} />
             {line.period}

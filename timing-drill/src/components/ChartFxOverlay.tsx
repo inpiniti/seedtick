@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import type { ChartBridge, FxEvent } from "../motion/types";
+import { useTheme } from "./ThemeProvider";
 
 interface ChartFxOverlayProps {
   bridgeRef: RefObject<ChartBridge | null>;
@@ -8,12 +9,6 @@ interface ChartFxOverlayProps {
   active: boolean;
   tone: "up" | "down" | "";
 }
-
-const FX_RGB: Record<FxEvent["type"], string> = {
-  buy: "77, 141, 255",
-  sell: "255, 84, 104",
-  pass: "148, 163, 184",
-};
 
 const DEFAULT_LABEL: Record<FxEvent["type"], string> = {
   buy: "BUY",
@@ -26,6 +21,7 @@ const DEFAULT_LABEL: Record<FxEvent["type"], string> = {
  * lightweight-charts를 뜯지 않고 timeToCoordinate/priceToCoordinate 좌표만 빌려 쓴다.
  */
 export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayProps) {
+  const { palette } = useTheme();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const beaconRef = useRef<HTMLDivElement | null>(null);
 
@@ -56,7 +52,7 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
   useEffect(() => {
     const root = rootRef.current;
     if (!root || !fx || prefersReducedMotion()) return;
-    const rgb = FX_RGB[fx.type];
+    const rgb = palette.fxRgb[fx.type];
     const nodes: HTMLElement[] = [];
 
     const ring = document.createElement("span");
@@ -132,7 +128,7 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
       timeline.kill();
       nodes.forEach((node) => node.remove());
     };
-  }, [fx]);
+  }, [fx, palette]);
 
   return (
     <div className={`chart-fx ${tone}`} ref={rootRef} aria-hidden="true">

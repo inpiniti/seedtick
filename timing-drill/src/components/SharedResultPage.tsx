@@ -3,6 +3,7 @@ import type { DispositionInsight } from "../analytics";
 import { MODE_LABELS } from "../shareCard";
 import { decodeSharedResult } from "../sharePayload";
 import { FinishResultCard } from "./FinishResultCard";
+import { ThemeToggle } from "./ThemeToggle";
 
 function signed(value: number, suffix = "%"): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
@@ -24,6 +25,7 @@ function SharedHeader() {
         <h1>타이밍 드릴</h1>
       </div>
       <div className="header-actions">
+        <ThemeToggle />
         <a className="action-button secondary" href="/">
           나도 도전하기
         </a>
