@@ -52,6 +52,8 @@ import type {
 } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+/** 완주 후 2스텝 화면(1: 마지막 차트 리뷰, 2: 완주 결과 요약). */
+type FinishStep = "chart" | "result";
 /** 라운드 소실·세션 만료처럼 사용자가 직접 복구를 선택해야 하는 상태. */
 type Recovery = "round-lost" | "session-expired" | null;
 
@@ -196,6 +198,7 @@ export default function App() {
   const [bars, setBars] = useState<Bar[]>([]);
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
+  const [finishStep, setFinishStep] = useState<FinishStep>("chart");
   const [busy, setBusy] = useState(false);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -270,6 +273,7 @@ export default function App() {
   const chartCardRef = useRef<HTMLElement | null>(null);
   const yearsSelectRef = useRef<HTMLDivElement | null>(null);
   const modeSelectRef = useRef<HTMLDivElement | null>(null);
+  const finishStepsRef = useRef<HTMLDivElement | null>(null);
   const marketBadgeRef = useRef<HTMLSpanElement | null>(null);
   const stockNameRef = useRef<HTMLSpanElement | null>(null);
   const deltaRef = useRef<HTMLSpanElement | null>(null);
@@ -363,6 +367,7 @@ export default function App() {
     setView(null);
     setBars([]);
     setMarkers([]);
+    setFinishStep("chart");
     setError(null);
     setBusy(false);
     setShutterOutcome("cancel");
@@ -390,6 +395,7 @@ export default function App() {
       setBars([]);
       setMarkers([]);
       setRevealView("full");
+      setFinishStep("chart");
       setStreamCount(0);
       setFx(null);
       try {
@@ -457,6 +463,7 @@ export default function App() {
       setRecord(null);
       setRecordError(null);
       setCapitalDelta(null);
+      setFinishStep("chart");
       setGameSession(session);
       setCapitalKrw(session.initial_capital_krw);
       setCumulativeDays(0);
@@ -906,6 +913,13 @@ export default function App() {
   const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
   const slippagePct = round?.slippage_pct ?? 0.5;
   const gameOver = cumulativeDays >= totalTargetDays;
+  const showFinishFlow =
+    !!round && phase !== "idle" && phase !== "loading" && gameOver && revealed && !!result;
+  const isFinishResultStep = showFinishFlow && finishStep === "result";
+  const finishStepPillRef = useSlidingIndicator(finishStepsRef, "button.active", [
+    showFinishFlow,
+    finishStep,
+  ]);
   const inProgress = !!gameSession && cumulativeDays > 0 && !gameOver;
   const leaderboardGameId = record?.record.game_id ?? gameSession?.game_id ?? null;
 
@@ -1072,14 +1086,21 @@ export default function App() {
     }
   }, [view?.current_time, phase, paused, recovery]);
 
-  // 완주 순간 티어 승급 임팩트.
+  // 새 게임이 시작되면 완주 스텝·티어 효과음 플래그를 초기화한다.
   useEffect(() => {
-    if (gameOver && !tierSfxPlayedRef.current) {
+    if (!gameOver) {
+      setFinishStep("chart");
+      tierSfxPlayedRef.current = false;
+    }
+  }, [gameOver]);
+
+  // 완주 결과 스텝에 처음 진입할 때만 티어 승급 임팩트를 울린다.
+  useEffect(() => {
+    if (isFinishResultStep && !tierSfxPlayedRef.current) {
       tierSfxPlayedRef.current = true;
       playSfx("tier");
     }
-    if (!gameOver) tierSfxPlayedRef.current = false;
-  }, [gameOver]);
+  }, [isFinishResultStep]);
 
   // 아케이드 키보드: B/Space 매수·매도, P 패스, → 수동 진행, Enter 다음 라운드, K 일시정지.
   useEffect(() => {
@@ -1116,7 +1137,14 @@ export default function App() {
         triggerHotkeyFeedback(rootRef.current, "advance");
         void handleAdvance();
       } else if (event.key === "Enter") {
-        if (!revealed || !result || gameOver) return;
+        if (!revealed || !result) return;
+        if (gameOver) {
+          if (finishStep !== "chart") return;
+          event.preventDefault();
+          triggerHotkeyFeedback(rootRef.current, "next");
+          setFinishStep("result");
+          return;
+        }
         event.preventDefault();
         triggerHotkeyFeedback(rootRef.current, "next");
         void startRound();
@@ -1140,6 +1168,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     busy,
+    finishStep,
     gameOver,
     handleAdvance,
     handleDecide,
@@ -1200,6 +1229,10 @@ export default function App() {
     [gameId, history],
   );
   const analytics = useMemo(() => buildAnalytics(gameHistory, INITIAL_CAPITAL_KRW), [gameHistory]);
+  const roundsPlayed =
+    record?.record.rounds_played ??
+    gameSession?.rounds_played ??
+    (gameHistory.length > 0 ? gameHistory.length : null);
   const shareData = useMemo<ShareCardData>(
     () => ({
       years,
@@ -1210,15 +1243,41 @@ export default function App() {
       totalReturnPct,
       benchmarkReturnPct: benchmark.return_pct,
       alphaPct,
+      finalCapitalKrw: record?.record.final_capital_krw ?? capitalKrw,
+      cumulativeDays: record?.record.cumulative_days ?? cumulativeDays,
+      roundsPlayed,
       equityCurve: analytics.equityCurve,
       mddPct: analytics.mddPct,
       tradesCount,
       winRatePct,
+      rank: record?.my_rank?.rank ?? null,
+      totalPlayers: record?.my_rank?.total ?? null,
       percentile: record?.my_rank?.percentile ?? null,
       disposition: analytics.disposition,
       siteUrl: SHARE_SITE_URL,
     }),
-    [years, gameSession?.mode, selectedMode, nickname, tier, isWin, totalReturnPct, benchmark.return_pct, alphaPct, analytics, tradesCount, winRatePct, record?.my_rank?.percentile],
+    [
+      years,
+      gameSession?.mode,
+      selectedMode,
+      nickname,
+      tier,
+      isWin,
+      totalReturnPct,
+      benchmark.return_pct,
+      alphaPct,
+      record?.record.final_capital_krw,
+      record?.record.cumulative_days,
+      capitalKrw,
+      cumulativeDays,
+      roundsPlayed,
+      analytics,
+      tradesCount,
+      winRatePct,
+      record?.my_rank?.rank,
+      record?.my_rank?.total,
+      record?.my_rank?.percentile,
+    ],
   );
 
   const urgentClose =
@@ -1237,7 +1296,7 @@ export default function App() {
 
   return (
     <main
-      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""}`.trim()}
+      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""} ${isFinishResultStep ? "is-finish-result" : ""}`.trim()}
       ref={rootRef}
     >
       <div className="cockpit-ambient" aria-hidden="true">
@@ -1475,81 +1534,128 @@ export default function App() {
 
       {round && phase !== "idle" && phase !== "loading" && (
         <>
-          <section className="round-head">
-            <div className="round-title">
-              <strong className="symbol">
-                {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
-              </strong>
-              <span className="stock-name" ref={stockNameRef}>
-                {shownName}
-              </span>
-              <span
-                className={`market-badge ${marketBadgeClass(identity?.market)}`}
-                ref={marketBadgeRef}
+          {showFinishFlow && (
+            <div
+              className="finish-steps"
+              ref={finishStepsRef}
+              role="tablist"
+              aria-label="완주 화면 단계"
+            >
+              <span className="sliding-pill" ref={finishStepPillRef} aria-hidden="true" />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={finishStep === "chart"}
+                className={finishStep === "chart" ? "active" : ""}
+                onClick={() => {
+                  if (finishStep !== "chart") {
+                    playSfx("tick");
+                    setFinishStep("chart");
+                  }
+                }}
               >
-                {marketLabel}
-              </span>
+                <span className="step-num">1</span>
+                마지막 차트
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={finishStep === "result"}
+                className={finishStep === "result" ? "active" : ""}
+                onClick={() => {
+                  if (finishStep !== "result") {
+                    setFinishStep("result");
+                  }
+                }}
+              >
+                <span className="step-num">2</span>
+                완주 결과
+              </button>
             </div>
-            <div className="round-stats">
-              <span className="stat">
-                <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
-                <strong>
-                  {revealed && identity ? (
-                    <span ref={decisionTimeRef}>{identity.decision_time}</span>
-                  ) : (
-                    currentTime
-                  )}
-                </strong>
-              </span>
-            </div>
-          </section>
+          )}
 
-          <section className="chart-card" ref={chartCardRef}>
-            <CandleChart
-              bars={displayBars}
-              markers={markers}
-              entryPrice={view?.entry_price ?? result?.entry_price ?? null}
-              exitPrice={result?.exit_price ?? null}
-              exitTitle={
-                result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                  ? "매도가"
-                  : "패스가"
-              }
-              revealed={revealed}
-              revealView={revealView}
-              onRevealView={setRevealView}
-              resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
-              labelByTime={labelByTime}
-              hoverTooltip={revealed && !!result}
-              hoverBasePrice={result?.exit_price ?? null}
-              hoverBaseLabel={
-                result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                  ? "매도가"
-                  : "패스가"
-              }
-              paused={paused}
-              canPause={!revealed && round.mode !== "manual"}
-              pauseBusy={pauseBusy}
-              onTogglePause={() => void handleTogglePause()}
-              streaming={isStreaming}
-              onBridge={(bridge) => {
-                chartBridgeRef.current = bridge;
-              }}
-              toolbarStatus={<LiveHud {...hudProps} active={holding} />}
-              overlay={
-                <ChartFxOverlay
-                  bridgeRef={chartBridgeRef}
-                  fx={fx}
-                  active={phase === "playing" || phase === "long"}
-                  tone={hudTone}
+          {!isFinishResultStep && (
+            <>
+              <section className="round-head">
+                <div className="round-title">
+                  <strong className="symbol">
+                    {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
+                  </strong>
+                  <span className="stock-name" ref={stockNameRef}>
+                    {shownName}
+                  </span>
+                  <span
+                    className={`market-badge ${marketBadgeClass(identity?.market)}`}
+                    ref={marketBadgeRef}
+                  >
+                    {marketLabel}
+                  </span>
+                </div>
+                <div className="round-stats">
+                  <span className="stat">
+                    <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
+                    <strong>
+                      {revealed && identity ? (
+                        <span ref={decisionTimeRef}>{identity.decision_time}</span>
+                      ) : (
+                        currentTime
+                      )}
+                    </strong>
+                  </span>
+                </div>
+              </section>
+
+              <section className="chart-card" ref={chartCardRef}>
+                <CandleChart
+                  bars={displayBars}
+                  markers={markers}
+                  entryPrice={view?.entry_price ?? result?.entry_price ?? null}
+                  exitPrice={result?.exit_price ?? null}
+                  exitTitle={
+                    result && result.action !== "PASS" && result.action !== "AUTO_PASS"
+                      ? "매도가"
+                      : "패스가"
+                  }
+                  revealed={revealed}
+                  revealView={revealView}
+                  onRevealView={setRevealView}
+                  resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
+                  labelByTime={labelByTime}
+                  hoverTooltip={revealed && !!result}
+                  hoverBasePrice={result?.exit_price ?? null}
+                  hoverBaseLabel={
+                    result && result.action !== "PASS" && result.action !== "AUTO_PASS"
+                      ? "매도가"
+                      : "패스가"
+                  }
+                  paused={paused}
+                  canPause={!revealed && round.mode !== "manual"}
+                  pauseBusy={pauseBusy}
+                  onTogglePause={() => void handleTogglePause()}
+                  streaming={isStreaming}
+                  onBridge={(bridge) => {
+                    chartBridgeRef.current = bridge;
+                  }}
+                  toolbarStatus={<LiveHud {...hudProps} active={holding} />}
+                  overlay={
+                    <ChartFxOverlay
+                      bridgeRef={chartBridgeRef}
+                      fx={fx}
+                      active={phase === "playing" || phase === "long"}
+                      tone={hudTone}
+                    />
+                  }
                 />
-              }
-            />
-          </section>
+              </section>
+            </>
+          )}
 
-          <div className="action-slot" aria-live="polite">
+          <div
+            className={`action-slot ${isFinishResultStep ? "is-finish-result" : ""}`.trim()}
+            aria-live="polite"
+          >
             {revealed && result ? (
-              gameOver ? (
+              isFinishResultStep ? (
                 <FinishPanel
                   years={years}
                   nickname={nickname}
@@ -1572,7 +1678,11 @@ export default function App() {
               ) : (
                 <RevealPanel
                   result={result}
-                  onNext={() => void startRound()}
+                  isGameOver={gameOver}
+                  onNext={() => {
+                    if (gameOver) setFinishStep("result");
+                    else void startRound();
+                  }}
                   onRestart={() => void startNewGame()}
                 />
               )

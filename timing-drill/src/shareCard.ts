@@ -1,4 +1,5 @@
 import type { DispositionInsight, EquityPoint } from "./analytics";
+import { archetypePageUrl } from "./archetypes";
 import type { ChallengeYears, Tier, TimingMode } from "./types";
 
 export interface ShareCardData {
@@ -10,237 +11,213 @@ export interface ShareCardData {
   totalReturnPct: number;
   benchmarkReturnPct: number;
   alphaPct: number;
+  finalCapitalKrw: number;
+  cumulativeDays: number;
+  roundsPlayed: number | null;
   equityCurve: EquityPoint[];
   mddPct: number;
   tradesCount: number;
   winRatePct: number;
+  rank: number | null;
+  totalPlayers: number | null;
   percentile: number | null;
   disposition: DispositionInsight;
   siteUrl: string;
 }
 
+/** 공유 링크 쿼리(`?s=`)에 담는 플레이 기록 스키마. */
+export interface SharePayloadV1 {
+  v: 1;
+  n: string;
+  y: ChallengeYears;
+  m: TimingMode;
+  t: Tier;
+  w: 0 | 1;
+  r: number;
+  b: number;
+  a: number;
+  c: number;
+  d: number;
+  rp: number | null;
+  tc: number;
+  wr: number;
+  mdd: number;
+  wh: number;
+  lh: number;
+  rk: number | null;
+  tot: number | null;
+  pct: number | null;
+  ec: [number, number][];
+}
+
 /** 카드 하단·공유 링크에 쓰는 서비스 주소. 로컬에서는 접속 주소 대신 배포 주소를 쓴다. */
 export const SHARE_SITE_URL = "https://timing-drill.vercel.app";
 
-const WIDTH = 1080;
-const HEIGHT = 1350;
-const FONT = 'Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
-
-const MODE_LABELS: Record<TimingMode, string> = {
+export const MODE_LABELS: Record<TimingMode, string> = {
   "1s": "1초",
   "3s": "3초",
   "5s": "5초",
   manual: "수동",
 };
 
-function signed(value: number, suffix = "%"): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+const VALID_YEARS = new Set<number>([1, 3, 5, 10]);
+const VALID_MODES = new Set<string>(["1s", "3s", "5s", "manual"]);
+const VALID_TIERS = new Set<string>([
+  "챌린저",
+  "마스터",
+  "다이아몬드",
+  "플래티넘",
+  "골드",
+  "실버",
+  "브론즈",
+]);
+const MAX_EQUITY_POINTS = 24;
+
+function roundTo(value: number, digits: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
 }
 
-function money(value: number): string {
-  return `${Math.round(value).toLocaleString("ko-KR")}원`;
-}
+function downsampleEquityCurve(points: EquityPoint[]): [number, number][] {
+  if (points.length === 0) return [];
+  const clean = points
+    .filter((point) => Number.isFinite(point.day) && Number.isFinite(point.returnPct))
+    .map<[number, number]>((point) => [Math.max(0, Math.round(point.day)), roundTo(point.returnPct, 2)]);
+  if (clean.length <= MAX_EQUITY_POINTS) return clean;
 
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-  fill: string,
-): void {
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + width, y, x + width, y + height, radius);
-  ctx.arcTo(x + width, y + height, x, y + height, radius);
-  ctx.arcTo(x, y + height, x, y, radius);
-  ctx.arcTo(x, y, x + width, y, radius);
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
-
-function text(
-  ctx: CanvasRenderingContext2D,
-  value: string,
-  x: number,
-  y: number,
-  size: number,
-  color: string,
-  weight = 400,
-  align: CanvasTextAlign = "left",
-): void {
-  ctx.font = `${weight} ${size}px ${FONT}`;
-  ctx.fillStyle = color;
-  ctx.textAlign = align;
-  ctx.textBaseline = "alphabetic";
-  ctx.fillText(value, x, y);
-}
-
-function wrap(ctx: CanvasRenderingContext2D, value: string, maxWidth: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-  for (const char of value) {
-    const next = line + char;
-    if (line && ctx.measureText(next).width > maxWidth) {
-      lines.push(line);
-      line = char;
-    } else {
-      line = next;
+  const sampled: [number, number][] = [];
+  const lastIdx = clean.length - 1;
+  let prevPicked = -1;
+  for (let i = 0; i < MAX_EQUITY_POINTS; i += 1) {
+    const idx = Math.round((i * lastIdx) / (MAX_EQUITY_POINTS - 1));
+    if (idx !== prevPicked) {
+      sampled.push(clean[idx]);
+      prevPicked = idx;
     }
   }
-  if (line) lines.push(line);
-  return lines;
+  return sampled;
 }
 
-function drawCurve(
-  ctx: CanvasRenderingContext2D,
-  data: ShareCardData,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-): void {
-  const points = data.equityCurve;
-  const baseline = points[0]?.capital ?? 0;
-  const benchmarkCapital = baseline * (1 + data.benchmarkReturnPct / 100);
-  const values = [...points.map((point) => point.capital), baseline, benchmarkCapital];
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const xOf = (index: number) => x + (points.length <= 1 ? 0 : (index / (points.length - 1)) * width);
-  const yOf = (value: number) => y + height - ((value - min) / span) * height;
-
-  // 시드 기준선과 S&P 500 목표선을 먼저 깐다.
-  ctx.setLineDash([7, 7]);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#b0b8c1";
-  ctx.beginPath();
-  ctx.moveTo(x, yOf(baseline));
-  ctx.lineTo(x + width, yOf(baseline));
-  ctx.stroke();
-  ctx.strokeStyle = "#9bbcf7";
-  ctx.beginPath();
-  ctx.moveTo(x, yOf(benchmarkCapital));
-  ctx.lineTo(x + width, yOf(benchmarkCapital));
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  if (points.length === 0) return;
-  const gradient = ctx.createLinearGradient(0, y, 0, y + height);
-  gradient.addColorStop(0, "rgba(49, 130, 246, 0.28)");
-  gradient.addColorStop(1, "rgba(49, 130, 246, 0.02)");
-  ctx.beginPath();
-  ctx.moveTo(xOf(0), yOf(points[0].capital));
-  points.forEach((point, index) => ctx.lineTo(xOf(index), yOf(point.capital)));
-  ctx.lineTo(xOf(points.length - 1), y + height);
-  ctx.lineTo(xOf(0), y + height);
-  ctx.closePath();
-  ctx.fillStyle = gradient;
-  ctx.fill();
-
-  ctx.beginPath();
-  points.forEach((point, index) => {
-    if (index === 0) ctx.moveTo(xOf(index), yOf(point.capital));
-    else ctx.lineTo(xOf(index), yOf(point.capital));
-  });
-  ctx.strokeStyle = "#3182f6";
-  ctx.lineWidth = 5;
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  ctx.stroke();
-
-  const last = points[points.length - 1];
-  ctx.beginPath();
-  ctx.arc(xOf(points.length - 1), yOf(last.capital), 8, 0, Math.PI * 2);
-  ctx.fillStyle = "#3182f6";
-  ctx.fill();
-
-  text(ctx, money(last.capital), x + width, y + 24, 22, "#3182f6", 800, "right");
-  text(ctx, money(baseline), x, y + 24, 20, "#8b95a1", 600);
+function encodeBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function draw(ctx: CanvasRenderingContext2D, data: ShareCardData): void {
-  ctx.fillStyle = "#f2f4f6";
-  ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  roundRect(ctx, 48, 48, 984, 1254, 28, "#ffffff");
-  roundRect(ctx, 96, 48, 888, 8, 4, "#3182f6");
+function decodeBase64Url(token: string): string | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  const padded = token.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((token.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
 
-  // 헤더
-  text(ctx, "타이밍 드릴", 96, 140, 42, "#191f28", 800);
-  text(ctx, `${data.years}년 챌린지 · ${MODE_LABELS[data.mode]}`, 984, 138, 24, "#6b7684", 600, "right");
-  text(ctx, data.nickname || "아무개", 984, 176, 22, "#8b95a1", 500, "right");
+/** 플레이 결과 데이터를 UTF-8 안전 Base64URL 토큰으로 직렬화한다. */
+export function encodeSharePayload(data: ShareCardData): string {
+  const nickname = (data.nickname.trim() || "아무개").slice(0, 12);
+  const payload: SharePayloadV1 = {
+    v: 1,
+    n: nickname,
+    y: data.years,
+    m: data.mode,
+    t: data.tier,
+    w: data.isWin ? 1 : 0,
+    r: roundTo(data.totalReturnPct, 2),
+    b: roundTo(data.benchmarkReturnPct, 2),
+    a: roundTo(data.alphaPct, 2),
+    c: Math.max(0, Math.round(data.finalCapitalKrw)),
+    d: Math.max(0, Math.round(data.cumulativeDays)),
+    rp: data.roundsPlayed !== null && Number.isFinite(data.roundsPlayed) ? Math.max(0, Math.round(data.roundsPlayed)) : null,
+    tc: Math.max(0, Math.round(data.tradesCount)),
+    wr: Math.max(0, Math.min(100, Math.round(data.winRatePct))),
+    mdd: Math.max(0, roundTo(data.mddPct, 1)),
+    wh: Math.max(0, Math.round(data.disposition.avgWinHold)),
+    lh: Math.max(0, Math.round(data.disposition.avgLossHold)),
+    rk: data.rank !== null && Number.isFinite(data.rank) ? Math.max(1, Math.round(data.rank)) : null,
+    tot: data.totalPlayers !== null && Number.isFinite(data.totalPlayers) ? Math.max(1, Math.round(data.totalPlayers)) : null,
+    pct: data.percentile !== null && Number.isFinite(data.percentile) ? Math.max(0, Math.min(100, Math.round(data.percentile))) : null,
+    ec: downsampleEquityCurve(data.equityCurve),
+  };
+  return encodeBase64Url(JSON.stringify(payload));
+}
 
-  // 히어로
-  roundRect(ctx, 96, 200, 230, 56, 28, "#e8f2ff");
-  text(ctx, data.tier, 211, 238, 28, "#3182f6", 800, "center");
-  text(ctx, data.isWin ? "승리" : "패배", 96, 342, 72, data.isWin ? "#f04452" : "#03b26c", 800);
-  const returnColor = data.totalReturnPct > 0 ? "#f04452" : data.totalReturnPct < 0 ? "#03b26c" : "#191f28";
-  text(ctx, signed(data.totalReturnPct), 96, 432, 84, returnColor, 800);
-  text(ctx, `S&P 500 대비 ${signed(data.alphaPct)}`, 984, 432, 28, "#6b7684", 700, "right");
+function isFiniteNum(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
 
-  // 자산 곡선
-  roundRect(ctx, 96, 480, 888, 320, 20, "#f7f9fc");
-  drawCurve(ctx, data, 130, 530, 820, 220);
-
-  // 핵심 지표 3칸
-  const stats = [
-    { label: "순위", value: data.percentile === null ? "—" : `상위 ${data.percentile}%` },
-    { label: "총 거래", value: `${data.tradesCount}회 · 승률 ${data.winRatePct}%` },
-    { label: "최대 낙폭 (MDD)", value: `-${data.mddPct.toFixed(1)}%` },
-  ];
-  stats.forEach((stat, index) => {
-    const x = 96 + index * 304;
-    text(ctx, stat.label, x, 862, 22, "#8b95a1", 600);
-    text(ctx, stat.value, x, 902, 27, "#191f28", 800);
-    if (index > 0) {
-      ctx.fillStyle = "#e5e8eb";
-      ctx.fillRect(x - 20, 838, 1, 70);
+/** 공유 토큰 검증·복원. 형식이 잘못되면 null을 반환한다. */
+export function decodeSharePayload(token: string): SharePayloadV1 | null {
+  try {
+    const rawText = decodeBase64Url(token);
+    if (!rawText) return null;
+    const raw = JSON.parse(rawText) as Record<string, unknown>;
+    if (!raw || typeof raw !== "object" || raw.v !== 1) return null;
+    if (typeof raw.n !== "string" || typeof raw.y !== "number" || !VALID_YEARS.has(raw.y)) return null;
+    if (typeof raw.m !== "string" || !VALID_MODES.has(raw.m)) return null;
+    if (typeof raw.t !== "string" || !VALID_TIERS.has(raw.t)) return null;
+    if (raw.w !== 0 && raw.w !== 1) return null;
+    if (
+      !isFiniteNum(raw.r) ||
+      !isFiniteNum(raw.b) ||
+      !isFiniteNum(raw.a) ||
+      !isFiniteNum(raw.c) ||
+      !isFiniteNum(raw.d) ||
+      !isFiniteNum(raw.tc) ||
+      !isFiniteNum(raw.wr) ||
+      !isFiniteNum(raw.mdd) ||
+      !isFiniteNum(raw.wh) ||
+      !isFiniteNum(raw.lh)
+    ) {
+      return null;
     }
-  });
+    const ec: [number, number][] = Array.isArray(raw.ec)
+      ? raw.ec
+          .filter(
+            (pt): pt is [number, number] =>
+              Array.isArray(pt) && pt.length >= 2 && isFiniteNum(pt[0]) && isFiniteNum(pt[1]),
+          )
+          .slice(0, MAX_EQUITY_POINTS)
+          .map(([day, ret]) => [Math.max(0, Math.round(day)), roundTo(ret, 2)])
+      : [];
 
-  // 성향 · 처분 효과
-  roundRect(ctx, 96, 950, 888, 196, 20, "#f7f9fc");
-  text(ctx, "매매 성향", 124, 996, 22, "#6b7684", 700);
-  const tag = data.disposition.tag.replace(/^#/, "");
-  ctx.font = `700 24px ${FONT}`;
-  const tagWidth = ctx.measureText(`#${tag}`).width + 32;
-  roundRect(ctx, 984 - tagWidth - 28, 968, tagWidth, 40, 20, "#e8f2ff");
-  text(ctx, `#${tag}`, 984 - tagWidth - 12, 996, 24, "#3182f6", 700);
-
-  ctx.font = `600 26px ${FONT}`;
-  wrap(ctx, data.disposition.message, 824).slice(0, 2).forEach((line, index) => {
-    text(ctx, line, 124, 1046 + index * 36, 26, "#191f28", 600);
-  });
-  text(
-    ctx,
-    `익절 평균 ${Math.round(data.disposition.avgWinHold)}일 · 손절 평균 ${Math.round(data.disposition.avgLossHold)}일`,
-    124,
-    1126,
-    22,
-    "#6b7684",
-    600,
-  );
-
-  // 푸터
-  text(ctx, data.siteUrl || "타이밍 드릴", 96, 1240, 22, "#8b95a1", 500);
-  text(ctx, "나도 도전해 보세요", 984, 1240, 24, "#3182f6", 700, "right");
+    return {
+      v: 1,
+      n: (raw.n.trim() || "아무개").slice(0, 12),
+      y: raw.y as ChallengeYears,
+      m: raw.m as TimingMode,
+      t: raw.t as Tier,
+      w: raw.w,
+      r: roundTo(raw.r, 2),
+      b: roundTo(raw.b, 2),
+      a: roundTo(raw.a, 2),
+      c: Math.max(0, Math.round(raw.c)),
+      d: Math.max(0, Math.round(raw.d)),
+      rp: isFiniteNum(raw.rp) ? Math.max(0, Math.round(raw.rp)) : null,
+      tc: Math.max(0, Math.round(raw.tc)),
+      wr: Math.max(0, Math.min(100, Math.round(raw.wr))),
+      mdd: Math.max(0, roundTo(raw.mdd, 1)),
+      wh: Math.max(0, Math.round(raw.wh)),
+      lh: Math.max(0, Math.round(raw.lh)),
+      rk: isFiniteNum(raw.rk) ? Math.max(1, Math.round(raw.rk)) : null,
+      tot: isFiniteNum(raw.tot) ? Math.max(1, Math.round(raw.tot)) : null,
+      pct: isFiniteNum(raw.pct) ? Math.max(0, Math.min(100, Math.round(raw.pct))) : null,
+      ec,
+    };
+  } catch {
+    return null;
+  }
 }
 
-/** 외부 라이브러리 없이 1080×1350 PNG 카드를 만든다. */
-export async function buildShareCard(data: ShareCardData): Promise<Blob> {
-  if (typeof document !== "undefined" && document.fonts?.ready) await document.fonts.ready;
-  const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("이미지를 만들 수 없어요.");
-  draw(ctx, data);
-  return await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error("이미지를 저장하지 못했어요."));
-    }, "image/png");
-  });
+/** 성향 페이지에 내 플레이 기록을 담은 공유 URL을 만든다. */
+export function buildShareUrl(data: ShareCardData): string {
+  const baseUrl = archetypePageUrl(data.disposition.tag);
+  const token = encodeSharePayload(data);
+  return `${baseUrl}?s=${token}`;
 }

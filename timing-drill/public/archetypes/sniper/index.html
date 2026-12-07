@@ -20,42 +20,408 @@
     <meta name="twitter:image" content="https://timing-drill.vercel.app/archetypes/sniper/og.png" />
     <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
     <style>
-      :root { --primary: #03b26c; --text: #191f28; --sub: #6b7684; --muted: #8b95a1; --line: #e5e8eb; }
+      :root {
+        --primary: #03b26c;
+        --toss-blue: #3182f6;
+        --up: #f04452;
+        --down: #03b26c;
+        --text: #191f28;
+        --sub: #4e5968;
+        --muted: #8b95a1;
+        --surface-soft: #f7f9fc;
+        --line: #e5e8eb;
+      }
       * { box-sizing: border-box; }
-      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-        padding: 24px 16px; background: #f2f4f6; color: var(--text);
-        font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
-      .card { width: 100%; max-width: 480px; overflow: hidden; background: #fff; border-radius: 20px;
-        box-shadow: 0 8px 28px rgba(25, 31, 40, 0.08); }
+      body {
+        margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        padding: 20px 14px; background: #f2f4f6; color: var(--text);
+        font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      }
+      [hidden] { display: none !important; }
+      .card {
+        width: 100%; max-width: 480px; overflow: hidden; background: #fff; border-radius: 20px;
+        box-shadow: 0 4px 20px rgba(25, 31, 40, 0.08);
+      }
       .top { height: 6px; background: var(--primary); }
-      .body { padding: 28px 24px 24px; }
+      .body { padding: 24px 22px 22px; }
       .brand { color: var(--muted); font-size: 12px; font-weight: 700; }
-      .tag { display: inline-block; margin-top: 20px; padding: 6px 12px; border-radius: 999px;
-        background: #e8f2ff; color: var(--primary); font-size: 13px; font-weight: 800; }
-      h1 { margin: 14px 0 8px; font-size: 32px; line-height: 1.25; letter-spacing: -0.03em; }
-      .headline { margin: 0; color: var(--primary); font-size: 16px; font-weight: 700; }
-      .desc { margin: 20px 0 0; color: var(--sub); font-size: 14px; line-height: 1.7; }
-      .traits { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 20px; }
-      .trait { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px;
-        color: var(--sub); font-size: 12px; font-weight: 600; }
-      .cta { display: block; margin-top: 28px; padding: 14px; border-radius: 12px; background: var(--primary);
-        color: #fff; font-size: 15px; font-weight: 700; text-align: center; text-decoration: none; }
-      .foot { margin: 18px 0 0; color: var(--muted); font-size: 11px; text-align: center; line-height: 1.5; }
+
+      /* 공유된 플레이 결과 블록 */
+      .play-result { margin-top: 16px; }
+      .play-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        flex-wrap: wrap;
+      }
+      .play-player { color: var(--sub); font-size: 13px; font-weight: 600; }
+      .play-player strong { color: var(--text); font-weight: 800; }
+      .tier-pill {
+        display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+        font-size: 12px; font-weight: 800; background: #e8f2ff; color: var(--toss-blue);
+      }
+      .tier-0 { color: #8a5a00; background: #fff3cf; }
+      .tier-1 { color: #3f51a3; background: #eceffd; }
+      .tier-2 { color: #0b738f; background: #e5f6fb; }
+      .tier-3 { color: #43516b; background: #edf0f5; }
+      .tier-4 { color: #956500; background: #fff5dc; }
+      .tier-5 { color: #5b6776; background: #f1f3f6; }
+      .tier-6 { color: #9a5228; background: #ffefe4; }
+
+      .play-hero {
+        display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+        margin-top: 12px;
+      }
+      .play-verdict { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+      .play-return {
+        font-size: 32px; font-weight: 800; letter-spacing: -0.03em;
+        font-variant-numeric: tabular-nums;
+      }
+      .up { color: var(--up); }
+      .down { color: var(--down); }
+      .play-compare { margin: 6px 0 0; color: var(--sub); font-size: 13px; line-height: 1.5; }
+      .play-compare strong { color: var(--text); font-weight: 700; }
+      .play-sub {
+        margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .chart-box {
+        margin-top: 14px; padding: 12px 12px 10px; border-radius: 14px;
+        background: var(--surface-soft);
+      }
+      .chart-box-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-bottom: 6px; font-size: 11px; font-weight: 700; color: var(--muted);
+      }
+      .chart-box-head strong {
+        color: var(--toss-blue); font-size: 12px; font-variant-numeric: tabular-nums;
+      }
+      .chart-svg { display: block; width: 100%; height: auto; overflow: visible; }
+
+      .stats-grid {
+        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+        margin-top: 10px;
+      }
+      .stat-cell {
+        display: flex; flex-direction: column; gap: 3px; padding: 10px 8px;
+        border-radius: 12px; background: var(--surface-soft); text-align: center;
+      }
+      .stat-cell span { color: var(--muted); font-size: 11px; font-weight: 600; }
+      .stat-cell strong {
+        color: var(--text); font-size: 13px; font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .divider {
+        border: 0; height: 1px; margin: 20px 0; background: var(--line);
+      }
+
+      /* 매매 성향 섹션 */
+      .tag {
+        display: inline-block; margin-top: 16px; padding: 6px 12px; border-radius: 999px;
+        background: #e8f2ff; color: var(--primary); font-size: 13px; font-weight: 800;
+      }
+      .play-result:not([hidden]) ~ .archetype-section .tag { margin-top: 0; }
+      h1 { margin: 12px 0 6px; font-size: 28px; line-height: 1.25; letter-spacing: -0.03em; }
+      .headline { margin: 0; color: var(--primary); font-size: 15px; font-weight: 700; }
+      .desc { margin: 14px 0 0; color: var(--sub); font-size: 14px; line-height: 1.65; }
+
+      .hold-box {
+        margin-top: 14px; padding: 12px; border-radius: 12px; background: var(--surface-soft);
+        display: grid; gap: 8px;
+      }
+      .hold-row {
+        display: grid; grid-template-columns: 88px minmax(0, 1fr) 42px;
+        align-items: center; gap: 8px; color: var(--sub); font-size: 12px; font-weight: 600;
+      }
+      .hold-row strong {
+        color: var(--text); font-size: 12px; font-weight: 800; text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .hold-track { height: 7px; border-radius: 999px; background: #e5e8eb; overflow: hidden; }
+      .hold-fill { height: 100%; border-radius: 999px; }
+      .hold-fill.win { background: var(--up); }
+      .hold-fill.loss { background: var(--down); }
+
+      .traits { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+      .trait {
+        padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px;
+        color: var(--sub); font-size: 12px; font-weight: 600;
+      }
+      .cta {
+        display: block; margin-top: 24px; padding: 14px; border-radius: 12px;
+        background: var(--toss-blue); color: #fff; font-size: 15px; font-weight: 700;
+        text-align: center; text-decoration: none;
+        transition: background-color 0.15s ease, transform 0.1s ease;
+      }
+      .cta:hover { background: #1f6ee6; }
+      .cta:active { transform: scale(0.98); }
+      .cta:focus-visible { outline: 2px solid var(--toss-blue); outline-offset: 2px; }
+      .foot {
+        margin: 16px 0 0; color: var(--muted); font-size: 11px; text-align: center; line-height: 1.5;
+      }
     </style>
   </head>
   <body>
     <main class="card">
       <div class="top"></div>
       <div class="body">
-        <div class="brand">타이밍 드릴 · 내 매매 성향</div>
-        <span class="tag">#무패_스나이퍼</span>
-        <h1>무패 스나이퍼</h1>
-        <p class="headline">한 번도 손절한 적 없는 저격수</p>
-        <p class="desc">모든 거래를 수익으로 마쳤어요. 적은 횟수로 정확도를 증명하는 스타일입니다.</p>
-        <div class="traits"><span class="trait">고정확도</span><span class="trait">선별 매매</span><span class="trait">저빈도</span></div>
+        <div class="brand" id="brand-label">타이밍 드릴 · 내 매매 성향</div>
+
+        <section class="play-result" id="play-result" hidden aria-label="공유된 완주 기록">
+          <div class="play-head">
+            <span class="play-player"><strong id="p-name">아무개</strong>님의 <span id="p-meta"></span></span>
+            <span class="tier-pill" id="p-tier"></span>
+          </div>
+          <div class="play-hero">
+            <span class="play-verdict" id="p-verdict"></span>
+            <strong class="play-return" id="p-return"></strong>
+          </div>
+          <p class="play-compare" id="p-compare"></p>
+          <p class="play-sub" id="p-sub"></p>
+
+          <div class="chart-box" id="p-chart-box" hidden>
+            <div class="chart-box-head">
+              <span>자산 추이 (시드 1천만원)</span>
+              <strong id="p-capital-end"></strong>
+            </div>
+            <svg class="chart-svg" id="p-chart" viewBox="0 0 360 112" aria-label="자산 변화 그래프"></svg>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-cell">
+              <span>총 거래 · 승률</span>
+              <strong id="p-trades"></strong>
+            </div>
+            <div class="stat-cell">
+              <span>최대 낙폭</span>
+              <strong id="p-mdd"></strong>
+            </div>
+            <div class="stat-cell">
+              <span id="p-rounds-label">플레이</span>
+              <strong id="p-rounds"></strong>
+            </div>
+          </div>
+
+          <hr class="divider" />
+        </section>
+
+        <section class="archetype-section" aria-label="매매 성향 설명">
+          <span class="tag">#무패_스나이퍼</span>
+          <h1>무패 스나이퍼</h1>
+          <p class="headline">한 번도 손절한 적 없는 저격수</p>
+          <p class="desc">모든 거래를 수익으로 마쳤어요. 적은 횟수로 정확도를 증명하는 스타일입니다.</p>
+
+          <div class="hold-box" id="play-holds" hidden>
+            <div class="hold-row">
+              <span>익절 평균 보유</span>
+              <div class="hold-track"><div class="hold-fill win" id="p-win-bar"></div></div>
+              <strong id="p-win-days"></strong>
+            </div>
+            <div class="hold-row">
+              <span>손절 평균 보유</span>
+              <div class="hold-track"><div class="hold-fill loss" id="p-loss-bar"></div></div>
+              <strong id="p-loss-days"></strong>
+            </div>
+          </div>
+
+          <div class="traits"><span class="trait">고정확도</span><span class="trait">선별 매매</span><span class="trait">저빈도</span></div>
+        </section>
+
         <a class="cta" href="https://timing-drill.vercel.app/">나도 도전해 보기</a>
         <p class="foot">시드 1천만원 · 실제 주문은 나가지 않는 모의 트레이딩<br />내 결과는 타이밍 드릴에서 확인할 수 있어요</p>
       </div>
     </main>
+
+    <script>
+      (function () {
+        var MODES = { "1s": "1초", "3s": "3초", "5s": "5초", "manual": "수동" };
+        var TIERS = ["챌린저", "마스터", "다이아몬드", "플래티넘", "골드", "실버", "브론즈"];
+        var ARCHETYPE_TITLE = "무패 스나이퍼";
+
+        function signed(n, digits) {
+          var num = Number(n);
+          return (num > 0 ? "+" : "") + num.toFixed(digits === undefined ? 2 : digits) + "%";
+        }
+
+        function decodeToken(token) {
+          if (!token || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+          var padded = token.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((token.length + 3) % 4);
+          var binary = atob(padded);
+          var bytes = new Uint8Array(binary.length);
+          for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          return new TextDecoder().decode(bytes);
+        }
+
+        function isNum(v) {
+          return typeof v === "number" && Number.isFinite(v);
+        }
+
+        function parsePayload() {
+          var params = new URLSearchParams(window.location.search);
+          var token = params.get("s");
+          if (!token) return null;
+          var json = decodeToken(token);
+          if (!json) return null;
+          var d = JSON.parse(json);
+          if (!d || typeof d !== "object" || d.v !== 1) return null;
+          if (typeof d.n !== "string") return null;
+          if ([1, 3, 5, 10].indexOf(d.y) === -1) return null;
+          if (typeof d.m !== "string" || !Object.prototype.hasOwnProperty.call(MODES, d.m)) return null;
+          if (TIERS.indexOf(d.t) === -1) return null;
+          if (d.w !== 0 && d.w !== 1) return null;
+          if (!isNum(d.r) || !isNum(d.b) || !isNum(d.a) || !isNum(d.c) || !isNum(d.d)) return null;
+          if (!isNum(d.tc) || !isNum(d.wr) || !isNum(d.mdd) || !isNum(d.wh) || !isNum(d.lh)) return null;
+          return d;
+        }
+
+        function renderChart(svg, points, benchmarkPct) {
+          var NS = "http://www.w3.org/2000/svg";
+          while (svg.firstChild) svg.removeChild(svg.firstChild);
+          var W = 360, H = 112, PAD_X = 6, PAD_TOP = 14, PAD_BOT = 10;
+          var innerW = W - PAD_X * 2;
+          var innerH = H - PAD_TOP - PAD_BOT;
+          var vals = [0, benchmarkPct];
+          for (var i = 0; i < points.length; i++) vals.push(points[i][1]);
+          var min = Math.min.apply(null, vals);
+          var max = Math.max.apply(null, vals);
+          var span = max - min || 1;
+          var xAt = function (idx) {
+            return PAD_X + (points.length <= 1 ? 0 : (idx / (points.length - 1)) * innerW);
+          };
+          var yAt = function (val) {
+            return PAD_TOP + innerH - ((val - min) / span) * innerH;
+          };
+
+          function el(tag, attrs) {
+            var node = document.createElementNS(NS, tag);
+            for (var k in attrs) node.setAttribute(k, String(attrs[k]));
+            return node;
+          }
+
+          svg.appendChild(el("line", {
+            x1: PAD_X, y1: yAt(0).toFixed(1), x2: W - PAD_X, y2: yAt(0).toFixed(1),
+            stroke: "#cbd5e1", "stroke-width": 1, "stroke-dasharray": "4 4"
+          }));
+
+          var benchY = yAt(benchmarkPct);
+          svg.appendChild(el("line", {
+            x1: PAD_X, y1: benchY.toFixed(1), x2: W - PAD_X, y2: benchY.toFixed(1),
+            stroke: "#93c5fd", "stroke-width": 1.2, "stroke-dasharray": "4 4"
+          }));
+          var benchLabel = el("text", {
+            x: PAD_X + 2, y: Math.max(10, benchY - 4).toFixed(1),
+            fill: "#64748b", "font-size": 10, "font-weight": 700
+          });
+          benchLabel.textContent = "S&P 500 (" + signed(benchmarkPct, 2) + ")";
+          svg.appendChild(benchLabel);
+
+          var linePts = [];
+          for (var j = 0; j < points.length; j++) {
+            linePts.push(xAt(j).toFixed(1) + "," + yAt(points[j][1]).toFixed(1));
+          }
+          var areaPts = [xAt(0).toFixed(1) + "," + (H - PAD_BOT)].concat(
+            linePts,
+            [xAt(points.length - 1).toFixed(1) + "," + (H - PAD_BOT)]
+          );
+          svg.appendChild(el("polygon", {
+            points: areaPts.join(" "),
+            fill: "rgba(49, 130, 246, 0.14)"
+          }));
+          svg.appendChild(el("polyline", {
+            points: linePts.join(" "),
+            fill: "none",
+            stroke: "#3182f6",
+            "stroke-width": 2.6,
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round"
+          }));
+          var lastPt = points[points.length - 1];
+          svg.appendChild(el("circle", {
+            cx: xAt(points.length - 1).toFixed(1),
+            cy: yAt(lastPt[1]).toFixed(1),
+            r: 4,
+            fill: "#3182f6"
+          }));
+        }
+
+        try {
+          var d = parsePayload();
+          if (!d) return;
+
+          var name = (d.n.trim() || "아무개").slice(0, 12);
+          document.title = name + "님의 타이밍 드릴 결과 — " + ARCHETYPE_TITLE;
+          document.getElementById("brand-label").textContent = "타이밍 드릴 · 완주 리포트";
+          document.getElementById("p-name").textContent = name;
+          document.getElementById("p-meta").textContent = d.y + "년 챌린지 · " + MODES[d.m];
+
+          var tierEl = document.getElementById("p-tier");
+          tierEl.textContent = d.t;
+          tierEl.className = "tier-pill tier-" + TIERS.indexOf(d.t);
+
+          var isWin = d.w === 1;
+          var verdictEl = document.getElementById("p-verdict");
+          verdictEl.textContent = isWin ? "승리" : "패배";
+          verdictEl.className = "play-verdict " + (isWin ? "up" : "down");
+
+          var retEl = document.getElementById("p-return");
+          retEl.textContent = signed(d.r, 2);
+          retEl.className = "play-return " + (d.r > 0 ? "up" : d.r < 0 ? "down" : "");
+
+          var compareEl = document.getElementById("p-compare");
+          compareEl.textContent = "";
+          compareEl.appendChild(document.createTextNode("S&P 500 " + d.y + "년 (" + signed(d.b, 2) + ") 대비 초과 수익 "));
+          var alphaStrong = document.createElement("strong");
+          alphaStrong.textContent = signed(d.a, 2);
+          compareEl.appendChild(alphaStrong);
+
+          var days = Math.max(0, Math.round(d.d));
+          var subParts = [
+            "최종 자산 " + Math.max(0, Math.round(d.c)).toLocaleString("ko-KR") + "원",
+            "누적 " + days.toLocaleString("ko-KR") + "일"
+          ];
+          if (isNum(d.rk) && d.rk >= 1 && isNum(d.tot) && d.tot >= 1) {
+            var rankStr = "전체 " + Math.round(d.rk) + "위/" + Math.round(d.tot).toLocaleString("ko-KR") + "명";
+            if (isNum(d.pct) && d.pct >= 0 && d.pct <= 100) rankStr += " (상위 " + Math.round(d.pct) + "%)";
+            subParts.push(rankStr);
+          } else if (isNum(d.pct) && d.pct >= 0 && d.pct <= 100) {
+            subParts.push("상위 " + Math.round(d.pct) + "%");
+          }
+          document.getElementById("p-sub").textContent = subParts.join(" · ");
+
+          if (Array.isArray(d.ec)) {
+            var pts = d.ec.filter(function (p) {
+              return Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]);
+            }).slice(0, 60);
+            if (pts.length >= 2) {
+              document.getElementById("p-capital-end").textContent = Math.max(0, Math.round(d.c)).toLocaleString("ko-KR") + "원";
+              renderChart(document.getElementById("p-chart"), pts, d.b);
+              document.getElementById("p-chart-box").hidden = false;
+            }
+          }
+
+          var trades = Math.max(0, Math.round(d.tc));
+          var winRate = Math.max(0, Math.min(100, Math.round(d.wr)));
+          document.getElementById("p-trades").textContent = trades + "회 (" + winRate + "%)";
+          document.getElementById("p-mdd").textContent = "-" + Math.abs(d.mdd).toFixed(1) + "%";
+          if (isNum(d.rp) && d.rp >= 0) {
+            document.getElementById("p-rounds-label").textContent = "플레이 라운드";
+            document.getElementById("p-rounds").textContent = Math.round(d.rp) + "라운드";
+          } else {
+            document.getElementById("p-rounds-label").textContent = "누적 기간";
+            document.getElementById("p-rounds").textContent = days.toLocaleString("ko-KR") + "일";
+          }
+
+          var wh = Math.max(0, Math.round(d.wh));
+          var lh = Math.max(0, Math.round(d.lh));
+          var maxHold = Math.max(wh, lh, 1);
+          document.getElementById("p-win-bar").style.width = ((wh / maxHold) * 100).toFixed(1) + "%";
+          document.getElementById("p-loss-bar").style.width = ((lh / maxHold) * 100).toFixed(1) + "%";
+          document.getElementById("p-win-days").textContent = wh + "일";
+          document.getElementById("p-loss-days").textContent = lh + "일";
+          document.getElementById("play-holds").hidden = false;
+          document.getElementById("play-result").hidden = false;
+        } catch (_) {}
+      })();
+    </script>
   </body>
 </html>

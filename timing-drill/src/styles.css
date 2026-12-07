@@ -1206,6 +1206,18 @@ footer {
   gap: 10px;
 }
 
+.finish-verdict-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 4px 0;
+}
+
+.finish-verdict-row .game-over-verdict {
+  margin: 0;
+}
+
 .game-over-verdict {
   display: block;
   margin: 6px 0 4px;
@@ -1335,12 +1347,6 @@ footer {
 
 .finish-rank span {
   color: var(--muted);
-}
-
-.finish-note {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 11px;
 }
 
 .finish-actions {
@@ -1614,15 +1620,81 @@ footer {
   }
 
   .finish-card {
-    padding: 12px;
+    padding: 10px 12px;
   }
 
-  .game-over-verdict {
-    font-size: 26px;
+  .finish-verdict-row {
+    margin: 2px 0;
+  }
+
+  .finish-verdict-row .game-over-verdict {
+    font-size: 23px;
+  }
+
+  .tier-badge.large {
+    padding: 4px 11px;
+    font-size: 13px;
+  }
+
+  .game-over-compare {
+    margin-bottom: 2px;
+    font-size: 12px;
+  }
+
+  .game-over-note {
+    margin-bottom: 6px;
+  }
+
+  .finish-stats {
+    gap: 6px;
+    margin: 6px 0;
+  }
+
+  .finish-stats span {
+    padding: 7px 4px;
+    font-size: 10px;
+  }
+
+  .finish-stats strong {
+    font-size: 13px;
   }
 
   .nickname-row {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .nickname-row input {
+    height: 38px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .nickname-row .action-button {
+    min-height: 38px;
+    padding: 0 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .finish-rank {
+    margin-top: 6px;
+  }
+
+  .finish-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .finish-actions .action-button {
+    min-height: 44px;
+    font-size: 13px;
+  }
+
+  .finish-actions .action-button.primary {
+    grid-column: 1 / -1;
   }
 
   .lb-overlay {
@@ -1894,34 +1966,84 @@ footer {
   line-height: 1.5;
 }
 
-.share-image {
-  display: block;
-  width: 100%;
-  max-height: 52vh;
-  object-fit: contain;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-}
-
-.share-loading,
-.share-error {
+.share-summary {
   display: grid;
-  place-items: center;
-  min-height: 220px;
+  gap: 6px;
+  padding: 12px 14px;
   border-radius: 12px;
-  background: #f7f9fc;
-  color: var(--muted);
-  font-size: 13px;
-  text-align: center;
+  border: 1px solid #22314b;
+  background: #142038;
 }
 
-.share-error { color: var(--warn); }
+.share-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.share-summary-player {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-summary-player strong {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.share-summary-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.share-summary-return {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-summary-return.up { color: var(--up); }
+.share-summary-return.down { color: var(--down); }
+
+.share-summary-alpha {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-error-inline {
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 84, 104, 0.35);
+  border-radius: 8px;
+  background: rgba(255, 84, 104, 0.1);
+  color: #ff97a4;
+  font-size: 12px;
+}
 
 .share-link {
-  margin: 12px 0;
   padding: 10px 12px;
-  border-radius: 10px;
-  background: #f7f9fc;
+  border: 1px solid #22314b;
+  border-radius: 12px;
+  background: #142038;
 }
 
 .share-link-label {
@@ -1940,21 +2062,28 @@ footer {
 .share-link-url {
   flex: 1 1 auto;
   min-width: 0;
-  height: 34px;
-  padding: 0 8px;
+  height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--surface);
-  color: var(--sub);
+  background: #0d1628;
+  color: var(--text);
   font-size: 11px;
+}
+
+.share-link-url:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 0;
+  border-color: var(--primary);
 }
 
 .share-link-button {
   flex: 0 0 auto;
-  min-height: 34px !important;
-  padding: 0 10px !important;
+  min-height: 36px !important;
+  padding: 0 12px !important;
   border-radius: 8px;
   font-size: 12px !important;
+  white-space: nowrap;
 }
 
 .share-link-note {
@@ -1965,23 +2094,12 @@ footer {
 
 .share-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 8px;
 }
 
-.share-actions .action-button:first-child { grid-column: 1 / -1; }
-
 @media (max-width: 600px) {
   .tool-button { min-height: 24px; padding: 0 7px; font-size: 10px; }
-  .finish-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-@media (max-height: 760px) {
-  .finish-card,
-  .action-slot {
-    min-height: 0;
-    overflow-y: auto;
-  }
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -2610,9 +2728,7 @@ kbd {
 .reveal-item,
 .finish-stats span,
 .lb-summary,
-.disposition,
-.share-loading,
-.share-error {
+.disposition {
   background: #142038;
 }
 .tier-0 { color: #ffd47a; background: rgba(255, 196, 0, 0.14); }
@@ -2643,6 +2759,21 @@ kbd {
 .share-close {
   background: #1b2a42;
   color: var(--sub);
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.lb-close:hover,
+.share-close:hover {
+  background: #243653;
+  color: var(--text);
+}
+.lb-close:active,
+.share-close:active {
+  transform: scale(0.95);
+}
+.lb-close:focus-visible,
+.share-close:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 .lb-tabs button,
 .lb-filters button {
@@ -2700,30 +2831,146 @@ kbd {
   28%, 100% { transform: translateX(140%); }
 }
 
-.share-card-stage {
+/* ── 완주 2스텝 전환 바 & 결과 화면 레이아웃 ── */
+.finish-steps {
   position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  width: min(340px, 100%);
+  margin: 0 auto 10px;
+  padding: 4px;
+  border: 1px solid #22314b;
   border-radius: 12px;
-  overflow: hidden;
-  transform-style: preserve-3d;
-  transform: perspective(820px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
-  transition: transform 0.18s ease-out;
-  will-change: transform;
+  background: rgba(14, 23, 40, 0.92);
 }
-.share-holo-sheen {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: var(--holo-o, 0);
-  transition: opacity 0.25s ease;
-  mix-blend-mode: screen;
-  background:
-    radial-gradient(
-      circle 220px at var(--hx, 50%) var(--hy, 50%),
-      rgba(255, 255, 255, 0.32),
-      rgba(122, 168, 255, 0.16) 44%,
-      rgba(0, 210, 138, 0.12) 68%,
-      transparent 84%
-    );
+
+.finish-steps > button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease, transform 0.12s ease;
+}
+
+.finish-steps > button:hover {
+  color: var(--text);
+}
+
+.finish-steps > button:active {
+  transform: scale(0.98);
+}
+
+.finish-steps > button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.finish-steps > button.active {
+  color: #ffffff;
+}
+
+.finish-steps .step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.finish-steps > button.active .step-num {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.finish-steps .sliding-pill {
+  border-radius: 9px;
+  border-color: rgba(122, 168, 255, 0.55);
+  background: rgba(77, 141, 255, 0.2);
+  box-shadow: 0 0 16px rgba(77, 141, 255, 0.22);
+}
+
+.action-slot.is-finish-result {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-height: 0;
+}
+
+.action-slot.is-finish-result .finish-card {
+  width: 100%;
+  max-width: 620px;
+  max-height: 100%;
+  margin: 0 auto;
+  padding: 14px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.app.is-finish-result .page-header {
+  margin-bottom: 10px;
+}
+
+.app.is-finish-result .account-bar {
+  margin-bottom: 10px;
+  padding: 8px 16px;
+}
+
+.app.is-finish-result .game-progress {
+  margin: -4px 0 8px;
+}
+
+.app.is-finish-result .finish-steps {
+  margin-bottom: 8px;
+}
+
+.app.is-finish-result .finale-race {
+  margin: 8px 0;
+  padding: 9px 12px;
+}
+
+.app.is-finish-result .finish-stats {
+  margin: 8px 0;
+}
+
+.app.is-finish-result .disposition {
+  margin-top: 8px;
+  padding: 10px 12px;
+}
+
+.app.is-finish-result .nickname-row {
+  margin-top: 8px;
+}
+
+.app.is-finish-result .finish-rank {
+  margin-top: 8px;
+}
+
+.app.is-finish-result .finish-actions {
+  margin-top: 10px;
+}
+
+.app.is-finish-result .finish-actions .action-button {
+  min-height: 46px;
 }
 
 /* ── 매칭 셔터 · 레이더 스캔 → 타겟 락온 ── */
@@ -3406,6 +3653,9 @@ kbd {
   gap: 8px;
   margin-bottom: 7px;
 }
+.race-row:last-of-type {
+  margin-bottom: 0;
+}
 .race-name {
   font-size: 10px;
   color: var(--muted);
@@ -3479,6 +3729,174 @@ kbd {
   .hud-pct { min-width: 56px; font-size: 13px; }
   .hud-money { min-width: 84px; }
   .hud-countdown-track { width: 40px; }
+
+  .finish-steps {
+    margin-bottom: 6px;
+    padding: 3px;
+  }
+  .finish-steps > button {
+    min-height: 32px;
+    font-size: 12px;
+  }
+  .app.is-finish-result .page-header {
+    margin-bottom: 4px;
+  }
+  .app.is-finish-result .account-bar {
+    margin-bottom: 6px;
+    padding: 6px 10px;
+  }
+  .app.is-finish-result .account-days {
+    display: none;
+  }
+  .app.is-finish-result .game-progress {
+    margin: -2px 0 6px;
+  }
+  .app.is-finish-result .finish-card {
+    padding: 10px 12px;
+  }
+  .app.is-finish-result .finish-verdict-row {
+    margin: 1px 0 3px;
+  }
+  .app.is-finish-result .finish-verdict-row .game-over-verdict {
+    font-size: 22px;
+    line-height: 1.15;
+  }
+  .app.is-finish-result .tier-badge.large {
+    padding: 3px 10px;
+    font-size: 12px;
+  }
+  .app.is-finish-result .game-over-compare {
+    margin-bottom: 2px;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .app.is-finish-result .game-over-note {
+    margin-bottom: 5px;
+    font-size: 10.5px;
+    line-height: 1.35;
+  }
+  .app.is-finish-result .finale-race {
+    margin: 5px 0;
+    padding: 6px 10px;
+  }
+  .app.is-finish-result .race-row {
+    margin-bottom: 4px;
+  }
+  .app.is-finish-result .finish-stats {
+    gap: 6px;
+    margin: 5px 0;
+  }
+  .app.is-finish-result .finish-stats span {
+    gap: 2px;
+    padding: 5px 4px;
+  }
+  .app.is-finish-result .disposition {
+    margin-top: 5px;
+    padding: 7px 10px;
+  }
+  .app.is-finish-result .disposition-head {
+    margin-bottom: 4px;
+  }
+  .app.is-finish-result .hold-rows {
+    gap: 3px;
+  }
+  .app.is-finish-result .disposition-note {
+    margin-top: 4px;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .app.is-finish-result .nickname-row {
+    margin-top: 6px;
+  }
+  .app.is-finish-result .finish-rank {
+    margin-top: 5px;
+    font-size: 11px;
+  }
+  .app.is-finish-result .finish-actions {
+    margin-top: 6px;
+    gap: 6px;
+  }
+  .app.is-finish-result .finish-actions .action-button {
+    min-height: 44px;
+  }
+}
+
+/* 노트북(720px 전후 높이) 데스크톱 뷰포트에서도 결과 카드가 스크롤 없이 들어가도록 여백을 압축한다. */
+@media (min-width: 721px) and (max-height: 760px) {
+  .app.is-finish-result {
+    padding-top: 12px;
+    padding-bottom: 10px;
+  }
+  .app.is-finish-result .page-intro {
+    display: none;
+  }
+  .app.is-finish-result .page-header {
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .app.is-finish-result .account-bar {
+    margin-bottom: 6px;
+    padding: 6px 14px;
+  }
+  .app.is-finish-result .game-progress {
+    margin: -2px 0 6px;
+  }
+  .app.is-finish-result .finish-steps {
+    margin-bottom: 6px;
+  }
+  .app.is-finish-result .finish-card {
+    padding: 12px 16px;
+  }
+  .app.is-finish-result .finish-verdict-row {
+    margin: 2px 0;
+  }
+  .app.is-finish-result .finish-verdict-row .game-over-verdict {
+    font-size: 24px;
+  }
+  .app.is-finish-result .game-over-note {
+    margin-bottom: 6px;
+  }
+  .app.is-finish-result .finale-race,
+  .app.is-finish-result .finish-stats {
+    margin: 6px 0;
+  }
+  .app.is-finish-result .disposition {
+    margin-top: 6px;
+    padding: 8px 12px;
+  }
+  .app.is-finish-result .disposition-note {
+    margin-top: 5px;
+  }
+  .app.is-finish-result .finish-actions {
+    margin-top: 8px;
+  }
+  .app.is-finish-result .finish-actions .action-button {
+    min-height: 44px;
+  }
+}
+
+/* 세로 높이가 극단적으로 짧은 화면에서만 결과 카드 내부를 한 번 더 압축한다. */
+@media (max-height: 600px) {
+  .app.is-finish-result .finish-steps {
+    margin-bottom: 4px;
+  }
+  .app.is-finish-result .finish-card {
+    padding: 8px 10px;
+  }
+  .app.is-finish-result .finale-race,
+  .app.is-finish-result .finish-stats {
+    margin: 4px 0;
+  }
+  .app.is-finish-result .disposition {
+    margin-top: 4px;
+    padding: 6px 8px;
+  }
+  .app.is-finish-result .nickname-row {
+    margin-top: 5px;
+  }
+  .app.is-finish-result .finish-actions {
+    margin-top: 5px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3502,8 +3920,8 @@ kbd {
   }
   .week52-fill,
   .week52-marker,
-  .share-card-stage,
-  .share-holo-sheen,
+  .finish-steps > button,
+  .finish-steps .step-num,
   .action-button,
   .tool-button {
     transition: none !important;

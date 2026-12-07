@@ -144,11 +144,13 @@ export function FinishPanel({
       >
         <div className="finish-head">
           <span className="game-over-label">{years}년 완주 결과</span>
+        </div>
+        <div className="finish-verdict-row">
+          <strong className={`game-over-verdict ${isWin ? "up" : "down"}`}>
+            {isWin ? "승리" : "패배"}
+          </strong>
           <strong className={`tier-badge large ${tierClass(tier)}`}>{tier}</strong>
         </div>
-        <strong className={`game-over-verdict ${isWin ? "up" : "down"}`}>
-          {isWin ? "승리" : "패배"}
-        </strong>
         <p className="game-over-compare">
           내 누적 수익률 <strong>{signed(totalReturnPct)}</strong> vs S&P 500 {years}년{" "}
           <strong>{signed(benchmark.return_pct)}</strong>
@@ -189,7 +191,7 @@ export function FinishPanel({
             매수 승률 <strong>{winRate}%</strong>
           </span>
           <span>
-            플레이 라운드 <strong>{record?.record.rounds_played ?? "—"}</strong>
+            플레이 라운드 <strong>{record?.record.rounds_played ?? shareData.roundsPlayed ?? "—"}</strong>
           </span>
         </div>
 
@@ -252,14 +254,13 @@ export function FinishPanel({
         {record?.my_rank && (
           <p className="finish-rank">
             {record.my_rank.percentile <= 10 ? "🏆 " : ""}내 순위{" "}
-            <strong>{record.my_rank.rank}위</strong> / {record.my_rank.total.toLocaleString("ko-KR")}명
+            <strong>{record.my_rank.rank}위</strong> / {record.my_rank.total.toLocaleString("ko-KR")}명{" "}
             <span>
               (상위 <span ref={percentileRef}>{record.my_rank.percentile}</span>%)
             </span>
           </p>
         )}
         {!record && !busy && !error && <p className="finish-rank">기록을 남기고 있어요…</p>}
-        {record && !error && <p className="finish-note">승·패 모두 기록돼요. 언제든 닉네임을 바꿀 수 있어요.</p>}
 
         <div className="finish-actions">
           <button
@@ -276,7 +277,7 @@ export function FinishPanel({
             onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={() => setShareOpen(true)}
           >
-            결과 카드 공유하기
+            결과 공유하기
           </button>
           <button
             type="button"

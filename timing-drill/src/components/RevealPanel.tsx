@@ -6,6 +6,7 @@ import type { DecisionResult } from "../types";
 
 interface RevealPanelProps {
   result: DecisionResult;
+  isGameOver?: boolean;
   onNext: () => void;
   onRestart: () => void;
 }
@@ -18,7 +19,7 @@ function signedPct(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
-export function RevealPanel({ result, onNext, onRestart }: RevealPanelProps) {
+export function RevealPanel({ result, isGameOver = false, onNext, onRestart }: RevealPanelProps) {
   const scope = useRef<HTMLElement | null>(null);
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlTone = result.pnl_pct > 0 ? "up" : result.pnl_pct < 0 ? "down" : "";
@@ -91,7 +92,7 @@ export function RevealPanel({ result, onNext, onRestart }: RevealPanelProps) {
           onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
           onClick={onNext}
         >
-          다음 라운드 <kbd>Enter</kbd>
+          {isGameOver ? "완주 결과 보기" : "다음 라운드"} <kbd>Enter</kbd>
         </button>
         <button
           type="button"
