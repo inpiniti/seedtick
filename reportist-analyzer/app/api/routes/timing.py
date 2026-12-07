@@ -15,6 +15,7 @@ from app.domains.timing.models import (
     GameStartRequest,
     LeaderboardPeriod,
     LeaderboardResponse,
+    PauseRequest,
     RecordCreateRequest,
     RecordResponse,
     RecordUpdateRequest,
@@ -101,6 +102,20 @@ async def create_round(request: RoundRequest | None = None) -> RoundCreated:
 async def advance_round(round_id: str) -> ViewResponse:
     try:
         return await timing_service.advance(round_id)
+    except TimingError as exc:
+        return _timing_error(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/rounds/{round_id}/pause",
+    response_model=ViewResponse,
+    summary="자동 진행 시계 일시정지/재개 (정지 중에는 매매 불가)",
+)
+async def pause_round(round_id: str, request: PauseRequest) -> ViewResponse:
+    try:
+        return await timing_service.set_paused(round_id, request.paused)
     except TimingError as exc:
         return _timing_error(exc)
     except ValueError as exc:

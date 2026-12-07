@@ -166,6 +166,10 @@ class RoundState:
     mode: TimingMode = "1s"
     speed_ms: int = 1000
     is_manual: bool = False
+    # 자동 진행 시계 일시정지. 정지 직전의 소수초까지 보존하기 위해 누적 시간을 둔다.
+    paused: bool = False
+    paused_at: float | None = None
+    paused_duration: float = 0.0
     # 무로그인 챌린지 세션(서명된 상태). 없으면 기존 자유 연습 모드다.
     game: dict | None = None
     # 유휴 TTL 기준 시각. view·advance·decide가 호출될 때마다 갱신한다.
@@ -672,10 +676,11 @@ class TimingService:
         )
 
     def _allowed_idx(self, state: RoundState, now: float) -> int:
-        if state.is_manual:
-            # 수동 모드는 시간이 흐르지 않는다. advance()로만 커서가 움직인다.
+        if state.is_manual or state.paused:
+            # 수동 모드와 일시정지 중에는 시간이 흐르지 않는다.
             return state.cursor
-        elapsed = max(0.0, now - state.created_at)
+        # 정지 직전의 소수초 진행도를 유지하기 위해 누적 정지 시간만 뺀다.
+        elapsed = max(0.0, now - state.created_at - state.paused_duration)
         steps = int(elapsed * 1000 / state.speed_ms)
         return min(state.decision_idx + steps, state.end_idx)
 
@@ -700,6 +705,7 @@ class TimingService:
             elapsed_bars=state.cursor - state.decision_idx,
             remaining_bars=max(0, state.end_idx - state.cursor),
             entry_price=state.entry_price,
+            paused=state.paused,
             week52_low=week52[0] if week52 else None,
             week52_high=week52[1] if week52 else None,
             result=state.result,
@@ -786,6 +792,44 @@ class TimingService:
         self._close_if_finished(state, start)
         return self._response(state, new_bars)
 
+    async def set_paused(
+        self, round_id: str, paused: bool, now: float | None = None
+    ) -> ViewResponse:
+        """자동 진행 시계를 정지/재개한다. 정지 시 현재 봉까지 먼저 반영한다."""
+        state = await self._get_round(round_id)
+        if state.is_manual:
+            raise RoundStateError("수동 모드에서는 시간이 자동으로 흐르지 않아요.")
+        if state.status == "revealed":
+            raise RoundAlreadyEndedError()
+
+        current_now = now if now is not None else time.monotonic()
+        if paused:
+            if state.paused:
+                return self._response(state, [])  # 연타해도 정지 시각이 밀리지 않는다.
+            # 정지 직전까지 흘러간 봉을 반영해 재개 시 봉이 한꺼번에 점프하지 않게 한다.
+            allowed = self._allowed_idx(state, current_now)
+            start = state.cursor + 1
+            new_bars = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
+            state.cursor = allowed
+            self._close_if_finished(state, allowed)
+            if state.status == "revealed":
+                return self._response(state, new_bars)
+            state.paused = True
+            state.paused_at = current_now
+            state.paused_duration = 0.0
+            # 멈춘 봉을 스냅샷에 남겨 재배포 후 복원에서도 같은 시점에 머문다.
+            self._save_snapshot(state)
+            return self._response(state, new_bars)
+
+        if not state.paused:
+            return self._response(state, [])
+        if state.paused_at is not None:
+            state.paused_duration += max(0.0, current_now - state.paused_at)
+        state.paused = False
+        state.paused_at = None
+        self._save_snapshot(state)
+        return self._response(state, [])
+
     async def decide(
         self,
         round_id: str,
@@ -796,6 +840,9 @@ class TimingService:
         state = await self._get_round(round_id)
         if state.status == "revealed":
             raise RoundAlreadyEndedError()
+        # 일시정지 중에는 멈춘 차트를 보고 매매하지 않도록 서버에서도 막는다.
+        if state.paused:
+            raise RoundStateError("일시정지 중에는 매매할 수 없어요. 이어서 보기를 눌러 주세요.")
 
         current_now = now if now is not None else time.monotonic()
         allowed = self._allowed_idx(state, current_now)

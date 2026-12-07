@@ -111,8 +111,16 @@ class ViewResponse(BaseModel):
     week52_low: float | None = None
     week52_high: float | None = None
     result: DecisionResult | None = None
+    # 자동 진행 라운드가 일시정지 상태인지. 구버전 응답과의 호환을 위해 기본값은 False.
+    paused: bool = False
     # 유효한 게임 세션 토큰을 넘겼으면 갱신된 상태와 토큰을 함께 돌려준다.
     game: GameSession | None = None
+
+
+class PauseRequest(BaseModel):
+    """자동 진행 시계 정지/재개. 같은 값을 여러 번 보내도 상태가 꼬이지 않는다."""
+
+    paused: bool
 
 
 class BenchmarkResponse(BaseModel):
@@ -131,7 +139,8 @@ class RoundRequest(BaseModel):
     mode: TimingMode = "1s"
     # 클라이언트가 들고 있는 누적 자산을 넘기면 해당 금액 기준으로 손익을 계산한다.
     # 게임 세션 토큰이 있으면 서명된 자산이 우선한다(조작 방지).
-    capital_krw: int | None = Field(default=None, gt=0)
+    # 파산으로 자산이 0원이 된 뒤에도 다음 라운드를 만들 수 있게 0을 허용한다.
+    capital_krw: int | None = Field(default=None, ge=0)
     game_token: str | None = None
 
 

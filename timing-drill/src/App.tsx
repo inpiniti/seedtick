@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
 import {
   advanceRound,
@@ -9,18 +9,20 @@ import {
   isRoundLost,
   isSessionExpired,
   saveRecord,
+  setRoundPaused,
   startGame,
   updateNickname,
   viewRound,
 } from "./api";
+import { buildAnalytics } from "./analytics";
 import { CandleChart } from "./components/CandleChart";
 import { DecisionBar } from "./components/DecisionBar";
 import { FinishPanel } from "./components/FinishPanel";
 import { LeaderboardModal } from "./components/LeaderboardModal";
 import { RevealPanel } from "./components/RevealPanel";
 import { Week52Gauge } from "./components/Week52Gauge";
-import { MA_LINES } from "./ma";
-import { targetDays } from "./tier";
+import { SHARE_SITE_URL, type ShareCardData } from "./shareCard";
+import { tierOf, targetDays } from "./tier";
 import { usePersistedState } from "./usePersistedState";
 import type {
   Bar,
@@ -31,6 +33,7 @@ import type {
   Market,
   RecordResponse,
   RoundCreated,
+  RoundSummary,
   TimingMode,
   UserAction,
   ViewResponse,
@@ -143,6 +146,26 @@ function isGameSession(value: unknown): value is GameSession {
   );
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isRoundSummary(value: unknown): value is RoundSummary {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.gameId === "string" &&
+    typeof row.roundId === "string" &&
+    (row.action === "SELL" || row.action === "PASS" || row.action === "AUTO_SELL" || row.action === "AUTO_PASS") &&
+    isFiniteNumber(row.pnlPct) &&
+    isFiniteNumber(row.pnlKrw) &&
+    isFiniteNumber(row.holdingBars) &&
+    isFiniteNumber(row.gameDays) &&
+    isFiniteNumber(row.capitalAfter) &&
+    isFiniteNumber(row.cumulativeDaysAfter)
+  );
+}
+
 export default function App() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [round, setRound] = useState<RoundCreated | null>(null);
@@ -151,8 +174,16 @@ export default function App() {
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const [busy, setBusy] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<Recovery>(null);
+  // 차트 가격축 로그 스케일. 라운드·새로고침 후에도 유지한다.
+  const [logScale, setLogScale] = usePersistedState<boolean>(
+    "timing-drill:v1:logScale",
+    false,
+    (value): value is boolean => typeof value === "boolean",
+  );
   // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드와 새로고침 후에도 유지한다.
   const [selectedMode, setSelectedMode] = usePersistedState<TimingMode>(
     "timing-drill:v1:mode",
@@ -189,6 +220,12 @@ export default function App() {
     (value): value is number =>
       typeof value === "number" && Number.isInteger(value) && value >= 0,
   );
+  // 라운드별 매매 기록. 자산 곡선·처분 효과·공유 카드가 같은 배열을 쓴다.
+  const [history, setHistory] = usePersistedState<RoundSummary[]>(
+    "timing-drill:v2:history",
+    [],
+    (value): value is RoundSummary[] => Array.isArray(value) && value.every(isRoundSummary),
+  );
   const [benchmarks, setBenchmarks] = useState<BenchmarkInfo[]>([]);
   const [record, setRecord] = useState<RecordResponse | null>(null);
   const [recordBusy, setRecordBusy] = useState(false);
@@ -211,6 +248,7 @@ export default function App() {
       }
       if (res.result) setMarkers(buildResultMarkers(res.result));
       if (res.game) setGameSession(res.game);
+      setPaused(res.paused);
       setView(res);
       setPhase(res.status);
     },
@@ -220,6 +258,7 @@ export default function App() {
   // 진행 상태만 종료하고 자산·일수·게임 세션은 유지한다(이어하기 가능).
   const goHome = useCallback(() => {
     setRecovery(null);
+    setPaused(false);
     setRound(null);
     setView(null);
     setBars([]);
@@ -240,6 +279,7 @@ export default function App() {
       setPhase("loading");
       setError(null);
       setRecovery(null);
+      setPaused(false);
       setRound(null);
       setView(null);
       setBars([]);
@@ -265,6 +305,7 @@ export default function App() {
             elapsed_bars: created.result.holding_bars,
             remaining_bars: 0,
             entry_price: created.result.entry_price,
+            paused: false,
             result: created.result,
             game: created.game ?? null,
           });
@@ -301,6 +342,7 @@ export default function App() {
       const session = await startGame(selectedYears, selectedMode);
       settledRoundsRef.current.clear();
       recordingRef.current.clear();
+      setHistory([]);
       setRecord(null);
       setRecordError(null);
       setGameSession(session);
@@ -312,7 +354,7 @@ export default function App() {
       setError(messageOf(err));
       setPhase("idle");
     }
-  }, [launchRound, selectedMode, selectedYears, setCapitalKrw, setCumulativeDays, setGameSession]);
+  }, [launchRound, selectedMode, selectedYears, setCapitalKrw, setCumulativeDays, setGameSession, setHistory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -331,6 +373,8 @@ export default function App() {
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
     if (recovery !== null) return;
+    // 일시정지 중에는 서버 시계가 멈춰 있으므로 요청하지 않는다. 재개 시 이 이펙트가 다시 돈다.
+    if (paused) return;
     // 수동 모드는 서버 시계가 봉을 밀어주지 않으므로 폴링하지 않는다.
     if (round?.mode === "manual") return;
     const roundId = round?.round_id;
@@ -414,7 +458,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [phase, recovery, round?.round_id, round?.mode, applyView]);
+  }, [phase, recovery, paused, round?.round_id, round?.mode, applyView]);
 
   const result = view?.result ?? null;
 
@@ -430,6 +474,8 @@ export default function App() {
     // 플레이 없이 자동 청산된 라운드(구버전 분석기 응답)는 손익·일수에 반영하지 않는다.
     if (result.instant) return;
     const game = view?.game;
+    const capitalAfter = game ? game.capital_krw : Math.max(0, capitalKrw + result.pnl_krw);
+    const daysAfter = game ? game.cumulative_days : cumulativeDays + (result.game_days || 1);
     if (game) {
       // 서버가 서명한 상태가 기준. 클라이언트 계산과 어긋나도 토큰 값을 따른다.
       setGameSession(game);
@@ -440,7 +486,21 @@ export default function App() {
       setCapitalKrw((previous) => Math.max(0, previous + result.pnl_krw));
       setCumulativeDays((previous) => previous + (result.game_days || 1));
     }
-  }, [result, round, view?.game, setCapitalKrw, setCumulativeDays, setGameSession]);
+    setHistory((previous) => [
+      ...previous,
+      {
+        gameId: game?.game_id ?? gameSession?.game_id ?? "",
+        roundId: round.round_id,
+        action: result.action,
+        pnlPct: result.pnl_pct,
+        pnlKrw: result.pnl_krw,
+        holdingBars: result.holding_bars,
+        gameDays: result.game_days,
+        capitalAfter,
+        cumulativeDaysAfter: daysAfter,
+      },
+    ]);
+  }, [result, round, view?.game, gameSession?.game_id, capitalKrw, cumulativeDays, setCapitalKrw, setCumulativeDays, setGameSession, setHistory]);
 
   const saveRecordNow = useCallback(
     async (token: string, name: string) => {
@@ -469,7 +529,7 @@ export default function App() {
   }, [cumulativeDays, gameSession, nickname, saveRecordNow]);
 
   const handleDecide = async (action: UserAction) => {
-    if (!round || busy) return;
+    if (!round || busy || paused) return;
     const seq = ++decisionSeqRef.current;
     setBusy(true);
     setError(null);
@@ -497,6 +557,7 @@ export default function App() {
       if (res.result) setMarkers(buildResultMarkers(res.result));
       if (decisionSeqRef.current !== seq) return;
       if (res.game) setGameSession(res.game);
+      setPaused(res.paused);
       setView(res);
       // 매수는 "long"을 유지해야 봉이 계속 흐르고 매도 버튼이 활성화된다.
       setPhase(res.status);
@@ -538,6 +599,7 @@ export default function App() {
       }
       if (res.result) setMarkers(buildResultMarkers(res.result));
       if (res.game) setGameSession(res.game);
+      setPaused(res.paused);
       setView(res);
       setPhase(res.status);
     } catch (err) {
@@ -562,6 +624,54 @@ export default function App() {
       setBusy(false);
     }
   };
+
+  const handleTogglePause = useCallback(async () => {
+    if (!round || busy || pauseBusy || recovery !== null) return;
+    if (round.mode === "manual" || phase === "revealed") return;
+    const next = !paused;
+    setPauseBusy(true);
+    setError(null);
+    try {
+      const res = await setRoundPaused(round.round_id, next);
+      applyView(res);
+    } catch (err) {
+      if (isRoundLost(err)) {
+        setRecovery("round-lost");
+        setError(null);
+      } else if (isSessionExpired(err)) {
+        setRecovery("session-expired");
+        setError(null);
+      } else {
+        retryRef.current = () => void handleTogglePause();
+        setError(messageOf(err));
+      }
+    } finally {
+      setPauseBusy(false);
+    }
+  }, [applyView, busy, pauseBusy, phase, paused, recovery, round]);
+
+  // 데스크톱에서는 Space로 일시정지/재개를 토글한다. 입력 중에는 간섭하지 않는다.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+      if (!round || round.mode === "manual" || recovery !== null) return;
+      if (phase !== "playing" && phase !== "long") return;
+      event.preventDefault();
+      void handleTogglePause();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleTogglePause, phase, recovery, round]);
 
   const handlePatchNickname = async (name: string) => {
     if (!record || !gameSession) return;
@@ -593,7 +703,6 @@ export default function App() {
   const returnTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "";
   const slippagePct = round?.slippage_pct ?? 0.5;
   const gameOver = cumulativeDays >= totalTargetDays;
-  const isWinner = totalReturnPct > benchmark.return_pct;
   const inProgress = !!gameSession && cumulativeDays > 0 && !gameOver;
   const leaderboardGameId = record?.record.game_id ?? gameSession?.game_id ?? null;
 
@@ -602,6 +711,40 @@ export default function App() {
   const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
   const marketLabel = identity ? MARKET_LABELS[identity.market] : "비공개";
   const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
+
+  // 완주 카드·처분 효과는 현재 게임의 확정 기록만 사용한다.
+  const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
+  const isWin = record?.record.is_win ?? totalReturnPct > benchmark.return_pct;
+  const alphaPct = record?.record.alpha_pct ?? totalReturnPct - benchmark.return_pct;
+  const tradesCount = gameSession?.trades_count ?? 0;
+  const winTradesCount = gameSession?.win_trades_count ?? 0;
+  const winRatePct = tradesCount > 0 ? Math.round((winTradesCount / tradesCount) * 100) : 0;
+  const gameId = gameSession?.game_id ?? null;
+  const gameHistory = useMemo(
+    () => (gameId ? history.filter((row) => row.gameId === gameId) : history),
+    [gameId, history],
+  );
+  const analytics = useMemo(() => buildAnalytics(gameHistory, INITIAL_CAPITAL_KRW), [gameHistory]);
+  const shareData = useMemo<ShareCardData>(
+    () => ({
+      years,
+      mode: gameSession?.mode ?? selectedMode,
+      nickname,
+      tier,
+      isWin,
+      totalReturnPct,
+      benchmarkReturnPct: benchmark.return_pct,
+      alphaPct,
+      equityCurve: analytics.equityCurve,
+      mddPct: analytics.mddPct,
+      tradesCount,
+      winRatePct,
+      percentile: record?.my_rank?.percentile ?? null,
+      disposition: analytics.disposition,
+      siteUrl: SHARE_SITE_URL,
+    }),
+    [years, gameSession?.mode, selectedMode, nickname, tier, isWin, totalReturnPct, benchmark.return_pct, alphaPct, analytics, tradesCount, winRatePct, record?.my_rank?.percentile],
+  );
 
   return (
     <main className="app">
@@ -781,35 +924,6 @@ export default function App() {
           </section>
 
           <section className="chart-card">
-            {revealed && (
-              <div className="view-toggle" role="group" aria-label="차트 보기">
-                <button
-                  type="button"
-                  className={revealView === "full" ? "active" : ""}
-                  aria-pressed={revealView === "full"}
-                  onClick={() => setRevealView("full")}
-                >
-                  전체 흐름
-                </button>
-                <button
-                  type="button"
-                  className={revealView === "trade" ? "active" : ""}
-                  aria-pressed={revealView === "trade"}
-                  onClick={() => setRevealView("trade")}
-                >
-                  매수·매도 확대
-                </button>
-              </div>
-            )}
-            <div className="ma-legend" aria-label="이동평균선">
-              <span className="ma-legend-title">이평선</span>
-              {MA_LINES.map((line) => (
-                <span key={line.period} className="ma-legend-item">
-                  <i style={{ backgroundColor: line.color }} />
-                  {line.period}
-                </span>
-              ))}
-            </div>
             <CandleChart
               bars={bars}
               markers={markers}
@@ -822,6 +936,7 @@ export default function App() {
               }
               revealed={revealed}
               revealView={revealView}
+              onRevealView={setRevealView}
               resetKey={`${round.round_id}:${revealed ? "revealed" : "play"}`}
               labelByTime={labelByTime}
               hoverTooltip={revealed && !!result}
@@ -831,6 +946,12 @@ export default function App() {
                   ? "매도가"
                   : "패스가"
               }
+              logScale={logScale}
+              onToggleLogScale={() => setLogScale((value) => !value)}
+              paused={paused}
+              canPause={!revealed && round.mode !== "manual"}
+              pauseBusy={pauseBusy}
+              onTogglePause={() => void handleTogglePause()}
             />
           </section>
 
@@ -846,8 +967,9 @@ export default function App() {
                   totalReturnPct={totalReturnPct}
                   benchmark={benchmark}
                   cumulativeDays={cumulativeDays}
-                  tradesCount={gameSession?.trades_count ?? 0}
-                  winTradesCount={gameSession?.win_trades_count ?? 0}
+                  tradesCount={tradesCount}
+                  winTradesCount={winTradesCount}
+                  shareData={shareData}
                   onSaveNickname={(name) => void handlePatchNickname(name)}
                   onRetryRecord={() => {
                     if (gameSession) void saveRecordNow(gameSession.game_token, nickname);
@@ -869,6 +991,7 @@ export default function App() {
                   status={holding ? "long" : "playing"}
                   busy={busy}
                   disabled={recovery !== null}
+                  paused={paused}
                   slippagePct={slippagePct}
                   mode={round.mode}
                   onDecide={(action) => void handleDecide(action)}

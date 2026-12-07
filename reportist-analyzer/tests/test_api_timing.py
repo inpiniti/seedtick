@@ -128,3 +128,38 @@ async def test_timing_api_full_flow(patched):
         assert body["stats"]["count"] == 1
         assert body["entries"][0]["nickname"] == "새이름"
         assert body["me"]["rank"] == 1
+
+
+@pytest.mark.asyncio
+async def test_pause_endpoint_blocks_decision_and_resumes(patched):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        created = await ac.post("/api/timing/rounds", json={"interval": "1d", "mode": "1s"})
+        assert created.status_code == 200
+        rid = created.json()["round_id"]
+
+        paused = await ac.post(f"/api/timing/rounds/{rid}/pause", json={"paused": True})
+        assert paused.status_code == 200, paused.text
+        assert paused.json()["paused"] is True
+
+        blocked = await ac.post(
+            f"/api/timing/rounds/{rid}/decision", json={"action": "BUY"}
+        )
+        assert blocked.status_code == 400
+        assert blocked.json()["code"] == "ROUND_STATE_ERROR"
+
+        viewed = await ac.get(f"/api/timing/rounds/{rid}/view")
+        assert viewed.json()["paused"] is True
+
+        resumed = await ac.post(f"/api/timing/rounds/{rid}/pause", json={"paused": False})
+        assert resumed.status_code == 200
+        assert resumed.json()["paused"] is False
+
+
+@pytest.mark.asyncio
+async def test_zero_capital_round_is_created(patched):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        created = await ac.post(
+            "/api/timing/rounds", json={"interval": "1d", "mode": "1s", "capital_krw": 0}
+        )
+        assert created.status_code == 200, created.text
+        assert created.json()["capital_krw"] == 0

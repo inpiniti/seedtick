@@ -126,11 +126,27 @@ export interface ViewResponse {
   elapsed_bars: number;
   remaining_bars: number;
   entry_price: number | null;
+  /** 자동 진행 시계가 정지했는지. 일시정지 중에는 매매가 막힌다. */
+  paused: boolean;
   /** 봉 진행에 따라 롤링되는 52주 최저·최고가(일봉만 해당). */
   week52_low?: number | null;
   week52_high?: number | null;
   game?: GameSession | null;
   result: DecisionResult | null;
+}
+
+/** 라운드 확정 1건. 처분 효과·자산 곡선·공유 카드가 모두 이 기록에서 계산된다. */
+export interface RoundSummary {
+  gameId: string;
+  roundId: string;
+  action: DecisionAction;
+  pnlPct: number;
+  pnlKrw: number;
+  /** 매수 후 매도까지의 봉 수. 처분 효과의 보유 기간으로 쓴다. */
+  holdingBars: number;
+  gameDays: number;
+  capitalAfter: number;
+  cumulativeDaysAfter: number;
 }
 
 export interface TimingRecord {

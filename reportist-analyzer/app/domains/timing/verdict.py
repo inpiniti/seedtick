@@ -106,7 +106,7 @@ def _sell_verdict(
     if pnl_pct > 0 and best_price > 0 and exit_price >= best_price * 0.97:
         return ("거의 고점에서 잘 매도했어요.", "good")
     if pnl_pct > 0 and best_return > pnl_pct + 1.0:
-        return (f"수익은 냈지만 좀 더 들고 있을걀요. 최고 +{best_return:.1f}%까지 갔었어요.", "miss")
+        return (f"수익은 냈지만 좀 더 들고 있을걸요. 최고 +{best_return:.1f}%까지 갔었어요.", "miss")
     if pnl_pct <= 0 and worst_return < pnl_pct - 1.0:
         return (f"손절 잘했네요. 이후 {worst_return:.1f}% 더 빠졌어요.", "good")
     if pnl_pct <= 0 and best_return > 1.0:

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CandlestickSeries,
   ColorType,
+  PriceScaleMode,
   type CandlestickData,
   HistogramSeries,
   LineSeries,
@@ -16,6 +17,8 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { Pause, Play } from "lucide-react";
+import { buildInspections, formatVolume, type BarInspection } from "../chartMetrics";
 import { MA_LINES } from "../ma";
 import type { Bar } from "../types";
 
@@ -27,6 +30,7 @@ interface CandleChartProps {
   exitTitle: string;
   revealed: boolean;
   revealView: "full" | "trade";
+  onRevealView: (view: "full" | "trade") => void;
   resetKey: string;
   labelByTime: Map<number, string>;
   /** 해답 공개 후에만 툴팁을 켠다. 결정 전 날짜는 비공개이기 때문이다. */
@@ -34,6 +38,14 @@ interface CandleChartProps {
   /** 툴팁 등락률을 계산할 기준이 되는 패스가/매도가. */
   hoverBasePrice: number | null;
   hoverBaseLabel: string;
+  /** 로그 스케일 토글. 차트를 다시 만들지 않고 가격축만 전환한다. */
+  logScale: boolean;
+  onToggleLogScale: () => void;
+  /** 자동 모드 일시정지. 정지 중에는 매매 버튼이 잠긴다. */
+  paused: boolean;
+  canPause: boolean;
+  pauseBusy: boolean;
+  onTogglePause: () => void;
 }
 
 interface HoverTooltipInfo {
@@ -97,6 +109,12 @@ function focusTradeZone(chart: IChartApi, bars: Bar[], markers: SeriesMarker<Tim
   });
 }
 
+function readout(value: number | undefined): string {
+  return value === undefined
+    ? "—"
+    : value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+}
+
 export function CandleChart({
   bars,
   markers,
@@ -105,11 +123,18 @@ export function CandleChart({
   exitTitle,
   revealed,
   revealView,
+  onRevealView,
   resetKey,
   labelByTime,
   hoverTooltip,
   hoverBasePrice,
   hoverBaseLabel,
+  logScale,
+  onToggleLogScale,
+  paused,
+  canPause,
+  pauseBusy,
+  onTogglePause,
 }: CandleChartProps) {
   const labelsRef = useRef(labelByTime);
   const hoverConfigRef = useRef({
@@ -118,6 +143,9 @@ export function CandleChart({
     label: hoverBaseLabel,
   });
   const [hover, setHover] = useState<HoverTooltipInfo | null>(null);
+  const [inspected, setInspected] = useState<BarInspection | null>(null);
+  const inspectionsRef = useRef<Map<number, BarInspection>>(new Map());
+  const latestRef = useRef<BarInspection | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -142,6 +170,13 @@ export function CandleChart({
   }, [hoverTooltip, hoverBasePrice, hoverBaseLabel, resetKey]);
 
   useEffect(() => {
+    const map = buildInspections(bars);
+    inspectionsRef.current = map;
+    const latest = bars[bars.length - 1];
+    latestRef.current = latest ? map.get(latest.time) ?? null : null;
+  }, [bars]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
@@ -159,8 +194,9 @@ export function CandleChart({
         horzLines: { color: "#f2f4f6" },
       },
       crosshair: {
+        // 결정 전에는 가짜 epoch가 날짜로 노출되지 않게 세로축 라벨을 끈다.
         vertLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: false },
-        horzLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: false },
+        horzLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: true },
       },
       // 아래 여백을 넓혀 체결가 라벨이 날짜 축과 겹치지 않게 한다.
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.22 } },
@@ -210,6 +246,14 @@ export function CandleChart({
     chart.subscribeCrosshairMove((param) => {
       const config = hoverConfigRef.current;
       const bar = param.seriesData.get(series) as CandlestickData<Time> | undefined;
+
+      // 호버/터치 드래그 중에는 해당 캔들의 값으로, 벗어나면 최신 봉으로 돌아간다.
+      if (!param.time || !param.point || !bar) {
+        setInspected(null);
+      } else {
+        setInspected(inspectionsRef.current.get(Number(param.time)) ?? null);
+      }
+
       if (
         !config.enabled ||
         config.price === null ||
@@ -259,6 +303,7 @@ export function CandleChart({
     volumeSeries.setData([]);
     for (const maSeries of Object.values(maSeriesRef.current)) maSeries?.setData([]);
     lastTimeRef.current = -1;
+    setInspected(null);
     markersRef.current?.setMarkers([]);
     if (priceLineRef.current) {
       series.removePriceLine(priceLineRef.current);
@@ -297,6 +342,16 @@ export function CandleChart({
       chart.timeScale().scrollToRealTime();
     }
   }, [bars, revealed]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    // 0 이하 가격이 있으면 로그 스케일이 깨지므로 일반 스케일을 유지한다.
+    const unsafe = bars.some((bar) => bar.low <= 0 || bar.high <= 0);
+    chart.priceScale("right").applyOptions({
+      mode: logScale && !unsafe ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+    });
+  }, [logScale, bars]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -352,24 +407,106 @@ export function CandleChart({
     }
   }, [entryPrice, exitPrice, exitTitle]);
 
+  const focus = inspected ?? latestRef.current;
+  const change = focus?.changePct ?? 0;
+  const changeTone = change > 0 ? "up" : change < 0 ? "down" : "";
+
   return (
-    <div className="chart-wrap">
-      <div ref={containerRef} className="candle-chart" />
-      {hover && (
-        <div className="chart-tooltip" style={{ left: hover.x, top: hover.y }} aria-hidden="true">
-          <strong className="tooltip-date">{hover.label}</strong>
-          <span className="tooltip-row">
-            <span>종가</span>
-            <b>{hover.close.toLocaleString("ko-KR")}</b>
+    <>
+      <div className="chart-toolbar">
+        <div className="bar-readout">
+          <span className="readout-label">{focus?.label ?? "—"}</span>
+          <span className="readout-ohlc">
+            <span>시 <b>{readout(focus?.open)}</b></span>
+            <span>고 <b>{readout(focus?.high)}</b></span>
+            <span>저 <b>{readout(focus?.low)}</b></span>
+            <span>종 <b>{readout(focus?.close)}</b></span>
           </span>
-          <span className="tooltip-row">
-            <span>{hover.baseLabel} 대비</span>
-            <b className={hover.pct > 0 ? "up" : hover.pct < 0 ? "down" : ""}>
-              {`${hover.pct > 0 ? "+" : ""}${hover.pct.toFixed(2)}%`}
-            </b>
+          <span className={`readout-change ${changeTone}`}>
+            {`${change > 0 ? "+" : ""}${change.toFixed(2)}%`}
           </span>
+          <span className="readout-volume">거래량 {formatVolume(focus?.volume ?? 0)}</span>
+        </div>
+        <div className="chart-tools">
+          {canPause && (
+            <button
+              type="button"
+              className={`tool-button ${paused ? "paused" : ""}`}
+              onClick={onTogglePause}
+              disabled={pauseBusy}
+              aria-pressed={paused}
+            >
+              {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+              {paused ? "이어서 보기" : "일시정지"}
+            </button>
+          )}
+          <button
+            type="button"
+            className={`tool-button ${logScale ? "active" : ""}`}
+            onClick={onToggleLogScale}
+            aria-pressed={logScale}
+          >
+            로그
+          </button>
+        </div>
+      </div>
+
+      {revealed && (
+        <div className="view-toggle" role="group" aria-label="차트 보기">
+          <button
+            type="button"
+            className={revealView === "full" ? "active" : ""}
+            aria-pressed={revealView === "full"}
+            onClick={() => onRevealView("full")}
+          >
+            전체 흐름
+          </button>
+          <button
+            type="button"
+            className={revealView === "trade" ? "active" : ""}
+            aria-pressed={revealView === "trade"}
+            onClick={() => onRevealView("trade")}
+          >
+            매수·매도 확대
+          </button>
         </div>
       )}
-    </div>
+
+      <div className="ma-legend" aria-label="이동평균선">
+        <span className="ma-legend-title">이평선</span>
+        {MA_LINES.map((line) => (
+          <span key={line.period} className="ma-legend-item">
+            <i style={{ backgroundColor: line.color }} />
+            {line.period}
+            <b className="ma-value">{readout(focus?.ma[line.period])}</b>
+          </span>
+        ))}
+      </div>
+
+      {paused && (
+        <p className="pause-notice" role="status">
+          일시정지 중이에요. 매매는 이어서 본 뒤에 할 수 있어요.
+        </p>
+      )}
+
+      <div className="chart-wrap">
+        <div ref={containerRef} className="candle-chart" />
+        {hover && (
+          <div className="chart-tooltip" style={{ left: hover.x, top: hover.y }} aria-hidden="true">
+            <strong className="tooltip-date">{hover.label}</strong>
+            <span className="tooltip-row">
+              <span>종가</span>
+              <b>{hover.close.toLocaleString("ko-KR")}</b>
+            </span>
+            <span className="tooltip-row">
+              <span>{hover.baseLabel} 대비</span>
+              <b className={hover.pct > 0 ? "up" : hover.pct < 0 ? "down" : ""}>
+                {`${hover.pct > 0 ? "+" : ""}${hover.pct.toFixed(2)}%`}
+              </b>
+            </span>
+          </div>
+        )}
+      </div>
+    </>
   );
 }

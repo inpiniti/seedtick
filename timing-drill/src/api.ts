@@ -196,6 +196,18 @@ export function advanceRound(roundId: string): Promise<ViewResponse> {
   }, { timeoutMs: 12_000 });
 }
 
+/** 자동 진행 시계 정지/재개. 같은 요청이 두 번 실행되지 않도록 재시도하지 않는다. */
+export function setRoundPaused(roundId: string, paused: boolean): Promise<ViewResponse> {
+  return request<ViewResponse>(
+    `/api/timing/rounds/${encodeURIComponent(roundId)}/pause`,
+    {
+      method: "POST",
+      body: JSON.stringify({ paused }),
+    },
+    { timeoutMs: 12_000 },
+  );
+}
+
 /** 매수·매도·패스. 같은 요청이 두 번 실행되지 않도록 자동 재시도는 하지 않는다. */
 export function decide(roundId: string, action: UserAction): Promise<ViewResponse> {
   return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/decision`, {

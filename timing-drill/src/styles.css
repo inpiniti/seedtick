@@ -226,7 +226,6 @@ h2 {
 .start-card,
 .skeleton-card,
 .round-head,
-.daily-card,
 .chart-card,
 .week52,
 .decision,
@@ -458,7 +457,6 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.daily-card,
 .chart-card {
   padding: 14px 16px 16px;
   margin-bottom: 12px;
@@ -550,11 +548,6 @@ h2 {
   width: 10px;
   height: 2px;
   border-radius: 2px;
-}
-
-.daily-chart {
-  height: 88px;
-  width: 100%;
 }
 
 .chart-wrap {
@@ -826,17 +819,6 @@ h2 {
   padding: 20px;
 }
 
-.game-over {
-  margin: 0 0 16px;
-  padding: 16px;
-  border-radius: 14px;
-  background: #f2f4f6;
-}
-
-.game-over.win {
-  background: #fff3f4;
-}
-
 .game-over-label {
   margin: 0 0 4px;
   color: var(--muted);
@@ -850,14 +832,6 @@ h2 {
   font-size: 28px;
   font-weight: 800;
   letter-spacing: -0.03em;
-}
-
-.game-over.win .game-over-verdict {
-  color: var(--up);
-}
-
-.game-over.lose .game-over-verdict {
-  color: var(--sub);
 }
 
 .game-over-compare {
@@ -1039,7 +1013,6 @@ footer {
     font-size: 12px;
   }
 
-  .daily-card,
   .chart-card {
     padding: 8px 10px 10px;
     margin-bottom: 8px;
@@ -1055,10 +1028,6 @@ footer {
 
   .view-toggle button {
     padding: 0 10px;
-  }
-
-  .daily-chart {
-    height: 64px;
   }
 
   .chart-wrap,
@@ -1109,11 +1078,6 @@ footer {
   }
 
   .reveal {
-    padding: 12px;
-  }
-
-  .game-over {
-    margin-bottom: 10px;
     padding: 12px;
   }
 
@@ -1736,5 +1700,274 @@ footer {
 
   .action-button {
     min-height: 40px;
+  }
+}
+
+/* 차트 상단 범례·도구: 호버 시에도 높이가 흔들리지 않게 고정한다. */
+.chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 30px;
+  margin-bottom: 6px;
+}
+
+.bar-readout {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.readout-label {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.readout-ohlc {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.readout-ohlc b {
+  color: var(--sub);
+  font-weight: 700;
+}
+
+.readout-change {
+  font-weight: 800;
+}
+
+.readout-change.up { color: var(--up); }
+.readout-change.down { color: var(--down); }
+
+.chart-tools {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.tool-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.tool-button:hover { background: #f2f4f6; }
+.tool-button:active { transform: scale(0.98); }
+.tool-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tool-button:disabled { opacity: 0.5; cursor: default; }
+.tool-button.active { border-color: #c9dcff; background: #e8f2ff; color: var(--primary); }
+.tool-button.paused { border-color: #ffdca8; background: #fff6e8; color: var(--warn); }
+
+.pause-notice {
+  margin: 0 0 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #fff6e8;
+  color: #b76b00;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ma-value {
+  margin-left: 2px;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.decision-hint.paused { color: var(--warn); }
+
+/* 완주 결과: 처분 효과 요약 */
+.disposition {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f7f9fc;
+  text-align: left;
+}
+
+.disposition-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.disposition-title {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.disposition-tag {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e8f2ff;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.hold-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.hold-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.hold-row strong {
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.hold-track {
+  height: 7px;
+  border-radius: 999px;
+  background: #e5e8eb;
+  overflow: hidden;
+}
+
+.hold-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s;
+}
+
+.hold-fill.win { background: var(--up); }
+.hold-fill.loss { background: var(--down); }
+
+.disposition-note {
+  margin: 8px 0 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.finish-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* 결과 공유 시트 */
+.share-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(25, 31, 40, 0.55);
+}
+
+.share-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, 100%);
+  max-height: 92vh;
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: var(--surface);
+  overflow-y: auto;
+}
+
+.share-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.share-sheet-head strong {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.share-close {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: #f2f4f6;
+  color: var(--sub);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.share-sheet-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.share-image {
+  display: block;
+  width: 100%;
+  max-height: 52vh;
+  object-fit: contain;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+
+.share-loading,
+.share-error {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  border-radius: 12px;
+  background: #f7f9fc;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.share-error { color: var(--warn); }
+
+.share-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.share-actions .action-button:first-child { grid-column: 1 / -1; }
+
+@media (max-width: 600px) {
+  .bar-readout { gap: 2px 8px; font-size: 10px; }
+  .readout-ohlc { gap: 6px; }
+  .readout-volume { display: none; }
+  .tool-button { min-height: 24px; padding: 0 7px; font-size: 10px; }
+  .finish-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-height: 760px) {
+  .finish-card,
+  .action-slot {
+    min-height: 0;
+    overflow-y: auto;
   }
 }

@@ -64,7 +64,7 @@ def test_sell_held_too_short():
     assert result.pnl_pct == 2.0
     assert result.pnl_krw == 200_000
     assert result.tone == "miss"
-    assert "좀 더 들고 있을걀요" in result.verdict
+    assert "좀 더 들고 있을걸요" in result.verdict
 
 
 def test_sell_good_stop_loss():

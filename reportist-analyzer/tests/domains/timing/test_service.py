@@ -505,3 +505,52 @@ async def test_advance_rejected_in_auto_mode(service):
     created = await service.create_round(market="US", rng=random.Random(7), mode="3s")
     with pytest.raises(RoundStateError):
         await service.advance(created.round_id)
+
+
+@pytest.mark.asyncio
+async def test_pause_freezes_clock_and_blocks_trading(service):
+    created = await service.create_round(market="US", rng=random.Random(7))
+    rid = created.round_id
+    base = service._rounds[rid].created_at
+
+    paused = await service.set_paused(rid, True, now=base + 3)
+    assert paused.paused is True
+    assert [bar.label for bar in paused.new_bars] == ["T+1", "T+2", "T+3"]
+
+    idle = await service.view(rid, now=base + 30)
+    assert idle.paused is True
+    assert idle.new_bars == []
+    assert idle.current_time == "T+3"
+
+    # 멈춘 차트에서는 매수·매도·패스가 모두 막힌다.
+    for action in ("BUY", "SELL", "PASS"):
+        with pytest.raises(RoundStateError):
+            await service.decide(rid, action, now=base + 31)
+
+    # 같은 값 연타는 멈춘 시각을 밀지 않는다.
+    again = await service.set_paused(rid, True, now=base + 40)
+    assert again.paused is True
+    assert again.new_bars == []
+
+    resumed = await service.set_paused(rid, False, now=base + 43)
+    assert resumed.paused is False
+    # 43초 중 40초가 정지였으므로 정지 직전 3초부터 2봉만 더 흐른다.
+    moved = await service.view(rid, now=base + 45)
+    assert [bar.label for bar in moved.new_bars] == ["T+4", "T+5"]
+
+    bought = await service.decide(rid, "BUY", now=base + 46)
+    assert bought.status == "long"
+    assert bought.paused is False
+
+
+@pytest.mark.asyncio
+async def test_pause_rejected_in_manual_mode(service):
+    created = await service.create_round(market="US", rng=random.Random(7), mode="manual")
+    with pytest.raises(RoundStateError):
+        await service.set_paused(created.round_id, True)
+
+
+@pytest.mark.asyncio
+async def test_zero_capital_round_is_allowed(service):
+    created = await service.create_round(market="US", rng=random.Random(7), capital_krw=0)
+    assert created.capital_krw == 0
