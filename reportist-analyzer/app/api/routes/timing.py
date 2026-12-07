@@ -3,14 +3,17 @@
 모의 매수·매도만 사용하며 브로커/주문 발주는 일체 없다 (docs/rules/safety-rules.md).
 비즈니스 로직은 TimingService에만 둔다.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.domains.timing.errors import TimingError
+from app.domains.timing.feedback import check_rate_limit, send_feedback
 from app.domains.timing.models import (
     BenchmarkResponse,
     BenchmarksResponse,
     DecisionRequest,
+    FeedbackRequest,
+    FeedbackResponse,
     GameSession,
     GameStartRequest,
     LeaderboardPeriod,
@@ -186,3 +189,13 @@ async def get_leaderboard(
         return timing_service.leaderboard(years, period, game_id)  # type: ignore[arg-type]
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"순위표를 불러오지 못했어요: {exc}") from exc
+
+
+@router.post("/feedback", response_model=FeedbackResponse, summary="개발자 피드백 전송 (이메일·Discord)")
+async def post_feedback(request: Request, payload: FeedbackRequest) -> FeedbackResponse:
+    # 숨겨진 입력칸이 채워지면 봇으로 보고 조용히 성공 처리한다.
+    if payload.website.strip():
+        return FeedbackResponse(ok=True, delivered=False, message="피드백을 보냈어요.")
+    check_rate_limit(request.client.host if request.client else "unknown")
+    delivered = await send_feedback(payload)
+    return FeedbackResponse(ok=True, delivered=delivered, message="소중한 의견을 보냈어요!")

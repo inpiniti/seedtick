@@ -4,9 +4,10 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Interval = Literal["1m", "5m", "1d"]
 # 봉 진행 방식: 1s/3s/5s 자동 진행, manual은 플레이어가 직접 봉을 넘긴다.
@@ -253,3 +254,38 @@ class RecordUpdateRequest(BaseModel):
 class RecordResponse(BaseModel):
     record: TimingRecord
     my_rank: MyRank | None = None
+
+
+# ── 개발자 피드백 ───────────────────────────────────────────────────
+FeedbackType = Literal["bug", "idea", "other"]
+
+
+class FeedbackRequest(BaseModel):
+    """개발자에게 보내는 피드백. 진행 중 종목·날짜는 담지 않아 스포일러 위험이 없다."""
+
+    type: FeedbackType = "other"
+    message: str = Field(min_length=5, max_length=2000)
+    email: str | None = Field(default=None, max_length=200)
+    nickname: str | None = Field(default=None, max_length=30)
+    # phase·selectedYears·selectedMode·round_id·viewport 정도의 진단 정보만 받는다.
+    context: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+    # honeypot: 봇이 채우면 조용히 무시한다.
+    website: str = ""
+
+    @field_validator("email")
+    @classmethod
+    def _check_reply_email(cls, value: str | None) -> str | None:
+        if not value:
+            return value
+        value = value.strip()
+        if not value:
+            return None
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("이메일 주소를 확인해 주세요.")
+        return value
+
+
+class FeedbackResponse(BaseModel):
+    ok: bool
+    delivered: bool
+    message: str

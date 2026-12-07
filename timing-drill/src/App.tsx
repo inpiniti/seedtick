@@ -19,6 +19,7 @@ import { buildAnalytics } from "./analytics";
 import { CandleChart } from "./components/CandleChart";
 import { ChartFxOverlay } from "./components/ChartFxOverlay";
 import { DecisionBar } from "./components/DecisionBar";
+import { FeedbackModal } from "./components/FeedbackModal";
 import { FinishPanel } from "./components/FinishPanel";
 import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LiveHud } from "./components/LiveHud";
@@ -262,6 +263,7 @@ export default function App() {
       ? "leaderboard"
       : "game",
   );
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
   const settledRoundsRef = useRef<Set<string>>(new Set());
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
@@ -1183,7 +1185,16 @@ export default function App() {
   // 아케이드 키보드: B/Space 매수·매도, P 패스, → 수동 진행, Enter 다음 라운드, K 일시정지.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || activePage !== "game") return;
+      if (
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        activePage !== "game" ||
+        feedbackOpen
+      ) {
+        return;
+      }
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -1252,6 +1263,7 @@ export default function App() {
     handleDecide,
     handleTogglePause,
     activePage,
+    feedbackOpen,
     pauseBusy,
     phase,
     paused,
@@ -1419,6 +1431,14 @@ export default function App() {
             onClick={openLeaderboard}
           >
             순위표
+          </button>
+          <button
+            type="button"
+            className="action-button secondary feedback-open"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={() => setFeedbackOpen(true)}
+          >
+            피드백
           </button>
           {(phase === "playing" || phase === "long" || phase === "revealed" || recovery) && (
             <button
@@ -1867,6 +1887,16 @@ export default function App() {
       </footer>
         </>
       )}
+
+      <FeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        phase={phase}
+        years={selectedYears}
+        mode={selectedMode}
+        roundId={round?.round_id ?? null}
+        nickname={nickname}
+      />
       </div>
     </main>
   );

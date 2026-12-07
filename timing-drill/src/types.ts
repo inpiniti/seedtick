@@ -212,3 +212,25 @@ export interface RecordResponse {
   record: TimingRecord;
   my_rank: MyRank | null;
 }
+
+/** 개발자 피드백 유형. */
+export type FeedbackType = "bug" | "idea" | "other";
+
+export interface FeedbackRequest {
+  type: FeedbackType;
+  message: string;
+  /** 답장을 받을 이메일 (선택). */
+  email?: string;
+  nickname?: string;
+  /** 진행 중 화면·모드 정도의 진단 정보. 종목·날짜는 담지 않는다. */
+  context?: Record<string, string | number | boolean | null>;
+  /** 봇 filtering용 honeypot. 화면에 노출하지 않는다. */
+  website?: string;
+}
+
+export interface FeedbackResponse {
+  ok: boolean;
+  /** 메일이 실제로 발송됐는지. 키 미설정 환경에서는 false일 수 있다. */
+  delivered: boolean;
+  message: string;
+}

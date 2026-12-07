@@ -2,6 +2,8 @@ import type {
   BenchmarkInfo,
   BenchmarksResponse,
   ChallengeYears,
+  FeedbackRequest,
+  FeedbackResponse,
   GameSession,
   Interval,
   LeaderboardPeriod,
@@ -255,5 +257,17 @@ export function fetchLeaderboard(
     retries: 1,
     timeoutMs: 12_000,
   });
+}
+
+/** 개발자 피드백 전송. 메일이 중복 발송되지 않도록 자동 재시도하지 않는다. */
+export function sendFeedback(payload: FeedbackRequest): Promise<FeedbackResponse> {
+  return request<FeedbackResponse>(
+    "/api/timing/feedback",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { timeoutMs: 12_000 },
+  );
 }
 
