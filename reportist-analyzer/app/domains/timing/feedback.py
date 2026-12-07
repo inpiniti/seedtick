@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections import defaultdict, deque
@@ -58,6 +59,26 @@ def _context_lines(context: dict[str, str | int | float | bool | None]) -> str:
     return "\n".join(f"- {line}" for line in lines)
 
 
+def _resend_error_detail(status_code: int, text: str) -> str:
+    """Resend 거부 사유를 짧게 요약한다. 응답에 키나 헤더는 절대 포함하지 않는다."""
+
+    reason = ""
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            for key in ("message", "error", "detail"):
+                value = data.get(key)
+                if isinstance(value, str) and value:
+                    reason = value[:120]
+                    break
+    except (ValueError, TypeError):
+        pass
+    parts = ["메일을 보내지 못했어요.", f"Resend 응답 {status_code}"]
+    if reason:
+        parts.append(reason)
+    return " / ".join(parts)
+
+
 def _build_body(payload: FeedbackRequest) -> str:
     parts = [
         f"유형: {TYPE_LABEL.get(payload.type, payload.type)}",
@@ -103,7 +124,7 @@ async def send_feedback(payload: FeedbackRequest) -> bool:
                 )
                 raise HTTPException(
                     status_code=502,
-                    detail="메일을 보내지 못했어요. 잠시 뒤에 다시 시도해 주세요.",
+                    detail=_resend_error_detail(response.status_code, response.text),
                 )
             delivered = True
         except HTTPException:

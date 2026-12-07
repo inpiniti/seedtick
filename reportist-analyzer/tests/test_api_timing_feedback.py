@@ -143,3 +143,21 @@ async def test_feedback_resend_failure_returns_502(isolated):
         response = await ac.post("/api/timing/feedback", json=PAYLOAD)
 
     assert response.status_code == 502
+    assert "Resend 응답 500" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("status", "text", "expected"),
+    [
+        (403, '{"message":"You can only send to your own email address"}', "your own email"),
+        (401, '{"name":"invalid_key","message":"Invalid API key"}', "Invalid API key"),
+        (500, "<html>server error</html>", None),
+    ],
+)
+def test_resend_error_detail_summary(status, text, expected):
+    detail = feedback_module._resend_error_detail(status, text)
+    assert "메일을 보내지 못했어요." in detail
+    assert f"Resend 응답 {status}" in detail
+    if expected:
+        assert expected in detail
+    assert "re_test_key" not in detail
