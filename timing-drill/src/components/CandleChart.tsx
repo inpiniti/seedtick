@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   CandlestickSeries,
   ColorType,
-  PriceScaleMode,
   type CandlestickData,
   HistogramSeries,
   LineSeries,
@@ -18,7 +17,6 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Pause, Play } from "lucide-react";
-import { buildInspections, formatVolume, type BarInspection } from "../chartMetrics";
 import { MA_LINES } from "../ma";
 import type { Bar } from "../types";
 
@@ -38,9 +36,6 @@ interface CandleChartProps {
   /** 툴팁 등락률을 계산할 기준이 되는 패스가/매도가. */
   hoverBasePrice: number | null;
   hoverBaseLabel: string;
-  /** 로그 스케일 토글. 차트를 다시 만들지 않고 가격축만 전환한다. */
-  logScale: boolean;
-  onToggleLogScale: () => void;
   /** 자동 모드 일시정지. 정지 중에는 매매 버튼이 잠긴다. */
   paused: boolean;
   canPause: boolean;
@@ -109,12 +104,6 @@ function focusTradeZone(chart: IChartApi, bars: Bar[], markers: SeriesMarker<Tim
   });
 }
 
-function readout(value: number | undefined): string {
-  return value === undefined
-    ? "—"
-    : value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
-}
-
 export function CandleChart({
   bars,
   markers,
@@ -129,8 +118,6 @@ export function CandleChart({
   hoverTooltip,
   hoverBasePrice,
   hoverBaseLabel,
-  logScale,
-  onToggleLogScale,
   paused,
   canPause,
   pauseBusy,
@@ -143,9 +130,6 @@ export function CandleChart({
     label: hoverBaseLabel,
   });
   const [hover, setHover] = useState<HoverTooltipInfo | null>(null);
-  const [inspected, setInspected] = useState<BarInspection | null>(null);
-  const inspectionsRef = useRef<Map<number, BarInspection>>(new Map());
-  const latestRef = useRef<BarInspection | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -168,13 +152,6 @@ export function CandleChart({
     };
     setHover(null);
   }, [hoverTooltip, hoverBasePrice, hoverBaseLabel, resetKey]);
-
-  useEffect(() => {
-    const map = buildInspections(bars);
-    inspectionsRef.current = map;
-    const latest = bars[bars.length - 1];
-    latestRef.current = latest ? map.get(latest.time) ?? null : null;
-  }, [bars]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -247,13 +224,6 @@ export function CandleChart({
       const config = hoverConfigRef.current;
       const bar = param.seriesData.get(series) as CandlestickData<Time> | undefined;
 
-      // 호버/터치 드래그 중에는 해당 캔들의 값으로, 벗어나면 최신 봉으로 돌아간다.
-      if (!param.time || !param.point || !bar) {
-        setInspected(null);
-      } else {
-        setInspected(inspectionsRef.current.get(Number(param.time)) ?? null);
-      }
-
       if (
         !config.enabled ||
         config.price === null ||
@@ -303,7 +273,6 @@ export function CandleChart({
     volumeSeries.setData([]);
     for (const maSeries of Object.values(maSeriesRef.current)) maSeries?.setData([]);
     lastTimeRef.current = -1;
-    setInspected(null);
     markersRef.current?.setMarkers([]);
     if (priceLineRef.current) {
       series.removePriceLine(priceLineRef.current);
@@ -342,16 +311,6 @@ export function CandleChart({
       chart.timeScale().scrollToRealTime();
     }
   }, [bars, revealed]);
-
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    // 0 이하 가격이 있으면 로그 스케일이 깨지므로 일반 스케일을 유지한다.
-    const unsafe = bars.some((bar) => bar.low <= 0 || bar.high <= 0);
-    chart.priceScale("right").applyOptions({
-      mode: logScale && !unsafe ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
-    });
-  }, [logScale, bars]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -407,26 +366,9 @@ export function CandleChart({
     }
   }, [entryPrice, exitPrice, exitTitle]);
 
-  const focus = inspected ?? latestRef.current;
-  const change = focus?.changePct ?? 0;
-  const changeTone = change > 0 ? "up" : change < 0 ? "down" : "";
-
   return (
     <>
       <div className="chart-toolbar">
-        <div className="bar-readout">
-          <span className="readout-label">{focus?.label ?? "—"}</span>
-          <span className="readout-ohlc">
-            <span>시 <b>{readout(focus?.open)}</b></span>
-            <span>고 <b>{readout(focus?.high)}</b></span>
-            <span>저 <b>{readout(focus?.low)}</b></span>
-            <span>종 <b>{readout(focus?.close)}</b></span>
-          </span>
-          <span className={`readout-change ${changeTone}`}>
-            {`${change > 0 ? "+" : ""}${change.toFixed(2)}%`}
-          </span>
-          <span className="readout-volume">거래량 {formatVolume(focus?.volume ?? 0)}</span>
-        </div>
         <div className="chart-tools">
           {canPause && (
             <button
@@ -440,14 +382,6 @@ export function CandleChart({
               {paused ? "이어서 보기" : "일시정지"}
             </button>
           )}
-          <button
-            type="button"
-            className={`tool-button ${logScale ? "active" : ""}`}
-            onClick={onToggleLogScale}
-            aria-pressed={logScale}
-          >
-            로그
-          </button>
         </div>
       </div>
 
@@ -478,7 +412,6 @@ export function CandleChart({
           <span key={line.period} className="ma-legend-item">
             <i style={{ backgroundColor: line.color }} />
             {line.period}
-            <b className="ma-value">{readout(focus?.ma[line.period])}</b>
           </span>
         ))}
       </div>

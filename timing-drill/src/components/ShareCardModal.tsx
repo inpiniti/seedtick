@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { archetypePageUrl } from "../archetypes";
 import { buildShareCard, type ShareCardData } from "../shareCard";
 
 interface ShareCardModalProps {
@@ -28,6 +29,8 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const pageUrl = archetypePageUrl(data.disposition.tag);
 
   useEffect(() => {
     if (!open) return;
@@ -35,6 +38,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
     let created: string | null = null;
     setError(null);
     setCopied(false);
+    setLinkCopied(false);
     buildShareCard(data)
       .then((image) => {
         if (cancelled) return;
@@ -90,6 +94,33 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
     }
   };
 
+  // 카톡에서는 링크를 붙이면 고정 성향 페이지의 미리보기 이미지가 함께 나온다.
+  const handleShareLink = async () => {
+    const nav = navigator as Navigator & {
+      share?: (payload: { title: string; text: string; url: string }) => Promise<void>;
+    };
+    if (nav.share) {
+      try {
+        await nav.share({
+          title: "타이밍 드릴 내 매매 성향",
+          text: `나는 ${data.disposition.tag}!`,
+          url: pageUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        // 공유 시트를 쓸 수 없으면 아래 클립보드 복사로 폴백한다.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(pageUrl);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      setError("링크를 복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.");
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -107,7 +138,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
             ✕
           </button>
         </div>
-        <p className="share-sheet-note">카톡·인스타에 바로 보낼 수 있어요. 이미지를 길게 눌러 저장할 수도 있어요.</p>
+        <p className="share-sheet-note">이미지를 바로 보내거나, 아래 성향 페이지 링크를 카톡에 붙여넣을 수 있어요.</p>
 
         {error ? (
           <div className="share-error" role="alert">
@@ -119,6 +150,28 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
           <div className="share-loading">카드를 만들고 있어요…</div>
         )}
 
+        <div className="share-link">
+          <span className="share-link-label">내 매매 성향 페이지</span>
+          <div className="share-link-row">
+            <input
+              className="share-link-url"
+              type="text"
+              readOnly
+              value={pageUrl}
+              onFocus={(event) => event.currentTarget.select()}
+              aria-label="공유할 성향 페이지 주소"
+            />
+            <button
+              type="button"
+              className="action-button secondary share-link-button"
+              onClick={() => void handleShareLink()}
+            >
+              {linkCopied ? "복사했어요" : "링크 공유"}
+            </button>
+          </div>
+          <p className="share-link-note">카톡에 붙여넣으면 성향 미리보기가 함께 나와요.</p>
+        </div>
+
         <div className="share-actions">
           <button
             type="button"
@@ -126,7 +179,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
             onClick={() => void handleNativeShare()}
             disabled={!blob}
           >
-            공유하기
+            이미지 공유하기
           </button>
           <button
             type="button"

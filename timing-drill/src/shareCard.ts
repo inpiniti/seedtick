@@ -19,11 +19,8 @@ export interface ShareCardData {
   siteUrl: string;
 }
 
-/**
- * 카드 하단에 표시할 서비스 주소.
- * 배포 후에는 이 상수를 실제 서비스 URL로 바꾸면 된다. 지금은 접속 도메인(로컬호스트)을 쓴다.
- */
-export const SHARE_SITE_URL = typeof window === "undefined" ? "" : window.location.origin;
+/** 카드 하단·공유 링크에 쓰는 서비스 주소. 로컬에서는 접속 주소 대신 배포 주소를 쓴다. */
+export const SHARE_SITE_URL = "https://timing-drill.vercel.app";
 
 const WIDTH = 1080;
 const HEIGHT = 1350;

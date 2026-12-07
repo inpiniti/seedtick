@@ -178,12 +178,6 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<Recovery>(null);
-  // 차트 가격축 로그 스케일. 라운드·새로고침 후에도 유지한다.
-  const [logScale, setLogScale] = usePersistedState<boolean>(
-    "timing-drill:v1:logScale",
-    false,
-    (value): value is boolean => typeof value === "boolean",
-  );
   // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드와 새로고침 후에도 유지한다.
   const [selectedMode, setSelectedMode] = usePersistedState<TimingMode>(
     "timing-drill:v1:mode",
@@ -946,8 +940,6 @@ export default function App() {
                   ? "매도가"
                   : "패스가"
               }
-              logScale={logScale}
-              onToggleLogScale={() => setLogScale((value) => !value)}
               paused={paused}
               canPause={!revealed && round.mode !== "manual"}
               pauseBusy={pauseBusy}

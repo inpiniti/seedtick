@@ -218,11 +218,6 @@ h2 {
   gap: 8px;
 }
 
-.header-home {
-  min-height: 36px;
-  padding: 0 14px;
-}
-
 .start-card,
 .skeleton-card,
 .round-head,
@@ -1114,14 +1109,17 @@ footer {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
 }
 
-.lb-open {
+/* 헤더 버튼이 두꺼우면 제목 아래에 불필요한 빈 줄이 생긴다. */
+.lb-open,
+.header-home {
   flex: 0 0 auto;
-  min-height: 38px;
-  padding: 0 14px;
-  font-size: 13px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 12px;
 }
 
 .start-card {
@@ -1717,39 +1715,6 @@ footer {
   margin-bottom: 6px;
 }
 
-.bar-readout {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 3px 10px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.readout-label {
-  color: var(--text);
-  font-weight: 800;
-}
-
-.readout-ohlc {
-  display: inline-flex;
-  gap: 8px;
-}
-
-.readout-ohlc b {
-  color: var(--sub);
-  font-weight: 700;
-}
-
-.readout-change {
-  font-weight: 800;
-}
-
-.readout-change.up { color: var(--up); }
-.readout-change.down { color: var(--down); }
-
 .chart-tools {
   display: inline-flex;
   gap: 4px;
@@ -1786,12 +1751,6 @@ footer {
   background: #fff6e8;
   color: #b76b00;
   font-size: 11px;
-  font-weight: 700;
-}
-
-.ma-value {
-  margin-left: 2px;
-  color: var(--text);
   font-weight: 700;
 }
 
@@ -1951,6 +1910,52 @@ footer {
 
 .share-error { color: var(--warn); }
 
+.share-link {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f9fc;
+}
+
+.share-link-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.share-link-row {
+  display: flex;
+  gap: 6px;
+}
+
+.share-link-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--sub);
+  font-size: 11px;
+}
+
+.share-link-button {
+  flex: 0 0 auto;
+  min-height: 34px !important;
+  padding: 0 10px !important;
+  border-radius: 8px;
+  font-size: 12px !important;
+}
+
+.share-link-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
 .share-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1960,9 +1965,6 @@ footer {
 .share-actions .action-button:first-child { grid-column: 1 / -1; }
 
 @media (max-width: 600px) {
-  .bar-readout { gap: 2px 8px; font-size: 10px; }
-  .readout-ohlc { gap: 6px; }
-  .readout-volume { display: none; }
   .tool-button { min-height: 24px; padding: 0 7px; font-size: 10px; }
   .finish-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
