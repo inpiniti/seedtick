@@ -2,11 +2,14 @@
 // M1 로컬 CLI — add / view / find / done / archive / edit / tag / link / undo / replay / retry / secret / vocab / relations / serve
 
 import { createInterface } from 'node:readline/promises';
+import { findCategoryByName } from '../core/categories.ts';
 import type { GatewayClient } from '../core/gateway.ts';
 import { Gateway, gatewayConfigFromEnv } from '../core/gateway.ts';
 import { lookupSecret } from '../core/masker.ts';
 import {
   type VocabChange,
+  buildCategoryPatch,
+  buildClassifyPatch,
   buildEditPatch,
   buildLinkPatch,
   buildStatusPatch,
@@ -15,11 +18,17 @@ import {
   commitPatch,
   previewDiff,
 } from '../core/patcher.ts';
-import { clearRenderCache, renderBriefing, renderDefault } from '../core/renderer.ts';
+import {
+  clearRenderCache,
+  renderBriefing,
+  renderDefault,
+  renderKnowledge,
+} from '../core/renderer.ts';
 import { findNodes, findSimilar } from '../core/retriever.ts';
 import type { ClarifyQuestion, RelationType } from '../core/schemas.ts';
 import {
   buildUndoPatch,
+  ensureMigrated,
   readConfirmedPatches,
   readGraph,
   readVault,
@@ -55,24 +64,30 @@ interface ParsedArgs {
   positional: string[];
   flags: Set<string>;
   sensitiveValues: string[];
+  mergeInto?: string;
 }
 
 function parseArgs(args: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags = new Set<string>();
   const sensitiveValues: string[] = [];
+  let mergeInto: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--sensitive') {
       flags.add('sensitive');
       if (i + 1 < args.length && !args[i + 1].startsWith('--')) sensitiveValues.push(args[++i]);
+    } else if (arg === '--merge') {
+      flags.add('merge');
+      mergeInto = args[i + 1];
+      i += 1;
     } else if (arg.startsWith('--')) {
       flags.add(arg.slice(2));
     } else {
       positional.push(arg);
     }
   }
-  return { positional, flags, sensitiveValues };
+  return { positional, flags, sensitiveValues, mergeInto };
 }
 
 async function approve(text: string, autoYes: boolean): Promise<boolean> {
@@ -117,8 +132,18 @@ async function cmdAdd(args: string[]): Promise<void> {
       ? `${text} ${parsed.sensitiveValues.map((value) => `||${value}||`).join(' ')}`.trim()
       : text;
   const deps = { dataDir, gateway: gatewayClient() };
-  const draft = await startDraft(finalText, deps, { quick: parsed.flags.has('quick') });
+  const draft = await startDraft(finalText, deps, {
+    quick: parsed.flags.has('quick'),
+    mergeInto: parsed.mergeInto,
+  });
   maskHint(draft.maskedText, draft.secretRefs);
+  if (!parsed.mergeInto && draft.similar.length > 0) {
+    out('\n[비슷한 기존 지식 — 새 노드 대신 병합할 수 있어요]');
+    for (const item of draft.similar) {
+      out(`  ${item.id} (${item.score.toFixed(2)}) ${item.title}`);
+    }
+    out('  병합하려면: memo add "내용" --merge <id>');
+  }
 
   if (draft.status === 'awaiting_answers' && draft.questions.length > 0) {
     const answers = await collectAnswers(draft.questions);
@@ -155,7 +180,38 @@ async function cmdView(args: string[]): Promise<void> {
     if (briefing.omitted > 0) out(`— ${briefing.omitted}건은 생략했어요`);
     return;
   }
-  out(renderDefault(graph, parsed.positional));
+  if (parsed.flags.has('tag')) {
+    out(renderDefault(graph, parsed.positional));
+    return;
+  }
+  const category = parsed.positional[0]
+    ? findCategoryByName(graph, parsed.positional[0])
+    : undefined;
+  if (parsed.positional[0] && !category) {
+    out(`카테고리를 찾을 수 없어요: ${parsed.positional[0]}`);
+    return;
+  }
+  out(renderKnowledge(graph, category?.id));
+}
+
+async function cmdCategories(): Promise<void> {
+  const graph = await readGraph(dataDir);
+  const nodes = Object.values(graph.nodes);
+  for (const category of Object.values(graph.categories)) {
+    const count = nodes.filter((node) => node.categoryIds.includes(category.id)).length;
+    const indent = '  '.repeat(depthOf(graph, category.id));
+    out(`${indent}${category.id} ${category.name} (${count}건)`);
+  }
+}
+
+function depthOf(graph: Awaited<ReturnType<typeof readGraph>>, id: string): number {
+  let depth = 0;
+  let current = graph.categories[id];
+  while (current?.parentId && depth < 10) {
+    current = graph.categories[current.parentId];
+    depth += 1;
+  }
+  return depth;
 }
 
 async function cmdFind(args: string[]): Promise<void> {
@@ -294,6 +350,37 @@ async function cmdSecret(args: string[]): Promise<void> {
   out(value === null ? '해당 별칭을 찾을 수 없어요.' : `${ref} = ${value}`);
 }
 
+async function cmdCategory(args: string[]): Promise<void> {
+  const [action, name, ...rest] = args;
+  if (!action || action === 'list') {
+    await cmdCategories();
+    return;
+  }
+  const change =
+    action === 'rename'
+      ? { type: 'rename' as const, name, into: rest[0] }
+      : action === 'move'
+        ? { type: 'move' as const, name, parentId: rest[0] ?? null }
+        : action === 'merge'
+          ? { type: 'merge' as const, name, into: rest[0] }
+          : action === 'remove'
+            ? { type: 'remove' as const, name }
+            : action === 'reclassify'
+              ? { type: 'reclassify' as const, id: name, categoryIds: rest }
+              : { type: 'add' as const, name, parentId: rest[0] ?? null };
+  await manual(buildCategoryPatch(await readGraph(dataDir), change), '카테고리를 바꿨어요.');
+}
+
+async function cmdClassify(args: string[]): Promise<void> {
+  const [id, kind] = args;
+  if (!id || (kind !== 'note' && kind !== 'task' && kind !== 'credential')) {
+    out('사용법: memo classify <id> note|task|credential');
+    return;
+  }
+  const graph = await readGraph(dataDir);
+  await manual(buildClassifyPatch(graph, id, kind), '성격을 바꿨어요.');
+}
+
 async function cmdVocab(args: string[]): Promise<void> {
   const [action, name, ...rest] = args;
   const graph = await readGraph(dataDir);
@@ -337,11 +424,14 @@ async function cmdRelations(args: string[]): Promise<void> {
 }
 
 function help(): void {
-  out(`memo — AI가 정리하는 개인 메모장
-  memo add "내용" [--quick] [--sensitive 비밀값] [--yes]   메모 추가 (질문 1라운드 + diff 승인)
-  memo view [태그...] [--ai]                               태그별 보기 (기본 뷰 / 온디맨드 AI 브리핑)
-  memo find "검색어"                                       로컬 전문 검색
-  memo similar "내용"                                      로컬 유사 메모 검색
+  out(`memo — 지식이 자라는 개인 메모장
+  memo add "내용" [--quick] [--merge <id>] [--yes]         지식 추가 (유사 지식 병합 가능)
+  memo view [카테고리] [--ai] [--tag 태그...]              카테고리 트리 보기 / AI 브리핑
+  memo categories                                          카테고리 트리 목록
+  memo category add|rename|move|merge|remove|reclassify    카테고리 직접 관리
+  memo knowledge [카테고리]                                view 와 같음
+  memo find "검색어" / memo similar "내용"                  전문 검색 / 유사 지식 검색
+  memo classify <id> note|task|credential                  지식·할일 성격 변경
   memo done <id> / archive <id> / edit <id> <새 내용>       직접 조작 (0토큰)
   memo tag <id> add|remove <태그...>                        태그 조작
   memo link <from> <to> [type]                              관계 연결
@@ -354,15 +444,27 @@ function help(): void {
 }
 
 async function main(): Promise<void> {
+  await ensureMigrated(dataDir);
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
     case 'add':
       await cmdAdd(args);
       break;
     case 'view':
+    case 'knowledge':
       await cmdView(args);
       break;
+    case 'categories':
+      await cmdCategories();
+      break;
+    case 'category':
+      await cmdCategory(args);
+      break;
+    case 'classify':
+      await cmdClassify(args);
+      break;
     case 'find':
+    case 'search':
       await cmdFind(args);
       break;
     case 'similar':

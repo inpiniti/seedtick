@@ -4,14 +4,15 @@
 import { appendFile, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { z } from 'zod';
+import { migrateGraph } from './categories.ts';
 import { ConcurrencyError } from './errors.ts';
 import {
   type ConfirmedPatch,
   type MemoGraph,
-  type NodeInput,
   type PatchOpResolved,
   type RawEvent,
   type RenderCache,
+  type ResolvedNodeInput,
   type SecretVault,
   type TagDef,
   confirmedPatchSchema,
@@ -63,10 +64,12 @@ export function storePaths(dataDir = resolveDataDir()): StorePaths {
 
 export function createEmptyGraph(): MemoGraph {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     graphRevision: 0,
     nextNodeSeq: 1,
+    nextCategorySeq: 1,
     tags: structuredClone(DEFAULT_TAGS),
+    categories: {},
     nodes: {},
   };
 }
@@ -169,16 +172,24 @@ export async function appendJsonl(path: string, records: unknown[]): Promise<voi
   await appendFile(path, body, 'utf8');
 }
 
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    return isNotFound(error);
+  }
+}
+
+/** 없는 파일만 만든다 — 기존 지식·볼트·이력을 절대 덮어쓰지 않는다. */
 export async function ensureStore(dataDir = resolveDataDir()): Promise<StorePaths> {
   const paths = storePaths(dataDir);
   await mkdir(dataDir, { recursive: true });
-  await Promise.all([
-    appendJsonl(paths.raw, []),
-    appendJsonl(paths.patches, []),
-    writeJsonAtomic(paths.graph, createEmptyGraph()),
-    writeJsonAtomic(paths.vault, createEmptyVault()),
-    writeJsonAtomic(paths.renderCache, {}),
-  ]);
+  if (!(await exists(paths.raw))) await appendJsonl(paths.raw, []);
+  if (!(await exists(paths.patches))) await appendJsonl(paths.patches, []);
+  if (!(await exists(paths.graph))) await writeJsonAtomic(paths.graph, createEmptyGraph());
+  if (!(await exists(paths.vault))) await writeJsonAtomic(paths.vault, createEmptyVault());
+  if (!(await exists(paths.renderCache))) await writeJsonAtomic(paths.renderCache, {});
   return paths;
 }
 
@@ -189,13 +200,32 @@ export async function readGraph(dataDir = resolveDataDir()): Promise<MemoGraph> 
   if (!text) return createEmptyGraph();
   try {
     const parsed = graphSchema.safeParse(JSON.parse(text));
-    if (parsed.success) return parsed.data;
+    if (parsed.success) return migrateGraph(parsed.data);
   } catch {
     // 손상된 JSON도 아래 결정적 복원 경로로 처리한다.
   }
   // 손상된 graph.json은 patches.jsonl로 복원한다(LLM 호출 0회).
   const patches = await readConfirmedPatches(dataDir);
   return rebuildGraph(patches);
+}
+
+/** 기존 v1 그래프를 v2 지식베이스로 영구 변환(최초 1회만 기록). */
+export async function ensureMigrated(dataDir = resolveDataDir()): Promise<MemoGraph> {
+  return withLock(dataDir, async () => {
+    const raw = await readTextIfExists(storePaths(dataDir).graph);
+    let current = createEmptyGraph();
+    if (raw) {
+      try {
+        const parsed = graphSchema.safeParse(JSON.parse(raw));
+        if (parsed.success) current = parsed.data;
+      } catch {
+        current = rebuildGraph(await readConfirmedPatches(dataDir));
+      }
+    }
+    const migrated = migrateGraph(current);
+    if (JSON.stringify(migrated) !== JSON.stringify(current)) await writeGraph(migrated, dataDir);
+    return migrated;
+  });
 }
 
 export async function writeGraph(graph: MemoGraph, dataDir = resolveDataDir()): Promise<void> {
@@ -289,13 +319,29 @@ export function projectGraph(
   const ctx: ProjectContext = { ...context, now };
   const bumped = new Set<string>();
 
+  // 같은 노드에 update+tag가 함께 있어도 적용 '전' revision을 기준으로 한 번만 검사한다.
+  if (ctx.strictRevisions) {
+    for (const op of ops) {
+      if (op.op !== 'update' && op.op !== 'tag') continue;
+      const node = base.nodes[op.id];
+      if (!node) throw new Error(`노드 ${op.id}를 찾을 수 없어요.`);
+      if (op.expectRevision !== node.revision) {
+        throw new ConcurrencyError(`${op.id}의 revision이 달라졌어요. 최신 내용을 확인해 주세요.`);
+      }
+    }
+  }
+
   for (const op of ops) {
     switch (op.op) {
       case 'add': {
         if (graph.nodes[op.id]) throw new Error(`이미 있는 ID예요: ${op.id}`);
+        const { categories, ...nodeFields } = structuredClone(op.node);
         graph.nodes[op.id] = {
           id: op.id,
-          ...structuredClone(op.node),
+          ...nodeFields,
+          title: nodeFields.title ?? '',
+          summary: nodeFields.summary ?? '',
+          categoryIds: categories ?? [],
           relations: [],
           sourceEventIds: ctx.eventId ? [ctx.eventId] : [],
           revision: 1,
@@ -311,11 +357,6 @@ export function projectGraph(
           op.id,
           ctx,
           (node) => {
-            if (ctx.strictRevisions && op.expectRevision !== node.revision) {
-              throw new ConcurrencyError(
-                `${op.id}의 revision이 달라졌어요. 최신 내용을 확인해 주세요.`
-              );
-            }
             Object.assign(node, structuredClone(op.set));
           },
           bumped
@@ -328,11 +369,8 @@ export function projectGraph(
           op.id,
           ctx,
           (node) => {
-            if (ctx.strictRevisions && op.expectRevision !== node.revision) {
-              throw new ConcurrencyError(
-                `${op.id}의 revision이 달라졌어요. 최신 내용을 확인해 주세요.`
-              );
-            }
+            // revision 검사는 위의 사전 검사에서 적용 전 값으로 한 번만 한다.
+            // 여기서 다시 검사하면 같은 노드의 update가 올린 revision 때문에 오탐이 난다.
             const removed = new Set(op.remove);
             const next = node.tags.filter((tag) => !removed.has(tag));
             for (const tag of op.add) if (!next.includes(tag)) next.push(tag);
@@ -388,6 +426,11 @@ export function projectGraph(
         else delete graph.tags[op.name];
         break;
       }
+      case 'setCategory': {
+        if (op.category) graph.categories[op.id] = structuredClone(op.category);
+        else delete graph.categories[op.id];
+        break;
+      }
     }
   }
 
@@ -422,19 +465,22 @@ export async function replay(
   dataDir = resolveDataDir()
 ): Promise<{ patches: number; graph: MemoGraph }> {
   const patches = await readConfirmedPatches(dataDir);
-  const graph = rebuildGraph(patches);
+  const graph = migrateGraph(rebuildGraph(patches));
   await writeGraph(graph, dataDir);
   await writeRenderCache({}, dataDir);
   return { patches: patches.length, graph };
 }
 
-function nodeToInput(node: MemoGraph['nodes'][string]): NodeInput {
+function nodeToInput(node: MemoGraph['nodes'][string]): ResolvedNodeInput {
   return {
     kind: node.kind,
     status: node.status,
+    title: node.title,
+    summary: node.summary,
     content: node.content,
     deadline: node.deadline,
     tags: [...node.tags],
+    categories: [...node.categoryIds],
     sensitive: node.sensitive,
   };
 }
@@ -502,6 +548,15 @@ export function buildUndoPatch(
       case 'setTagDef': {
         const old = before.tags[op.name] ?? null;
         inverse.push({ op: 'setTagDef', name: op.name, def: old ? structuredClone(old) : null });
+        break;
+      }
+      case 'setCategory': {
+        const old = before.categories[op.id] ?? null;
+        inverse.push({
+          op: 'setCategory',
+          id: op.id,
+          category: old ? structuredClone(old) : null,
+        });
         break;
       }
     }

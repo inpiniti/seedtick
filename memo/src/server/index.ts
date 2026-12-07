@@ -3,23 +3,34 @@
 
 import { join } from 'node:path';
 import { Elysia } from 'elysia';
+import { categoryTree, findCategoryByName, suggestMergeTargets } from '../core/categories.ts';
 import { Gateway, type GatewayClient, gatewayConfigFromEnv } from '../core/gateway.ts';
 import { lookupSecret } from '../core/masker.ts';
 import {
+  type CategoryChange,
   type VocabChange,
+  buildCategoryPatch,
+  buildClassifyPatch,
   buildEditPatch,
   buildLinkPatch,
+  buildMergePatch,
   buildStatusPatch,
   buildTagPatch,
   buildVocabPatch,
   commitPatch,
   suggestTagMerges,
 } from '../core/patcher.ts';
-import { clearRenderCache, renderBriefing, renderDefault } from '../core/renderer.ts';
+import {
+  clearRenderCache,
+  renderBriefing,
+  renderDefault,
+  renderKnowledge,
+} from '../core/renderer.ts';
 import { findNodes, findSimilar } from '../core/retriever.ts';
 import type { RelationType } from '../core/schemas.ts';
 import {
   buildUndoPatch,
+  ensureMigrated,
   readConfirmedPatches,
   readGraph,
   readVault,
@@ -29,6 +40,7 @@ import {
 import {
   answerDraft,
   commitDraft,
+  mergeDraft,
   pendingEvents,
   retryPending,
   startDraft,
@@ -44,6 +56,7 @@ interface PreviewBody {
   text?: string;
   quick?: boolean;
   draftId?: string;
+  mergeInto?: string;
   answers?: Array<{ id: string; answer: string }>;
 }
 
@@ -62,6 +75,10 @@ interface NodeActionBody {
 
 interface TextBody {
   text?: string;
+}
+
+interface MergeBody {
+  content?: string;
 }
 
 interface VocabBody extends VocabChange {}
@@ -86,6 +103,21 @@ function parseTags(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+function searchMarkdown(graph: Awaited<ReturnType<typeof readGraph>>, query: string): string {
+  const nodes = findNodes(graph, query);
+  if (nodes.length === 0) return '찾는 지식이 없어요. 다른 단어로 검색해 보세요.';
+  return [
+    `# 검색: ${query}`,
+    '',
+    `**${nodes.length}건**`,
+    '',
+    ...nodes.map(
+      (node) =>
+        `- **${node.title || node.content.split('\n')[0]}** · \`${node.id}\`  \n  ${node.summary || node.content.slice(0, 160)}`
+    ),
+  ].join('\n');
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -104,10 +136,26 @@ export function createServer(options: ServerOptions = {}) {
     .get('/styles.css', () => staticFile('styles.css', 'text/css; charset=utf-8'))
     .get('/api/health', () => ({ ok: true }))
     .get('/api/graph', async () => ({ graph: await readGraph(dataDir) }))
+    .get('/api/categories', async () => {
+      const graph = await readGraph(dataDir);
+      return { tree: categoryTree(graph), categories: graph.categories };
+    })
+    .get('/api/knowledge', async ({ query }) => {
+      const graph = await readGraph(dataDir);
+      const category = query.category
+        ? (findCategoryByName(graph, query.category) ??
+          (graph.categories[query.category] ? graph.categories[query.category] : undefined))
+        : undefined;
+      const markdown = query.q
+        ? searchMarkdown(graph, query.q)
+        : renderKnowledge(graph, category?.id, { includeDescendants: query.descendants !== '0' });
+      return { markdown, categoryId: category?.id ?? null };
+    })
     .get('/api/view', async ({ query, set }) => {
       try {
         const tags = parseTags(query.tags);
-        return { markdown: renderDefault(await readGraph(dataDir), tags) };
+        if (tags.length > 0) return { markdown: renderDefault(await readGraph(dataDir), tags) };
+        return { markdown: renderKnowledge(await readGraph(dataDir), query.category) };
       } catch (error) {
         set.status = 400;
         return { error: errorMessage(error) };
@@ -136,12 +184,18 @@ export function createServer(options: ServerOptions = {}) {
         }
         const deps = { dataDir, gateway: ai() };
         const draft =
-          input.draftId && input.answers
-            ? await answerDraft(input.draftId, input.answers, deps)
-            : await startDraft(input.text ?? '', deps, { quick: Boolean(input.quick) });
+          input.draftId && input.mergeInto
+            ? await mergeDraft(input.draftId, input.mergeInto, deps)
+            : input.draftId
+              ? await answerDraft(input.draftId, input.answers ?? [], deps)
+              : await startDraft(input.text ?? '', deps, {
+                  quick: Boolean(input.quick),
+                  mergeInto: input.mergeInto,
+                });
         return {
           draftId: draft.draftId,
           status: draft.status,
+          similar: draft.similar,
           questions: draft.questions,
           maskedText: draft.maskedText,
           secretRefs: draft.secretRefs,
@@ -311,6 +365,52 @@ export function createServer(options: ServerOptions = {}) {
         return { error: errorMessage(error) };
       }
     })
+    .post('/api/categories', async ({ body, set }) => {
+      try {
+        const input = body as CategoryChange;
+        if (!input.type || (!input.name && input.type !== 'reclassify')) {
+          set.status = 400;
+          return { error: '카테고리 변경 내용을 확인해 주세요.' };
+        }
+        await commitPatch(buildCategoryPatch(await readGraph(dataDir), input), dataDir);
+        return { ok: true };
+      } catch (error) {
+        set.status = 400;
+        return { error: errorMessage(error) };
+      }
+    })
+    .post('/api/nodes/:id/classify', async ({ params, body, set }) => {
+      try {
+        const kind = (body as { kind?: string }).kind;
+        if (kind !== 'note' && kind !== 'task' && kind !== 'credential') {
+          set.status = 400;
+          return { error: '지식/할일/계정정보 중에서 골라 주세요.' };
+        }
+        await commitPatch(buildClassifyPatch(await readGraph(dataDir), params.id, kind), dataDir);
+        return { ok: true };
+      } catch (error) {
+        set.status = 400;
+        return { error: errorMessage(error) };
+      }
+    })
+    .post('/api/nodes/:id/merge', async ({ params, body, set }) => {
+      try {
+        const content = (body as MergeBody).content?.trim();
+        if (!content) {
+          set.status = 400;
+          return { error: '병합할 내용을 입력해 주세요.' };
+        }
+        const patch = buildMergePatch(await readGraph(dataDir), params.id, content);
+        await commitPatch(patch, dataDir);
+        return { ok: true, patchId: patch.patchId };
+      } catch (error) {
+        set.status = 400;
+        return { error: errorMessage(error) };
+      }
+    })
+    .get('/api/merge-suggestions', async ({ query }) => ({
+      items: suggestMergeTargets(await readGraph(dataDir), query.q ?? '', 5),
+    }))
     .get('/api/relations/:id', async ({ params }) => {
       const graph = await readGraph(dataDir);
       const outgoing = graph.nodes[params.id]?.relations ?? [];
@@ -329,6 +429,7 @@ export function createServer(options: ServerOptions = {}) {
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<void> {
+  await ensureMigrated(options.dataDir ?? resolveDataDir());
   const app = createServer(options);
   const hostname = options.hostname ?? process.env.MEMO_HOST ?? '127.0.0.1';
   const port = options.port ?? Number(process.env.MEMO_PORT ?? 8787);

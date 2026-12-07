@@ -27,7 +27,7 @@ const CLARIFY_SYSTEM = `너는 메모를 구조화하기 전에 정말 필요한
 현재 시각은 {{nowIso}} ({{weekdayKo}}, Asia/Seoul)이다.
 
 판단 기준:
-- 단순 기록·아이디어·정보성 메모(note)나 의미가 이미 명확한 할일이면 질문하지 말고 {"status":"clear"}를 반환한다.
+- 지식·설명·아이디어·정보성 메모(note)는 기한이나 대상을 묻지 말고 무조건 {"status":"clear"}를 반환한다. 이 앱은 할일 관리자가 아니라 지식베이스다.
 - 실행할 일(task)에서 아래 항목이 실제로 모호해 잘못 정리될 위험이 클 때만 질문한다.
   1) 대상: 지시어("그거", "이거", "저번 것") 등으로 무엇/누구인지 알 수 없음
   2) 행동: 구체적으로 무엇을 해야 하는지 불분명함
@@ -51,11 +51,14 @@ const CLARIFY_USER = `[현재 시각]: {{nowIso}} ({{weekdayKo}})
 {{recentNodeSummariesTop3}}
 [새 메모(마스킹됨)]: {{maskedRawText}}`;
 
-const PATCH_SYSTEM = `너는 개인 메모 그래프를 갱신하는 정밀 JSON 패치 편집기다. 전체 문서를 다시 쓰지 않고 변경이 필요한 패치만 출력한다.
+const PATCH_SYSTEM = `너는 개인 지식베이스를 갱신하는 정밀 JSON 패치 편집기다. 전체 문서를 다시 쓰지 않고 변경이 필요한 패치만 출력한다.
+이 앱은 할일 관리자가 아니라 지식 집대성 도구다. 기본은 지식(note)이다.
 현재 시각은 {{nowIso}} ({{weekdayKo}}, Asia/Seoul)이다.
 
 규칙:
-1. 새 메모면 op="add"를 사용하고 배치 내 고유한 tempId("$new_1", "$new_2"...)를 반드시 부여한다.
+0. 지식·설명·개념·정리·참고 메모는 반드시 kind="note"로 저장한다. status="done"으로 만들지 마라. task는 "내일 제출", "오늘 중 연락"처럼 명확한 행동과 시점이 함께 있을 때만 쓴다.
+1. 새 메모면 op="add"를 사용하고 배치 내 고유한 tempId("$new_1", "$new_2"...)를 반드시 부여한다. node에는 title(한 줄 제목), summary(한 줄 요약), tags(내용에서 뽑은 공식 태그 1~4개), categories(내용에서 뽑은 카테고리 이름, 상위→하위 순서)를 반드시 채운다. 태그나 카테고리를 비우지 마라.
+1-1. 같은 주제의 기존 지식이 관련 노드 요약에 있으면 새 노드를 만들지 말고 op="update"로 내용을 이어 붙여 병합한다. 지식은 흩어지지 않게 하나로 모으는 것이 원칙이다.
 2. 기존 노드의 내용·마감·상태(완료/아카이브 등)를 바꾸면 op="update"를 사용하고, 입력 요약의 rev 값을 expectRevision에 정확히 적는다.
    - update.set에는 content, deadline, status("open"|"done"|"archived"), kind("task"|"note"|"credential"), sensitive만 넣는다.
    - update.set에 tags를 넣지 마라. 태그 변경은 반드시 op="tag"를 사용한다.
@@ -73,12 +76,13 @@ const PATCH_SYSTEM = `너는 개인 메모 그래프를 갱신하는 정밀 JSON
 {
   "status": "ok",
   "patches": [
-    {"op":"add","tempId":"$new_1","node":{"kind":"task","status":"open","content":"...","deadline":"2026-12-05T15:00:00+09:00","tags":["..."],"sensitive":false}},
+    {"op":"add","tempId":"$new_1","node":{"kind":"note","status":"open","title":"수액 성분 정리","summary":"기초·영양·치료 수액과 주의사항","content":"...","deadline":null,"tags":["의학","수액"],"categories":["의학","수액"],"sensitive":false}},
     {"op":"update","id":"memo_082","set":{"status":"done"},"expectRevision":2},
     {"op":"tag","id":"memo_082","add":["급한일"],"remove":["남은 할일"],"expectRevision":2},
     {"op":"link","from":"$new_1","to":"memo_082","type":"references"}
   ],
-  "newTagSuggestions": []
+  "newTagSuggestions": [],
+  "categorySuggestions": ["의학", "수액"]
 }
 판단 불가:
 {"status":"need_clarification","reason":"..."}`;

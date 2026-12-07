@@ -34,7 +34,7 @@ describe('로컬 BFF', () => {
   it('그래프·기본 뷰·태그 사전을 읽는다', async () => {
     expect((await (await request('/api/graph')).json()).graph.nodes).toEqual({});
     const view = await (await request('/api/view')).json();
-    expect(view.markdown).toContain('아직 메모가 없어요');
+    expect(view.markdown).toContain('아직 지식이 없어요');
     const tags = await (await request('/api/tags')).json();
     expect(tags.tags['남은 할일'].aliases).toContain('할일');
   });

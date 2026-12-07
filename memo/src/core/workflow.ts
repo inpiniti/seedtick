@@ -2,11 +2,17 @@
 // 마스킹 → (선택 질문) → 로컬 리트리버 → (B) 패치 → diff → 승인 커밋.
 
 import { randomUUID } from 'node:crypto';
+import { suggestMergeTargets } from './categories.ts';
 import { type ClarifyResult, clarify, formatQALines } from './clarify.ts';
 import type { GatewayClient } from './gateway.ts';
 import { maskSecrets } from './masker.ts';
-import { previewDiff, validatePatch } from './patcher.ts';
-import { commitPatch, tagDictionaryLines } from './patcher.ts';
+import {
+  buildMergePatch,
+  commitPatch,
+  previewDiff,
+  tagDictionaryLines,
+  validatePatch,
+} from './patcher.ts';
 import { patchPrompts } from './prompts.ts';
 import { recentSummaries, retrieve, serializeSummaries } from './retriever.ts';
 import {
@@ -18,6 +24,7 @@ import {
 } from './schemas.ts';
 import {
   appendRawEvents,
+  ensureMigrated,
   ensureStore,
   readGraph,
   readRawEvents,
@@ -42,6 +49,9 @@ export interface Draft {
   patch: ConfirmedPatch | null;
   warnings: string[];
   diff: string[];
+  /** LLM을 부르지 않고 기존 지식에 병합할 대상 */
+  mergeInto?: string;
+  similar: Array<{ id: string; title: string; score: number; content: string }>;
   status: 'awaiting_answers' | 'ready' | 'need_clarification';
   reason?: string;
 }
@@ -62,6 +72,15 @@ async function buildPatch(
   nowIso: string
 ): Promise<{ patch: ConfirmedPatch | null; warnings: string[]; reason?: string }> {
   const graph = await readGraph(deps.dataDir);
+  if (draft.mergeInto) {
+    const merged = buildMergePatch(graph, draft.mergeInto, draft.maskedText, {
+      eventId: draft.event.eventId,
+      source: 'ai',
+      idempotencyKey: draft.event.idempotencyKey,
+      now: nowIso,
+    });
+    return { patch: merged, warnings: [], reason: undefined };
+  }
   const retrieved = retrieve(
     graph,
     `${draft.maskedText} ${formatQALines(draft.answers).join(' ')}`
@@ -115,9 +134,10 @@ async function refreshPatch(draft: Draft, deps: WorkflowDeps): Promise<Draft> {
 export async function startDraft(
   text: string,
   deps: WorkflowDeps,
-  options: { quick?: boolean } = {}
+  options: { quick?: boolean; mergeInto?: string } = {}
 ): Promise<Draft> {
   await ensureStore(deps.dataDir);
+  await ensureMigrated(deps.dataDir);
   const nowIso = deps.now ?? new Date().toISOString();
   const eventId = newId('evt');
   const idempotencyKey = `idem_${nowIso.slice(0, 10)}_${randomUUID().slice(0, 8)}`;
@@ -162,11 +182,16 @@ export async function startDraft(
     patch: null,
     warnings: [],
     diff: [],
+    mergeInto: options.mergeInto,
+    similar: [],
     status: 'awaiting_answers',
   };
   drafts.set(draft.draftId, draft);
 
   const graph = await readGraph(deps.dataDir);
+  draft.similar = suggestMergeTargets(graph, masked.maskedText, 3);
+  if (options.mergeInto) return refreshPatch(draft, deps);
+
   const clarified: ClarifyResult = await clarify({
     maskedText: masked.maskedText,
     quick: Boolean(options.quick),
@@ -180,6 +205,18 @@ export async function startDraft(
     draft.questions = clarified.questions;
     return draft;
   }
+  return refreshPatch(draft, deps);
+}
+
+/** 미리보기 화면에서 "기존 지식에 병합"을 선택한 경우(추가 LLM 호출 없음). */
+export async function mergeDraft(
+  draftId: string,
+  targetId: string,
+  deps: WorkflowDeps
+): Promise<Draft> {
+  const draft = drafts.get(draftId);
+  if (!draft) throw new Error('진행 중인 메모를 찾을 수 없어요. 다시 입력해 주세요.');
+  draft.mergeInto = targetId;
   return refreshPatch(draft, deps);
 }
 
@@ -237,6 +274,7 @@ export async function retryPending(eventId: string, deps: WorkflowDeps): Promise
     patch: null,
     warnings: [],
     diff: [],
+    similar: [],
     status: 'awaiting_answers',
   };
   drafts.set(draft.draftId, draft);

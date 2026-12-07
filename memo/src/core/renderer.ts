@@ -2,6 +2,7 @@
 // 설계 근거: docs/spec.md 2.3, docs/architecture.md 4절.
 
 import { createHash } from 'node:crypto';
+import { type CategoryTreeNode, breadcrumb, categoryTree, nodesInCategory } from './categories.ts';
 import { type GatewayClient, RENDER_MAX_TOKENS, needsAnyLanguage } from './gateway.ts';
 import { renderPrompts } from './prompts.ts';
 import type { MemoGraph, MemoNode } from './schemas.ts';
@@ -11,6 +12,7 @@ export const PROMPT_VERSION = 'render-v1';
 
 export interface RenderOptions {
   includeArchived?: boolean;
+  includeDescendants?: boolean;
 }
 
 export function filterActiveNodes(
@@ -74,6 +76,62 @@ export function renderDefault(
     lines.push('', '</details>');
   }
   return lines.join('\n');
+}
+
+/** 지식베이스 기본 뷰 — 카테고리 트리 접시로 묶고 제목·요약을 먼저 보여준다(0ms, 0토큰). */
+export function renderKnowledge(
+  graph: MemoGraph,
+  categoryId?: string,
+  options: RenderOptions = {}
+): string {
+  const nodes = (
+    categoryId
+      ? nodesInCategory(graph, categoryId, options.includeDescendants !== false)
+      : Object.values(graph.nodes).filter(
+          (node) => options.includeArchived || node.status !== 'archived'
+        )
+  ).filter((node) => options.includeArchived || node.status !== 'archived');
+
+  if (nodes.length === 0) {
+    return '아직 지식이 없어요. 첫 메모를 남기면 카테고리가 함께 자라요. 🌱';
+  }
+
+  const groups = new Map<string, MemoNode[]>();
+  for (const node of nodes) {
+    const leaf = node.categoryIds.at(-1);
+    const key = leaf ? breadcrumb(graph, leaf) : '미분류';
+    const list = groups.get(key) ?? [];
+    list.push(node);
+    groups.set(key, list);
+  }
+  const order = categoryTree(graph).flatMap((root) => flattenNames(root));
+  const keys = [...groups.keys()].sort((a, b) => {
+    const ai = order.indexOf(a);
+    const bi = order.indexOf(b);
+    if (ai >= 0 && bi >= 0) return ai - bi;
+    if (ai >= 0) return -1;
+    if (bi >= 0) return 1;
+    return a.localeCompare(b);
+  });
+
+  const lines = ['# 내 지식', '', `**${nodes.length}건 · ${groups.size}개 카테고리**`, ''];
+  for (const key of keys) {
+    lines.push(`## ${key}`, '');
+    for (const node of groups.get(key) ?? []) {
+      const title = node.title || node.content.split('\n')[0].slice(0, 60);
+      lines.push(`- **${cell(title)}** · \`${node.id}\``);
+      if (node.summary && node.summary !== node.content) lines.push(`  ${cell(node.summary)}`);
+      const meta = [`태그: ${node.tags.join(', ') || '-'}`, `갱신: ${node.updatedAt.slice(0, 10)}`];
+      if (node.kind === 'task') meta.unshift(node.status === 'done' ? '완료된 할일' : '할일');
+      lines.push(`  ${meta.join(' · ')}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function flattenNames(node: CategoryTreeNode): string[] {
+  return [node.name, ...node.children.flatMap(flattenNames)];
 }
 
 export function briefingCacheKey(

@@ -3,73 +3,105 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>memo — AI가 정리하는 메모장</title>
+    <title>memo — 지식이 자라는 메모장</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main class="page">
-      <header class="header">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">m</span>
+    <div class="app">
+      <aside class="sidebar" aria-label="카테고리 트리">
+        <div class="sidebar-head">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">m</span>
+            <div>
+              <strong>memo</strong>
+              <span class="caption">내 지식 창고</span>
+            </div>
+          </div>
+          <button id="sidebar-toggle" class="icon-button" type="button" aria-label="카테고리 접기">‹</button>
+        </div>
+        <label class="search-box">
+          <span aria-hidden="true">⌕</span>
+          <input id="search-input" type="search" placeholder="지식 검색" />
+        </label>
+        <nav id="category-tree" class="tree" aria-label="카테고리"></nav>
+        <button id="tree-manage" class="ghost-button sidebar-manage" type="button">카테고리 관리</button>
+      </aside>
+
+      <main class="page">
+        <header class="topbar">
           <div>
-            <h1>memo</h1>
-            <p>생각을 적으면 알아서 정리해요</p>
+            <h1 id="view-title">내 지식</h1>
+            <p id="view-subtitle" class="caption">카테고리를 고르거나 메모를 적어 보세요</p>
           </div>
-        </div>
-        <button id="undo-button" class="ghost-button" type="button">되돌리기</button>
-      </header>
+          <button id="undo-button" class="ghost-button" type="button">되돌리기</button>
+        </header>
 
-      <section class="card composer" aria-labelledby="composer-title">
-        <h2 id="composer-title" class="section-title">새 메모</h2>
-        <label class="sr-only" for="memo-input">메모 내용</label>
-        <textarea
-          id="memo-input"
-          rows="4"
-          placeholder="예: 김팀장님 계정 ||root-pw-1234|| 내일 오후 3시까지 넘겨주기"
-        ></textarea>
-        <div class="composer-footer">
-          <label class="quick-toggle">
-            <input id="quick-input" type="checkbox" />
-            <span>질문 건너뛰고 바로 정리</span>
-          </label>
-          <button id="submit-button" class="primary-button" type="button">
-            <span class="button-label">정리하기</span>
-          </button>
-        </div>
-      </section>
-
-      <section id="question-card" class="card hidden" aria-labelledby="question-title">
-        <h2 id="question-title" class="section-title">조금 더 알려주세요</h2>
-        <div id="question-list"></div>
-        <div class="card-actions">
-          <button id="skip-button" class="ghost-button" type="button">건너뛰기</button>
-          <button id="answer-button" class="primary-button" type="button">이대로 정리하기</button>
-        </div>
-      </section>
-
-      <section id="diff-card" class="card hidden" aria-labelledby="diff-title">
-        <h2 id="diff-title" class="section-title">이렇게 저장할까요?</h2>
-        <p id="masked-note" class="caption"></p>
-        <ul id="diff-list" class="diff-list"></ul>
-        <p id="warning-note" class="warning-note hidden"></p>
-        <div class="card-actions">
-          <button id="close-diff-button" class="ghost-button" type="button">닫기</button>
-          <button id="approve-button" class="primary-button" type="button">저장하기</button>
-        </div>
-      </section>
-
-      <section class="reader" aria-labelledby="reader-title">
-        <div class="reader-head">
-          <h2 id="reader-title" class="section-title">내 메모</h2>
-          <div class="tabs" role="tablist" aria-label="보기 방식">
-            <button id="tab-default" class="tab active" role="tab" aria-selected="true" type="button">기본 보기</button>
-            <button id="tab-ai" class="tab" role="tab" aria-selected="false" type="button">AI 브리핑</button>
+        <section class="card composer" aria-labelledby="composer-title">
+          <h2 id="composer-title" class="section-title">새 지식</h2>
+          <label class="sr-only" for="memo-input">메모 내용</label>
+          <textarea
+            id="memo-input"
+            rows="4"
+            placeholder="예: 수액 성분 정리 — 기초 수액과 영양 수액, 당뇨·심부전 주의사항"
+          ></textarea>
+          <div class="composer-footer">
+            <label class="quick-toggle">
+              <input id="quick-input" type="checkbox" />
+              <span>질문 건너뛰고 바로 정리</span>
+            </label>
+            <button id="submit-button" class="primary-button" type="button">
+              <span class="button-label">지식 저장하기</span>
+            </button>
           </div>
-        </div>
-        <div id="tag-filters" class="tag-filters" aria-label="태그 필터"></div>
-        <div id="list" class="list" aria-live="polite"></div>
-      </section>
-    </main>
+        </section>
+
+        <section id="question-card" class="card hidden" aria-labelledby="question-title">
+          <h2 id="question-title" class="section-title">조금 더 알려주세요</h2>
+          <div id="question-list"></div>
+          <div class="card-actions">
+            <button id="skip-button" class="ghost-button" type="button">건너뛰기</button>
+            <button id="answer-button" class="primary-button" type="button">이대로 정리하기</button>
+          </div>
+        </section>
+
+        <section id="diff-card" class="card hidden" aria-labelledby="diff-title">
+          <h2 id="diff-title" class="section-title">이렇게 저장할까요?</h2>
+          <p id="masked-note" class="caption"></p>
+          <ul id="diff-list" class="diff-list"></ul>
+          <div id="similar-area" class="similar-area hidden">
+            <p class="caption">비슷한 지식이 있어요. 새 노드 대신 병합할 수 있어요.</p>
+            <div id="similar-list" class="similar-list"></div>
+          </div>
+          <p id="warning-note" class="warning-note hidden"></p>
+          <div class="card-actions">
+            <button id="close-diff-button" class="ghost-button" type="button">닫기</button>
+            <button id="approve-button" class="primary-button" type="button">저장하기</button>
+          </div>
+        </section>
+
+        <section id="manage-card" class="card hidden" aria-labelledby="manage-title">
+          <h2 id="manage-title" class="section-title">카테고리 관리</h2>
+          <div class="manage-row">
+            <input id="category-name" type="text" placeholder="새 카테고리 이름" />
+            <input id="category-parent" type="text" placeholder="상위 카테고리 (선택)" />
+            <button id="category-add" class="ghost-button" type="button">추가하기</button>
+          </div>
+          <p class="caption">이름을 클릭하면 내용이 자동으로 트리에 반영돼요. 병합·이동은 아래에서 할 수 있어요.</p>
+          <div id="manage-list" class="manage-list"></div>
+        </section>
+
+        <section class="reader" aria-labelledby="reader-title">
+          <div class="reader-head">
+            <h2 id="reader-title" class="section-title">지식 목록</h2>
+            <div class="tabs" role="tablist" aria-label="보기 방식">
+              <button id="tab-default" class="tab active" role="tab" aria-selected="true" type="button">지식 카드</button>
+              <button id="tab-ai" class="tab" role="tab" aria-selected="false" type="button">AI 브리핑</button>
+            </div>
+          </div>
+          <div id="list" class="list" aria-live="polite"></div>
+        </section>
+      </main>
+    </div>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
     <script src="/app.js" type="module"></script>

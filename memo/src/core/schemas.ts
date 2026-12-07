@@ -31,9 +31,12 @@ export const nodeSchema = z.object({
   id: z.string().min(1),
   kind: nodeKindSchema,
   status: nodeStatusSchema,
+  title: z.string().default(''),
+  summary: z.string().default(''),
   content: z.string(),
   deadline: isoDateTime.nullable(),
   tags: z.array(z.string()),
+  categoryIds: z.array(z.string()).default([]),
   sensitive: z.boolean(),
   relations: z.array(relationSchema),
   sourceEventIds: z.array(z.string()),
@@ -44,17 +47,24 @@ export const nodeSchema = z.object({
 
 export type MemoNode = z.infer<typeof nodeSchema>;
 
-/** AI가 제안하는 노드 입력. 누락 필드는 서비스가 기본값을 채운다. */
+/** AI가 제안하는 노드 입력. 누락 필드는 서비스가 기본값을 채운다(기본은 지식 note). */
 export const nodeInputSchema = z.object({
-  kind: nodeKindSchema.optional().default('task'),
+  kind: nodeKindSchema.optional().default('note'),
   status: nodeStatusSchema.optional().default('open'),
+  title: z.string().optional(),
+  summary: z.string().optional(),
   content: z.string().min(1),
   deadline: isoDateTime.nullable().optional().default(null),
   tags: z.array(z.string()).optional().default([]),
+  /** 카테고리 이름 또는 기존 카테고리 id. 서비스가 실제 id로 해석한다. */
+  categories: z.array(z.string()).optional(),
   sensitive: z.boolean().optional().default(false),
 });
 
-export type NodeInput = z.infer<typeof nodeInputSchema>;
+/** 입력 타입 — 기본값은 서비스가 채우므로 호출부는 생략할 수 있다. */
+export type NodeInput = z.input<typeof nodeInputSchema>;
+/** 기본값이 채워진 확정 노드 입력(패치 이력에 기록되는 형태). */
+export type ResolvedNodeInput = z.infer<typeof nodeInputSchema>;
 
 export const tagDefSchema = z.object({
   aliases: z.array(z.string()).default([]),
@@ -63,11 +73,27 @@ export const tagDefSchema = z.object({
 
 export type TagDef = z.infer<typeof tagDefSchema>;
 
+/** 내용에서 자유롭게 자라는 지식 카테고리 트리의 한 노드. */
+export const categorySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  parentId: z.string().nullable().default(null),
+  aliases: z.array(z.string()).default([]),
+  description: z.string().default(''),
+  source: z.enum(['auto', 'manual']).default('auto'),
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime,
+});
+
+export type Category = z.infer<typeof categorySchema>;
+
 export const graphSchema = z.object({
   schemaVersion: z.number().int().positive(),
   graphRevision: z.number().int().nonnegative(),
   nextNodeSeq: z.number().int().positive(),
+  nextCategorySeq: z.number().int().positive().default(1),
   tags: z.record(z.string(), tagDefSchema),
+  categories: z.record(z.string(), categorySchema).default({}),
   nodes: z.record(z.string(), nodeSchema),
 });
 
@@ -132,12 +158,17 @@ export const addOpInputSchema = z.object({
 export const updateSetSchema = z
   .object({
     content: z.string().min(1).optional(),
+    title: z.string().optional(),
+    summary: z.string().optional(),
     deadline: isoDateTime.nullable().optional(),
     status: nodeStatusSchema.optional(),
     kind: nodeKindSchema.optional(),
+    categoryIds: z.array(z.string()).optional(),
     sensitive: z.boolean().optional(),
   })
   .strict();
+
+export type UpdateSet = z.infer<typeof updateSetSchema>;
 
 export const updateOpSchema = z.object({
   op: z.literal('update'),
@@ -174,6 +205,7 @@ export const patchResponseSchema = z.object({
   status: z.enum(['ok', 'need_clarification']),
   patches: z.array(patchOpInputSchema).default([]),
   newTagSuggestions: z.array(z.string()).default([]),
+  categorySuggestions: z.array(z.string()).default([]),
   reason: z.string().optional(),
 });
 
@@ -206,6 +238,13 @@ export const setTagDefOpSchema = z.object({
   def: tagDefSchema.nullable(),
 });
 
+// 카테고리 트리 변경도 패치 이력에 남긴다.
+export const setCategoryOpSchema = z.object({
+  op: z.literal('setCategory'),
+  id: z.string().min(1),
+  category: categorySchema.nullable(),
+});
+
 export const patchOpResolvedSchema = z.discriminatedUnion('op', [
   addOpResolvedSchema,
   updateOpSchema,
@@ -214,6 +253,7 @@ export const patchOpResolvedSchema = z.discriminatedUnion('op', [
   removeOpSchema,
   unlinkOpSchema,
   setTagDefOpSchema,
+  setCategoryOpSchema,
 ]);
 
 export type PatchOpResolved = z.infer<typeof patchOpResolvedSchema>;

@@ -2,9 +2,20 @@
 // 설계 근거: docs/data-model.md 6~7절, docs/architecture.md 5절.
 
 import { randomUUID } from 'node:crypto';
+import {
+  deriveSummary,
+  deriveTitle,
+  ensureCategory,
+  extractTopics,
+  findCategoryByName,
+  inferCategories,
+  mergeCategory,
+  moveCategory,
+} from './categories.ts';
 import { ConcurrencyError, PatchRejectedError } from './errors.ts';
 import { containsSecretPattern, missingSecretRefs } from './masker.ts';
 import {
+  type Category,
   type ConfirmedPatch,
   type MemoGraph,
   type PatchOpResolved,
@@ -13,6 +24,7 @@ import {
   type RawEvent,
   type RelationType,
   type TagDef,
+  type UpdateSet,
   patchResponseSchema,
 } from './schemas.ts';
 import {
@@ -83,7 +95,37 @@ export function validatePatch(input: ValidationInput): ValidationResult {
 
   const graph = input.graph;
   const now = input.now ?? new Date().toISOString();
+  let workingGraph = graph;
+  const newCategories: Category[] = [];
   const approved = new Map<string, string>();
+
+  // LLM이 태그를 비워도 내용에서 최소 1개는 자동으로 붙인다(빈 태그 노드 방지).
+  const inferTagNames = (text: string): string[] => {
+    const found = new Set<string>();
+    const lower = text.toLowerCase();
+    for (const [official, def] of Object.entries(graph.tags)) {
+      if ([official, ...def.aliases].some((name) => lower.includes(name.toLowerCase()))) {
+        found.add(official);
+      }
+    }
+    if (found.size === 0) {
+      for (const topic of extractTopics(text).slice(0, 2)) found.add(topic);
+    }
+    if (found.size === 0) found.add('미분류');
+    return [...found].slice(0, 4);
+  };
+
+  const ensureCat = (name: string, parentId: string | null = null): string => {
+    const result = ensureCategory(workingGraph, name, { parentId, now });
+    workingGraph = result.graph;
+    if (result.created) newCategories.push(result.category);
+    return result.category.id;
+  };
+  const resolveCategory = (raw: string): string => {
+    const found = findCategoryByName(workingGraph, raw);
+    return found ? found.id : ensureCat(raw);
+  };
+
   for (const suggestion of parsed.newTagSuggestions) {
     const cleaned = cleanTag(suggestion);
     if (!cleaned) continue;
@@ -127,8 +169,34 @@ export function validatePatch(input: ValidationInput): ValidationResult {
   for (const op of ops) {
     switch (op.op) {
       case 'add': {
-        const tags = [...new Set(op.node.tags.map(resolveTag))];
-        const node = { ...structuredClone(op.node), tags };
+        const autoTagged = op.node.tags.length === 0;
+        const rawTags = autoTagged ? inferTagNames(op.node.content) : op.node.tags;
+        if (autoTagged) {
+          for (const tag of rawTags) {
+            if (!normalizeTag(tag, graph) && !approved.has(cleanTag(tag))) {
+              approved.set(cleanTag(tag), cleanTag(tag));
+            }
+          }
+        }
+        const tags = [...new Set(rawTags.map(resolveTag))];
+        const suggested = [...new Set(op.node.categories ?? [])];
+        const inferred = inferCategories(
+          workingGraph,
+          `${op.node.title ?? ''} ${op.node.content} ${suggested.join(' ')}`,
+          { now }
+        );
+        workingGraph = inferred.graph;
+        for (const category of inferred.created) newCategories.push(category);
+        const categoryIds = [
+          ...new Set([...inferred.ids, ...suggested.map(resolveCategory)]),
+        ].slice(0, 4);
+        const node = {
+          ...structuredClone(op.node),
+          title: op.node.title || deriveTitle(op.node.content),
+          summary: op.node.summary || deriveSummary(op.node.content),
+          tags,
+          categories: categoryIds,
+        };
         contentParts.push(node.content);
         resolved.push({ op: 'add', id: resolveId(op.tempId), node });
         break;
@@ -141,12 +209,9 @@ export function validatePatch(input: ValidationInput): ValidationResult {
           );
         }
         if (op.set.content !== undefined) contentParts.push(op.set.content);
-        resolved.push({
-          op: 'update',
-          id,
-          set: structuredClone(op.set),
-          expectRevision: op.expectRevision,
-        });
+        const set = structuredClone(op.set);
+        if (set.categoryIds) set.categoryIds = [...new Set(set.categoryIds.map(resolveCategory))];
+        resolved.push({ op: 'update', id, set, expectRevision: op.expectRevision });
         break;
       }
       case 'tag': {
@@ -196,6 +261,9 @@ export function validatePatch(input: ValidationInput): ValidationResult {
   for (let i = 0; i < approvedNewTags.length; i++) {
     resolved.push({ op: 'setTagDef', name: approvedNewTags[i], def: newTagDefs[i] });
   }
+  for (const category of newCategories) {
+    resolved.push({ op: 'setCategory', id: category.id, category: structuredClone(category) });
+  }
 
   // graphRevision 검사는 커밋 시점(lock 안에서)에도 다시 수행한다.
   const patch: ConfirmedPatch = {
@@ -224,7 +292,8 @@ export function previewDiff(patch: ConfirmedPatch, graph: MemoGraph): string[] {
     switch (op.op) {
       case 'add':
         lines.push(
-          `+ ${op.id} [${op.node.kind}/${op.node.status}] ${op.node.content}` +
+          `+ ${op.id} [${op.node.kind}] ${op.node.title || deriveTitle(op.node.content)}` +
+            ` — ${op.node.summary || deriveSummary(op.node.content)}` +
             ` (tags: ${op.node.tags.join(', ') || '-'}${op.node.sensitive ? ', 민감' : ''})`
         );
         break;
@@ -253,6 +322,11 @@ export function previewDiff(patch: ConfirmedPatch, graph: MemoGraph): string[] {
         break;
       case 'setTagDef':
         lines.push(`${op.def ? '+' : '-'} 태그 사전: ${op.name}`);
+        break;
+      case 'setCategory':
+        lines.push(
+          `${op.category ? '+' : '-'} 카테고리: ${op.category?.name ?? graph.categories[op.id]?.name ?? op.id}`
+        );
         break;
     }
   }
@@ -425,18 +499,18 @@ export function buildVocabPatch(
   change: VocabChange,
   now?: string
 ): ConfirmedPatch {
+  const name = cleanTag(change.name ?? '');
   const ops: PatchOpResolved[] = [];
   if (change.type === 'remove') {
-    if (!graph.tags[change.name])
-      throw new PatchRejectedError(`태그를 찾을 수 없어요: ${change.name}`);
-    ops.push({ op: 'setTagDef', name: change.name, def: null });
+    if (!graph.tags[name]) throw new PatchRejectedError(`태그를 찾을 수 없어요: ${name}`);
+    ops.push({ op: 'setTagDef', name: name, def: null });
     for (const node of Object.values(graph.nodes)) {
-      if (node.tags.includes(change.name)) {
+      if (node.tags.includes(name)) {
         ops.push({
           op: 'tag',
           id: node.id,
           add: [],
-          remove: [change.name],
+          remove: [name],
           expectRevision: node.revision,
         });
       }
@@ -446,24 +520,21 @@ export function buildVocabPatch(
     if (!target || !graph.tags[target])
       throw new PatchRejectedError(`합칠 태그를 찾을 수 없어요: ${target}`);
     const def = graph.tags[target];
-    const aliases = [
-      ...new Set([...def.aliases, change.name, ...(graph.tags[change.name]?.aliases ?? [])]),
-    ];
+    const aliases = [...new Set([...def.aliases, name, ...(graph.tags[name]?.aliases ?? [])])];
     ops.push({ op: 'setTagDef', name: target, def: { aliases, description: def.description } });
-    if (graph.tags[change.name]) ops.push({ op: 'setTagDef', name: change.name, def: null });
+    if (graph.tags[name]) ops.push({ op: 'setTagDef', name: name, def: null });
     for (const node of Object.values(graph.nodes)) {
-      if (node.tags.includes(change.name)) {
+      if (node.tags.includes(name)) {
         ops.push({
           op: 'tag',
           id: node.id,
           add: [target],
-          remove: [change.name],
+          remove: [name],
           expectRevision: node.revision,
         });
       }
     }
   } else {
-    const name = cleanTag(change.name);
     if (!name) throw new PatchRejectedError('태그 이름을 입력해 주세요.');
     const aliases = [...new Set((change.aliases ?? []).map(cleanTag))];
     ops.push({
@@ -475,7 +546,7 @@ export function buildVocabPatch(
   return makePatch(graph, ops, {
     source: 'manual',
     eventId: 'manual:vocab',
-    idempotencyKey: `manual:vocab:${change.type}:${change.name}:${randomUUID()}`,
+    idempotencyKey: `manual:vocab:${change.type}:${name}:${randomUUID()}`,
     now,
   });
 }
@@ -499,4 +570,206 @@ export function suggestTagMerges(
     }
   }
   return suggestions;
+}
+
+// --- 지식베이스 전용 패치 빌더 ---------------------------------------------
+
+/** 기존 지식에 새 내용을 병합한다(새 노드를 만들지 않음, 0토큰). */
+export function buildMergePatch(
+  graph: MemoGraph,
+  targetId: string,
+  text: string,
+  options: { eventId?: string; source?: PatchSource; idempotencyKey?: string; now?: string } = {}
+): ConfirmedPatch {
+  const node = requireNode(graph, targetId);
+  const now = options.now ?? new Date().toISOString();
+  const merged = `${node.content.trim()}\n\n${text.trim()}`;
+  const inferred = inferCategories(graph, `${node.title} ${merged}`, { now });
+  const tags = [...new Set([...node.tags, ...inferTagNamesForMerge(graph, merged)])].slice(0, 6);
+  const ops: PatchOpResolved[] = [
+    {
+      op: 'update',
+      id: targetId,
+      set: {
+        content: merged,
+        summary: deriveSummary(merged),
+        categoryIds: [...new Set([...node.categoryIds, ...inferred.ids])].slice(0, 4),
+      },
+      expectRevision: node.revision,
+    },
+    { op: 'tag', id: targetId, add: tags, remove: [], expectRevision: node.revision },
+  ];
+  for (const category of inferred.created) {
+    ops.push({ op: 'setCategory', id: category.id, category: structuredClone(category) });
+  }
+  return makePatch(graph, ops, {
+    source: options.source ?? 'manual',
+    eventId: options.eventId ?? `manual:${targetId}`,
+    idempotencyKey: options.idempotencyKey ?? `manual:merge:${targetId}:${randomUUID()}`,
+    now,
+  });
+}
+
+function inferTagNamesForMerge(graph: MemoGraph, text: string): string[] {
+  const lower = text.toLowerCase();
+  const found = Object.entries(graph.tags)
+    .filter(([official, def]) =>
+      [official, ...def.aliases].some((name) => lower.includes(name.toLowerCase()))
+    )
+    .map(([official]) => official);
+  if (found.length === 0) found.push(...extractTopics(text).slice(0, 2));
+  return found;
+}
+
+/** 지식/할일/계정정보 성격을 명시적으로 바꾼다(사용자 실수로 생긴 done 지식 복구). */
+export function buildClassifyPatch(
+  graph: MemoGraph,
+  id: string,
+  kind: 'note' | 'task' | 'credential',
+  status?: 'open' | 'done' | 'archived',
+  now?: string
+): ConfirmedPatch {
+  const node = requireNode(graph, id);
+  const set: Record<string, unknown> = { kind };
+  if (status) set.status = status;
+  else if (kind === 'note') set.status = 'open';
+  return makePatch(
+    graph,
+    [{ op: 'update', id, set: set as UpdateSet, expectRevision: node.revision }],
+    {
+      source: 'manual',
+      eventId: `manual:${id}`,
+      idempotencyKey: `manual:classify:${id}:${randomUUID()}`,
+      now,
+    }
+  );
+}
+
+export interface CategoryChange {
+  type: 'add' | 'rename' | 'move' | 'merge' | 'remove' | 'reclassify';
+  name?: string;
+  parentId?: string | null;
+  into?: string;
+  id?: string;
+  categoryIds?: string[];
+}
+
+/** 카테고리 트리 변경을 패치로 기록한다. */
+export function buildCategoryPatch(
+  graph: MemoGraph,
+  change: CategoryChange,
+  now = new Date().toISOString()
+): ConfirmedPatch {
+  const name = change.name ?? '';
+  if (!name && change.type !== 'reclassify') {
+    throw new PatchRejectedError('카테고리 이름을 입력해 주세요.');
+  }
+  const ops: PatchOpResolved[] = [];
+  if (change.type === 'add') {
+    const result = ensureCategory(graph, name, {
+      parentId: change.parentId ?? null,
+      source: 'manual',
+      now,
+    });
+    ops.push({ op: 'setCategory', id: result.category.id, category: result.category });
+  } else if (change.type === 'rename') {
+    const found = findCategoryByName(graph, name);
+    if (!found) throw new PatchRejectedError(`카테고리를 찾을 수 없어요: ${name}`);
+    ops.push({
+      op: 'setCategory',
+      id: found.id,
+      category: {
+        ...found,
+        name: cleanTag(change.into ?? name),
+        source: 'manual',
+        updatedAt: now,
+      },
+    });
+  } else if (change.type === 'move') {
+    const found = findCategoryByName(graph, name);
+    if (!found) throw new PatchRejectedError(`카테고리를 찾을 수 없어요: ${name}`);
+    const moved = moveCategory(graph, found.id, change.parentId ?? null);
+    ops.push({
+      op: 'setCategory',
+      id: found.id,
+      category: { ...moved.categories[found.id], updatedAt: now },
+    });
+  } else if (change.type === 'merge') {
+    const from = findCategoryByName(graph, name);
+    const into = findCategoryByName(graph, change.into ?? '');
+    if (!from || !into) throw new PatchRejectedError('병합할 카테고리를 찾을 수 없어요.');
+    const merged = mergeCategory(graph, from.id, into.id);
+    for (const category of Object.values(merged.categories)) {
+      if (JSON.stringify(category) !== JSON.stringify(graph.categories[category.id])) {
+        ops.push({ op: 'setCategory', id: category.id, category: structuredClone(category) });
+      }
+    }
+    ops.push({ op: 'setCategory', id: from.id, category: null });
+    for (const node of Object.values(merged.nodes)) {
+      if (JSON.stringify(node.categoryIds) !== JSON.stringify(graph.nodes[node.id].categoryIds)) {
+        ops.push({
+          op: 'update',
+          id: node.id,
+          set: { categoryIds: node.categoryIds },
+          expectRevision: node.revision,
+        });
+      }
+    }
+  } else if (change.type === 'remove') {
+    const found = findCategoryByName(graph, name);
+    if (!found) throw new PatchRejectedError(`카테고리를 찾을 수 없어요: ${name}`);
+    for (const category of Object.values(graph.categories)) {
+      if (category.parentId === found.id) {
+        ops.push({
+          op: 'setCategory',
+          id: category.id,
+          category: { ...category, parentId: found.parentId, updatedAt: now },
+        });
+      }
+    }
+    for (const node of Object.values(graph.nodes)) {
+      if (node.categoryIds.includes(found.id)) {
+        ops.push({
+          op: 'update',
+          id: node.id,
+          set: { categoryIds: node.categoryIds.filter((id) => id !== found.id) },
+          expectRevision: node.revision,
+        });
+      }
+    }
+    ops.push({ op: 'setCategory', id: found.id, category: null });
+  } else {
+    // reclassify: 노드의 카테고리 경로를 직접 지정
+    const id = change.id;
+    if (!id) throw new PatchRejectedError('노드 ID가 필요해요.');
+    const node = requireNode(graph, id);
+    const ids = (change.categoryIds ?? []).map((name) =>
+      resolveManualCategory(graph, name, ops, now)
+    );
+    ops.unshift({
+      op: 'update',
+      id,
+      set: { categoryIds: [...new Set(ids)] },
+      expectRevision: node.revision,
+    });
+  }
+  return makePatch(graph, ops, {
+    source: 'manual',
+    eventId: 'manual:category',
+    idempotencyKey: `manual:category:${change.type}:${name}:${randomUUID()}`,
+    now,
+  });
+}
+
+function resolveManualCategory(
+  graph: MemoGraph,
+  name: string,
+  ops: PatchOpResolved[],
+  now: string
+): string {
+  const found = findCategoryByName(graph, name);
+  if (found) return found.id;
+  const result = ensureCategory(graph, name, { source: 'manual', now });
+  ops.push({ op: 'setCategory', id: result.category.id, category: result.category });
+  return result.category.id;
 }
