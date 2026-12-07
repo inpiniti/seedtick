@@ -3,6 +3,7 @@
   "rewrites": [
     {
       "source": "/r",
+      "missing": [{ "type": "query", "key": "direct" }],
       "has": [
         {
           "type": "header",
@@ -14,6 +15,7 @@
     },
     {
       "source": "/r/",
+      "missing": [{ "type": "query", "key": "direct" }],
       "has": [
         {
           "type": "header",
