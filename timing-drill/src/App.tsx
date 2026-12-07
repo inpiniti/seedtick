@@ -24,7 +24,6 @@ import { LeaderboardModal } from "./components/LeaderboardModal";
 import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
-import { VerdictStamp } from "./components/VerdictStamp";
 import { Week52Gauge } from "./components/Week52Gauge";
 import { gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
 import { playSfx, readSoundPreference, setSfxEnabled } from "./motion/sfx";
@@ -1216,15 +1215,12 @@ export default function App() {
               }}
               toolbarStatus={<LiveHud {...hudProps} active={holding} />}
               overlay={
-                <>
-                  <ChartFxOverlay
-                    bridgeRef={chartBridgeRef}
-                    fx={fx}
-                    active={phase === "playing" || phase === "long"}
-                    tone={hudTone}
-                  />
-                  <VerdictStamp result={result} visible={revealed} />
-                </>
+                <ChartFxOverlay
+                  bridgeRef={chartBridgeRef}
+                  fx={fx}
+                  active={phase === "playing" || phase === "long"}
+                  tone={hudTone}
+                />
               }
             />
           </section>
