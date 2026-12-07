@@ -8,6 +8,7 @@ import pytest
 
 from app.domains.timing.service import TimingService
 from app.domains.timing.token import TOKEN_TTL_SECONDS, issue_game_token, verify_game_token
+from app.infrastructure.supabase_repo import supabase_repo
 
 ET = ZoneInfo("America/New_York")
 
@@ -52,6 +53,10 @@ def service(monkeypatch):
     svc = TimingService()
     svc._local_records.clear()
     monkeypatch.setattr("app.domains.timing.service.supabase_repo.is_connected", lambda: False)
+    # 로컬 .env 클라이언트가 기록을 쓰지 않게 해 순위표 테스트를 격리한다.
+    monkeypatch.setattr(supabase_repo, "insert_timing_record", lambda row: None)
+    monkeypatch.setattr(supabase_repo, "get_timing_record", lambda game_id: None)
+    monkeypatch.setattr(supabase_repo, "list_timing_records", lambda years, since=None: [])
     return svc
 
 
@@ -82,7 +87,7 @@ async def test_game_session_signed_and_round_updates_it(service):
     assert created.game.rounds_played == 1
     assert created.game.capital_krw == session.initial_capital_krw
 
-    viewed = service.decide(created.round_id, "PASS", now=service._rounds[created.round_id].created_at + 3)
+    viewed = await service.decide(created.round_id, "PASS", now=service._rounds[created.round_id].created_at + 3)
     assert viewed.game is not None
     assert viewed.game.cumulative_days >= 3
     assert verify_game_token(viewed.game.game_token)["days"] == viewed.game.cumulative_days

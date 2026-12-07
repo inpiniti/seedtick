@@ -881,6 +881,52 @@ class SupabaseRepo:
             logger.warning(f"[Supabase] timing_records 리더보드 조회 실패 ({years}년): {e}")
             return []
 
+    # ── 타이밍 드릴 진행 중 라운드 스냅샷 ──────────────────────────
+    # 캔들 전체가 아니라 재생성에 필요한 메타데이터만 저장한다. 쓰기는 라운드
+    # 생성·매수·종료 시점에만 일어난다 (250ms view 폴링마다 쓰지 않는다).
+    def get_timing_active_round(self, round_id: str) -> dict | None:
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_active_rounds")
+                .select("*")
+                .eq("round_id", round_id)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_active_rounds 조회 실패 ({round_id}): {e}")
+            return None
+
+    def upsert_timing_active_round(self, row: dict) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._client.table("timing_active_rounds").upsert(
+                row, on_conflict="round_id"
+            ).execute()
+            return True
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_active_rounds 저장 실패 ({row.get('round_id')}): {e}")
+            return False
+
+    def delete_timing_active_round(self, round_id: str) -> bool:
+        if not self._client:
+            return False
+        try:
+            res = (
+                self._client.table("timing_active_rounds")
+                .delete()
+                .eq("round_id", round_id)
+                .execute()
+            )
+            return bool(res.data)
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_active_rounds 삭제 실패 ({round_id}): {e}")
+            return False
+
 
 supabase_repo = SupabaseRepo()
 

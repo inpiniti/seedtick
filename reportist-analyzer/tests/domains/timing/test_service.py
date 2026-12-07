@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.domains.timing.errors import RoundAlreadyEndedError, RoundStateError
 from app.domains.timing.service import TimingService
 from app.domains.timing.session import PLAY_TIME_BASE, first_52w_index, week52_range
 
@@ -91,7 +92,7 @@ async def test_buy_then_sell_reveals_future(service):
     rid = created.round_id
     base = state.created_at
 
-    viewed = service.view(rid, now=base + 2)
+    viewed = await service.view(rid, now=base + 2)
     assert len(viewed.new_bars) == 2
     assert viewed.new_bars[0].label == "T+1"
     assert viewed.new_bars[0].time == PLAY_TIME_BASE + state.decision_idx + 1
@@ -99,14 +100,14 @@ async def test_buy_then_sell_reveals_future(service):
     assert viewed.result is None
     assert viewed.status == "playing"
 
-    with pytest.raises(ValueError):
-        service.decide(rid, "SELL", now=base + 3)
+    with pytest.raises(RoundStateError):
+        await service.decide(rid, "SELL", now=base + 3)
 
-    bought = service.decide(rid, "BUY", now=base + 3)
+    bought = await service.decide(rid, "BUY", now=base + 3)
     assert bought.status == "long"
     assert state.entry_price == round(state.bars[state.decision_idx + 3].close, 2)
 
-    sold = service.decide(rid, "SELL", now=base + 10)
+    sold = await service.decide(rid, "SELL", now=base + 10)
     assert sold.status == "revealed"
     assert sold.result is not None
     assert sold.result.action == "SELL"
@@ -123,7 +124,7 @@ async def test_buy_then_sell_reveals_future(service):
     assert len(sold.result.reveal_bars) == len(state.bars)
     assert sold.result.reveal_bars[0].time == state.bars[0].time
 
-    after = service.view(rid, now=base + 20)
+    after = await service.view(rid, now=base + 20)
     assert after.new_bars == []
     assert after.result is not None
 
@@ -134,7 +135,7 @@ async def test_pass_reveals_future_without_entry(service):
     state = service._rounds[created.round_id]
     base = state.created_at
 
-    passed = service.decide(created.round_id, "PASS", now=base + 5)
+    passed = await service.decide(created.round_id, "PASS", now=base + 5)
     assert passed.status == "revealed"
     assert passed.result is not None
     assert passed.result.action == "PASS"
@@ -144,8 +145,8 @@ async def test_pass_reveals_future_without_entry(service):
     assert passed.result.game_days == 6
     assert passed.result.future_bars
 
-    with pytest.raises(ValueError):
-        service.decide(created.round_id, "BUY", now=base + 6)
+    with pytest.raises(RoundAlreadyEndedError):
+        await service.decide(created.round_id, "BUY", now=base + 6)
 
 
 @pytest.mark.asyncio
@@ -155,7 +156,7 @@ async def test_auto_close_at_end_of_data(service):
     base = state.created_at
     total = state.end_idx - state.decision_idx
 
-    result = service.view(created.round_id, now=base + total + 5)
+    result = await service.view(created.round_id, now=base + total + 5)
     assert result.status == "revealed"
     assert result.result is not None
     assert result.result.action == "AUTO_PASS"
@@ -169,9 +170,9 @@ async def test_server_clock_does_not_duplicate_bars(service):
     state = service._rounds[created.round_id]
     base = state.created_at
 
-    first = service.view(created.round_id, now=base + 4)
-    second = service.view(created.round_id, now=base + 4)
-    third = service.view(created.round_id, now=base + 6)
+    first = await service.view(created.round_id, now=base + 4)
+    second = await service.view(created.round_id, now=base + 4)
+    third = await service.view(created.round_id, now=base + 6)
 
     assert len(first.new_bars) == 4
     assert second.new_bars == []
@@ -189,8 +190,8 @@ async def test_round_uses_client_capital_and_slippage(service):
     assert created.capital_krw == 5_000_000
     assert created.slippage_pct == 0.5
 
-    service.decide(created.round_id, "BUY", now=base + 2)
-    sold = service.decide(created.round_id, "SELL", now=base + 5)
+    await service.decide(created.round_id, "BUY", now=base + 2)
+    sold = await service.decide(created.round_id, "SELL", now=base + 5)
     result = sold.result
     assert result is not None
     assert result.entry_fill_price == round(state.entry_price * 1.005, 2)
@@ -265,7 +266,7 @@ async def test_daily_round_gauge_rolls_with_cursor(monkeypatch):
     assert start_range is not None
     assert (created.week52_low, created.week52_high) == start_range
 
-    advanced = svc.view(created.round_id, now=state.created_at + 2)
+    advanced = await svc.view(created.round_id, now=state.created_at + 2)
     moved_range = week52_range(state.bars, state.cursor)
     assert moved_range is not None
     assert (advanced.week52_low, advanced.week52_high) == moved_range
@@ -358,7 +359,7 @@ async def test_speed_modes_affect_server_clock(service, mode, speed_ms, expected
     assert state.speed_ms == speed_ms
 
     # 4초가 흘렀을 때 진행되는 봉 수가 속도별로 달라야 한다.
-    viewed = service.view(created.round_id, now=base + 4)
+    viewed = await service.view(created.round_id, now=base + 4)
     assert len(viewed.new_bars) == expected_bars
 
 
@@ -373,18 +374,18 @@ async def test_manual_mode_only_advances_on_demand(service):
     assert state.is_manual
 
     # 시간이 아무리 흘러도 봉이 저절로 오지 않는다.
-    idle = service.view(created.round_id, now=base + 60)
+    idle = await service.view(created.round_id, now=base + 60)
     assert idle.new_bars == []
     assert idle.elapsed_bars == 0
     assert idle.remaining_bars == state.end_idx - state.decision_idx
 
-    first = service.advance(created.round_id)
+    first = await service.advance(created.round_id)
     assert len(first.new_bars) == 1
     assert first.new_bars[0].label == "T+1"
     assert first.elapsed_bars == 1
     assert first.current_time == "T+1"
 
-    second = service.view(created.round_id, now=base + 120)
+    second = await service.view(created.round_id, now=base + 120)
     assert second.new_bars == []
     assert second.elapsed_bars == 1
 
@@ -396,7 +397,7 @@ async def test_manual_mode_auto_closes_at_last_bar(service):
 
     steps = 0
     while True:
-        result = service.advance(created.round_id)
+        result = await service.advance(created.round_id)
         steps += 1
         if result.status == "revealed":
             break
@@ -411,11 +412,11 @@ async def test_manual_mode_auto_closes_at_last_bar(service):
 @pytest.mark.asyncio
 async def test_manual_buy_then_last_bar_auto_sells(service):
     created = await service.create_round(market="US", rng=random.Random(7), mode="manual")
-    bought = service.decide(created.round_id, "BUY")
+    bought = await service.decide(created.round_id, "BUY")
     assert bought.status == "long"
 
     while bought.status != "revealed":
-        bought = service.advance(created.round_id)
+        bought = await service.advance(created.round_id)
 
     assert bought.result is not None
     assert bought.result.action == "AUTO_SELL"
@@ -492,7 +493,7 @@ async def test_global_market_round_keeps_market_and_fx_rate(monkeypatch):
     state = svc._rounds[created.round_id]
 
     assert created.fx_rate == 9.2
-    revealed = svc.decide(created.round_id, "PASS", now=state.created_at + 3)
+    revealed = await svc.decide(created.round_id, "PASS", now=state.created_at + 3)
     assert revealed.result is not None
     assert revealed.result.identity is not None
     assert revealed.result.identity.symbol == "7203.T"
@@ -502,5 +503,5 @@ async def test_global_market_round_keeps_market_and_fx_rate(monkeypatch):
 @pytest.mark.asyncio
 async def test_advance_rejected_in_auto_mode(service):
     created = await service.create_round(market="US", rng=random.Random(7), mode="3s")
-    with pytest.raises(ValueError):
-        service.advance(created.round_id)
+    with pytest.raises(RoundStateError):
+        await service.advance(created.round_id)

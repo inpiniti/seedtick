@@ -186,6 +186,43 @@ h2 {
   border-radius: 4px;
 }
 
+/* 라운드 연결이 끊기거나 세션이 만료됐을 때의 복구 화면. */
+.recovery-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  padding: 36px 24px;
+  text-align: center;
+}
+
+.recovery-card h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.recovery-card p {
+  max-width: 460px;
+  margin: 0 auto 20px;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.header-home {
+  min-height: 36px;
+  padding: 0 14px;
+}
+
 .start-card,
 .skeleton-card,
 .round-head,

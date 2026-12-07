@@ -4,7 +4,9 @@
 비즈니스 로직은 TimingService에만 둔다.
 """
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 
+from app.domains.timing.errors import TimingError
 from app.domains.timing.models import (
     BenchmarkResponse,
     BenchmarksResponse,
@@ -23,6 +25,18 @@ from app.domains.timing.models import (
 from app.domains.timing.service import timing_service
 
 router = APIRouter(prefix="/api/timing", tags=["timing"])
+
+
+def _timing_error(exc: TimingError) -> JSONResponse:
+    """도메인 예외를 ``detail`` 문자열 + ``code`` 구조로 응답한다.
+
+    기존 클라이언트는 ``detail``만 읽으므로 하위 호환을 유지하고, 새 클라이언트는
+    ``code``로 라운드 소실/세션 만료를 구분해 복구 UX를 결정한다.
+    """
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message, "code": exc.code},
+    )
 
 
 @router.get(
@@ -71,6 +85,8 @@ async def create_round(request: RoundRequest | None = None) -> RoundCreated:
             mode=mode,
             game_token=game_token,
         )
+    except TimingError as exc:
+        return _timing_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -84,9 +100,9 @@ async def create_round(request: RoundRequest | None = None) -> RoundCreated:
 )
 async def advance_round(round_id: str) -> ViewResponse:
     try:
-        return timing_service.advance(round_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return await timing_service.advance(round_id)
+    except TimingError as exc:
+        return _timing_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -94,9 +110,9 @@ async def advance_round(round_id: str) -> ViewResponse:
 @router.get("/rounds/{round_id}/view", response_model=ViewResponse, summary="서버 시계 기준 새 봉 조회")
 async def view_round(round_id: str) -> ViewResponse:
     try:
-        return timing_service.view(round_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return await timing_service.view(round_id)
+    except TimingError as exc:
+        return _timing_error(exc)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -108,9 +124,9 @@ async def view_round(round_id: str) -> ViewResponse:
 )
 async def decide_round(round_id: str, request: DecisionRequest) -> ViewResponse:
     try:
-        return timing_service.decide(round_id, request.action)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return await timing_service.decide(round_id, request.action)
+    except TimingError as exc:
+        return _timing_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -121,6 +137,8 @@ async def decide_round(round_id: str, request: DecisionRequest) -> ViewResponse:
 async def create_record(request: RecordCreateRequest) -> RecordResponse:
     try:
         return await timing_service.save_record(request.game_token, request.nickname)
+    except TimingError as exc:
+        return _timing_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

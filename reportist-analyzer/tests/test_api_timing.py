@@ -52,6 +52,10 @@ def patched(monkeypatch):
     monkeypatch.setattr(timing_service, "_fetch_raw", fake_fetch)
     monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
     monkeypatch.setattr(supabase_repo, "is_connected", lambda: False)
+    # is_connected만 끄면 로컬 .env의 실제 클라이언트가 기록을 써 버려 로컬 순위표가 비게 된다.
+    monkeypatch.setattr(supabase_repo, "insert_timing_record", lambda row: None)
+    monkeypatch.setattr(supabase_repo, "get_timing_record", lambda game_id: None)
+    monkeypatch.setattr(supabase_repo, "list_timing_records", lambda years, since=None: [])
     timing_service._local_records.clear()
     timing_service._benchmark_cache = None
     timing_service._benchmarks_cache = None

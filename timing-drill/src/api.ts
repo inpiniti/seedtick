@@ -35,17 +35,56 @@ const sleep = (ms: number): Promise<void> =>
     window.setTimeout(resolve, ms);
   });
 
+/** 서버가 내려주는 구조화 오류 코드. 라운드 소실/세션 만료를 구분해 복구 UX를 정한다. */
+export type ApiErrorCode =
+  | "ROUND_NOT_FOUND"
+  | "ROUND_ALREADY_ENDED"
+  | "SESSION_EXPIRED"
+  | "UNKNOWN";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: ApiErrorCode;
+
+  constructor(message: string, status: number, code: ApiErrorCode) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isRoundLost(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === "ROUND_NOT_FOUND" || error.status === 404);
+}
+
+export function isRoundAlreadyEnded(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "ROUND_ALREADY_ENDED";
+}
+
+export function isSessionExpired(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "SESSION_EXPIRED";
+}
+
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
-async function readDetail(response: Response): Promise<string> {
+function codeOf(raw: string | undefined, status: number): ApiErrorCode {
+  if (raw === "ROUND_NOT_FOUND" || status === 404) return "ROUND_NOT_FOUND";
+  if (raw === "ROUND_ALREADY_ENDED") return "ROUND_ALREADY_ENDED";
+  if (raw === "SESSION_EXPIRED") return "SESSION_EXPIRED";
+  return "UNKNOWN";
+}
+
+async function readError(response: Response): Promise<{ message: string; code: ApiErrorCode }> {
   try {
-    const body = (await response.json()) as { detail?: string };
-    return body.detail ?? "";
+    const body = (await response.json()) as { detail?: string | { message?: string }; code?: string };
+    const detail = typeof body.detail === "string" ? body.detail : body.detail?.message ?? "";
+    return { message: detail || SERVER_ERROR, code: codeOf(body.code, response.status) };
   } catch {
     // 오류 응답에 본문이 없을 수도 있어요.
-    return "";
+    return { message: SERVER_ERROR, code: codeOf(undefined, response.status) };
   }
 }
 
@@ -76,8 +115,8 @@ async function request<T>(
           failure = new Error("서버 응답을 읽지 못했어요. 잠시 뒤에 다시 시도해 주세요.");
         }
       } else {
-        const detail = await readDetail(response);
-        failure = new Error(detail || SERVER_ERROR);
+        const { message, code } = await readError(response);
+        failure = new ApiError(message || SERVER_ERROR, response.status, code);
         retryable = isRetryableStatus(response.status);
       }
     } catch {

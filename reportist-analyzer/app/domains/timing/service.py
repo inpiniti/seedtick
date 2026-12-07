@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import random
@@ -16,6 +17,12 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from app.domains.screener.chart_service import ChartService
+from app.domains.timing.errors import (
+    GameSessionExpiredError,
+    RoundAlreadyEndedError,
+    RoundNotFoundError,
+    RoundStateError,
+)
 from app.domains.timing.grading import (
     CHALLENGE_YEARS,
     ChallengeYears,
@@ -93,10 +100,20 @@ FX_RATE_KRW: dict[Market, float] = {
     "BR": 250.0, "MX": 70.0, "ZA": 75.0, "ID": 0.083, "TR": 38.0,
     "NZ": 820.0,
 }
-ROUND_TTL_SECONDS = 1800
+# 활성 라운드는 마지막 접근 시점부터 2시간 동안 유지한다. 생성 시점 기준 30분 TTL은
+# 일봉 라운드(480봉 이상)를 3s·수동 모드에서 정상 플레이 중에도 삭제했다.
+ACTIVE_ROUND_IDLE_TTL_SECONDS = 2 * 60 * 60
+# 종료된 라운드는 해답을 받은 뒤 인플라이트 폴링을 정리할 정도만 남긴다.
+REVEALED_ROUND_TTL_SECONDS = 120
+# 구버전 호환용 별칭.
+ROUND_TTL_SECONDS = ACTIVE_ROUND_IDLE_TTL_SECONDS
+# Supabase 스냅샷 유효 기간(게임 토큰 TTL과 동일).
+ROUND_SNAPSHOT_TTL_SECONDS = TOKEN_TTL_SECONDS
 # 전 세계 유니버스에서는 상장 역사가 짧은 종목도 섞이므로 후보를 더 많이 본다.
 MAX_ROUND_CANDIDATES = 12
-MAX_ROUNDS = 200
+MAX_ROUNDS = 500
+# 초과 시 한 번에 정리하는 여유분.
+ROUND_EVICTION_MARGIN = 20
 RAW_CACHE_TTL_SECONDS = 3600
 RAW_CACHE_MAX = 120
 
@@ -151,6 +168,14 @@ class RoundState:
     is_manual: bool = False
     # 무로그인 챌린지 세션(서명된 상태). 없으면 기존 자유 연습 모드다.
     game: dict | None = None
+    # 유휴 TTL 기준 시각. view·advance·decide가 호출될 때마다 갱신한다.
+    last_accessed_at: float = 0.0
+    # 스냅샷 복원 시 Yahoo 재조회에 필요한 기간 문자열.
+    range_period: str = "10y"
+
+    def __post_init__(self) -> None:
+        if self.last_accessed_at <= 0:
+            self.last_accessed_at = self.created_at
 
 
 class TimingService:
@@ -158,6 +183,8 @@ class TimingService:
 
     def __init__(self) -> None:
         self._rounds: dict[str, RoundState] = {}
+        # 같은 라운드에 대한 동시 복원 요청을 하나로 합친다(single-flight).
+        self._hydration_locks: dict[str, asyncio.Lock] = {}
         self._raw_cache: dict[RawCacheKey, tuple[float, dict]] = {}
         self._benchmark_cache: tuple[float, BenchmarkResponse] | None = None
         self._benchmarks_cache: tuple[float, BenchmarksResponse] | None = None
@@ -198,7 +225,7 @@ class TimingService:
         """
         game = verify_game_token(game_token)
         if game_token and game is None:
-            raise ValueError("게임 세션이 만료됐어요. 새 챌린지를 시작해 주세요.")
+            raise GameSessionExpiredError()
         if game:
             # 서명된 상태가 우선이다. 클라이언트가 모드·자산을 바꿔 보내도 무시한다.
             mode = game["mode"]
@@ -256,6 +283,7 @@ class TimingService:
             raise ValueError(f"라운드를 만들 종목을 찾지 못했어요: {last_error}")
 
         round_id = uuid.uuid4().hex[:12]
+        now = time.monotonic()
         state = RoundState(
             round_id=round_id,
             symbol=symbol,
@@ -268,7 +296,8 @@ class TimingService:
             decision_idx=start_idx,
             cursor=start_idx,
             end_idx=len(bars) - 1,
-            created_at=time.monotonic(),
+            created_at=now,
+            last_accessed_at=now,
             capital_krw=int(game["capital"]) if game else (
                 capital_krw if capital_krw is not None else CAPITAL_KRW
             ),
@@ -276,13 +305,14 @@ class TimingService:
             speed_ms=speed_ms,
             is_manual=(mode == "manual"),
             game=dict(game) if game else None,
+            range_period=range_period,
         )
         self._rounds[round_id] = state
         if game:
             self._touch_game(state)
+        self._save_snapshot(state)
         if len(self._rounds) > MAX_ROUNDS:
-            for old_id in sorted(self._rounds, key=lambda rid: self._rounds[rid].created_at)[:20]:
-                self._rounds.pop(old_id, None)
+            self._evict_rounds(len(self._rounds) - MAX_ROUNDS + ROUND_EVICTION_MARGIN)
 
         decision_bar = bars[start_idx]
         week52 = week52_range(bars, start_idx) if interval == "1d" else None
@@ -454,19 +484,192 @@ class TimingService:
             },
         )
 
-    def _get_round(self, round_id: str) -> RoundState:
+    async def _get_round(self, round_id: str) -> RoundState:
+        """메모리에서 찾고, 없으면 Supabase 스냅샷을 지연 복원한다."""
+        now = time.monotonic()
+        self._purge(now)
         state = self._rounds.get(round_id)
-        if state is None:
-            raise KeyError("라운드를 찾지 못했어요. 새로 시작해 주세요.")
-        return state
+        if state is not None:
+            state.last_accessed_at = now
+            return state
+        return await self._restore_round(round_id)
 
     def _purge(self, now: float) -> None:
-        expired = [
-            rid for rid, state in self._rounds.items()
-            if now - state.created_at > ROUND_TTL_SECONDS
-        ]
+        expired: list[str] = []
+        for rid, state in self._rounds.items():
+            ttl = (
+                REVEALED_ROUND_TTL_SECONDS
+                if state.status == "revealed"
+                else ACTIVE_ROUND_IDLE_TTL_SECONDS
+            )
+            if now - state.last_accessed_at > ttl:
+                expired.append(rid)
         for rid in expired:
             self._rounds.pop(rid, None)
+            supabase_repo.delete_timing_active_round(rid)
+
+    def _evict_rounds(self, count: int) -> None:
+        """종료 라운드를 먼저, 그 다음 오래 접근하지 않은 활성 라운드를 축출한다."""
+        if count <= 0:
+            return
+        ordered = sorted(
+            self._rounds,
+            key=lambda rid: (
+                0 if self._rounds[rid].status == "revealed" else 1,
+                self._rounds[rid].last_accessed_at,
+            ),
+        )
+        for rid in ordered[:count]:
+            self._rounds.pop(rid, None)
+            supabase_repo.delete_timing_active_round(rid)
+
+    def _save_snapshot(self, state: RoundState) -> None:
+        """재생성에 필요한 메타데이터만 저장한다(폴링마다 쓰지 않는다)."""
+        if not supabase_repo.is_connected() or state.status == "revealed":
+            return
+        cursor = min(state.cursor, state.end_idx)
+        game_token: str | None = None
+        if state.game:
+            game_token = self._game_tokens.get(state.game["gid"])
+            if not game_token:
+                game_token = issue_game_token(state.game)
+                self._game_tokens[state.game["gid"]] = game_token
+        epoch_now = int(time.time())
+        supabase_repo.upsert_timing_active_round(
+            {
+                "round_id": state.round_id,
+                "symbol": state.symbol,
+                "name": state.name,
+                "market": state.market,
+                "interval": state.interval,
+                "range_period": state.range_period,
+                "decision_ts": state.bars[state.decision_idx].time,
+                "cursor_ts": state.bars[cursor].time,
+                "entry_ts": (
+                    state.bars[state.entry_idx].time
+                    if state.entry_idx is not None
+                    else None
+                ),
+                "entry_price": state.entry_price,
+                "status": state.status,
+                "mode": state.mode,
+                "speed_ms": state.speed_ms,
+                "created_epoch": epoch_now,
+                "capital_krw": state.capital_krw,
+                "game_token": game_token,
+                "expires_at": epoch_now + ROUND_SNAPSHOT_TTL_SECONDS,
+            }
+        )
+
+    async def _restore_round(self, round_id: str) -> RoundState:
+        if not supabase_repo.is_connected():
+            raise RoundNotFoundError()
+        lock = self._hydration_locks.setdefault(round_id, asyncio.Lock())
+        async with lock:
+            state = self._rounds.get(round_id)
+            if state is not None:
+                state.last_accessed_at = time.monotonic()
+                return state
+            row = supabase_repo.get_timing_active_round(round_id)
+            if not row:
+                raise RoundNotFoundError()
+            if int(row.get("expires_at") or 0) < int(time.time()):
+                supabase_repo.delete_timing_active_round(round_id)
+                raise RoundNotFoundError()
+            restored = await self._state_from_snapshot(round_id, row)
+            if restored is None:
+                supabase_repo.delete_timing_active_round(round_id)
+                raise RoundNotFoundError()
+            self._rounds[round_id] = restored
+            return restored
+
+    async def _state_from_snapshot(self, round_id: str, row: dict) -> RoundState | None:
+        """스냅샷 + Yahoo 차트 1회로 RoundState를 다시 만든다."""
+        try:
+            status = str(row["status"])
+            if status not in ("playing", "long"):
+                return None
+            symbol = str(row["symbol"])
+            market: Market = row["market"]
+            interval: Interval = row["interval"]
+            cfg = INTERVALS[interval]
+            decision_ts = int(row["decision_ts"])
+            cursor_ts = int(row["cursor_ts"])
+            entry_ts = row.get("entry_ts")
+            if status == "long" and entry_ts is None:
+                return None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+        try:
+            raw = await self._fetch_raw(symbol, str(row["range_period"]), interval)
+            bars = (
+                parse_daily_bars(raw, market)
+                if interval == "1d"
+                else parse_bars(raw, market)
+            )
+        except Exception as exc:
+            logger.warning(f"[timing] 스냅샷 복원용 차트 조회 실패({round_id}, {symbol}): {exc}")
+            return None
+
+        index_of = {bar.time: i for i, bar in enumerate(bars)}
+        decision_idx = index_of.get(decision_ts)
+        cursor = index_of.get(cursor_ts)
+        entry_idx = index_of.get(int(entry_ts)) if entry_ts is not None else None
+        if (
+            decision_idx is None
+            or cursor is None
+            or decision_idx < 0
+            or cursor < decision_idx
+            or cursor >= len(bars)
+            or (status == "long" and entry_idx is None)
+        ):
+            return None
+
+        game_token = row.get("game_token")
+        game = verify_game_token(game_token)
+        if game:
+            self._game_tokens[game["gid"]] = game_token  # type: ignore[assignment]
+        mode: TimingMode = game["mode"] if game else row["mode"]
+        speed_ms = MODE_SPEED_MS[mode] if mode in MODE_SPEED_MS else int(row["speed_ms"])
+
+        daily_bars: list[TimingBar] = []
+        if cfg.get("daily_range"):
+            try:
+                raw_daily = await self._fetch_raw(symbol, cfg["daily_range"], "1d")
+                daily_bars = parse_daily_bars(raw_daily, market)
+            except Exception as exc:
+                logger.warning(f"[timing] 스냅샷 일봉 조회 실패({round_id}): {exc}")
+
+        # 자동 진행 시계를 이어간다. 복원 시점에 cursor까지 흘러간 것처럼 맞춘다.
+        now = time.monotonic()
+        created_at = now - max(0, cursor - decision_idx) * speed_ms / 1000
+        return RoundState(
+            round_id=round_id,
+            symbol=symbol,
+            name=str(row["name"]),
+            market=market,
+            interval=interval,
+            bars=bars,
+            daily_bars=daily_bars,
+            context_start=max(0, decision_idx - cfg["context"]),
+            decision_idx=decision_idx,
+            cursor=cursor,
+            end_idx=len(bars) - 1,
+            created_at=created_at,
+            last_accessed_at=now,
+            capital_krw=int(row["capital_krw"]),
+            status=status,  # type: ignore[arg-type]
+            entry_idx=entry_idx,
+            entry_price=(
+                float(row["entry_price"]) if row.get("entry_price") is not None else None
+            ),
+            mode=mode,
+            speed_ms=speed_ms,
+            is_manual=(mode == "manual"),
+            game=dict(game) if game else None,
+            range_period=str(row["range_period"]),
+        )
 
     def _allowed_idx(self, state: RoundState, now: float) -> int:
         if state.is_manual:
@@ -543,13 +746,16 @@ class TimingService:
         state.status = "revealed"
         state.result = result
         state.cursor = state.end_idx
+        state.last_accessed_at = time.monotonic()
         self._apply_result_to_game(state, result)
+        # 종료된 라운드는 복원 대상이 아니다. 남아 있으면 재시작 후 죽은 라운드가 부활한다.
+        supabase_repo.delete_timing_active_round(state.round_id)
         return result
 
     # ── 공개 API ─────────────────────────────────────────────────────
-    def view(self, round_id: str, now: float | None = None) -> ViewResponse:
+    async def view(self, round_id: str, now: float | None = None) -> ViewResponse:
         """서버 시계 기준 새 봉을 준다. 시간이 다하면 자동 청산하고 해답을 돌려준다."""
-        state = self._get_round(round_id)
+        state = await self._get_round(round_id)
         current_now = now if now is not None else time.monotonic()
         if state.status == "revealed":
             return self._response(state, [])
@@ -562,11 +768,11 @@ class TimingService:
         self._close_if_finished(state, allowed)
         return self._response(state, new_bars)
 
-    def advance(self, round_id: str) -> ViewResponse:
+    async def advance(self, round_id: str) -> ViewResponse:
         """수동 모드에서 다음 봉을 한 개 직접 진행한다."""
-        state = self._get_round(round_id)
+        state = await self._get_round(round_id)
         if not state.is_manual:
-            raise ValueError("자동 진행 라운드에서는 봉을 직접 넘길 수 없어요.")
+            raise RoundStateError("자동 진행 라운드에서는 봉을 직접 넘길 수 없어요.")
         if state.status == "revealed":
             return self._response(state, [])
 
@@ -580,16 +786,16 @@ class TimingService:
         self._close_if_finished(state, start)
         return self._response(state, new_bars)
 
-    def decide(
+    async def decide(
         self,
         round_id: str,
         action: Literal["BUY", "SELL", "PASS"],
         now: float | None = None,
     ) -> ViewResponse:
         """매수·매도·패스를 처리한다. 매도·패스에서만 미래를 공개한다."""
-        state = self._get_round(round_id)
+        state = await self._get_round(round_id)
         if state.status == "revealed":
-            raise ValueError("이미 끝난 라운드예요. 다음 라운드를 시작해 주세요.")
+            raise RoundAlreadyEndedError()
 
         current_now = now if now is not None else time.monotonic()
         allowed = self._allowed_idx(state, current_now)
@@ -599,19 +805,21 @@ class TimingService:
 
         if action == "BUY":
             if state.status != "playing":
-                raise ValueError("이미 매수했어요. 매도 또는 패스해 주세요.")
+                raise RoundStateError("이미 매수했어요. 매도 또는 패스해 주세요.")
             state.status = "long"
             state.entry_idx = allowed
             state.entry_price = round(state.bars[allowed].close, 2)
+            # 보유 중 라운드는 재배포 후에도 복원할 수 있도록 스냅샷을 갱신한다.
+            self._save_snapshot(state)
             return self._response(state, catchup)
 
         if action == "SELL":
             if state.status != "long":
-                raise ValueError("매수한 뒤에 매도할 수 있어요.")
+                raise RoundStateError("매수한 뒤에 매도할 수 있어요.")
             self._finalize(state, "SELL", allowed)
         else:
             if state.status != "playing":
-                raise ValueError("보유 중에는 패스할 수 없어요.")
+                raise RoundStateError("보유 중에는 패스할 수 없어요.")
             self._finalize(state, "PASS", allowed)
 
         return self._response(state, catchup)
@@ -691,7 +899,7 @@ class TimingService:
         """완주한 게임을 기록한다. 서명된 상태만 믿고 수익률은 서버가 다시 계산한다."""
         game = verify_game_token(game_token)
         if game is None:
-            raise ValueError("게임 세션이 만료됐어요. 새 챌린지를 시작해 주세요.")
+            raise GameSessionExpiredError()
         years: ChallengeYears = game["years"]
         if int(game["days"]) < int(game["target"]):
             raise ValueError("아직 챌린지를 완주하지 않았어요.")
@@ -751,7 +959,7 @@ class TimingService:
         """완주 기록의 닉네임만 수정한다 (토큰의 game_id와 경로가 같아야 한다)."""
         game = verify_game_token(game_token)
         if game is None or game["gid"] != game_id:
-            raise ValueError("게임 세션이 일치하지 않아요. 새로고침 뒤 다시 시도해 주세요.")
+            raise GameSessionExpiredError("게임 세션이 일치하지 않아요. 새로고침 뒤 다시 시도해 주세요.")
         name = normalize_nickname(nickname)
         row = supabase_repo.get_timing_record(game_id) if supabase_repo.is_connected() else None
         local = next((item for item in self._local_records if item["game_id"] == game_id), None)

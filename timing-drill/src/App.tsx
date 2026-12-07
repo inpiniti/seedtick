@@ -5,6 +5,9 @@ import {
   createRound,
   decide,
   fetchBenchmarks,
+  isRoundAlreadyEnded,
+  isRoundLost,
+  isSessionExpired,
   saveRecord,
   startGame,
   updateNickname,
@@ -34,6 +37,8 @@ import type {
 } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+/** 라운드 소실·세션 만료처럼 사용자가 직접 복구를 선택해야 하는 상태. */
+type Recovery = "round-lost" | "session-expired" | null;
 
 const MODES: { value: TimingMode; label: string; caption: string }[] = [
   { value: "1s", label: "1초", caption: "빠르게 감 잡기" },
@@ -147,6 +152,7 @@ export default function App() {
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<Recovery>(null);
   // 게임 시작 전에 고른 봉 진행 방식. 다음 라운드와 새로고침 후에도 유지한다.
   const [selectedMode, setSelectedMode] = usePersistedState<TimingMode>(
     "timing-drill:v1:mode",
@@ -197,6 +203,32 @@ export default function App() {
   // 오류 배너의 '다시 시도하기'가 실패한 요청을 다시 보내도록 한다.
   const retryRef = useRef<() => void>(() => {});
 
+  // 폴링·결정·수동 진행이 같은 응답 처리 로직을 공유한다.
+  const applyView = useCallback(
+    (res: ViewResponse) => {
+      if (res.new_bars.length > 0) {
+        setBars((previous) => [...previous, ...res.new_bars]);
+      }
+      if (res.result) setMarkers(buildResultMarkers(res.result));
+      if (res.game) setGameSession(res.game);
+      setView(res);
+      setPhase(res.status);
+    },
+    [setGameSession],
+  );
+
+  // 진행 상태만 종료하고 자산·일수·게임 세션은 유지한다(이어하기 가능).
+  const goHome = useCallback(() => {
+    setRecovery(null);
+    setRound(null);
+    setView(null);
+    setBars([]);
+    setMarkers([]);
+    setError(null);
+    setBusy(false);
+    setPhase("idle");
+  }, []);
+
   const benchmarkOf = useCallback(
     (years: ChallengeYears): BenchmarkInfo =>
       benchmarks.find((item) => item.years === years) ?? FALLBACK_BENCHMARKS[years],
@@ -207,6 +239,7 @@ export default function App() {
     async (session: GameSession | null, nextCapital: number) => {
       setPhase("loading");
       setError(null);
+      setRecovery(null);
       setRound(null);
       setView(null);
       setBars([]);
@@ -241,8 +274,13 @@ export default function App() {
         setBars(created.context_bars);
         setPhase("playing");
       } catch (err) {
-        retryRef.current = () => void launchRound(session, nextCapital);
-        setError(messageOf(err));
+        if (isSessionExpired(err)) {
+          setRecovery("session-expired");
+          setError(null);
+        } else {
+          retryRef.current = () => void launchRound(session, nextCapital);
+          setError(messageOf(err));
+        }
         setPhase("idle");
       }
     },
@@ -292,57 +330,91 @@ export default function App() {
 
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
+    if (recovery !== null) return;
     // 수동 모드는 서버 시계가 봉을 밀어주지 않으므로 폴링하지 않는다.
     if (round?.mode === "manual") return;
     const roundId = round?.round_id;
     if (!roundId) return;
 
     let cancelled = false;
+    let stopped = false;
     let inFlight = false;
     let failures = 0;
+    let timer = 0;
 
-    const poll = () => {
-      if (inFlight || cancelled) return;
+    const schedule = (delay: number) => {
+      if (!cancelled && !stopped) timer = window.setTimeout(tick, delay);
+    };
+
+    const tick = () => {
+      if (cancelled || stopped) return;
+      // 탭이 보이지 않으면 요청하지 않는다. 돌아오면 1초 뒤 재개한다.
+      if (document.visibilityState !== "visible") {
+        schedule(1000);
+        return;
+      }
+      if (inFlight) {
+        schedule(250);
+        return;
+      }
       inFlight = true;
       const seq = decisionSeqRef.current;
       void viewRound(roundId)
         .then((res) => {
-          if (cancelled || decisionSeqRef.current !== seq) return;
+          if (cancelled || stopped || decisionSeqRef.current !== seq) return;
           failures = 0;
           setError((current) => (current === POLL_ERROR ? null : current));
-          if (res.new_bars.length > 0) {
-            setBars((previous) => [...previous, ...res.new_bars]);
-          }
-          if (res.result) setMarkers(buildResultMarkers(res.result));
-          if (res.game) setGameSession(res.game);
-          setView(res);
-          setPhase(res.status);
+          applyView(res);
         })
-        .catch(() => {
-          if (cancelled) return;
-          // 폴링은 다음 주기에 자동으로 다시 시도한다. 연달아 실패할 때만 알려준다.
+        .catch((err: unknown) => {
+          if (cancelled || stopped || decisionSeqRef.current !== seq) return;
+          if (isRoundLost(err)) {
+            stopped = true;
+            setRecovery("round-lost");
+            setError(null);
+            return;
+          }
+          if (isSessionExpired(err)) {
+            stopped = true;
+            setRecovery("session-expired");
+            setError(null);
+            return;
+          }
+          if (isRoundAlreadyEnded(err)) {
+            // 종료 라운드에 대한 오래된 폴링이면 한 번 동기화한다.
+            void viewRound(roundId)
+              .then((res) => {
+                if (!cancelled && !stopped) applyView(res);
+              })
+              .catch(() => {
+                failures += 1;
+                if (failures === 4) setError(POLL_ERROR);
+              });
+            return;
+          }
+          // 일시적 실패는 백오프하며 계속 폴링한다.
           failures += 1;
           if (failures === 4) {
+            setError(POLL_ERROR);
             retryRef.current = () => {
               failures = 0;
               setError(null);
-              poll();
+              schedule(0);
             };
-            setError(POLL_ERROR);
           }
         })
         .finally(() => {
           inFlight = false;
+          schedule(Math.min(250 * 2 ** Math.min(failures, 4), 4000));
         });
     };
 
-    const timer = window.setInterval(poll, 250);
-
+    schedule(0);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, [phase, round?.round_id, round?.mode, setGameSession]);
+  }, [phase, recovery, round?.round_id, round?.mode, applyView]);
 
   const result = view?.result ?? null;
 
@@ -429,9 +501,25 @@ export default function App() {
       // 매수는 "long"을 유지해야 봉이 계속 흐르고 매도 버튼이 활성화된다.
       setPhase(res.status);
     } catch (err) {
-      // 라운드를 버리지 않고 실패한 결정만 다시 시도할 수 있게 한다.
-      retryRef.current = () => void handleDecide(action);
-      setError(messageOf(err));
+      if (isRoundLost(err)) {
+        setRecovery("round-lost");
+        setError(null);
+      } else if (isSessionExpired(err)) {
+        setRecovery("session-expired");
+        setError(null);
+      } else if (isRoundAlreadyEnded(err)) {
+        // 서버가 이미 종료한 라운드면 최신 상태를 한 번 받아 화면을 맞춘다.
+        void viewRound(round.round_id)
+          .then((res) => applyView(res))
+          .catch(() => {
+            retryRef.current = () => void handleDecide(action);
+            setError(messageOf(err));
+          });
+      } else {
+        // 라운드를 버리지 않고 실패한 결정만 다시 시도할 수 있게 한다.
+        retryRef.current = () => void handleDecide(action);
+        setError(messageOf(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -453,8 +541,23 @@ export default function App() {
       setView(res);
       setPhase(res.status);
     } catch (err) {
-      retryRef.current = () => void handleAdvance();
-      setError(messageOf(err));
+      if (isRoundLost(err)) {
+        setRecovery("round-lost");
+        setError(null);
+      } else if (isSessionExpired(err)) {
+        setRecovery("session-expired");
+        setError(null);
+      } else if (isRoundAlreadyEnded(err)) {
+        void viewRound(round.round_id)
+          .then((res) => applyView(res))
+          .catch(() => {
+            retryRef.current = () => void handleAdvance();
+            setError(messageOf(err));
+          });
+      } else {
+        retryRef.current = () => void handleAdvance();
+        setError(messageOf(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -515,6 +618,11 @@ export default function App() {
           >
             순위표
           </button>
+          {(phase === "playing" || phase === "long" || phase === "revealed" || recovery) && (
+            <button type="button" className="action-button secondary header-home" onClick={goHome}>
+              처음으로
+            </button>
+          )}
         </div>
       </header>
 
@@ -544,6 +652,34 @@ export default function App() {
         />
       </div>
 
+      {recovery ? (
+        <section className="recovery-card" role="alert">
+          <h2>
+            {recovery === "round-lost" ? "진행하던 라운드 연결이 끊어졌어요" : "게임 세션이 만료됐어요"}
+          </h2>
+          <p>
+            {recovery === "round-lost"
+              ? "지금까지 쌓은 자산과 누적 일수는 그대로 유지돼요. 이어서 새 라운드를 시작할게요."
+              : "보안을 위해 새 챌린지를 시작해 주세요. 순위표는 그대로 남아 있어요."}
+          </p>
+          <div className="recovery-actions">
+            <button
+              type="button"
+              className="action-button primary"
+              onClick={() => {
+                if (recovery === "round-lost") void startRound();
+                else void startNewGame();
+              }}
+            >
+              {recovery === "round-lost" ? "새 라운드 시작하기" : "새 챌린지 시작하기"}
+            </button>
+            <button type="button" className="action-button secondary" onClick={goHome}>
+              처음으로
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
@@ -732,6 +868,7 @@ export default function App() {
                 <DecisionBar
                   status={holding ? "long" : "playing"}
                   busy={busy}
+                  disabled={recovery !== null}
                   slippagePct={slippagePct}
                   mode={round.mode}
                   onDecide={(action) => void handleDecide(action)}
@@ -740,6 +877,9 @@ export default function App() {
               </>
             )}
           </div>
+        </>
+      )}
+
         </>
       )}
 
