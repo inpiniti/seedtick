@@ -2510,10 +2510,59 @@ kbd {
   from { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); }
   to { box-shadow: 0 0 28px rgba(255, 181, 71, 0.5); }
 }
+/* 접힌 HUD: 차트 위를 비우고 툴바 왼쪽에 작은 알약으로 붙는다. */
+.hud-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 4px 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hud-dock-label {
+  color: var(--muted);
+  font-weight: 600;
+}
+.hud-dock-pct {
+  font-size: 12px;
+  font-weight: 800;
+}
+.hud-dock.up .hud-dock-pct { color: #6fe6b8; }
+.hud-dock.down .hud-dock-pct { color: #ff97a4; }
+
+/* HUD 안의 접기·펼치기 버튼만 포인터 이벤트를 받아 차트 조작은 그대로 통과시킨다. */
+.hud-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 0.15s, color 0.15s, transform 0.1s;
+}
+.hud-toggle:hover { background: rgba(77, 141, 255, 0.14); color: var(--text); }
+.hud-toggle:active { transform: scale(0.92); }
+.hud-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
 .hud-head {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 .hud-beat {
   width: 7px;

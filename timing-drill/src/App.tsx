@@ -255,6 +255,12 @@ export default function App() {
   // 오류 배너의 '다시 시도하기'가 실패한 요청을 다시 보내도록 한다.
   const retryRef = useRef<() => void>(() => {});
 
+  // 보유 중 HUD를 접어두면 다음 라운드·새로고침 후에도 툴바에 작게 유지한다.
+  const [hudCollapsed, setHudCollapsed] = usePersistedState<boolean>(
+    "timing-drill:v2:hud-collapsed",
+    false,
+    (value): value is boolean => typeof value === "boolean",
+  );
   // ── 모션 레이어 상태 (서버 상태·세션 복구 로직과 완전히 분리) ──
   const [soundOn, setSoundOn] = useState(readSoundPreference);
   const [fx, setFx] = useState<FxEvent | null>(null);
@@ -904,6 +910,15 @@ export default function App() {
       : 0;
   const holdingKrw = holding ? (capitalKrw * holdingPct) / 100 : 0;
   const hudTone = holdingPct > 0 ? "up" : holdingPct < 0 ? "down" : "";
+  const hudProps = {
+    pnlPct: holdingPct,
+    pnlKrw: holdingKrw,
+    holdingBars: view?.elapsed_bars ?? 0,
+    remainingBars: view?.remaining_bars ?? null,
+    beatMs: MODE_BEAT_MS[round?.mode ?? selectedMode],
+    paused,
+    onToggleCollapsed: () => setHudCollapsed((value) => !value),
+  };
 
   // 완주 카드·처분 효과는 현재 게임의 확정 기록만 사용한다.
   const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
@@ -1197,6 +1212,9 @@ export default function App() {
               onBridge={(bridge) => {
                 chartBridgeRef.current = bridge;
               }}
+              toolbarStatus={
+                <LiveHud {...hudProps} active={holding && hudCollapsed} collapsed />
+              }
               overlay={
                 <>
                   <ChartFxOverlay
@@ -1206,13 +1224,9 @@ export default function App() {
                     tone={hudTone}
                   />
                   <LiveHud
-                    active={holding}
-                    pnlPct={holdingPct}
-                    pnlKrw={holdingKrw}
-                    holdingBars={view?.elapsed_bars ?? 0}
-                    remainingBars={view?.remaining_bars ?? null}
-                    beatMs={MODE_BEAT_MS[round.mode]}
-                    paused={paused}
+                    {...hudProps}
+                    active={holding && !hudCollapsed}
+                    collapsed={false}
                   />
                   <VerdictStamp result={result} visible={revealed} />
                 </>

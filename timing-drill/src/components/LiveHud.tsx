@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useOdometer } from "../motion/useOdometer";
 
 interface LiveHudProps {
@@ -9,13 +10,16 @@ interface LiveHudProps {
   remainingBars: number | null;
   beatMs: number;
   paused: boolean;
+  /** 접힌 상태에서는 차트 위가 아닌 툴바에 작은 알약 형태로 붙는다. */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
 }
 
 const pctFormat = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 const moneyFormat = (value: number) =>
   `${value > 0 ? "+" : ""}${Math.round(value).toLocaleString("ko-KR")}원`;
 
-/** 매수 보유 중 차트 위에 띄우는 실시간 손익 · 봉 카운트다운 HUD. */
+/** 보유 중 실시간 손익 HUD. 접으면 툴바에 작게 표시해 차트를 가리지 않는다. */
 export function LiveHud({
   active,
   pnlPct,
@@ -24,6 +28,8 @@ export function LiveHud({
   remainingBars,
   beatMs,
   paused,
+  collapsed,
+  onToggleCollapsed,
 }: LiveHudProps) {
   const pctRef = useOdometer(pnlPct, pctFormat);
   const moneyRef = useOdometer(pnlKrw, moneyFormat);
@@ -35,6 +41,28 @@ export function LiveHud({
     remainingBars === null ? 0 : Math.max(4, Math.min(100, (remainingBars / 30) * 100));
   const beatStyle = { "--beat-ms": `${beatMs}ms` } as CSSProperties;
 
+  if (collapsed) {
+    return (
+      <div className={`hud-dock ${tone}`}>
+        <span className="hud-beat" style={beatStyle} aria-hidden="true" />
+        <span className="hud-dock-label">보유 중</span>
+        <strong className="hud-dock-pct" ref={pctRef}>
+          {pctFormat(pnlPct)}
+        </strong>
+        <button
+          type="button"
+          className="hud-toggle"
+          onClick={onToggleCollapsed}
+          aria-label="실시간 현황 펼치기"
+          aria-expanded={false}
+          title="실시간 현황 펼치기"
+        >
+          <ChevronUp size={14} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className={`live-hud ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`}>
       <div className="hud-head">
@@ -43,6 +71,16 @@ export function LiveHud({
         <strong className="hud-pct" ref={pctRef}>
           {pctFormat(pnlPct)}
         </strong>
+        <button
+          type="button"
+          className="hud-toggle"
+          onClick={onToggleCollapsed}
+          aria-label="실시간 현황 접기"
+          aria-expanded={true}
+          title="차트가 가려질 때 접기"
+        >
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
       </div>
       <div className="hud-sub">
         <span className="hud-money" ref={moneyRef}>
