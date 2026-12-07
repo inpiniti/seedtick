@@ -311,7 +311,7 @@ h2 {
 .skeleton-line,
 .skeleton-chart {
   border-radius: 8px;
-  background: linear-gradient(90deg, #f2f4f6 25%, #e9edf1 50%, #f2f4f6 75%);
+  background: linear-gradient(90deg, #122038 25%, #1b2e4a 50%, #122038 75%);
   background-size: 200% 100%;
   animation: shimmer 1.4s infinite linear;
 }
@@ -2344,91 +2344,441 @@ kbd {
   background: #1b2a42;
 }
 
-/* ── 매칭 셔터 & 타임워프 룰렛 ── */
+/* ── 매칭 셔터 · 레이더 스캔 → 타겟 락온 ── */
 .match-shutter {
   position: fixed;
   inset: 0;
   z-index: 90;
-  display: grid;
-  place-items: center;
+  overflow: hidden;
   pointer-events: none;
+  color: var(--text);
 }
+
+/* 상·하 블라인드 패널 */
 .shutter-panel {
   position: absolute;
   left: 0;
   right: 0;
   height: 50.2%;
-  background: linear-gradient(180deg, #0a1629, #060b15);
-  transform-origin: center;
-  box-shadow: 0 0 60px rgba(0, 0, 0, 0.6);
+  transform: scaleY(1);
+  will-change: transform;
+  transition: transform 0.34s cubic-bezier(0.76, 0, 0.24, 1);
+  box-shadow: 0 0 60px rgba(0, 0, 0, 0.55);
 }
-.shutter-top {
+.shutter-panel.top {
   top: 0;
-  border-bottom: 1px solid rgba(77, 141, 255, 0.35);
+  transform-origin: top center;
+  background: linear-gradient(180deg, rgba(19, 31, 51, 0.98), #070c16 88%);
+  border-bottom: 1px solid rgba(122, 168, 255, 0.32);
 }
-.shutter-bottom {
+.shutter-panel.bottom {
   bottom: 0;
-  border-top: 1px solid rgba(77, 141, 255, 0.35);
+  transform-origin: bottom center;
+  background: linear-gradient(0deg, rgba(19, 31, 51, 0.98), #070c16 88%);
+  border-top: 1px solid rgba(122, 168, 255, 0.32);
 }
-.shutter-reels {
-  position: relative;
-  z-index: 1;
+.match-shutter.is-open .shutter-panel {
+  transform: scaleY(0);
+}
+
+/* 패널 안쪽 트레이딩 그리드 + 스캔빔 */
+.arena-grid-bg {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(77, 141, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(77, 141, 255, 0.09) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.shutter-panel.top .arena-grid-bg {
+  background-position: center bottom;
+  mask-image: radial-gradient(circle at 50% 100%, #000 12%, transparent 82%);
+}
+.shutter-panel.bottom .arena-grid-bg {
+  background-position: center top;
+  mask-image: radial-gradient(circle at 50% 0%, #000 12%, transparent 82%);
+}
+.scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 54px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(77, 141, 255, 0.08) 72%,
+    rgba(122, 168, 255, 0.22) 96%,
+    transparent
+  );
+  opacity: 0.7;
+  animation: scan-sweep 2.8s linear infinite;
+}
+@keyframes scan-sweep {
+  from { transform: translateY(-60px); }
+  to { transform: translateY(100vh); }
+}
+.match-shutter.is-locked .scan-beam,
+.match-shutter.is-open .scan-beam {
+  opacity: 0;
+  animation: none;
+}
+
+/* 상하 블라인드 티커 테이프 */
+.ticker-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  border-top: 1px solid rgba(122, 168, 255, 0.16);
+  border-bottom: 1px solid rgba(122, 168, 255, 0.16);
+  background: rgba(14, 23, 40, 0.55);
+  padding: 6px 0;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--sub);
+  opacity: 0.75;
+  transition: opacity 0.25s;
+}
+.ticker-band.top { top: 44px; }
+.ticker-band.bottom { bottom: 44px; }
+.ticker-track {
+  display: inline-flex;
+  gap: 20px;
+  width: max-content;
+  animation: ticker-left 14s linear infinite;
+}
+.ticker-band.bottom .ticker-track {
+  animation: ticker-right 16s linear infinite;
+}
+.ticker-band b { font-weight: 800; }
+.ticker-band .t-up { color: var(--up); }
+.ticker-band .t-down { color: var(--down); }
+.match-shutter.is-locked .ticker-track { animation-play-state: paused; }
+.match-shutter.is-locked .ticker-band { opacity: 0.25; }
+@keyframes ticker-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@keyframes ticker-right {
+  from { transform: translateX(-50%); }
+  to { transform: translateX(0); }
+}
+
+/* 중앙 스캔 스테이지 */
+.shutter-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  color: var(--text);
+  justify-content: center;
+  gap: 13px;
+  padding: 0 18px;
+  transition: opacity 0.2s, transform 0.22s;
 }
-.shutter-reels-title {
-  font-size: 11px;
+.match-shutter.is-open .shutter-stage {
+  opacity: 0;
+  transform: scale(1.06);
+}
+.eyebrow-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(122, 168, 255, 0.42);
+  background: rgba(77, 141, 255, 0.12);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.42em;
+  letter-spacing: 0.2em;
   color: var(--primary-dark);
-  text-shadow: 0 0 18px rgba(77, 141, 255, 0.7);
+  transition: all 0.2s ease;
 }
-.shutter-reel-row {
-  display: flex;
-  gap: 8px;
+.eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: blink 0.8s ease-in-out infinite;
 }
-.reel-window {
-  width: 132px;
-  height: 30px;
-  overflow: hidden;
-  border: 1px solid #2b4166;
-  border-radius: 8px;
-  background: rgba(8, 16, 30, 0.9);
-  box-shadow: inset 0 0 18px rgba(77, 141, 255, 0.12);
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
-.reel-strip > span {
-  display: block;
-  height: 30px;
-  line-height: 30px;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
+.match-shutter.is-slow .eyebrow-tag {
+  color: var(--warn);
+  border-color: rgba(255, 181, 71, 0.55);
+  background: rgba(255, 181, 71, 0.12);
 }
-.reel-strip > span.reel-final {
-  color: #9cc1ff;
-  text-shadow: 0 0 12px rgba(77, 141, 255, 0.6);
+.match-shutter.is-locked .eyebrow-tag {
+  color: var(--down);
+  border-color: rgba(0, 210, 138, 0.65);
+  background: rgba(0, 210, 138, 0.16);
+  box-shadow: 0 0 18px rgba(0, 210, 138, 0.35);
 }
-.shutter-lock-line {
+.match-shutter.is-locked .eyebrow-dot { animation: none; }
+
+/* 레이더 조준경 + 고스트 캔들 */
+.reticle-wrap {
+  position: relative;
+  width: 172px;
+  height: 172px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(7, 12, 22, 0.88) 38%, transparent 74%);
+}
+.reticle-ring-outer {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(77, 141, 255, 0.55);
+  animation: spin-cw 11s linear infinite;
+  transition: transform 0.28s cubic-bezier(0.22, 1.4, 0.36, 1), border-color 0.2s;
+}
+.reticle-ring-inner {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(122, 168, 255, 0.32);
+  box-shadow: inset 0 0 26px rgba(77, 141, 255, 0.16);
+  animation: spin-ccw 8s linear infinite;
+  transition: transform 0.28s cubic-bezier(0.22, 1.4, 0.36, 1), border-color 0.2s;
+}
+.reticle-ticks {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  transition: transform 0.24s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+.reticle-ticks::before,
+.reticle-ticks::after {
+  content: "";
+  position: absolute;
+  background: rgba(77, 141, 255, 0.6);
+}
+.reticle-ticks::before {
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-0.5px);
+  mask-image: linear-gradient(180deg, #000 0 12px, transparent 12px calc(100% - 12px), #000 calc(100% - 12px));
+}
+.reticle-ticks::after {
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  transform: translateY(-0.5px);
+  mask-image: linear-gradient(90deg, #000 0 12px, transparent 12px calc(100% - 12px), #000 calc(100% - 12px));
+}
+.shockwave-ring {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--down);
+  opacity: 0;
+  transform: scale(0.75);
+}
+.match-shutter.is-locked .reticle-ring-outer {
+  border-style: solid;
+  border-color: var(--down);
+  transform: scale(0.92);
+  animation-play-state: paused;
+}
+.match-shutter.is-locked .reticle-ring-inner {
+  border-color: rgba(0, 210, 138, 0.65);
+  box-shadow: inset 0 0 32px rgba(0, 210, 138, 0.28);
+  transform: scale(0.94);
+  animation-play-state: paused;
+}
+.match-shutter.is-locked .reticle-ticks { transform: scale(0.86); }
+.match-shutter.is-locked .shockwave-ring {
+  animation: shock-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes shock-pop {
+  0% { opacity: 0.95; transform: scale(0.78); }
+  100% { opacity: 0; transform: scale(1.48); }
+}
+@keyframes spin-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes spin-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+.ghost-candles {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 6px;
+  height: 68px;
+  padding: 0 10px;
+}
+.gc-bar {
+  position: relative;
+  width: 6px;
+  border-radius: 2px;
+  height: var(--gc-h, 30px);
+  background: rgba(122, 168, 255, 0.9);
+  box-shadow: 0 0 10px rgba(77, 141, 255, 0.45);
+  animation: gc-float 1.1s ease-in-out infinite alternate;
+  animation-delay: calc(var(--gc-i, 0) * -0.13s);
+  transition: height 0.22s ease, transform 0.22s ease, background-color 0.2s;
+}
+.gc-bar::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -7px;
+  bottom: -7px;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: currentColor;
+  opacity: 0.55;
+}
+.gc-bar.up {
+  color: var(--up);
+  background: rgba(255, 84, 104, 0.92);
+  box-shadow: 0 0 10px rgba(255, 84, 104, 0.4);
+}
+.gc-bar.down {
+  color: var(--down);
+  background: rgba(0, 210, 138, 0.92);
+  box-shadow: 0 0 10px rgba(0, 210, 138, 0.4);
+}
+@keyframes gc-float {
+  from { transform: translateY(-4px) scaleY(0.9); }
+  to { transform: translateY(4px) scaleY(1.06); }
+}
+.match-shutter.is-locked .gc-bar {
+  animation: none;
+  transform: none;
+  height: var(--gc-locked-h, 36px);
+}
+
+/* 3단 텔레메트리 슬롯 — minmax로 모바일 좌우 여백 확보 */
+.telemetry-grid {
+  width: 100%;
+  max-width: 336px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.t-slot {
+  min-width: 0;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(122, 168, 255, 0.26);
+  background: rgba(14, 23, 40, 0.88);
+  text-align: center;
+  box-shadow: inset 0 0 14px rgba(77, 141, 255, 0.1);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+.t-slot-label {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.t-slot-val {
+  display: block;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 11px;
-  letter-spacing: 0.05em;
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.t-slot.locked {
+  border-color: rgba(0, 210, 138, 0.65);
+  box-shadow: 0 0 16px rgba(0, 210, 138, 0.24);
+  transform: translateY(-1px);
+}
+.t-slot.locked .t-slot-val { color: var(--down); }
+
+/* 진행 바 · 상태 라인 */
+.progress-bar-wrap {
+  width: 210px;
+  max-width: 80%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(77, 141, 255, 0.18);
+  overflow: hidden;
+}
+.progress-bar-ind {
+  width: 42%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--primary), var(--primary-dark), transparent);
+  animation: ind-slide 1.15s ease-in-out infinite;
+}
+.match-shutter.is-locked .progress-bar-ind {
+  width: 100%;
+  background: var(--down);
+  animation: none;
+}
+@keyframes ind-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(260%); }
+}
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--sub);
 }
-.shutter-lock-line i {
-  width: 34px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--primary));
+.status-timer {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary-dark);
+  font-variant-numeric: tabular-nums;
 }
-.shutter-lock-line i:last-child {
-  background: linear-gradient(270deg, transparent, var(--primary));
+.match-shutter.is-slow .status-timer {
+  color: var(--warn);
+  border-color: rgba(255, 181, 71, 0.5);
+}
+
+@media (max-width: 420px) {
+  .telemetry-grid { gap: 5px; }
+  .t-slot { padding: 7px 4px; }
+  .t-slot-val { font-size: 10px; letter-spacing: -0.02em; }
+  .reticle-wrap { width: 148px; height: 148px; }
+  .ticker-band.top { top: 40px; }
+  .ticker-band.bottom { bottom: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .match-shutter .scan-beam,
+  .match-shutter .ticker-track,
+  .match-shutter .reticle-ring-outer,
+  .match-shutter .reticle-ring-inner,
+  .match-shutter .gc-bar,
+  .match-shutter .eyebrow-dot,
+  .match-shutter .progress-bar-ind,
+  .match-shutter .shockwave-ring {
+    animation: none !important;
+  }
+  .match-shutter .shutter-panel { transition: none; }
 }
 
 /* ── 좌표 동기화 FX ── */

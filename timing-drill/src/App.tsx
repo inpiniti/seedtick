@@ -22,7 +22,7 @@ import { DecisionBar } from "./components/DecisionBar";
 import { FinishPanel } from "./components/FinishPanel";
 import { LeaderboardModal } from "./components/LeaderboardModal";
 import { LiveHud } from "./components/LiveHud";
-import { MatchmakingShutter } from "./components/MatchmakingShutter";
+import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
 import { VerdictStamp } from "./components/VerdictStamp";
 import { Week52Gauge } from "./components/Week52Gauge";
@@ -257,6 +257,8 @@ export default function App() {
 
   // ── 모션 레이어 상태 (서버 상태·세션 복구 로직과 완전히 분리) ──
   const [soundOn, setSoundOn] = useState(readSoundPreference);
+  // 로딩 셔터가 정상 진입(락온)인지 에러 복귀(즉시 닫힘)인지 구분한다.
+  const [shutterOutcome, setShutterOutcome] = useState<ShutterOutcome>("success");
   const [fx, setFx] = useState<FxEvent | null>(null);
   const [streamCount, setStreamCount] = useState(0);
   const rootRef = useRef<HTMLElement | null>(null);
@@ -295,6 +297,7 @@ export default function App() {
     setMarkers([]);
     setError(null);
     setBusy(false);
+    setShutterOutcome("cancel");
     setPhase("idle");
     setStreamCount(0);
     setFx(null);
@@ -308,6 +311,7 @@ export default function App() {
 
   const launchRound = useCallback(
     async (session: GameSession | null, nextCapital: number) => {
+      setShutterOutcome("success");
       setPhase("loading");
       setError(null);
       setRecovery(null);
@@ -343,10 +347,12 @@ export default function App() {
             result: created.result,
             game: created.game ?? null,
           });
+          setShutterOutcome("success");
           setPhase("revealed");
           return;
         }
         setBars(created.context_bars);
+        setShutterOutcome("success");
         setPhase("playing");
       } catch (err) {
         if (isSessionExpired(err)) {
@@ -356,6 +362,7 @@ export default function App() {
           retryRef.current = () => void launchRound(session, nextCapital);
           setError(messageOf(err));
         }
+        setShutterOutcome("cancel");
         setPhase("idle");
       }
     },
@@ -370,6 +377,7 @@ export default function App() {
   );
 
   const startNewGame = useCallback(async () => {
+    setShutterOutcome("success");
     setPhase("loading");
     setError(null);
     try {
@@ -386,6 +394,7 @@ export default function App() {
     } catch (err) {
       retryRef.current = () => void startNewGame();
       setError(messageOf(err));
+      setShutterOutcome("cancel");
       setPhase("idle");
     }
   }, [launchRound, selectedMode, selectedYears, setCapitalKrw, setCumulativeDays, setGameSession, setHistory]);
@@ -1275,6 +1284,7 @@ export default function App() {
         active={phase === "loading"}
         years={years}
         mode={round?.mode ?? selectedMode}
+        outcome={shutterOutcome}
       />
 
       <footer>

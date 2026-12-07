@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { gsap, motionDuration, prefersReducedMotion } from "../motion/gsapSetup";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { prefersReducedMotion } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import type { ChallengeYears, TimingMode } from "../types";
+
+export type ShutterOutcome = "success" | "cancel";
 
 interface MatchmakingShutterProps {
   active: boolean;
   years: ChallengeYears;
   mode: TimingMode;
+  /** 응답 성공이면 락온 연출을, 에러·취소면 락온 없이 즉시 닫는다. */
+  outcome?: ShutterOutcome;
 }
 
 const MODE_LABEL: Record<TimingMode, string> = {
@@ -16,19 +20,61 @@ const MODE_LABEL: Record<TimingMode, string> = {
   manual: "수동",
 };
 
+const MARKETS = [
+  "SCAN · US", "SCAN · KR", "SCAN · JP", "SCAN · DE",
+  "SCAN · GB", "SCAN · TW", "SCAN · HK", "SCAN · CA",
+];
+const ERAS = [
+  "ERA · 1999", "ERA · 2003", "ERA · 2008", "ERA · 2012",
+  "ERA · 2016", "ERA · 2020", "ERA · 2022", "ERA · 2024",
+];
+const STATUS_MESSAGES = [
+  "전 세계 24개 증시 탐색 중",
+  "과거 캔들 구간 무작위 추출 중",
+  "분석 서버를 깨우는 중 · 곧 열려요",
+] as const;
+
+const TICKER_TOP: { market: string; change: string; up: boolean }[] = [
+  { market: "US", change: "+3.42% ▲", up: true },
+  { market: "KR", change: "-1.18% ▼", up: false },
+  { market: "JP", change: "+2.05% ▲", up: true },
+  { market: "DE", change: "+1.64% ▲", up: true },
+  { market: "GB", change: "-0.82% ▼", up: false },
+  { market: "TW", change: "+4.11% ▲", up: true },
+];
+const TICKER_BOTTOM = [
+  "ERA 1999 · DOTCOM", "ERA 2008 · LEHMAN", "ERA 2016 · BREXIT",
+  "ERA 2020 · COVID", "ERA 2022 · RATE HIKE", "ERA 2024 · AI RALLY",
+];
+const GHOST_INITIAL = [26, 38, 46, 30, 52, 40, 24, 48, 34];
+const GHOST_LOCKED = [22, 34, 28, 44, 36, 50, 42, 56, 48];
+
 /**
- * 매칭 중 화면을 가리는 블라스트 셔터와 3릴 타임워프 룰렛.
- * API가 빨라도 최소 450ms 연출 비트를 유지해 '타겟 락온' 타격감을 준다.
+ * 매칭 대기 화면. 응답 전까지 레이더 스캔을 계속 돌리고,
+ * 응답이 오면 그제서야 3슬롯을 순차 락온한 뒤 셔터를 연다.
+ * 에러·취소로 복귀할 때는 락온/효과음 없이 즉시 닫힌다.
  */
-export function MatchmakingShutter({ active, years, mode }: MatchmakingShutterProps) {
+export function MatchmakingShutter({
+  active,
+  years,
+  mode,
+  outcome = "success",
+}: MatchmakingShutterProps) {
   const [mounted, setMounted] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const topRef = useRef<HTMLDivElement | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
-  const reelsRef = useRef<HTMLDivElement | null>(null);
-  const timelineRef = useRef<gsap.core.Timeline | null>(null);
+  const eyebrowTextRef = useRef<HTMLSpanElement | null>(null);
+  const valMarketRef = useRef<HTMLSpanElement | null>(null);
+  const valEraRef = useRef<HTMLSpanElement | null>(null);
+  const valRuleRef = useRef<HTMLSpanElement | null>(null);
+  const slotMarketRef = useRef<HTMLDivElement | null>(null);
+  const slotEraRef = useRef<HTMLDivElement | null>(null);
+  const slotRuleRef = useRef<HTMLDivElement | null>(null);
+  const statusMessageRef = useRef<HTMLSpanElement | null>(null);
+  const statusTimerRef = useRef<HTMLSpanElement | null>(null);
   const startedAtRef = useRef(0);
-  const tickTimersRef = useRef<number[]>([]);
+
+  const syncBars = years * 250;
+  const drillLabel = `${syncBars.toLocaleString("ko-KR")}봉 · ${MODE_LABEL[mode]}`;
 
   useEffect(() => {
     if (!active) return;
@@ -39,119 +85,178 @@ export function MatchmakingShutter({ active, years, mode }: MatchmakingShutterPr
   useEffect(() => {
     if (!mounted) return;
     const root = rootRef.current;
-    const top = topRef.current;
-    const bottom = bottomRef.current;
-    const reels = reelsRef.current;
-    if (!root || !top || !bottom || !reels) return;
+    if (!root) return;
 
-    timelineRef.current?.kill();
-    tickTimersRef.current.forEach((timer) => window.clearTimeout(timer));
-    tickTimersRef.current = [];
+    const timeouts: number[] = [];
+    const intervals: number[] = [];
+    const clearAll = () => {
+      timeouts.forEach((id) => window.clearTimeout(id));
+      intervals.forEach((id) => window.clearInterval(id));
+      timeouts.length = 0;
+      intervals.length = 0;
+    };
+    const later = (fn: () => void, delay: number) => {
+      timeouts.push(window.setTimeout(fn, delay));
+    };
 
     if (active) {
-      const timeline = gsap.timeline();
-      timeline
-        .set(root, { autoAlpha: 1 })
-        .fromTo(
-          [top, bottom],
-          { scaleY: 0 },
-          { scaleY: 1, duration: motionDuration(0.24), ease: "expo.in" },
-          0,
-        )
-        .fromTo(
-          reels,
-          { autoAlpha: 0, y: 14 },
-          { autoAlpha: 1, y: 0, duration: motionDuration(0.2), ease: "power3.out" },
-          0.09,
-        )
-        .to(
-          reels.querySelectorAll(".reel-strip"),
-          { y: -120, duration: motionDuration(0.44), ease: "power4.out" },
-          0.03,
-        );
-      timelineRef.current = timeline;
-      if (!prefersReducedMotion()) {
-        tickTimersRef.current = [0, 120, 250, 370].map((delay) =>
-          window.setTimeout(() => playSfx("tick"), delay),
-        );
+      root.classList.remove("is-locked", "is-open", "is-slow");
+      root.classList.add("is-scanning");
+      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "TARGET SCANNING";
+      if (valMarketRef.current) valMarketRef.current.textContent = MARKETS[0];
+      if (valEraRef.current) valEraRef.current.textContent = ERAS[2];
+      if (valRuleRef.current) valRuleRef.current.textContent = drillLabel;
+      [slotMarketRef, slotEraRef, slotRuleRef].forEach((ref) =>
+        ref.current?.classList.remove("locked"),
+      );
+
+      if (prefersReducedMotion()) {
+        if (statusMessageRef.current) statusMessageRef.current.textContent = STATUS_MESSAGES[0];
+        if (statusTimerRef.current) statusTimerRef.current.textContent = "0.0s";
+        return clearAll;
       }
-      return () => {
-        timeline.kill();
-        tickTimersRef.current.forEach((timer) => window.clearTimeout(timer));
-        tickTimersRef.current = [];
+
+      let bucket = -1;
+      const updateStatus = () => {
+        const elapsed = (performance.now() - startedAtRef.current) / 1000;
+        if (statusTimerRef.current) statusTimerRef.current.textContent = `${elapsed.toFixed(1)}s`;
+        const next = elapsed >= 5 ? 2 : elapsed >= 2.2 ? 1 : 0;
+        if (next !== bucket) {
+          bucket = next;
+          root.classList.toggle("is-slow", next === 2);
+          if (statusMessageRef.current) statusMessageRef.current.textContent = STATUS_MESSAGES[next];
+        }
       };
+      updateStatus();
+      intervals.push(window.setInterval(updateStatus, 100));
+
+      let tick = 0;
+      intervals.push(
+        window.setInterval(() => {
+          tick += 1;
+          if (valMarketRef.current) valMarketRef.current.textContent = MARKETS[tick % MARKETS.length];
+          if (valEraRef.current) valEraRef.current.textContent = ERAS[(tick * 3) % ERAS.length];
+        }, 160),
+      );
+      return clearAll;
     }
 
-    const elapsed = performance.now() - startedAtRef.current;
-    const wait = Math.max(0, 450 - elapsed) / 1000;
-    const timeline = gsap.timeline({ delay: wait });
-    timeline
-      .to(reels, { autoAlpha: 0, y: -10, duration: motionDuration(0.14), ease: "power2.in" })
-      .to(
-        [top, bottom],
-        { scaleY: 0, duration: motionDuration(0.3), ease: "expo.inOut" },
-        "-=0.04",
-      )
-      .set(root, { autoAlpha: 0 })
-      .call(() => setMounted(false));
-    timelineRef.current = timeline;
-    return () => {
-      timeline.kill();
-    };
-  }, [active, mounted]);
+    // 에러·취소(또는 모션 감소)로 돌아온 경우 락온 없이 바로 닫는다.
+    if (outcome !== "success" || prefersReducedMotion()) {
+      setMounted(false);
+      return clearAll;
+    }
 
-  useEffect(
-    () => () => {
-      timelineRef.current?.kill();
-      tickTimersRef.current.forEach((timer) => window.clearTimeout(timer));
-    },
-    [],
-  );
+    // API가 아주 빨라도 스캔 비트가 최소 450ms는 보이도록 한다.
+    const elapsed = performance.now() - startedAtRef.current;
+    const wait = Math.max(0, 450 - elapsed);
+
+    const lockOn = () => {
+      root.classList.remove("is-scanning", "is-slow");
+      root.classList.add("is-locked");
+      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "TARGET LOCKED!";
+      if (statusMessageRef.current) statusMessageRef.current.textContent = "블라인드 차트 동기화 완료";
+      playSfx("lock");
+
+      if (valMarketRef.current) valMarketRef.current.textContent = "BLIND TARGET";
+      slotMarketRef.current?.classList.add("locked");
+      later(() => {
+        if (valEraRef.current) valEraRef.current.textContent = "TIME WARP";
+        slotEraRef.current?.classList.add("locked");
+      }, 110);
+      later(() => {
+        if (valRuleRef.current) valRuleRef.current.textContent = drillLabel;
+        slotRuleRef.current?.classList.add("locked");
+      }, 210);
+      later(() => root.classList.add("is-open"), 560);
+      later(() => setMounted(false), 920);
+    };
+
+    if (wait > 0) later(lockOn, wait);
+    else lockOn();
+
+    return clearAll;
+  }, [active, mounted, outcome, drillLabel]);
 
   if (!mounted) return null;
 
-  const syncBars = years * 250;
+  const ghostStyle = (height: number, lockedHeight: number, index: number) =>
+    ({
+      "--gc-h": `${height}px`,
+      "--gc-locked-h": `${lockedHeight}px`,
+      "--gc-i": index,
+    }) as CSSProperties;
+
   return (
-    <div className="match-shutter" ref={rootRef} aria-hidden="true">
-      <div className="shutter-panel shutter-top" ref={topRef} />
-      <div className="shutter-panel shutter-bottom" ref={bottomRef} />
-      <div className="shutter-reels" ref={reelsRef}>
-        <div className="shutter-reels-title">TARGET LOCK</div>
-        <div className="shutter-reel-row">
-          <div className="reel-window">
-            <div className="reel-strip">
-              <span>MARKET · US</span>
-              <span>MARKET · KR</span>
-              <span>MARKET · JP</span>
-              <span>MARKET · EU</span>
-              <span className="reel-final">TARGET LOCKED</span>
-            </div>
-          </div>
-          <div className="reel-window">
-            <div className="reel-strip">
-              <span>ERA · 1999</span>
-              <span>ERA · 2008</span>
-              <span>ERA · 2018</span>
-              <span>ERA · ???? </span>
-              <span className="reel-final">TIME WARP READY</span>
-            </div>
-          </div>
-          <div className="reel-window">
-            <div className="reel-strip">
-              <span>SYNC · 000봉</span>
-              <span>SYNC · {Math.round(syncBars / 4)}봉</span>
-              <span>SYNC · {Math.round(syncBars / 2)}봉</span>
-              <span>SYNC · {syncBars - 1}봉</span>
-              <span className="reel-final">
-                {syncBars.toLocaleString("ko-KR")}봉 · {MODE_LABEL[mode]}
+    <div className="match-shutter is-scanning" ref={rootRef} aria-hidden="true">
+      <div className="shutter-panel top">
+        <div className="arena-grid-bg" />
+        <div className="ticker-band top">
+          <div className="ticker-track">
+            {[...TICKER_TOP, ...TICKER_TOP].map((item, index) => (
+              <span key={index}>
+                {item.market} · ??? <b className={item.up ? "t-up" : "t-down"}>{item.change}</b>
               </span>
-            </div>
+            ))}
           </div>
         </div>
-        <div className="shutter-lock-line">
-          <i />
-          <span>랜덤 종목 · 랜덤 시점 동기화 중</span>
-          <i />
+      </div>
+      <div className="shutter-panel bottom">
+        <div className="arena-grid-bg" />
+        <div className="ticker-band bottom">
+          <div className="ticker-track">
+            {[...TICKER_BOTTOM, ...TICKER_BOTTOM].map((item, index) => (
+              <span key={index}>{item}</span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="scan-beam" />
+
+      <div className="shutter-stage">
+        <div className="eyebrow-tag">
+          <i className="eyebrow-dot" />
+          <span ref={eyebrowTextRef}>TARGET SCANNING</span>
+        </div>
+
+        <div className="reticle-wrap">
+          <div className="reticle-ring-outer" />
+          <div className="reticle-ring-inner" />
+          <div className="reticle-ticks" />
+          <div className="shockwave-ring" />
+          <div className="ghost-candles">
+            {GHOST_INITIAL.map((height, index) => (
+              <i
+                key={index}
+                className={`gc-bar ${index % 3 === 0 ? "down" : "up"}`}
+                style={ghostStyle(height, GHOST_LOCKED[index], index)}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="telemetry-grid">
+          <div className="t-slot" ref={slotMarketRef}>
+            <span className="t-slot-label">MARKET</span>
+            <span className="t-slot-val" ref={valMarketRef}>{MARKETS[0]}</span>
+          </div>
+          <div className="t-slot" ref={slotEraRef}>
+            <span className="t-slot-label">TIMELINE</span>
+            <span className="t-slot-val" ref={valEraRef}>{ERAS[2]}</span>
+          </div>
+          <div className="t-slot" ref={slotRuleRef}>
+            <span className="t-slot-label">DRILL</span>
+            <span className="t-slot-val" ref={valRuleRef}>{drillLabel}</span>
+          </div>
+        </div>
+
+        <div className="progress-bar-wrap">
+          <div className="progress-bar-ind" />
+        </div>
+
+        <div className="status-row">
+          <span ref={statusMessageRef}>{STATUS_MESSAGES[0]}</span>
+          <span className="status-timer" ref={statusTimerRef}>0.0s</span>
         </div>
       </div>
     </div>
