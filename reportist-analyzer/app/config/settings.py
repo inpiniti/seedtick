@@ -105,8 +105,9 @@ class Settings(BaseSettings):
 
     # 타이밍 드릴 개발자 피드백 (Resend HTTP API — SMTP 포트가 막힌 배포 환경에서도 동작)
     RESEND_API_KEY: str = ""
-    TIMING_FEEDBACK_TO_EMAIL: str = "wjd0r@naver.com"
-    # 도메인 인증 전에는 onboarding@resend.dev에서 계정 소유자 메일로만 보낼 수 있다.
+    # 테스트 도메인(onboarding@resend.dev)은 Resend 가입 메일로만 발송 가능하다.
+    # 다른 받는 사람에게 보내려면 Resend에서 도메인을 인증한 뒤 FROM/TO를 모두 변경한다.
+    TIMING_FEEDBACK_TO_EMAIL: str = "younginpiniti@gmail.com"
     TIMING_FEEDBACK_FROM_EMAIL: str = "onboarding@resend.dev"
 
     # BTC-AI Backend Toss Screener URL (토스 WTS 비공개 API 직접 호출로 전환됨)

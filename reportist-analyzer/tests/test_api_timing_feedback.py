@@ -78,7 +78,7 @@ async def test_feedback_sends_email(isolated):
     assert url == "https://api.resend.com/emails"
     assert kwargs["headers"]["Authorization"] == "Bearer re_test_key"
     sent = kwargs["json"]
-    assert sent["to"] == ["wjd0r@naver.com"]
+    assert sent["to"] == ["younginpiniti@gmail.com"]
     assert sent["from"] == "onboarding@resend.dev"
     assert sent["reply_to"] == "tester@example.com"
     assert "버그 제보" in sent["subject"]
