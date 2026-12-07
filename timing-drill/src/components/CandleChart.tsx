@@ -18,7 +18,10 @@ import {
 } from "lightweight-charts";
 import { Pause, Play } from "lucide-react";
 import { MA_LINES } from "../ma";
+import { spawnButtonRipple } from "../motion/buttonRipple";
+import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import type { ChartBridge, ChartGeometry, ChartPoint } from "../motion/types";
+import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import type { Bar } from "../types";
 
 interface CandleChartProps {
@@ -95,23 +98,20 @@ function movingAverage(bars: Bar[], period: number): { time: UTCTimestamp; value
 
 const FOCUS_PAD_BARS = 30;
 
-function focusTradeZone(chart: IChartApi, bars: Bar[], markers: SeriesMarker<Time>[]): void {
+function getTradeLogicalRange(
+  bars: Bar[],
+  markers: SeriesMarker<Time>[],
+): { from: number; to: number } | null {
   const markerTimes = new Set(markers.map((marker) => Number(marker.time)));
   const indices = bars
     .map((bar, index) => (markerTimes.has(bar.time) ? index : -1))
     .filter((index) => index >= 0);
-  if (indices.length === 0 || bars.length === 0) {
-    chart.timeScale().fitContent();
-    return;
-  }
+  if (indices.length === 0 || bars.length === 0) return null;
 
   // 전체 흐름에서는 봉이 촘촘해지므로 거래 지점 주변만 확대해 화살표를 또렷하게 보여준다.
-  const fromBar = bars[Math.max(0, Math.min(...indices) - FOCUS_PAD_BARS)];
-  const toBar = bars[Math.min(bars.length - 1, Math.max(...indices) + FOCUS_PAD_BARS)];
-  chart.timeScale().setVisibleRange({
-    from: fromBar.time as UTCTimestamp,
-    to: toBar.time as UTCTimestamp,
-  });
+  const fromIndex = Math.max(0, Math.min(...indices) - FOCUS_PAD_BARS);
+  const toIndex = Math.min(bars.length - 1, Math.max(...indices) + FOCUS_PAD_BARS);
+  return { from: fromIndex - 0.5, to: toIndex + 0.5 };
 }
 
 export function CandleChart({
@@ -157,6 +157,10 @@ export function CandleChart({
   const exitPriceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
   const latestBarRef = useRef<Bar | null>(null);
+  const cameraTweenRef = useRef<gsap.core.Tween | null>(null);
+  const prevRevealViewRef = useRef<"full" | "trade">(revealView);
+  const viewToggleRef = useRef<HTMLDivElement | null>(null);
+  const viewPillRef = useSlidingIndicator(viewToggleRef, "button.active", [revealed, revealView]);
 
   useEffect(() => {
     labelsRef.current = labelByTime;
@@ -312,6 +316,8 @@ export function CandleChart({
     observer.observe(container);
 
     return () => {
+      cameraTweenRef.current?.kill();
+      cameraTweenRef.current = null;
       observer.disconnect();
       bridgeCallbackRef.current?.(null);
       chart.remove();
@@ -326,6 +332,9 @@ export function CandleChart({
   }, []);
 
   useEffect(() => {
+    cameraTweenRef.current?.kill();
+    cameraTweenRef.current = null;
+    prevRevealViewRef.current = "full";
     const series = seriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     if (!series || !volumeSeries) return;
@@ -380,11 +389,59 @@ export function CandleChart({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !revealed || streaming) return;
+    const switchedByUser = prevRevealViewRef.current !== revealView;
+    prevRevealViewRef.current = revealView;
+    const animateCamera = switchedByUser && !prefersReducedMotion();
+    const timeScale = chart.timeScale();
+    const beforeRange = animateCamera ? timeScale.getVisibleLogicalRange() : null;
+
+    const tweenLogicalRange = (
+      start: { from: number; to: number },
+      end: { from: number; to: number },
+      onFinish: () => void,
+    ) => {
+      cameraTweenRef.current?.kill();
+      const proxy = { from: start.from, to: start.to };
+      cameraTweenRef.current = gsap.to(proxy, {
+        from: end.from,
+        to: end.to,
+        duration: 0.35,
+        ease: "power3.inOut",
+        onUpdate: () => timeScale.setVisibleLogicalRange({ from: proxy.from, to: proxy.to }),
+        onComplete: () => {
+          cameraTweenRef.current = null;
+          onFinish();
+        },
+      });
+    };
+
     if (revealView === "trade") {
-      focusTradeZone(chart, bars, markers);
+      const target = getTradeLogicalRange(bars, markers);
+      if (!target) {
+        timeScale.fitContent();
+        return;
+      }
+      if (!beforeRange) {
+        timeScale.setVisibleLogicalRange(target);
+        return;
+      }
+      tweenLogicalRange(beforeRange, target, () => timeScale.setVisibleLogicalRange(target));
     } else {
-      chart.timeScale().fitContent();
+      if (!beforeRange) {
+        timeScale.fitContent();
+        return;
+      }
+      timeScale.fitContent();
+      const target = timeScale.getVisibleLogicalRange();
+      if (!target) return;
+      timeScale.setVisibleLogicalRange(beforeRange);
+      tweenLogicalRange(beforeRange, target, () => timeScale.fitContent());
     }
+
+    return () => {
+      cameraTweenRef.current?.kill();
+      cameraTweenRef.current = null;
+    };
   }, [bars, markers, revealed, revealView, streaming]);
 
   useEffect(() => {
@@ -441,11 +498,15 @@ export function CandleChart({
             <button
               type="button"
               className={`tool-button ${paused ? "paused" : ""}`}
+              data-hotkey="pause"
+              onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
               onClick={onTogglePause}
               disabled={pauseBusy}
               aria-pressed={paused}
             >
-              {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+              <span className="tool-icon" key={paused ? "play" : "pause"}>
+                {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+              </span>
               {paused ? "이어서 보기" : "일시정지"}
               <kbd>K</kbd>
             </button>
@@ -454,7 +515,8 @@ export function CandleChart({
       </div>
 
       {revealed && (
-        <div className="view-toggle" role="group" aria-label="차트 보기">
+        <div className="view-toggle" ref={viewToggleRef} role="group" aria-label="차트 보기">
+          <span className="sliding-pill" ref={viewPillRef} aria-hidden="true" />
           <button
             type="button"
             className={revealView === "full" ? "active" : ""}
@@ -492,6 +554,12 @@ export function CandleChart({
 
       <div className="chart-wrap">
         <div ref={containerRef} className="candle-chart" />
+        {paused && !revealed && (
+          <div className="chart-pause-frost" aria-hidden="true">
+            <span className="frost-badge">PAUSED</span>
+            <small>시간이 멈춰 있어요</small>
+          </div>
+        )}
         {hover && (
           <div className="chart-tooltip" style={{ left: hover.x, top: hover.y }} aria-hidden="true">
             <strong className="tooltip-date">{hover.label}</strong>

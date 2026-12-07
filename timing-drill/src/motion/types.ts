@@ -21,4 +21,6 @@ export interface FxEvent {
   id: number;
   type: "buy" | "sell" | "pass";
   point: ChartPoint;
+  label?: string;
+  tone?: "up" | "down" | "neutral";
 }

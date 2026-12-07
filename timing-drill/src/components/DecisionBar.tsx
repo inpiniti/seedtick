@@ -1,3 +1,6 @@
+import { useEffect, useRef, type PointerEvent } from "react";
+import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
+import { spawnButtonRipple } from "../motion/buttonRipple";
 import type { TimingMode, UserAction } from "../types";
 
 interface DecisionBarProps {
@@ -26,6 +29,32 @@ export function DecisionBar({
   const holding = status === "long";
   const blocked = busy || disabled || paused;
   const manual = mode === "manual";
+  const sellBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevHoldingRef = useRef(holding);
+
+  // 매수 후 매도 상태("long")로 전환되면 활성화된 매도 버튼에 네온 포커스 팝인을 준다.
+  useEffect(() => {
+    const wasHolding = prevHoldingRef.current;
+    prevHoldingRef.current = holding;
+    if (!wasHolding && holding && sellBtnRef.current && !prefersReducedMotion()) {
+      gsap.fromTo(
+        sellBtnRef.current,
+        { scale: 0.92, boxShadow: "0 0 0 0 rgba(77, 141, 255, 0)" },
+        {
+          scale: 1,
+          boxShadow: "0 0 24px rgba(77, 141, 255, 0.55)",
+          duration: 0.36,
+          ease: EASE.slam,
+          clearProps: "transform,boxShadow",
+        },
+      );
+    }
+  }, [holding]);
+
+  const onRippleDown = (event: PointerEvent<HTMLButtonElement>) => {
+    spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
+  };
+
   const baseHint = paused
     ? "일시정지 중에는 매매할 수 없어요. 차트를 확인한 뒤 이어서 보기를 눌러 주세요."
     : holding
@@ -41,7 +70,9 @@ export function DecisionBar({
           <button
             type="button"
             className="action-button advance-button"
+            data-hotkey="advance"
             disabled={blocked}
+            onPointerDown={onRippleDown}
             onClick={onAdvance}
           >
             {blocked ? <span className="button-dot" aria-hidden="true" /> : null}
@@ -54,16 +85,21 @@ export function DecisionBar({
         <button
           type="button"
           className={`action-button ${holding ? "secondary" : "primary"}`}
+          data-hotkey="buy"
           disabled={holding || blocked}
+          onPointerDown={onRippleDown}
           onClick={() => onDecide("BUY")}
         >
           {blocked && !holding ? <span className="button-dot" aria-hidden="true" /> : null}
           매수 <kbd>B</kbd>
         </button>
         <button
+          ref={sellBtnRef}
           type="button"
           className={`action-button ${holding ? "primary" : "secondary"}`}
+          data-hotkey="sell"
           disabled={!holding || blocked}
+          onPointerDown={onRippleDown}
           onClick={() => onDecide("SELL")}
         >
           {blocked && holding ? <span className="button-dot" aria-hidden="true" /> : null}
@@ -72,7 +108,9 @@ export function DecisionBar({
         <button
           type="button"
           className="action-button ghost"
+          data-hotkey="pass"
           disabled={holding || blocked}
+          onPointerDown={onRippleDown}
           onClick={() => onDecide("PASS")}
         >
           패스 <kbd>P</kbd>

@@ -1996,6 +1996,8 @@ body {
 }
 
 .app {
+  position: relative;
+  isolation: isolate;
   background-image:
     linear-gradient(rgba(96, 152, 255, 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(96, 152, 255, 0.035) 1px, transparent 1px);
@@ -2003,12 +2005,62 @@ body {
   transition: box-shadow 0.35s ease;
 }
 
-/* 보유 손익에 반응하는 콕핏 오라._width/height는 건드리지 않는다. */
+/* 배경 엠비언트: PC 커서 스포트라이트 + 그리드 위를 훑는 저강도 스캔라인 펄스 */
+.cockpit-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.cockpit-spotlight {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  background: radial-gradient(
+    520px circle at var(--mx, 50%) var(--my, 35%),
+    rgba(77, 141, 255, 0.085),
+    rgba(77, 141, 255, 0.02) 38%,
+    transparent 68%
+  );
+}
+.cockpit-scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 140px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(77, 141, 255, 0.035) 55%,
+    rgba(122, 168, 255, 0.065) 90%,
+    transparent
+  );
+  animation: cockpit-scan 9.5s linear infinite;
+}
+@keyframes cockpit-scan {
+  from { transform: translateY(-160px); }
+  to { transform: translateY(105vh); }
+}
+
+/* 보유 손익에 반응하는 콕핏 오라 (한국식: 수익=빨강 --up, 손실=민트 --down) */
 .app.aura-profit {
-  box-shadow: inset 0 0 110px rgba(0, 210, 138, 0.12), inset 0 0 2px rgba(0, 210, 138, 0.45);
+  box-shadow: inset 0 0 110px rgba(255, 84, 104, 0.13), inset 0 0 2px rgba(255, 84, 104, 0.45);
 }
 .app.aura-loss {
-  box-shadow: inset 0 0 110px rgba(255, 84, 104, 0.12), inset 0 0 2px rgba(255, 84, 104, 0.45);
+  box-shadow: inset 0 0 110px rgba(0, 210, 138, 0.12), inset 0 0 2px rgba(0, 210, 138, 0.45);
+}
+.app.aura-urgent {
+  animation: aura-heartbeat 1.05s ease-in-out infinite alternate;
+}
+@keyframes aura-heartbeat {
+  from {
+    box-shadow: inset 0 0 90px rgba(255, 181, 71, 0.08), inset 0 0 2px rgba(255, 181, 71, 0.45);
+  }
+  to {
+    box-shadow: inset 0 0 140px rgba(255, 84, 104, 0.2), inset 0 0 3px rgba(255, 181, 71, 0.8);
+  }
 }
 
 .title-mask {
@@ -2069,11 +2121,107 @@ kbd {
   background: #162338;
 }
 .game-progress-fill {
+  position: relative;
+  overflow: hidden;
   background: linear-gradient(90deg, #2f6fe4, #4d8dff, #7ad6ff);
   box-shadow: 0 0 12px rgba(77, 141, 255, 0.55);
 }
+.game-progress-fill.is-active::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  transform: translateX(-100%);
+  animation: progress-shimmer 2.6s ease-in-out infinite;
+}
+.game-progress-fill.is-active::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 0 10px 2px rgba(122, 214, 255, 0.9);
+}
+@keyframes progress-shimmer {
+  0% { transform: translateX(-100%); }
+  65%, 100% { transform: translateX(200%); }
+}
+
+.account-value-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+}
 .account-value {
   text-shadow: 0 0 18px rgba(77, 141, 255, 0.25);
+}
+.account-delta {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin-bottom: 2px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+.account-delta.up {
+  color: #ffd6dc;
+  border: 1px solid rgba(255, 84, 104, 0.45);
+  background: rgba(255, 84, 104, 0.2);
+}
+.account-delta.down {
+  color: #b4f8dc;
+  border: 1px solid rgba(0, 210, 138, 0.42);
+  background: rgba(0, 210, 138, 0.16);
+}
+
+/* 슬라이딩 인디케이터(기간·모드·차트 보기·순위표 탭 공통) */
+.years-select,
+.mode-select,
+.view-toggle,
+.lb-tabs,
+.lb-filters {
+  position: relative;
+}
+.years-select > button,
+.mode-select > button,
+.view-toggle > button,
+.lb-tabs > button,
+.lb-filters > button {
+  position: relative;
+  z-index: 1;
+}
+.sliding-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  border-radius: 12px;
+  border: 1px solid var(--primary);
+  background: rgba(77, 141, 255, 0.14);
+  box-shadow: 0 0 0 1px rgba(77, 141, 255, 0.18), 0 0 24px rgba(77, 141, 255, 0.14);
+}
+.view-toggle .sliding-pill {
+  border-radius: 999px;
+  border-color: rgba(122, 168, 255, 0.45);
+  background: #22395e;
+  box-shadow: 0 0 14px rgba(77, 141, 255, 0.2);
+}
+.lb-tabs .sliding-pill,
+.lb-filters .sliding-pill {
+  border-radius: 9px;
+  background: rgba(77, 141, 255, 0.16);
+  box-shadow: 0 0 16px rgba(77, 141, 255, 0.16);
 }
 
 .start-card {
@@ -2099,9 +2247,9 @@ kbd {
 }
 .year-option.selected,
 .mode-option.selected {
-  border-color: var(--primary);
-  background: rgba(77, 141, 255, 0.14);
-  box-shadow: 0 0 0 1px rgba(77, 141, 255, 0.18), 0 0 24px rgba(77, 141, 255, 0.12);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 .year-option.selected strong,
 .mode-option.selected strong {
@@ -2176,10 +2324,66 @@ kbd {
 .market-badge.africa { background: rgba(234, 179, 8, 0.14); color: #f0d67b; }
 
 .chart-card {
+  position: relative;
+  overflow: hidden;
   background: rgba(10, 17, 30, 0.92);
   border-color: #22314b;
   box-shadow: 0 14px 44px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.02);
 }
+.chart-card.fx-glitch {
+  animation: card-rgb-glitch 0.18s steps(2, end);
+}
+.chart-card.fx-glitch::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 42%;
+  height: 6px;
+  z-index: 6;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 84, 104, 0.45), rgba(77, 141, 255, 0.35), rgba(0, 210, 138, 0.45));
+  animation: glitch-slice 0.18s steps(2, end) forwards;
+}
+.chart-card.fx-sheen::after {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  z-index: 6;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.12) 48%,
+    rgba(122, 214, 255, 0.22) 52%,
+    transparent 65%
+  );
+  transform: translateX(-100%);
+  animation: card-sheen-sweep 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes card-rgb-glitch {
+  0% {
+    transform: translate3d(-3px, 0, 0);
+    box-shadow: -3px 0 0 rgba(255, 84, 104, 0.45), 3px 0 0 rgba(0, 210, 138, 0.45);
+  }
+  50% {
+    transform: translate3d(3px, 1px, 0);
+    box-shadow: 3px 0 0 rgba(255, 84, 104, 0.45), -3px 0 0 rgba(77, 141, 255, 0.45);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes glitch-slice {
+  0% { transform: translateX(-12px); opacity: 0.9; }
+  50% { transform: translateX(10px) translateY(24px); opacity: 0.7; }
+  100% { transform: translateX(0); opacity: 0; }
+}
+@keyframes card-sheen-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
 .view-toggle {
   background: #142038;
 }
@@ -2187,20 +2391,42 @@ kbd {
   color: var(--sub);
 }
 .view-toggle button:hover {
-  background: rgba(77, 141, 255, 0.12);
+  background: rgba(77, 141, 255, 0.08);
 }
 .view-toggle button.active {
-  background: #22395e;
+  background: transparent;
   color: #a9c8ff;
-  box-shadow: 0 0 14px rgba(77, 141, 255, 0.16);
+  box-shadow: none;
 }
 .tool-button {
+  position: relative;
+  overflow: hidden;
   background: var(--surface-2);
   border-color: var(--line);
   color: var(--sub);
 }
+.tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: icon-morph-in 0.24s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+@keyframes icon-morph-in {
+  from { opacity: 0; transform: rotate(-90deg) scale(0.55); }
+  to { opacity: 1; transform: rotate(0deg) scale(1); }
+}
 .tool-button:hover {
   background: #1c2b44;
+}
+.tool-button:active:not(:disabled),
+.tool-button.is-key-pressed:not(:disabled) {
+  transform: scaleX(1.03) scaleY(0.92);
+}
+.tool-button.is-key-pressed kbd,
+.action-button.is-key-pressed kbd {
+  transform: translateY(1.5px) scale(0.9);
+  filter: brightness(1.25);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 .tool-button.active {
   border-color: rgba(77, 141, 255, 0.5);
@@ -2215,6 +2441,47 @@ kbd {
 .pause-notice {
   background: rgba(255, 181, 71, 0.12);
   color: #ffcd83;
+}
+.chart-pause-frost {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(122, 168, 255, 0.03) 0 2px,
+      transparent 2px 6px
+    ),
+    rgba(7, 12, 22, 0.34);
+  backdrop-filter: blur(2.5px);
+  animation: frost-in 0.22s ease-out;
+}
+.frost-badge {
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 181, 71, 0.5);
+  background: rgba(13, 22, 38, 0.84);
+  color: #ffcd83;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  box-shadow: 0 0 24px rgba(255, 181, 71, 0.2);
+}
+.chart-pause-frost small {
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 600;
+}
+@keyframes frost-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .chart-tooltip {
   background: rgba(9, 16, 29, 0.96);
@@ -2240,18 +2507,82 @@ kbd {
 .week52-fill {
   background: linear-gradient(90deg, #2f6fe4, #7ad6ff);
   box-shadow: 0 0 10px rgba(77, 141, 255, 0.35);
+  transition: width 0.48s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
 }
 .week52-marker {
   border-color: var(--surface);
   box-shadow: 0 0 12px rgba(77, 141, 255, 0.7);
+  transition: left 0.48s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease, box-shadow 0.3s ease;
 }
 .week52-position {
   color: #8fbaff;
+  transition: color 0.25s ease;
+}
+.week52.hot-high .week52-position {
+  color: #ff97a4;
+}
+.week52.hot-high .week52-fill {
+  background: linear-gradient(90deg, #4d8dff, #ff5468);
+}
+.week52.hot-high .week52-marker {
+  background: var(--up);
+  box-shadow: 0 0 14px rgba(255, 84, 104, 0.85);
+  animation: hotzone-pulse 1.2s ease-in-out infinite;
+}
+.week52.hot-low .week52-position {
+  color: #6fe6b8;
+}
+.week52.hot-low .week52-fill {
+  background: linear-gradient(90deg, #00d28a, #4d8dff);
+}
+.week52.hot-low .week52-marker {
+  background: var(--down);
+  box-shadow: 0 0 14px rgba(0, 210, 138, 0.85);
+  animation: hotzone-pulse 1.2s ease-in-out infinite;
+}
+@keyframes hotzone-pulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.32); }
 }
 
 .decision {
   background: rgba(12, 20, 35, 0.94);
   border-color: #22314b;
+}
+.action-button {
+  overflow: hidden;
+  transition:
+    background-color 0.15s ease,
+    transform 0.14s cubic-bezier(0.22, 1.4, 0.36, 1),
+    opacity 0.15s ease,
+    box-shadow 0.18s ease;
+}
+.action-button:active:not(:disabled),
+.action-button.is-key-pressed:not(:disabled) {
+  transform: scaleX(1.028) scaleY(0.935);
+}
+.btn-ripple {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0);
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(122, 168, 255, 0.18) 55%,
+    transparent 74%
+  );
+  pointer-events: none;
+  animation: btn-ripple-expand 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes btn-ripple-expand {
+  from {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.9;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
 }
 .action-button.secondary {
   background: #1b2a42;
@@ -2321,8 +2652,8 @@ kbd {
 }
 .lb-tabs button.active,
 .lb-filters button.active {
-  border-color: var(--primary);
-  background: rgba(77, 141, 255, 0.16);
+  border-color: transparent;
+  background: transparent;
   color: #a9c8ff;
 }
 .lb-row {
@@ -2342,6 +2673,57 @@ kbd {
 }
 .hold-track {
   background: #1b2a42;
+}
+.hold-fill {
+  transition: none;
+}
+.tier-badge.large {
+  position: relative;
+  overflow: hidden;
+}
+.tier-badge.large::after {
+  content: "";
+  position: absolute;
+  inset: -40% -20%;
+  background: linear-gradient(
+    110deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 65%
+  );
+  transform: translateX(-140%);
+  animation: tier-metallic-sheen 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes tier-metallic-sheen {
+  0% { transform: translateX(-140%); }
+  28%, 100% { transform: translateX(140%); }
+}
+
+.share-card-stage {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transform: perspective(820px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.18s ease-out;
+  will-change: transform;
+}
+.share-holo-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--holo-o, 0);
+  transition: opacity 0.25s ease;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(
+      circle 220px at var(--hx, 50%) var(--hy, 50%),
+      rgba(255, 255, 255, 0.32),
+      rgba(122, 168, 255, 0.16) 44%,
+      rgba(0, 210, 138, 0.12) 68%,
+      transparent 84%
+    );
 }
 
 /* ── 매칭 셔터 · 레이더 스캔 → 타겟 락온 ── */
@@ -2421,6 +2803,38 @@ kbd {
 .match-shutter.is-open .scan-beam {
   opacity: 0;
   animation: none;
+}
+.lock-laser {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transform: scaleX(0);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(122, 168, 255, 0.85) 20%,
+    #ffffff 50%,
+    rgba(0, 210, 138, 0.85) 80%,
+    transparent
+  );
+  box-shadow: 0 0 18px 3px rgba(122, 168, 255, 0.72);
+}
+.match-shutter.is-laser .lock-laser {
+  animation: laser-flash 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.match-shutter.is-open .lock-laser {
+  opacity: 0;
+}
+@keyframes laser-flash {
+  0% { opacity: 0.95; transform: scaleX(0.08); }
+  55% { opacity: 1; transform: scaleX(1); }
+  100% { opacity: 0; transform: scaleX(1.06); }
 }
 
 /* 상하 블라인드 티커 테이프 */
@@ -2775,7 +3189,8 @@ kbd {
   .match-shutter .gc-bar,
   .match-shutter .eyebrow-dot,
   .match-shutter .progress-bar-ind,
-  .match-shutter .shockwave-ring {
+  .match-shutter .shockwave-ring,
+  .match-shutter .lock-laser {
     animation: none !important;
   }
   .match-shutter .shutter-panel { transition: none; }
@@ -2803,12 +3218,12 @@ kbd {
   transition: transform 0.18s linear, opacity 0.2s;
 }
 .fx-beacon.up {
-  color: #6fe6b8;
-  box-shadow: 0 0 0 4px rgba(0, 210, 138, 0.14), 0 0 16px 4px rgba(0, 210, 138, 0.55);
-}
-.fx-beacon.down {
   color: #ff97a4;
   box-shadow: 0 0 0 4px rgba(255, 84, 104, 0.14), 0 0 16px 4px rgba(255, 84, 104, 0.55);
+}
+.fx-beacon.down {
+  color: #6fe6b8;
+  box-shadow: 0 0 0 4px rgba(0, 210, 138, 0.14), 0 0 16px 4px rgba(0, 210, 138, 0.55);
 }
 .fx-beacon::after {
   content: "";
@@ -2839,6 +3254,42 @@ kbd {
   border-radius: 50%;
   box-shadow: 0 0 8px currentColor;
 }
+.fx-float {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(8, 14, 26, 0.88);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.fx-float.buy {
+  color: #9cc1ff;
+  border-color: rgba(77, 141, 255, 0.55);
+}
+.fx-float.pass {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.4);
+}
+.fx-float.sell {
+  color: #ff97a4;
+  border-color: rgba(255, 84, 104, 0.5);
+}
+.fx-float.sell.tone-up {
+  color: #ff97a4;
+  border-color: rgba(255, 84, 104, 0.65);
+}
+.fx-float.sell.tone-down {
+  color: #6fe6b8;
+  border-color: rgba(0, 210, 138, 0.6);
+}
 
 /* ── 보유 중 실시간 HUD ──
    차트 캔버스 밖 상단 툴바에 붙여 캔들·이평선·가격축을 절대 가리지 않는다.
@@ -2859,8 +3310,8 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.hud-strip.up { border-color: rgba(0, 210, 138, 0.42); }
-.hud-strip.down { border-color: rgba(255, 84, 104, 0.48); }
+.hud-strip.up { border-color: rgba(255, 84, 104, 0.48); }
+.hud-strip.down { border-color: rgba(0, 210, 138, 0.42); }
 .hud-strip.urgent {
   border-color: var(--warn);
   animation: hud-alert 0.7s infinite alternate;
@@ -2897,9 +3348,9 @@ kbd {
   text-align: right;
 }
 .hud-strip.up .hud-pct,
-.hud-strip.up .hud-money { color: #6fe6b8; }
+.hud-strip.up .hud-money { color: #ff97a4; }
 .hud-strip.down .hud-pct,
-.hud-strip.down .hud-money { color: #ff97a4; }
+.hud-strip.down .hud-money { color: #6fe6b8; }
 .hud-bars {
   color: var(--sub);
 }
@@ -3033,10 +3484,31 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .beat-preview i,
   .hud-beat,
-  .fx-beacon::after {
-    animation: none !important;
-  }
+  .fx-beacon::after,
+  .cockpit-scanline,
+  .game-progress-fill.is-active::before,
+  .tier-badge.large::after,
+  .tool-icon,
+  .chart-pause-frost,
+  .week52.hot-high .week52-marker,
+  .week52.hot-low .week52-marker,
+  .chart-card.fx-glitch,
+  .chart-card.fx-glitch::before,
+  .chart-card.fx-sheen::after,
+  .btn-ripple,
+  .app.aura-urgent,
   .hud-strip.urgent {
     animation: none !important;
+  }
+  .week52-fill,
+  .week52-marker,
+  .share-card-stage,
+  .share-holo-sheen,
+  .action-button,
+  .tool-button {
+    transition: none !important;
+  }
+  .cockpit-spotlight {
+    display: none;
   }
 }

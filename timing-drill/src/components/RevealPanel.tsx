@@ -1,3 +1,7 @@
+import { useRef } from "react";
+import { spawnButtonRipple } from "../motion/buttonRipple";
+import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
+import { useOdometer } from "../motion/useOdometer";
 import type { DecisionResult } from "../types";
 
 interface RevealPanelProps {
@@ -15,6 +19,7 @@ function signedPct(value: number): string {
 }
 
 export function RevealPanel({ result, onNext, onRestart }: RevealPanelProps) {
+  const scope = useRef<HTMLElement | null>(null);
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlTone = result.pnl_pct > 0 ? "up" : result.pnl_pct < 0 ? "down" : "";
   // 구버전 분석기는 game_days를 보내지 않는다. 누적 일수와 같은 최소 1일 기준을 쓴다.
@@ -30,12 +35,37 @@ export function RevealPanel({ result, onNext, onRestart }: RevealPanelProps) {
       ? `${signed(result.pnl_krw)}원`
       : "진입하지 않았어요";
 
+  const showReturnOdometer = !result.instant && isSell;
+  const returnOdoRef = useOdometer(result.pnl_pct, signedPct, 0);
+
+  useGSAP(
+    () => {
+      if (!scope.current || prefersReducedMotion()) return;
+      const targets = scope.current.querySelectorAll(".reveal-item, .reveal-actions");
+      gsap.fromTo(
+        targets,
+        { y: 18, opacity: 0 },
+        {
+          y: 0,
+          opacity: 1,
+          duration: 0.42,
+          stagger: 0.065,
+          ease: EASE.slide,
+          clearProps: "transform,opacity",
+        },
+      );
+    },
+    { scope, dependencies: [result], revertOnUpdate: true },
+  );
+
   return (
-    <section className="reveal" aria-label="해답">
+    <section className="reveal" aria-label="해답" ref={scope}>
       <div className="reveal-grid">
         <div className="reveal-item">
           <span className="reveal-label">이번 턴 수익률</span>
-          <strong className={`reveal-value ${pnlTone}`}>{turnReturnText}</strong>
+          <strong className={`reveal-value ${pnlTone}`}>
+            {showReturnOdometer ? <span ref={returnOdoRef}>{turnReturnText}</span> : turnReturnText}
+          </strong>
           <span className="reveal-sub">{turnMoneyText}</span>
         </div>
         <div className="reveal-item">
@@ -54,10 +84,21 @@ export function RevealPanel({ result, onNext, onRestart }: RevealPanelProps) {
       </div>
 
       <div className="reveal-actions">
-        <button type="button" className="action-button primary next-button" onClick={onNext}>
+        <button
+          type="button"
+          className="action-button primary next-button"
+          data-hotkey="next"
+          onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+          onClick={onNext}
+        >
           다음 라운드 <kbd>Enter</kbd>
         </button>
-        <button type="button" className="action-button ghost finish-restart" onClick={onRestart}>
+        <button
+          type="button"
+          className="action-button ghost finish-restart"
+          onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+          onClick={onRestart}
+        >
           새 챌린지 시작하기
         </button>
       </div>

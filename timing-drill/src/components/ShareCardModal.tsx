@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { archetypePageUrl } from "../archetypes";
+import { spawnButtonRipple } from "../motion/buttonRipple";
+import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { buildShareCard, type ShareCardData } from "../shareCard";
 
 interface ShareCardModalProps {
@@ -25,12 +27,66 @@ function summaryOf(data: ShareCardData): string {
 
 /** 스마트폰에서 프리뷰 → 네이티브 공유 → 이미지 저장 → 텍스트 복사 순으로 제공한다. */
 export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
+  const [rendered, setRendered] = useState(open);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const cardStageRef = useRef<HTMLDivElement | null>(null);
   const pageUrl = archetypePageUrl(data.disposition.tag);
+
+  useEffect(() => {
+    if (open) setRendered(true);
+  }, [open]);
+
+  // 바텀시트 형태에 맞춰 아래→위 드로어 슬라이드와 백드롭 디졸브로 여닫는다.
+  useEffect(() => {
+    if (!rendered) return;
+    const overlay = overlayRef.current;
+    const sheet = sheetRef.current;
+    if (!overlay || !sheet) return;
+
+    if (prefersReducedMotion()) {
+      if (!open) setRendered(false);
+      return;
+    }
+
+    gsap.killTweensOf([overlay, sheet]);
+    if (open) {
+      const timeline = gsap.timeline();
+      timeline
+        .fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 0)
+        .fromTo(
+          sheet,
+          { yPercent: 100 },
+          { yPercent: 0, duration: 0.36, ease: EASE.slide, clearProps: "transform" },
+          0,
+        );
+      return () => {
+        timeline.kill();
+      };
+    }
+
+    const timeline = gsap.timeline({ onComplete: () => setRendered(false) });
+    timeline
+      .to(overlay, { opacity: 0, duration: 0.2, ease: "power2.in" }, 0)
+      .to(sheet, { yPercent: 100, duration: 0.22, ease: "power2.in" }, 0);
+    return () => {
+      timeline.kill();
+    };
+  }, [open, rendered]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -56,6 +112,29 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
       setUrl(null);
     };
   }, [open, data]);
+
+  const handleCardMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (prefersReducedMotion()) return;
+    const stage = cardStageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = (event.clientX - rect.left) / rect.width - 0.5;
+    const ny = (event.clientY - rect.top) / rect.height - 0.5;
+    stage.style.setProperty("--rx", `${(-ny * 9).toFixed(2)}deg`);
+    stage.style.setProperty("--ry", `${(nx * 9).toFixed(2)}deg`);
+    stage.style.setProperty("--hx", `${((nx + 0.5) * 100).toFixed(1)}%`);
+    stage.style.setProperty("--hy", `${((ny + 0.5) * 100).toFixed(1)}%`);
+    stage.style.setProperty("--holo-o", "1");
+  };
+
+  const handleCardLeave = () => {
+    const stage = cardStageRef.current;
+    if (!stage) return;
+    stage.style.setProperty("--rx", "0deg");
+    stage.style.setProperty("--ry", "0deg");
+    stage.style.setProperty("--holo-o", "0");
+  };
 
   const handleNativeShare = async () => {
     if (!blob) return;
@@ -121,12 +200,13 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
     }
   };
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   return (
-    <div className="share-overlay" onClick={onClose}>
+    <div className="share-overlay" ref={overlayRef} onClick={onClose}>
       <section
         className="share-sheet"
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label="결과 공유 카드"
@@ -145,7 +225,15 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
             {error}
           </div>
         ) : url ? (
-          <img className="share-image" src={url} alt="타이밍 드릴 결과 카드" />
+          <div
+            className="share-card-stage"
+            ref={cardStageRef}
+            onPointerMove={handleCardMove}
+            onPointerLeave={handleCardLeave}
+          >
+            <img className="share-image" src={url} alt="타이밍 드릴 결과 카드" />
+            <span className="share-holo-sheen" aria-hidden="true" />
+          </div>
         ) : (
           <div className="share-loading">카드를 만들고 있어요…</div>
         )}
@@ -176,6 +264,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
           <button
             type="button"
             className="action-button primary"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={() => void handleNativeShare()}
             disabled={!blob}
           >
@@ -184,12 +273,18 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
           <button
             type="button"
             className="action-button secondary"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={handleSave}
             disabled={!url}
           >
             이미지 저장하기
           </button>
-          <button type="button" className="action-button ghost" onClick={() => void handleCopy()}>
+          <button
+            type="button"
+            className="action-button ghost"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={() => void handleCopy()}
+          >
             {copied ? "복사했어요" : "텍스트 복사하기"}
           </button>
         </div>

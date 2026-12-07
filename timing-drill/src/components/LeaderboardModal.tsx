@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchLeaderboard } from "../api";
-import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
+import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
+import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import { tierClass } from "../tier";
 import type {
   ChallengeYears,
@@ -55,13 +56,70 @@ function relativeTime(iso: string): string {
 }
 
 export function LeaderboardModal({ open, onClose, initialYears, gameId }: LeaderboardModalProps) {
+  const [rendered, setRendered] = useState(open);
   const [years, setYears] = useState<ChallengeYears>(initialYears);
   const [period, setPeriod] = useState<LeaderboardPeriod>("all");
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const filtersRef = useRef<HTMLDivElement | null>(null);
+  const yearsPillRef = useSlidingIndicator(tabsRef, "button.active", [rendered, open, years]);
+  const periodPillRef = useSlidingIndicator(filtersRef, "button.active", [rendered, open, period]);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setYears(initialYears);
+    }
+  }, [open, initialYears]);
+
+  // 진입 시 백드롭 디졸브 + 팝인, 퇴장 시 디졸브 아웃 후 언마운트한다.
+  useEffect(() => {
+    if (!rendered) return;
+    const overlay = overlayRef.current;
+    const sheet = sheetRef.current;
+    if (!overlay || !sheet) return;
+
+    if (prefersReducedMotion()) {
+      if (!open) setRendered(false);
+      return;
+    }
+
+    gsap.killTweensOf([overlay, sheet]);
+    if (open) {
+      const timeline = gsap.timeline();
+      timeline
+        .fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: "power2.out" }, 0)
+        .fromTo(
+          sheet,
+          { scale: 0.94, y: 16, opacity: 0 },
+          {
+            scale: 1,
+            y: 0,
+            opacity: 1,
+            duration: 0.32,
+            ease: EASE.slide,
+            clearProps: "transform,opacity",
+          },
+          0,
+        );
+      return () => {
+        timeline.kill();
+      };
+    }
+
+    const timeline = gsap.timeline({ onComplete: () => setRendered(false) });
+    timeline
+      .to(overlay, { opacity: 0, duration: 0.18, ease: "power2.in" }, 0)
+      .to(sheet, { scale: 0.96, y: 10, opacity: 0, duration: 0.18, ease: "power2.in" }, 0);
+    return () => {
+      timeline.kill();
+    };
+  }, [open, rendered]);
 
   useGSAP(
     () => {
@@ -74,10 +132,6 @@ export function LeaderboardModal({ open, onClose, initialYears, gameId }: Leader
     },
     { scope: sheetRef, dependencies: [open, data?.entries], revertOnUpdate: true },
   );
-
-  useEffect(() => {
-    if (open) setYears(initialYears);
-  }, [open, initialYears]);
 
   useEffect(() => {
     if (!open) return;
@@ -110,10 +164,10 @@ export function LeaderboardModal({ open, onClose, initialYears, gameId }: Leader
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   return (
-    <div className="lb-overlay" onMouseDown={onClose}>
+    <div className="lb-overlay" ref={overlayRef} onMouseDown={onClose}>
       <section
         className="lb-sheet"
         ref={sheetRef}
@@ -132,7 +186,8 @@ export function LeaderboardModal({ open, onClose, initialYears, gameId }: Leader
           </button>
         </header>
 
-        <div className="lb-tabs" role="group" aria-label="게임 기간">
+        <div className="lb-tabs" ref={tabsRef} role="group" aria-label="게임 기간">
+          <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
           {YEARS.map((option) => (
             <button
               key={option.value}
@@ -146,7 +201,8 @@ export function LeaderboardModal({ open, onClose, initialYears, gameId }: Leader
           ))}
         </div>
 
-        <div className="lb-filters" role="group" aria-label="집계 기간">
+        <div className="lb-filters" ref={filtersRef} role="group" aria-label="집계 기간">
+          <span className="sliding-pill" ref={periodPillRef} aria-hidden="true" />
           {PERIODS.map((option) => (
             <button
               key={option.value}

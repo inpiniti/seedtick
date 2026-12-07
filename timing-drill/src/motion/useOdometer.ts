@@ -5,11 +5,15 @@ import { gsap, motionDuration } from "./gsapSetup";
  * 숫자를 React 리렌더 없이 직접 텍스트로 트윈한다.
  * 자산·수익률·남은 봉처럼 매 틱 바뀌는 값에 쓴다.
  */
-export function useOdometer(value: number, format: (value: number) => string) {
+export function useOdometer(
+  value: number,
+  format: (value: number) => string,
+  initialValue?: number,
+) {
   const ref = useRef<HTMLElement | null>(null);
   const formatRef = useRef(format);
   formatRef.current = format;
-  const previousRef = useRef(value);
+  const previousRef = useRef(initialValue ?? value);
 
   useEffect(() => {
     const element = ref.current;

@@ -17,9 +17,11 @@ export function Week52Gauge({ low, high, current }: Week52GaugeProps) {
       ? Math.min(100, Math.max(0, ((current - low) / (high - low)) * 100))
       : 50;
   const percent = Math.round(position);
+  // 52주 신고가(95%↑)·신저가(5%↓) 극단 구간에서는 히트존 펄스로 주목도를 높인다.
+  const zoneClass = position >= 95 ? "hot-high" : position <= 5 ? "hot-low" : "";
 
   return (
-    <section className="week52" aria-label="52주 가격 위치">
+    <section className={`week52 ${zoneClass}`.trim()} aria-label="52주 가격 위치">
       <div className="week52-head">
         <span className="week52-title">52주 가격 위치</span>
         <strong className="week52-position">{percent}%</strong>

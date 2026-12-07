@@ -10,13 +10,19 @@ interface ChartFxOverlayProps {
 }
 
 const FX_RGB: Record<FxEvent["type"], string> = {
-  buy: "58, 130, 246",
-  sell: "255, 86, 105",
+  buy: "77, 141, 255",
+  sell: "255, 84, 104",
   pass: "148, 163, 184",
 };
 
+const DEFAULT_LABEL: Record<FxEvent["type"], string> = {
+  buy: "BUY",
+  sell: "SELL",
+  pass: "PASS",
+};
+
 /**
- * 캔들 좌표에 고정되는 레이더 비콘과 체결 쇼크웨이브.
+ * 캔들 좌표에 고정되는 레이더 비콘과 체결 쇼크웨이브·플로팅 텍스트.
  * lightweight-charts를 뜯지 않고 timeToCoordinate/priceToCoordinate 좌표만 빌려 쓴다.
  */
 export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayProps) {
@@ -72,12 +78,37 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
       return particle;
     });
 
+    // 체결 지점 위로 떠오르는 플로팅 라벨(BUY / SELL +12.4% / PASS)
+    const width = root.clientWidth || 320;
+    const height = root.clientHeight || 200;
+    const clampedX = Math.max(52, Math.min(fx.point.x, width - 52));
+    const clampedY = Math.max(36, Math.min(fx.point.y, height - 18));
+    const floatTag = document.createElement("span");
+    const toneClass = fx.tone ? `tone-${fx.tone}` : "";
+    floatTag.className = `fx-float ${fx.type} ${toneClass}`.trim();
+    floatTag.style.left = `${clampedX}px`;
+    floatTag.style.top = `${clampedY}px`;
+    floatTag.textContent = fx.label ?? DEFAULT_LABEL[fx.type];
+    root.appendChild(floatTag);
+    nodes.push(floatTag);
+
     const timeline = gsap.timeline({ onComplete: () => nodes.forEach((node) => node.remove()) });
     timeline.fromTo(
       ring,
       { scale: 0.15, opacity: 0.95 },
       { scale: 1, opacity: 0, duration: 0.55, ease: "power3.out" },
       0,
+    );
+    timeline.fromTo(
+      floatTag,
+      { y: -4, scale: 0.82, opacity: 0 },
+      { y: -20, scale: 1.04, opacity: 1, duration: 0.16, ease: "back.out(2.2)" },
+      0,
+    );
+    timeline.to(
+      floatTag,
+      { y: -44, scale: 0.96, opacity: 0, duration: 0.52, ease: "power2.out" },
+      0.24,
     );
     particles.forEach((particle, index) => {
       const angle = (index / particles.length) * Math.PI * 2 + 0.2;

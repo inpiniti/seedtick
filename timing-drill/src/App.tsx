@@ -25,11 +25,13 @@ import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
 import { Week52Gauge } from "./components/Week52Gauge";
-import { gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
+import { spawnButtonRipple, triggerHotkeyFeedback } from "./motion/buttonRipple";
+import { EASE, gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
 import { playSfx, readSoundPreference, setSfxEnabled } from "./motion/sfx";
 import type { ChartBridge, FxEvent } from "./motion/types";
 import { useOdometer } from "./motion/useOdometer";
 import { useScrambleText } from "./motion/useScrambleText";
+import { useSlidingIndicator } from "./motion/useSlidingIndicator";
 import { SHARE_SITE_URL, type ShareCardData } from "./shareCard";
 import { tierOf, targetDays } from "./tier";
 import { usePersistedState } from "./usePersistedState";
@@ -44,6 +46,7 @@ import type {
   RoundCreated,
   RoundSummary,
   TimingMode,
+  Tone,
   UserAction,
   ViewResponse,
 } from "./types";
@@ -260,16 +263,82 @@ export default function App() {
   const [shutterOutcome, setShutterOutcome] = useState<ShutterOutcome>("success");
   const [fx, setFx] = useState<FxEvent | null>(null);
   const [streamCount, setStreamCount] = useState(0);
+  const [capitalDelta, setCapitalDelta] = useState<{ id: number; amount: number } | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
   const lobbyRef = useRef<HTMLElement | null>(null);
+  const spotlightRef = useRef<HTMLDivElement | null>(null);
+  const chartCardRef = useRef<HTMLElement | null>(null);
+  const yearsSelectRef = useRef<HTMLDivElement | null>(null);
+  const modeSelectRef = useRef<HTMLDivElement | null>(null);
+  const marketBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const stockNameRef = useRef<HTMLSpanElement | null>(null);
+  const deltaRef = useRef<HTMLSpanElement | null>(null);
   const chartBridgeRef = useRef<ChartBridge | null>(null);
   const fxIdRef = useRef(0);
+  const deltaIdRef = useRef(0);
   const lastBeatRef = useRef<string | null>(null);
   const tierSfxPlayedRef = useRef(false);
+  const glitchTimerRef = useRef<number | null>(null);
+  const sheenTimerRef = useRef<number | null>(null);
+
+  const yearsPillRef = useSlidingIndicator(yearsSelectRef, ".year-option.selected", [
+    phase,
+    selectedYears,
+  ]);
+  const modePillRef = useSlidingIndicator(modeSelectRef, ".mode-option.selected", [
+    phase,
+    selectedMode,
+  ]);
 
   useEffect(() => {
     setSfxEnabled(soundOn);
   }, [soundOn]);
+
+  // PC 포인터 환경에서 커서를 은은하게 따라오는 배경 스포트라이트 (대기 시 rAF 자동 중단).
+  useEffect(() => {
+    if (typeof window === "undefined" || prefersReducedMotion()) return;
+    if (!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) return;
+    const spot = spotlightRef.current;
+    if (!spot) return;
+
+    let targetX = window.innerWidth * 0.5;
+    let targetY = window.innerHeight * 0.35;
+    let curX = targetX;
+    let curY = targetY;
+    let raf = 0;
+
+    const step = () => {
+      const dx = targetX - curX;
+      const dy = targetY - curY;
+      curX += dx * 0.14;
+      curY += dy * 0.14;
+      spot.style.setProperty("--mx", `${curX.toFixed(1)}px`);
+      spot.style.setProperty("--my", `${curY.toFixed(1)}px`);
+      if (Math.abs(dx) > 0.4 || Math.abs(dy) > 0.4) {
+        raf = window.requestAnimationFrame(step);
+      } else {
+        raf = 0;
+      }
+    };
+
+    const onMove = (event: PointerEvent) => {
+      targetX = event.clientX;
+      targetY = event.clientY;
+      spot.style.opacity = "1";
+      if (!raf) raf = window.requestAnimationFrame(step);
+    };
+    const onLeave = () => {
+      spot.style.opacity = "0";
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    document.addEventListener("mouseleave", onLeave);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      document.removeEventListener("mouseleave", onLeave);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
 
   // 폴링·결정·수동 진행이 같은 응답 처리 로직을 공유한다.
   const applyView = useCallback(
@@ -300,6 +369,7 @@ export default function App() {
     setPhase("idle");
     setStreamCount(0);
     setFx(null);
+    setCapitalDelta(null);
   }, []);
 
   const benchmarkOf = useCallback(
@@ -386,6 +456,7 @@ export default function App() {
       setHistory([]);
       setRecord(null);
       setRecordError(null);
+      setCapitalDelta(null);
       setGameSession(session);
       setCapitalKrw(session.initial_capital_krw);
       setCumulativeDays(0);
@@ -505,6 +576,41 @@ export default function App() {
   const result = view?.result ?? null;
   const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;
 
+  // 해답 공개 끝무렵 차트 카드 마이크로 반동·글리치·빛 스침을 동기화한다(차트 위 스탬프는 띄우지 않음).
+  const handleVerdictImpact = useCallback((tone: Tone) => {
+    const card = chartCardRef.current;
+    if (!card || prefersReducedMotion()) return;
+    gsap.fromTo(
+      card,
+      { y: 0 },
+      { y: 3, duration: 0.075, yoyo: true, repeat: 1, ease: "power2.out", clearProps: "transform" },
+    );
+    if (glitchTimerRef.current !== null) {
+      window.clearTimeout(glitchTimerRef.current);
+      glitchTimerRef.current = null;
+    }
+    if (sheenTimerRef.current !== null) {
+      window.clearTimeout(sheenTimerRef.current);
+      sheenTimerRef.current = null;
+    }
+    card.classList.remove("fx-glitch", "fx-sheen");
+    if (tone === "miss") {
+      void card.offsetWidth;
+      card.classList.add("fx-glitch");
+      glitchTimerRef.current = window.setTimeout(() => {
+        card.classList.remove("fx-glitch");
+        glitchTimerRef.current = null;
+      }, 190);
+    } else if (tone === "good") {
+      void card.offsetWidth;
+      card.classList.add("fx-sheen");
+      sheenTimerRef.current = window.setTimeout(() => {
+        card.classList.remove("fx-sheen");
+        sheenTimerRef.current = null;
+      }, 750);
+    }
+  }, []);
+
   // 해답 공개: 미래 봉을 한 번에 붓지 않고 0.65초 동안 시간을 감아 보여준다.
   useEffect(() => {
     if (!result || !resultKey) return;
@@ -512,9 +618,17 @@ export default function App() {
     const total = result.future_bars.length;
     if (total === 0 || prefersReducedMotion()) {
       setStreamCount(total);
+      if (!prefersReducedMotion()) {
+        playSfx("stamp");
+        handleVerdictImpact(result.tone);
+      }
       return;
     }
     setStreamCount(0);
+    const impactTimer = window.setTimeout(() => {
+      playSfx("stamp");
+      handleVerdictImpact(result.tone);
+    }, 600);
     const proxy = { count: 0 };
     const tween = gsap.to(proxy, {
       count: total,
@@ -525,8 +639,9 @@ export default function App() {
     });
     return () => {
       tween.kill();
+      window.clearTimeout(impactTimer);
     };
-  }, [result, resultKey]);
+  }, [result, resultKey, handleVerdictImpact]);
 
   useEffect(() => {
     if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
@@ -560,6 +675,9 @@ export default function App() {
         cumulativeDaysAfter: daysAfter,
       },
     ]);
+    if (result.pnl_krw !== 0) {
+      setCapitalDelta({ id: ++deltaIdRef.current, amount: result.pnl_krw });
+    }
   }, [result, round, view?.game, gameSession?.game_id, capitalKrw, cumulativeDays, setCapitalKrw, setCumulativeDays, setGameSession, setHistory]);
 
   const saveRecordNow = useCallback(
@@ -611,10 +729,34 @@ export default function App() {
         ) ?? null
       : null;
     if (point) {
+      const liveEntry = view?.entry_price ?? round.decision_price;
+      const liveCurrent = view?.current_price ?? lastBar?.close ?? null;
+      const livePct =
+        action === "SELL" && liveEntry > 0 && liveCurrent !== null
+          ? ((liveCurrent - liveEntry) / liveEntry) * 100
+          : null;
+      const label =
+        action === "BUY"
+          ? "BUY"
+          : action === "PASS"
+            ? "PASS"
+            : livePct !== null
+              ? `SELL ${signedPct(livePct)}`
+              : "SELL";
+      const fxTone =
+        action === "SELL" && livePct !== null
+          ? livePct > 0
+            ? "up"
+            : livePct < 0
+              ? "down"
+              : "neutral"
+          : "neutral";
       setFx({
         id: ++fxIdRef.current,
         type: action === "BUY" ? "buy" : action === "SELL" ? "sell" : "pass",
         point,
+        label,
+        tone: fxTone,
       });
     }
     try {
@@ -776,6 +918,36 @@ export default function App() {
     revealed && !!identity,
   );
 
+  // 최초 마운트 시 헤더 타이틀 마스크 리빌.
+  useGSAP(
+    () => {
+      if (!rootRef.current || prefersReducedMotion()) return;
+      const heading = rootRef.current.querySelector(".page-header .title-mask h1");
+      const intro = rootRef.current.querySelector(".page-intro");
+      if (heading) {
+        gsap.fromTo(
+          heading,
+          { yPercent: 108, opacity: 0 },
+          {
+            yPercent: 0,
+            opacity: 1,
+            duration: 0.65,
+            ease: EASE.slide,
+            clearProps: "transform,opacity",
+          },
+        );
+      }
+      if (intro) {
+        gsap.fromTo(
+          intro,
+          { y: 10, opacity: 0 },
+          { y: 0, opacity: 1, duration: 0.52, delay: 0.12, ease: "power3.out", clearProps: "transform,opacity" },
+        );
+      }
+    },
+    { scope: rootRef },
+  );
+
   // 로비 브리핑: 마스크 슬라이드업 + 선택지 스태거 등장.
   useGSAP(
     () => {
@@ -793,13 +965,102 @@ export default function App() {
     () => {
       if (phase !== "idle" || !lobbyRef.current || prefersReducedMotion()) return;
       gsap.fromTo(
-        lobbyRef.current.querySelectorAll(".year-option.selected, .mode-option.selected"),
-        { scale: 0.9 },
-        { scale: 1, duration: 0.32, ease: "back.out(2.4)", stagger: 0.03 },
+        lobbyRef.current.querySelectorAll(".year-option.selected strong, .mode-option.selected strong"),
+        { scale: 0.88 },
+        { scale: 1, duration: 0.28, ease: "back.out(2.4)", stagger: 0.02, clearProps: "transform" },
       );
     },
     { dependencies: [phase, selectedYears, selectedMode], revertOnUpdate: true },
   );
+
+  // 해답 공개 시 시장 뱃지 3D 플립 + 종목명 마스크 와이프 리빌.
+  useGSAP(
+    () => {
+      if (!revealed || !identity || prefersReducedMotion()) return;
+      if (marketBadgeRef.current) {
+        gsap.fromTo(
+          marketBadgeRef.current,
+          { rotationX: 90, opacity: 0, transformPerspective: 420 },
+          {
+            rotationX: 0,
+            opacity: 1,
+            duration: 0.46,
+            ease: "back.out(1.8)",
+            clearProps: "transform,opacity",
+          },
+        );
+      }
+      if (stockNameRef.current) {
+        gsap.fromTo(
+          stockNameRef.current,
+          { clipPath: "inset(0 100% 0 0)", opacity: 0, x: -8 },
+          {
+            clipPath: "inset(0 0% 0 0)",
+            opacity: 1,
+            x: 0,
+            duration: 0.44,
+            ease: EASE.slide,
+            clearProps: "clipPath,transform,opacity",
+          },
+        );
+      }
+    },
+    { dependencies: [revealed, identity], revertOnUpdate: true },
+  );
+
+  // 정산 시 상단 계좌 숫자 옆으로 플로팅 델타 뱃지를 띄웠다가 사라지게 한다.
+  useEffect(() => {
+    if (!capitalDelta) return;
+    if (prefersReducedMotion()) {
+      const timer = window.setTimeout(() => setCapitalDelta(null), 1100);
+      return () => window.clearTimeout(timer);
+    }
+    const el = deltaRef.current;
+    if (!el) return;
+    const timeline = gsap.timeline({ onComplete: () => setCapitalDelta(null) });
+    timeline
+      .fromTo(
+        el,
+        { y: 6, opacity: 0, scale: 0.85 },
+        { y: -10, opacity: 1, scale: 1, duration: 0.26, ease: EASE.slam },
+      )
+      .to(el, {
+        y: -24,
+        opacity: 0,
+        duration: 0.5,
+        delay: 0.9,
+        ease: "power2.in",
+      });
+    return () => {
+      timeline.kill();
+    };
+  }, [capitalDelta]);
+
+  // 셔터가 열릴 때 차트 카드가 초점이 잡히며 열리는 줌 리빌.
+  const handleShutterOpen = useCallback(() => {
+    const card = chartCardRef.current;
+    if (!card || prefersReducedMotion()) return;
+    gsap.fromTo(
+      card,
+      { scale: 0.96, filter: "blur(5px)", opacity: 0.72 },
+      {
+        scale: 1,
+        filter: "blur(0px)",
+        opacity: 1,
+        duration: 0.44,
+        ease: EASE.slide,
+        clearProps: "transform,filter,opacity",
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (glitchTimerRef.current !== null) window.clearTimeout(glitchTimerRef.current);
+      if (sheenTimerRef.current !== null) window.clearTimeout(sheenTimerRef.current);
+      chartCardRef.current?.classList.remove("fx-glitch", "fx-sheen");
+    };
+  }, [round?.round_id]);
 
   // 새 봉이 열릴 때마다 아주 낮은 볼륨의 박자음을 준다.
   useEffect(() => {
@@ -842,18 +1103,22 @@ export default function App() {
       if (key === "b" || event.code === "Space") {
         if (!playable) return;
         event.preventDefault();
+        triggerHotkeyFeedback(rootRef.current, phase === "long" ? "sell" : "buy");
         void handleDecide(phase === "long" ? "SELL" : "BUY");
       } else if (key === "p") {
         if (!playable || phase === "long") return;
         event.preventDefault();
+        triggerHotkeyFeedback(rootRef.current, "pass");
         void handleDecide("PASS");
       } else if (event.key === "ArrowRight") {
         if (!playable || round?.mode !== "manual") return;
         event.preventDefault();
+        triggerHotkeyFeedback(rootRef.current, "advance");
         void handleAdvance();
       } else if (event.key === "Enter") {
         if (!revealed || !result || gameOver) return;
         event.preventDefault();
+        triggerHotkeyFeedback(rootRef.current, "next");
         void startRound();
       } else if (key === "k") {
         if (
@@ -867,6 +1132,7 @@ export default function App() {
           return;
         }
         event.preventDefault();
+        triggerHotkeyFeedback(rootRef.current, "pause");
         void handleTogglePause();
       }
     };
@@ -955,11 +1221,29 @@ export default function App() {
     [years, gameSession?.mode, selectedMode, nickname, tier, isWin, totalReturnPct, benchmark.return_pct, alphaPct, analytics, tradesCount, winRatePct, record?.my_rank?.percentile],
   );
 
+  const urgentClose =
+    holding &&
+    !paused &&
+    view?.remaining_bars !== null &&
+    view?.remaining_bars !== undefined &&
+    view.remaining_bars <= 5;
+  const auraClass = holding
+    ? hudTone === "up"
+      ? "aura-profit"
+      : hudTone === "down"
+        ? "aura-loss"
+        : ""
+    : "";
+
   return (
     <main
-      className={`app ${holding ? (hudTone === "up" ? "aura-profit" : hudTone === "down" ? "aura-loss" : "") : ""}`}
+      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""}`.trim()}
       ref={rootRef}
     >
+      <div className="cockpit-ambient" aria-hidden="true">
+        <div className="cockpit-spotlight" ref={spotlightRef} />
+        <div className="cockpit-scanline" />
+      </div>
       <header className="page-header">
         <div className="title-mask">
           <h1>타이밍 드릴</h1>
@@ -985,12 +1269,18 @@ export default function App() {
           <button
             type="button"
             className="action-button secondary lb-open"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={() => setLeaderboardOpen(true)}
           >
             순위표
           </button>
           {(phase === "playing" || phase === "long" || phase === "revealed" || recovery) && (
-            <button type="button" className="action-button secondary header-home" onClick={goHome}>
+            <button
+              type="button"
+              className="action-button secondary header-home"
+              onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+              onClick={goHome}
+            >
               처음으로
             </button>
           )}
@@ -999,9 +1289,22 @@ export default function App() {
 
       <section className="account-bar" aria-label="누적 계좌">
         <span className="account-label">내 자산</span>
-        <strong className="account-value" ref={capitalValueRef}>
-          {krw(capitalKrw)}
-        </strong>
+        <span className="account-value-wrap">
+          <strong className="account-value" ref={capitalValueRef}>
+            {krw(capitalKrw)}
+          </strong>
+          {capitalDelta && (
+            <span
+              key={capitalDelta.id}
+              ref={deltaRef}
+              className={`account-delta ${capitalDelta.amount > 0 ? "up" : "down"}`}
+              aria-hidden="true"
+            >
+              {capitalDelta.amount > 0 ? "+" : ""}
+              {krw(capitalDelta.amount)}
+            </span>
+          )}
+        </span>
         <span className={`account-return ${returnTone}`}>
           누적 <span ref={returnValueRef}>{signedPct(totalReturnPct)}</span>
         </span>
@@ -1022,7 +1325,7 @@ export default function App() {
         aria-valuemax={totalTargetDays}
       >
         <div
-          className="game-progress-fill"
+          className={`game-progress-fill ${cumulativeDays > 0 ? "is-active" : ""}`.trim()}
           style={{ width: `${Math.min(100, (cumulativeDays / totalTargetDays) * 100)}%` }}
         />
       </div>
@@ -1081,7 +1384,13 @@ export default function App() {
             비교해 승패와 <strong>티어</strong>가 정해지고, 닉네임으로 순위표에 남아요. 로그인은 필요 없어요.
             실제 주문은 나가지 않아요.
           </p>
-          <div className="years-select lobby-anim" role="radiogroup" aria-label="챌린지 기간">
+          <div
+            className="years-select lobby-anim"
+            ref={yearsSelectRef}
+            role="radiogroup"
+            aria-label="챌린지 기간"
+          >
+            <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
             {CHALLENGES.map((option) => (
               <button
                 key={option.value}
@@ -1099,7 +1408,13 @@ export default function App() {
               </button>
             ))}
           </div>
-          <div className="mode-select lobby-anim" role="radiogroup" aria-label="봉 진행 방식">
+          <div
+            className="mode-select lobby-anim"
+            ref={modeSelectRef}
+            role="radiogroup"
+            aria-label="봉 진행 방식"
+          >
+            <span className="sliding-pill" ref={modePillRef} aria-hidden="true" />
             {MODES.map((option) => (
               <button
                 key={option.value}
@@ -1132,6 +1447,7 @@ export default function App() {
             <button
               type="button"
               className="action-button primary start-button lobby-anim"
+              onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
               onClick={() => void launchRound(gameSession, capitalKrw)}
             >
               이어하기 ({gameSession?.challenge_years}년 · {cumulativeDays.toLocaleString("ko-KR")}/
@@ -1141,6 +1457,7 @@ export default function App() {
           <button
             type="button"
             className={`action-button ${inProgress ? "secondary" : "primary"} start-button lobby-anim`}
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={() => void startNewGame()}
           >
             {gameOver ? "새 챌린지 시작하기" : inProgress ? "새 챌린지 시작 (기록 초기화)" : "챌린지 시작하기"}
@@ -1163,8 +1480,13 @@ export default function App() {
               <strong className="symbol">
                 {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
               </strong>
-              <span className="stock-name">{shownName}</span>
-              <span className={`market-badge ${marketBadgeClass(identity?.market)}`}>
+              <span className="stock-name" ref={stockNameRef}>
+                {shownName}
+              </span>
+              <span
+                className={`market-badge ${marketBadgeClass(identity?.market)}`}
+                ref={marketBadgeRef}
+              >
                 {marketLabel}
               </span>
             </div>
@@ -1182,7 +1504,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="chart-card">
+          <section className="chart-card" ref={chartCardRef}>
             <CandleChart
               bars={displayBars}
               markers={markers}
@@ -1281,6 +1603,7 @@ export default function App() {
         years={years}
         mode={round?.mode ?? selectedMode}
         outcome={shutterOutcome}
+        onOpen={handleShutterOpen}
       />
 
       <footer>

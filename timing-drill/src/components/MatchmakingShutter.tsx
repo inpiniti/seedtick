@@ -11,6 +11,8 @@ interface MatchmakingShutterProps {
   mode: TimingMode;
   /** 응답 성공이면 락온 연출을, 에러·취소면 락온 없이 즉시 닫는다. */
   outcome?: ShutterOutcome;
+  /** 셔터가 실제로 열리기 시작하는 시점에 차트 카드 줌 리빌을 동기화한다. */
+  onOpen?: () => void;
 }
 
 const MODE_LABEL: Record<TimingMode, string> = {
@@ -59,9 +61,12 @@ export function MatchmakingShutter({
   years,
   mode,
   outcome = "success",
+  onOpen,
 }: MatchmakingShutterProps) {
   const [mounted, setMounted] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   const eyebrowTextRef = useRef<HTMLSpanElement | null>(null);
   const valMarketRef = useRef<HTMLSpanElement | null>(null);
   const valEraRef = useRef<HTMLSpanElement | null>(null);
@@ -100,7 +105,7 @@ export function MatchmakingShutter({
     };
 
     if (active) {
-      root.classList.remove("is-locked", "is-open", "is-slow");
+      root.classList.remove("is-locked", "is-laser", "is-open", "is-slow");
       root.classList.add("is-scanning");
       if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "TARGET SCANNING";
       if (valMarketRef.current) valMarketRef.current.textContent = MARKETS[0];
@@ -156,20 +161,27 @@ export function MatchmakingShutter({
       root.classList.add("is-locked");
       if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "TARGET LOCKED!";
       if (statusMessageRef.current) statusMessageRef.current.textContent = "블라인드 차트 동기화 완료";
-      playSfx("lock");
 
       if (valMarketRef.current) valMarketRef.current.textContent = "BLIND TARGET";
       slotMarketRef.current?.classList.add("locked");
+      playSfx("tick");
+
       later(() => {
         if (valEraRef.current) valEraRef.current.textContent = "TIME WARP";
         slotEraRef.current?.classList.add("locked");
-      }, 110);
+        playSfx("tick");
+      }, 80);
       later(() => {
         if (valRuleRef.current) valRuleRef.current.textContent = drillLabel;
         slotRuleRef.current?.classList.add("locked");
-      }, 210);
-      later(() => root.classList.add("is-open"), 560);
-      later(() => setMounted(false), 920);
+        root.classList.add("is-laser");
+        playSfx("lock");
+      }, 160);
+      later(() => {
+        root.classList.add("is-open");
+        onOpenRef.current?.();
+      }, 520);
+      later(() => setMounted(false), 880);
     };
 
     if (wait > 0) later(lockOn, wait);
@@ -212,6 +224,7 @@ export function MatchmakingShutter({
         </div>
       </div>
       <div className="scan-beam" />
+      <div className="lock-laser" />
 
       <div className="shutter-stage">
         <div className="eyebrow-tag">

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import type { ShareCardData } from "../shareCard";
 import { tierClass, tierOf } from "../tier";
@@ -92,6 +93,18 @@ export function FinishPanel({
           { scale: 0, opacity: 1 },
           { scale: 1.5, opacity: 0, duration: 0.65, stagger: 0.045, ease: "power2.out" },
           0.55,
+        )
+        .fromTo(
+          card.querySelectorAll(".hold-fill.win"),
+          { width: "0%" },
+          { width: `${winWidth}%`, duration: 0.68, ease: "power3.out" },
+          0.62,
+        )
+        .fromTo(
+          card.querySelectorAll(".hold-fill.loss"),
+          { width: "0%" },
+          { width: `${lossWidth}%`, duration: 0.68, ease: "power3.out" },
+          0.7,
         );
       if (isWin) {
         timeline.fromTo(
@@ -119,7 +132,7 @@ export function FinishPanel({
         );
       }
     },
-    { scope: finaleRef, dependencies: [tier, isWin, percentile], revertOnUpdate: true },
+    { scope: finaleRef, dependencies: [tier, isWin, percentile, winWidth, lossWidth], revertOnUpdate: true },
   );
 
   return (
@@ -249,17 +262,28 @@ export function FinishPanel({
         {record && !error && <p className="finish-note">승·패 모두 기록돼요. 언제든 닉네임을 바꿀 수 있어요.</p>}
 
         <div className="finish-actions">
-          <button type="button" className="action-button secondary" onClick={onLeaderboard}>
+          <button
+            type="button"
+            className="action-button secondary"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={onLeaderboard}
+          >
             순위표 보기
           </button>
           <button
             type="button"
             className="action-button secondary"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={() => setShareOpen(true)}
           >
             결과 카드 공유하기
           </button>
-          <button type="button" className="action-button primary" onClick={onRestart}>
+          <button
+            type="button"
+            className="action-button primary"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={onRestart}
+          >
             새 게임 시작하기
           </button>
         </div>
