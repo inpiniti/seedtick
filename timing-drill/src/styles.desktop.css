@@ -777,3 +777,35 @@
     grid-template-columns: minmax(0, 1fr) 360px;
   }
 }
+
+/* 로비 그룹 위계와 순위표 풀페이지를 데스크탑 2단 레이아웃에 맞춘다. */
+@media (min-width: 1024px) {
+  .lobby-options {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+  }
+
+  .lobby-cta {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .mode-select {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .lobby-group + .lobby-group {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .lb-page {
+    width: min(820px, 100%);
+    margin: 0 auto;
+  }
+}

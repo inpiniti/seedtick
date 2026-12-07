@@ -3930,3 +3930,375 @@ kbd {
     display: none;
   }
 }
+
+/* ── 로비: 기간 카드(1차) / 속도 세그먼트(2차) 위계 + 하단 고정 CTA ── */
+.lobby-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lobby-group-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.lobby-group-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lobby-group + .lobby-group {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* 2×2 리치 카드와 실루엣이 다른 1×4 세그먼트 트랙 */
+.mode-select {
+  gap: 0;
+  max-width: none;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b1424;
+}
+
+.mode-select .sliding-pill {
+  border-color: rgba(77, 141, 255, 0.55);
+  border-radius: 8px;
+  background: rgba(77, 141, 255, 0.22);
+  box-shadow: 0 0 14px rgba(77, 141, 255, 0.18);
+}
+
+.mode-option,
+.mode-option:hover {
+  min-height: 38px;
+  padding: 8px 4px;
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mode-option strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.lobby-group-speed .beat-preview {
+  display: inline-flex;
+  gap: 4px;
+  margin: 0;
+}
+
+.lobby-group-speed .beat-preview i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: beat-blink var(--beat-ms) infinite;
+}
+
+.lobby-group-speed .beat-preview i:nth-child(2) {
+  animation-delay: calc(var(--beat-ms) / 3);
+}
+
+.lobby-group-speed .beat-preview i:nth-child(3) {
+  animation-delay: calc(var(--beat-ms) * 2 / 3);
+}
+
+/* 모바일: 시작 카드가 100dvh를 채우고 CTA가 하단에 붙는다. */
+@media (max-width: 1023px) {
+  .app.is-lobby {
+    padding-bottom: 8px;
+  }
+
+  .app.is-lobby .start-card {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .app.is-lobby .lobby-brief {
+    flex: 0 0 auto;
+  }
+
+  .app.is-lobby .lobby-console {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 0;
+    min-height: 0;
+  }
+
+  .app.is-lobby .lobby-options {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .app.is-lobby .lobby-cta {
+    flex: 0 0 auto;
+    width: 100%;
+    margin-top: auto;
+    padding-top: 12px;
+  }
+
+  .app.is-lobby .lobby-cta .start-button {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* ── 순위표: 리스트 수와 무관하게 100dvh 프레임이 고정되는 독립 페이지 ── */
+.app.is-leaderboard .app-shell {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lb-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 4px;
+}
+
+.lb-page-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.lb-back {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lb-back:hover {
+  border-color: rgba(77, 141, 255, 0.6);
+}
+
+.lb-back:focus-visible,
+.lb-tabs > button:focus-visible,
+.lb-filters > button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.lb-page-title h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.lb-page-title p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 1차 필터: 보드를 바꾸는 언더라인 탭 */
+.lb-tabs {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lb-tabs > button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lb-tabs > button.active {
+  color: var(--text);
+}
+
+.lb-tabs .sliding-pill {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.lb-tabs .sliding-pill::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+
+/* 2차 필터: 같은 보드에서 집계 범위를 좁히는 캡슐 칩 */
+.lb-filter-row {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.lb-filter-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.lb-filters {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.lb-filters > button {
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lb-filters > button.active {
+  color: #bcd4ff;
+}
+
+.lb-filters .sliding-pill {
+  border: 1px solid rgba(77, 141, 255, 0.42);
+  border-radius: 999px;
+  background: rgba(77, 141, 255, 0.16);
+  box-shadow: 0 0 14px rgba(77, 141, 255, 0.12);
+}
+
+/* 로딩 중에도 같은 높이를 유지해 탭 전환 시 리스트가 튀지 않는다. */
+.lb-summary {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  min-height: 42px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #142038;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.lb-summary strong {
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lb-summary-skeleton {
+  width: 60%;
+  height: 12px;
+  margin: 0 auto;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #1b2e4a 25%, #243a5e 50%, #1b2e4a 75%);
+  background-size: 200% 100%;
+  animation: lb-shimmer 1.2s infinite;
+}
+
+.lb-list {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.lb-placeholder {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 0;
+}
+
+.lb-rows {
+  flex: 0 0 auto;
+}
+
+.lb-skeleton {
+  width: 100%;
+  height: 56px;
+  margin-bottom: 8px;
+}
+
+.lb-row {
+  min-height: 56px;
+}
+
+.lb-me {
+  flex: 0 0 auto;
+  margin-top: 8px;
+}
+
+@media (max-width: 720px) {
+  .app.is-leaderboard {
+    padding: 14px 14px 10px;
+  }
+
+  .lb-page-head {
+    margin-bottom: 10px;
+  }
+
+  .lb-filter-row {
+    gap: 8px;
+  }
+
+  .lb-filters {
+    gap: 2px;
+  }
+
+  .lb-filters > button {
+    padding: 0 2px;
+    font-size: 10.5px;
+  }
+}

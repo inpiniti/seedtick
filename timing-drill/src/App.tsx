@@ -20,7 +20,7 @@ import { CandleChart } from "./components/CandleChart";
 import { ChartFxOverlay } from "./components/ChartFxOverlay";
 import { DecisionBar } from "./components/DecisionBar";
 import { FinishPanel } from "./components/FinishPanel";
-import { LeaderboardModal } from "./components/LeaderboardModal";
+import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
@@ -54,6 +54,8 @@ import type {
 } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+/** 게임 화면과 독립 순위표 화면을 구분한다. */
+type Page = "game" | "leaderboard";
 /** 완주 후 2스텝 화면(1: 마지막 차트 리뷰, 2: 완주 결과 요약). */
 type FinishStep = "chart" | "result";
 /** 라운드 소실·세션 만료처럼 사용자가 직접 복구를 선택해야 하는 상태. */
@@ -254,13 +256,20 @@ export default function App() {
   const [record, setRecord] = useState<RecordResponse | null>(null);
   const [recordBusy, setRecordBusy] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
-  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  // 순위표는 팝업이 아닌 별도 페이지이며 /leaderboard URL과 동기화한다.
+  const [activePage, setActivePage] = useState<Page>(() =>
+    typeof window !== "undefined" && window.location.pathname === "/leaderboard"
+      ? "leaderboard"
+      : "game",
+  );
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
   const settledRoundsRef = useRef<Set<string>>(new Set());
   // 결정 요청 전에 시작된 view 응답이 새 상태를 덮어쓰지 않도록 구분한다.
   const decisionSeqRef = useRef(0);
   // 완주 기록은 한 게임당 한 번만 자동 저장한다.
   const recordingRef = useRef<Set<string>>(new Set());
+  // 순위표 진입 시 자동 일시정지는 한 번만 요청한다.
+  const leaderboardPauseRef = useRef(false);
   // 오류 배너의 '다시 시도하기'가 실패한 요청을 다시 보내도록 한다.
   const retryRef = useRef<() => void>(() => {});
 
@@ -291,10 +300,12 @@ export default function App() {
 
   const yearsPillRef = useSlidingIndicator(yearsSelectRef, ".year-option.selected", [
     phase,
+    activePage,
     selectedYears,
   ]);
   const modePillRef = useSlidingIndicator(modeSelectRef, ".mode-option.selected", [
     phase,
+    activePage,
     selectedMode,
   ]);
 
@@ -380,6 +391,41 @@ export default function App() {
     setFx(null);
     setCapitalDelta(null);
   }, []);
+
+  // 브라우저 뒤로가기·ESC·상단 뒤로 버튼이 같은 경로 상태를 공유한다.
+  const openLeaderboard = useCallback(() => {
+    if (activePage === "leaderboard") return;
+    window.history.pushState({ timingDrillPage: "leaderboard" }, "", "/leaderboard");
+    setActivePage("leaderboard");
+  }, [activePage]);
+
+  const closeLeaderboard = useCallback(() => {
+    if (activePage !== "leaderboard") return;
+    if (window.history.state?.timingDrillPage === "leaderboard") {
+      window.history.back();
+    } else {
+      // 직접 /leaderboard로 들어온 경우에는 사이트 밖으로 나가지 않고 게임으로 돌아간다.
+      window.history.replaceState({}, "", "/");
+      setActivePage("game");
+    }
+  }, [activePage]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActivePage(window.location.pathname === "/leaderboard" ? "leaderboard" : "game");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (activePage !== "leaderboard") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeLeaderboard();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activePage, closeLeaderboard]);
 
   const benchmarkOf = useCallback(
     (years: ChallengeYears): BenchmarkInfo =>
@@ -497,6 +543,8 @@ export default function App() {
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
     if (recovery !== null) return;
+    // 순위표를 보는 동안에는 백그라운드 폴링을 멈춘다.
+    if (activePage === "leaderboard") return;
     // 일시정지 중에는 서버 시계가 멈춰 있으므로 요청하지 않는다. 재개 시 이 이펙트가 다시 돈다.
     if (paused) return;
     // 수동 모드는 서버 시계가 봉을 밀어주지 않으므로 폴링하지 않는다.
@@ -582,7 +630,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [phase, recovery, paused, round?.round_id, round?.mode, applyView]);
+  }, [phase, recovery, paused, round?.round_id, round?.mode, activePage, applyView]);
 
   const result = view?.result ?? null;
   const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;
@@ -887,6 +935,32 @@ export default function App() {
     }
   }, [applyView, busy, pauseBusy, phase, paused, recovery, round]);
 
+  // 자동 진행 라운드 중 순위표로 이동하면 라운드를 일시정지해 강제 종료를 막는다.
+  useEffect(() => {
+    if (activePage !== "leaderboard") {
+      leaderboardPauseRef.current = false;
+      return;
+    }
+    if (
+      leaderboardPauseRef.current ||
+      !round ||
+      busy ||
+      pauseBusy ||
+      paused ||
+      recovery !== null ||
+      round.mode === "manual" ||
+      (phase !== "playing" && phase !== "long")
+    ) {
+      return;
+    }
+    leaderboardPauseRef.current = true;
+    void setRoundPaused(round.round_id, true)
+      .then((res) => applyView(res))
+      .catch(() => {
+        // 순위표 진입 자체는 실패하지 않게 하고, 복귀 후 폴링으로 상태를 맞춘다.
+      });
+  }, [activePage, applyView, busy, pauseBusy, phase, paused, recovery, round]);
+
   const handlePatchNickname = async (name: string) => {
     if (!record || !gameSession) return;
     setRecordBusy(true);
@@ -976,7 +1050,7 @@ export default function App() {
         { y: 0, opacity: 1, duration: 0.62, stagger: 0.055, ease: "expo.out" },
       );
     },
-    { dependencies: [phase], revertOnUpdate: true },
+    { dependencies: [phase, activePage], revertOnUpdate: true },
   );
 
   useGSAP(
@@ -988,7 +1062,7 @@ export default function App() {
         { scale: 1, duration: 0.28, ease: "back.out(2.4)", stagger: 0.02, clearProps: "transform" },
       );
     },
-    { dependencies: [phase, selectedYears, selectedMode], revertOnUpdate: true },
+    { dependencies: [phase, activePage, selectedYears, selectedMode], revertOnUpdate: true },
   );
 
   // 해답 공개 시 시장 뱃지 3D 플립 + 종목명 마스크 와이프 리빌.
@@ -1109,7 +1183,7 @@ export default function App() {
   // 아케이드 키보드: B/Space 매수·매도, P 패스, → 수동 진행, Enter 다음 라운드, K 일시정지.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || leaderboardOpen) return;
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || activePage !== "game") return;
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -1177,7 +1251,7 @@ export default function App() {
     handleAdvance,
     handleDecide,
     handleTogglePause,
-    leaderboardOpen,
+    activePage,
     pauseBusy,
     phase,
     paused,
@@ -1300,7 +1374,7 @@ export default function App() {
 
   return (
     <main
-      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""} ${isFinishResultStep ? "is-finish-result" : ""}`.trim()}
+      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""} ${isFinishResultStep ? "is-finish-result" : ""} ${activePage === "leaderboard" ? "is-leaderboard" : ""} ${phase === "idle" && activePage === "game" ? "is-lobby" : ""}`.trim()}
       ref={rootRef}
     >
       <div className="cockpit-ambient" aria-hidden="true">
@@ -1308,6 +1382,14 @@ export default function App() {
         <div className="cockpit-scanline" />
       </div>
       <div className="app-shell">
+      {activePage === "leaderboard" ? (
+        <LeaderboardPage
+          initialYears={years}
+          gameId={leaderboardGameId}
+          onBack={closeLeaderboard}
+        />
+      ) : (
+        <>
       <header className="page-header">
         <div className="title-mask">
           <h1>타이밍 드릴</h1>
@@ -1334,7 +1416,7 @@ export default function App() {
             type="button"
             className="action-button secondary lb-open"
             onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={() => setLeaderboardOpen(true)}
+            onClick={openLeaderboard}
           >
             순위표
           </button>
@@ -1471,84 +1553,107 @@ export default function App() {
             </div>
           </div>
           <div className="lobby-console">
-          <div
-            className="years-select lobby-anim"
-            ref={yearsSelectRef}
-            role="radiogroup"
-            aria-label="챌린지 기간"
-          >
-            <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
-            {CHALLENGES.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={selectedYears === option.value}
-                className={`year-option ${selectedYears === option.value ? "selected" : ""}`}
-                onClick={() => {
-                  setSelectedYears(option.value);
-                  playSfx("tick");
-                }}
-              >
-                <strong>{option.label}</strong>
-                <span>{option.caption}</span>
-              </button>
-            ))}
-          </div>
-          <div
-            className="mode-select lobby-anim"
-            ref={modeSelectRef}
-            role="radiogroup"
-            aria-label="봉 진행 방식"
-          >
-            <span className="sliding-pill" ref={modePillRef} aria-hidden="true" />
-            {MODES.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={selectedMode === option.value}
-                className={`mode-option ${selectedMode === option.value ? "selected" : ""}`}
-                onClick={() => {
-                  setSelectedMode(option.value);
-                  playSfx("tick");
-                }}
-              >
-                <strong>{option.label}</strong>
-                <span>{option.caption}</span>
-                {option.value !== "manual" && (
-                  <span
-                    className="beat-preview"
-                    style={{ "--beat-ms": `${MODE_BEAT_MS[option.value]}ms` } as CSSProperties}
-                    aria-hidden="true"
-                  >
-                    <i />
-                    <i />
-                    <i />
+            <div className="lobby-options">
+              {/* 1차 선택: 게임 스케일을 정하는 기간 카드 */}
+              <section className="lobby-group lobby-group-period">
+                <div className="lobby-group-head">
+                  <h3>챌린지 기간</h3>
+                  <span className="lobby-group-note">
+                    목표 {targetDays(selectedYears).toLocaleString("ko-KR")}일 · S&P{" "}
+                    {signedPct(benchmarkOf(selectedYears).return_pct)}
                   </span>
-                )}
+                </div>
+                <div
+                  className="years-select lobby-anim"
+                  ref={yearsSelectRef}
+                  role="radiogroup"
+                  aria-label="챌린지 기간"
+                >
+                  <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
+                  {CHALLENGES.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedYears === option.value}
+                      className={`year-option ${selectedYears === option.value ? "selected" : ""}`}
+                      onClick={() => {
+                        setSelectedYears(option.value);
+                        playSfx("tick");
+                      }}
+                    >
+                      <strong>{option.label}</strong>
+                      <span>{option.caption}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* 2차 선택: 플레이 템포를 정하는 세그먼트 트랙 */}
+              <section className="lobby-group lobby-group-speed">
+                <div className="lobby-group-head">
+                  <h3>진행 속도</h3>
+                  <span className="lobby-group-note">
+                    {MODES.find((option) => option.value === selectedMode)?.caption ?? ""}
+                    {selectedMode !== "manual" && (
+                      <span
+                        className="beat-preview"
+                        style={{ "--beat-ms": `${MODE_BEAT_MS[selectedMode]}ms` } as CSSProperties}
+                        aria-hidden="true"
+                      >
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div
+                  className="mode-select lobby-anim"
+                  ref={modeSelectRef}
+                  role="radiogroup"
+                  aria-label="봉 진행 방식"
+                >
+                  <span className="sliding-pill" ref={modePillRef} aria-hidden="true" />
+                  {MODES.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedMode === option.value}
+                      className={`mode-option ${selectedMode === option.value ? "selected" : ""}`}
+                      onClick={() => {
+                        setSelectedMode(option.value);
+                        playSfx("tick");
+                      }}
+                    >
+                      <strong>{option.label}</strong>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
+            <div className="lobby-cta">
+              {inProgress && (
+                <button
+                  type="button"
+                  className="action-button primary start-button lobby-anim"
+                  onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                  onClick={() => void launchRound(gameSession, capitalKrw)}
+                >
+                  이어하기 ({gameSession?.challenge_years}년 · {cumulativeDays.toLocaleString("ko-KR")}/
+                  {totalTargetDays.toLocaleString("ko-KR")}일)
+                </button>
+              )}
+              <button
+                type="button"
+                className={`action-button ${inProgress ? "secondary" : "primary"} start-button lobby-anim`}
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={() => void startNewGame()}
+              >
+                {gameOver ? "새 챌린지 시작하기" : inProgress ? "새 챌린지 시작 (기록 초기화)" : "챌린지 시작하기"}
               </button>
-            ))}
-          </div>
-          {inProgress && (
-            <button
-              type="button"
-              className="action-button primary start-button lobby-anim"
-              onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-              onClick={() => void launchRound(gameSession, capitalKrw)}
-            >
-              이어하기 ({gameSession?.challenge_years}년 · {cumulativeDays.toLocaleString("ko-KR")}/
-              {totalTargetDays.toLocaleString("ko-KR")}일)
-            </button>
-          )}
-          <button
-            type="button"
-            className={`action-button ${inProgress ? "secondary" : "primary"} start-button lobby-anim`}
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={() => void startNewGame()}
-          >
-            {gameOver ? "새 챌린지 시작하기" : inProgress ? "새 챌린지 시작 (기록 초기화)" : "챌린지 시작하기"}
-          </button>
+            </div>
           </div>
         </section>
       )}
@@ -1623,7 +1728,7 @@ export default function App() {
                 onRetryRecord={() => {
                   if (gameSession) void saveRecordNow(gameSession.game_token, nickname);
                 }}
-                onLeaderboard={() => setLeaderboardOpen(true)}
+                onLeaderboard={openLeaderboard}
                 onRestart={() => void startNewGame()}
               />
             </div>
@@ -1760,13 +1865,8 @@ export default function App() {
       <footer>
         시드 1천만원 · 매수·매도 슬리피지 0.5% · 승·패 모두 익명 기록 · 자산·일수는 새로고침 후에도 유지돼요
       </footer>
-
-      <LeaderboardModal
-        open={leaderboardOpen}
-        onClose={() => setLeaderboardOpen(false)}
-        initialYears={years}
-        gameId={leaderboardGameId}
-      />
+        </>
+      )}
       </div>
     </main>
   );
