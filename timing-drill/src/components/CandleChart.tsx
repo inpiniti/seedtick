@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CandlestickSeries,
   ColorType,
@@ -18,6 +18,7 @@ import {
 } from "lightweight-charts";
 import { Pause, Play } from "lucide-react";
 import { MA_LINES } from "../ma";
+import type { ChartBridge, ChartGeometry, ChartPoint } from "../motion/types";
 import type { Bar } from "../types";
 
 interface CandleChartProps {
@@ -41,6 +42,13 @@ interface CandleChartProps {
   canPause: boolean;
   pauseBusy: boolean;
   onTogglePause: () => void;
+  /** 차트 위에 겹쳐 그리는 FX/HUD 레이어. 차트 높이는 그대로 유지한다. */
+  overlay?: ReactNode;
+  /** time/price → 픽셀 좌표 브릿지를 부모로 넘긴다. */
+  onBridge?: (bridge: ChartBridge | null) => void;
+  onGeometry?: (geometry: ChartGeometry | null) => void;
+  /** 미래 봉 고속 재생 중에는 자동 확대/축소 연출을 잠시 멈춘다. */
+  streaming?: boolean;
 }
 
 interface HoverTooltipInfo {
@@ -66,7 +74,7 @@ function toVolume(bar: Bar) {
   return {
     time: bar.time as UTCTimestamp,
     value: bar.volume,
-    color: bar.close >= bar.open ? "rgba(240, 68, 82, 0.28)" : "rgba(3, 178, 108, 0.28)",
+    color: bar.close >= bar.open ? "rgba(255, 84, 104, 0.3)" : "rgba(0, 210, 138, 0.3)",
   };
 }
 
@@ -122,8 +130,14 @@ export function CandleChart({
   canPause,
   pauseBusy,
   onTogglePause,
+  overlay,
+  onBridge,
+  onGeometry,
+  streaming = false,
 }: CandleChartProps) {
   const labelsRef = useRef(labelByTime);
+  const bridgeCallbackRef = useRef(onBridge);
+  const geometryCallbackRef = useRef(onGeometry);
   const hoverConfigRef = useRef({
     enabled: hoverTooltip,
     price: hoverBasePrice,
@@ -139,10 +153,50 @@ export function CandleChart({
   const priceLineRef = useRef<IPriceLine | null>(null);
   const exitPriceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
+  const latestBarRef = useRef<Bar | null>(null);
 
   useEffect(() => {
     labelsRef.current = labelByTime;
   }, [labelByTime]);
+
+  useEffect(() => {
+    bridgeCallbackRef.current = onBridge;
+    geometryCallbackRef.current = onGeometry;
+  }, [onBridge, onGeometry]);
+
+  const getPoint = useCallback((time: number, price?: number): ChartPoint | null => {
+    const chart = chartRef.current;
+    if (!chart || !Number.isFinite(time)) return null;
+    const x = chart.timeScale().timeToCoordinate(time as UTCTimestamp);
+    if (x === null || x === undefined) return null;
+    let y: number | null = null;
+    if (price !== undefined && seriesRef.current) {
+      y = seriesRef.current.priceToCoordinate(price);
+    }
+    return {
+      x,
+      y: typeof y === "number" ? y : (containerRef.current?.clientHeight ?? 0) / 2,
+    };
+  }, []);
+
+  const buildGeometry = useCallback((): ChartGeometry | null => {
+    const chart = chartRef.current;
+    const container = containerRef.current;
+    if (!chart || !container) return null;
+    const last = latestBarRef.current;
+    return {
+      latest: last ? getPoint(last.time, last.close) : null,
+      entry: null,
+      exit: null,
+      width: container.clientWidth,
+      height: container.clientHeight,
+    };
+  }, [getPoint]);
+
+  const emitGeometry = useCallback(() => {
+    const geometry = buildGeometry();
+    if (geometry) geometryCallbackRef.current?.(geometry);
+  }, [buildGeometry]);
 
   useEffect(() => {
     hoverConfigRef.current = {
@@ -161,24 +215,24 @@ export function CandleChart({
       width: container.clientWidth,
       height: container.clientHeight,
       layout: {
-        background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#8b95a1",
+        background: { type: ColorType.Solid, color: "#0a1120" },
+        textColor: "#7f8ca3",
         fontFamily: "Pretendard, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#f2f4f6" },
-        horzLines: { color: "#f2f4f6" },
+        vertLines: { color: "#17243a" },
+        horzLines: { color: "#17243a" },
       },
       crosshair: {
         // 결정 전에는 가짜 epoch가 날짜로 노출되지 않게 세로축 라벨을 끈다.
-        vertLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: false },
-        horzLine: { color: "#8b95a1", style: LineStyle.Dotted, labelVisible: true },
+        vertLine: { color: "#6f86ad", style: LineStyle.Dotted, labelVisible: false },
+        horzLine: { color: "#6f86ad", style: LineStyle.Dotted, labelVisible: true },
       },
       // 아래 여백을 넓혀 체결가 라벨이 날짜 축과 겹치지 않게 한다.
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.22 } },
       timeScale: {
-        borderColor: "#e5e8eb",
+        borderColor: "#22314b",
         timeVisible: true,
         secondsVisible: false,
         tickMarkFormatter: (time: Time) => labelsRef.current.get(Number(time)) ?? "",
@@ -190,12 +244,12 @@ export function CandleChart({
       handleScale: { axisPressedMouseMove: false },
     });
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: "#f04452",
-      downColor: "#03b26c",
-      borderUpColor: "#f04452",
-      borderDownColor: "#03b26c",
-      wickUpColor: "#f04452",
-      wickDownColor: "#03b26c",
+      upColor: "#ff5468",
+      downColor: "#00d28a",
+      borderUpColor: "#ff7282",
+      borderDownColor: "#33e3a8",
+      wickUpColor: "#ff5468",
+      wickDownColor: "#00d28a",
     });
 
     const volumeSeries = chart.addSeries(HistogramSeries, {
@@ -219,6 +273,7 @@ export function CandleChart({
     chartRef.current = chart;
     seriesRef.current = series;
     volumeSeriesRef.current = volumeSeries;
+    bridgeCallbackRef.current?.({ getPoint, getGeometry: buildGeometry });
 
     chart.subscribeCrosshairMove((param) => {
       const config = hoverConfigRef.current;
@@ -249,11 +304,13 @@ export function CandleChart({
 
     const observer = new ResizeObserver(() => {
       chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      emitGeometry();
     });
     observer.observe(container);
 
     return () => {
       observer.disconnect();
+      bridgeCallbackRef.current?.(null);
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -273,6 +330,7 @@ export function CandleChart({
     volumeSeries.setData([]);
     for (const maSeries of Object.values(maSeriesRef.current)) maSeries?.setData([]);
     lastTimeRef.current = -1;
+    latestBarRef.current = null;
     markersRef.current?.setMarkers([]);
     if (priceLineRef.current) {
       series.removePriceLine(priceLineRef.current);
@@ -291,6 +349,7 @@ export function CandleChart({
     if (!series || !volumeSeries || !chart) return;
     const fresh = bars.filter((bar) => bar.time > lastTimeRef.current);
     if (fresh.length === 0) return;
+    latestBarRef.current = bars[bars.length - 1] ?? null;
 
     if (fresh.length > 50) {
       series.setData(fresh.map(toCandle));
@@ -307,20 +366,21 @@ export function CandleChart({
       maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
     }
 
+    emitGeometry();
     if (!revealed) {
       chart.timeScale().scrollToRealTime();
     }
-  }, [bars, revealed]);
+  }, [bars, revealed, emitGeometry]);
 
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || !revealed) return;
+    if (!chart || !revealed || streaming) return;
     if (revealView === "trade") {
       focusTradeZone(chart, bars, markers);
     } else {
       chart.timeScale().fitContent();
     }
-  }, [bars, markers, revealed, revealView]);
+  }, [bars, markers, revealed, revealView, streaming]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -364,7 +424,8 @@ export function CandleChart({
         title: exitTitle,
       });
     }
-  }, [entryPrice, exitPrice, exitTitle]);
+    emitGeometry();
+  }, [entryPrice, exitPrice, exitTitle, emitGeometry]);
 
   return (
     <>
@@ -380,6 +441,7 @@ export function CandleChart({
             >
               {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
               {paused ? "이어서 보기" : "일시정지"}
+              <kbd>K</kbd>
             </button>
           )}
         </div>
@@ -439,6 +501,7 @@ export function CandleChart({
             </span>
           </div>
         )}
+        {overlay}
       </div>
     </>
   );

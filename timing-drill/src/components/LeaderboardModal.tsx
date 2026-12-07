@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchLeaderboard } from "../api";
+import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { tierClass } from "../tier";
 import type {
   ChallengeYears,
@@ -60,6 +61,19 @@ export function LeaderboardModal({ open, onClose, initialYears, gameId }: Leader
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const sheetRef = useRef<HTMLElement | null>(null);
+
+  useGSAP(
+    () => {
+      if (!open || !sheetRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        sheetRef.current.querySelectorAll(".lb-row"),
+        { x: 22, opacity: 0 },
+        { x: 0, opacity: 1, stagger: 0.035, duration: 0.36, ease: "power3.out" },
+      );
+    },
+    { scope: sheetRef, dependencies: [open, data?.entries], revertOnUpdate: true },
+  );
 
   useEffect(() => {
     if (open) setYears(initialYears);
@@ -102,6 +116,7 @@ export function LeaderboardModal({ open, onClose, initialYears, gameId }: Leader
     <div className="lb-overlay" onMouseDown={onClose}>
       <section
         className="lb-sheet"
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label="타이밍 드릴 순위표"

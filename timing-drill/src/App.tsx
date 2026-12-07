@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
+import { Volume2, VolumeX } from "lucide-react";
 import {
   advanceRound,
   createRound,
@@ -16,11 +17,20 @@ import {
 } from "./api";
 import { buildAnalytics } from "./analytics";
 import { CandleChart } from "./components/CandleChart";
+import { ChartFxOverlay } from "./components/ChartFxOverlay";
 import { DecisionBar } from "./components/DecisionBar";
 import { FinishPanel } from "./components/FinishPanel";
 import { LeaderboardModal } from "./components/LeaderboardModal";
+import { LiveHud } from "./components/LiveHud";
+import { MatchmakingShutter } from "./components/MatchmakingShutter";
 import { RevealPanel } from "./components/RevealPanel";
+import { VerdictStamp } from "./components/VerdictStamp";
 import { Week52Gauge } from "./components/Week52Gauge";
+import { gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
+import { playSfx, readSoundPreference, setSfxEnabled } from "./motion/sfx";
+import type { ChartBridge, FxEvent } from "./motion/types";
+import { useOdometer } from "./motion/useOdometer";
+import { useScrambleText } from "./motion/useScrambleText";
 import { SHARE_SITE_URL, type ShareCardData } from "./shareCard";
 import { tierOf, targetDays } from "./tier";
 import { usePersistedState } from "./usePersistedState";
@@ -49,6 +59,13 @@ const MODES: { value: TimingMode; label: string; caption: string }[] = [
   { value: "5s", label: "5초", caption: "천천히 분석하기" },
   { value: "manual", label: "수동", caption: "봉을 직접 넘겨요" },
 ];
+
+const MODE_BEAT_MS: Record<TimingMode, number> = {
+  "1s": 1000,
+  "3s": 3000,
+  "5s": 5000,
+  manual: 0,
+};
 
 const CHALLENGES: { value: ChallengeYears; label: string; caption: string }[] = [
   { value: 1, label: "1년", caption: "약 250일 · 스피드전" },
@@ -127,6 +144,10 @@ const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요
 
 function signedPct(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
+function krw(value: number): string {
+  return `${Math.round(value).toLocaleString("ko-KR")}원`;
 }
 
 function isChallengeYears(value: unknown): value is ChallengeYears {
@@ -234,6 +255,21 @@ export default function App() {
   // 오류 배너의 '다시 시도하기'가 실패한 요청을 다시 보내도록 한다.
   const retryRef = useRef<() => void>(() => {});
 
+  // ── 모션 레이어 상태 (서버 상태·세션 복구 로직과 완전히 분리) ──
+  const [soundOn, setSoundOn] = useState(readSoundPreference);
+  const [fx, setFx] = useState<FxEvent | null>(null);
+  const [streamCount, setStreamCount] = useState(0);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const lobbyRef = useRef<HTMLElement | null>(null);
+  const chartBridgeRef = useRef<ChartBridge | null>(null);
+  const fxIdRef = useRef(0);
+  const lastBeatRef = useRef<string | null>(null);
+  const tierSfxPlayedRef = useRef(false);
+
+  useEffect(() => {
+    setSfxEnabled(soundOn);
+  }, [soundOn]);
+
   // 폴링·결정·수동 진행이 같은 응답 처리 로직을 공유한다.
   const applyView = useCallback(
     (res: ViewResponse) => {
@@ -260,6 +296,8 @@ export default function App() {
     setError(null);
     setBusy(false);
     setPhase("idle");
+    setStreamCount(0);
+    setFx(null);
   }, []);
 
   const benchmarkOf = useCallback(
@@ -279,6 +317,8 @@ export default function App() {
       setBars([]);
       setMarkers([]);
       setRevealView("full");
+      setStreamCount(0);
+      setFx(null);
       try {
         const created = await createRound("1d", nextCapital, selectedMode, session?.game_token);
         if (created.game) {
@@ -455,12 +495,30 @@ export default function App() {
   }, [phase, recovery, paused, round?.round_id, round?.mode, applyView]);
 
   const result = view?.result ?? null;
+  const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;
 
+  // 해답 공개: 미래 봉을 한 번에 붓지 않고 0.65초 동안 시간을 감아 보여준다.
   useEffect(() => {
-    if (!result || result.reveal_bars.length === 0) return;
-    // 결정 후에만 실제 날짜·시간 축으로 바꿔 다시 그린다.
-    setBars(result.reveal_bars);
-  }, [result]);
+    if (!result || !resultKey) return;
+    playSfx("reveal");
+    const total = result.future_bars.length;
+    if (total === 0 || prefersReducedMotion()) {
+      setStreamCount(total);
+      return;
+    }
+    setStreamCount(0);
+    const proxy = { count: 0 };
+    const tween = gsap.to(proxy, {
+      count: total,
+      duration: 0.65,
+      ease: "power2.inOut",
+      onUpdate: () => setStreamCount(Math.floor(proxy.count)),
+      onComplete: () => setStreamCount(total),
+    });
+    return () => {
+      tween.kill();
+    };
+  }, [result, resultKey]);
 
   useEffect(() => {
     if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
@@ -527,6 +585,30 @@ export default function App() {
     const seq = ++decisionSeqRef.current;
     setBusy(true);
     setError(null);
+
+    // 연출은 응답을 기다리지 않는다. 클릭 즉시 소리·카메라 펀치·타격 파티클이 터진다.
+    playSfx(action === "BUY" ? "buy" : action === "SELL" ? "sell" : "pass");
+    if (rootRef.current && !prefersReducedMotion()) {
+      gsap.fromTo(
+        rootRef.current,
+        { scale: 1.012 },
+        { scale: 1, duration: 0.26, ease: "power2.out", clearProps: "transform" },
+      );
+    }
+    const lastBar = bars[bars.length - 1];
+    const point = lastBar
+      ? chartBridgeRef.current?.getPoint(
+          lastBar.time,
+          action === "PASS" ? (view?.current_price ?? lastBar.close) : lastBar.close,
+        ) ?? null
+      : null;
+    if (point) {
+      setFx({
+        id: ++fxIdRef.current,
+        type: action === "BUY" ? "buy" : action === "SELL" ? "sell" : "pass",
+        point,
+      });
+    }
     try {
       const res = await decide(round.round_id, action);
       if (res.new_bars.length > 0) {
@@ -644,29 +726,6 @@ export default function App() {
     }
   }, [applyView, busy, pauseBusy, phase, paused, recovery, round]);
 
-  // 데스크톱에서는 Space로 일시정지/재개를 토글한다. 입력 중에는 간섭하지 않는다.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== "Space" || event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
-        return;
-      }
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          ["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(target.tagName))
-      ) {
-        return;
-      }
-      if (!round || round.mode === "manual" || recovery !== null) return;
-      if (phase !== "playing" && phase !== "long") return;
-      event.preventDefault();
-      void handleTogglePause();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleTogglePause, phase, recovery, round]);
-
   const handlePatchNickname = async (name: string) => {
     if (!record || !gameSession) return;
     setRecordBusy(true);
@@ -700,11 +759,151 @@ export default function App() {
   const inProgress = !!gameSession && cumulativeDays > 0 && !gameOver;
   const leaderboardGameId = record?.record.game_id ?? gameSession?.game_id ?? null;
 
+  const capitalValueRef = useOdometer(capitalKrw, krw);
+  const returnValueRef = useOdometer(totalReturnPct, signedPct);
   const identity = revealed ? result?.identity ?? null : null;
+  const symbolRef = useScrambleText(identity?.symbol ?? "???", revealed && !!identity);
+  const decisionTimeRef = useScrambleText(
+    identity?.decision_time ?? currentTime,
+    revealed && !!identity,
+  );
+
+  // 로비 브리핑: 마스크 슬라이드업 + 선택지 스태거 등장.
+  useGSAP(
+    () => {
+      if (phase !== "idle" || !lobbyRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        lobbyRef.current.querySelectorAll(".lobby-anim"),
+        { y: 26, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.62, stagger: 0.055, ease: "expo.out" },
+      );
+    },
+    { dependencies: [phase], revertOnUpdate: true },
+  );
+
+  useGSAP(
+    () => {
+      if (phase !== "idle" || !lobbyRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        lobbyRef.current.querySelectorAll(".year-option.selected, .mode-option.selected"),
+        { scale: 0.9 },
+        { scale: 1, duration: 0.32, ease: "back.out(2.4)", stagger: 0.03 },
+      );
+    },
+    { dependencies: [phase, selectedYears, selectedMode], revertOnUpdate: true },
+  );
+
+  // 새 봉이 열릴 때마다 아주 낮은 볼륨의 박자음을 준다.
+  useEffect(() => {
+    const time = view?.current_time;
+    if (!time || time === lastBeatRef.current) return;
+    lastBeatRef.current = time;
+    if ((phase === "playing" || phase === "long") && !paused && recovery === null) {
+      playSfx("beat");
+    }
+  }, [view?.current_time, phase, paused, recovery]);
+
+  // 완주 순간 티어 승급 임팩트.
+  useEffect(() => {
+    if (gameOver && !tierSfxPlayedRef.current) {
+      tierSfxPlayedRef.current = true;
+      playSfx("tier");
+    }
+    if (!gameOver) tierSfxPlayedRef.current = false;
+  }, [gameOver]);
+
+  // 아케이드 키보드: B/Space 매수·매도, P 패스, → 수동 진행, Enter 다음 라운드, K 일시정지.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || leaderboardOpen) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      const playable =
+        (phase === "playing" || phase === "long") &&
+        !busy &&
+        !paused &&
+        recovery === null &&
+        !!round;
+      if (key === "b" || event.code === "Space") {
+        if (!playable) return;
+        event.preventDefault();
+        void handleDecide(phase === "long" ? "SELL" : "BUY");
+      } else if (key === "p") {
+        if (!playable || phase === "long") return;
+        event.preventDefault();
+        void handleDecide("PASS");
+      } else if (event.key === "ArrowRight") {
+        if (!playable || round?.mode !== "manual") return;
+        event.preventDefault();
+        void handleAdvance();
+      } else if (event.key === "Enter") {
+        if (!revealed || !result || gameOver) return;
+        event.preventDefault();
+        void startRound();
+      } else if (key === "k") {
+        if (
+          !round ||
+          busy ||
+          pauseBusy ||
+          recovery !== null ||
+          round.mode === "manual" ||
+          (phase !== "playing" && phase !== "long")
+        ) {
+          return;
+        }
+        event.preventDefault();
+        void handleTogglePause();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    busy,
+    gameOver,
+    handleAdvance,
+    handleDecide,
+    handleTogglePause,
+    leaderboardOpen,
+    pauseBusy,
+    phase,
+    paused,
+    recovery,
+    revealed,
+    result,
+    round,
+    startRound,
+  ]);
+
+  // 결정 직전까지의 봉을 유지하다가, 해답 공개 시 실제 날짜 축으로 바꿔 미래 봉을 흘려보낸다.
+  const revealBars = result?.reveal_bars;
+  const streamCut = revealBars && result ? Math.max(0, revealBars.length - result.future_bars.length) : 0;
+  const isStreaming =
+    revealed && !!result && !!revealBars && streamCount < result.future_bars.length;
+  const displayBars = useMemo(() => {
+    if (!revealed || !revealBars || revealBars.length === 0) return bars;
+    return revealBars.slice(0, Math.min(revealBars.length, streamCut + 1 + streamCount));
+  }, [bars, revealed, revealBars, streamCut, streamCount]);
+
   const shownSymbol = identity?.symbol ?? "???";
   const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
   const marketLabel = identity ? MARKET_LABELS[identity.market] : "비공개";
-  const labelByTime = new Map(bars.map((bar) => [bar.time, bar.label]));
+  const labelByTime = new Map(displayBars.map((bar) => [bar.time, bar.label]));
+
+  const entryForHud = view?.entry_price ?? result?.entry_price ?? null;
+  const currentForHud = view?.current_price ?? null;
+  const holdingPct =
+    holding && entryForHud !== null && entryForHud !== undefined && currentForHud !== null
+      ? ((currentForHud - entryForHud) / entryForHud) * 100
+      : 0;
+  const holdingKrw = holding ? (capitalKrw * holdingPct) / 100 : 0;
+  const hudTone = holdingPct > 0 ? "up" : holdingPct < 0 ? "down" : "";
 
   // 완주 카드·처분 효과는 현재 게임의 확정 기록만 사용한다.
   const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
@@ -741,13 +940,32 @@ export default function App() {
   );
 
   return (
-    <main className="app">
+    <main
+      className={`app ${holding ? (hudTone === "up" ? "aura-profit" : hudTone === "down" ? "aura-loss" : "") : ""}`}
+      ref={rootRef}
+    >
       <header className="page-header">
-        <h1>타이밍 드릴</h1>
+        <div className="title-mask">
+          <h1>타이밍 드릴</h1>
+        </div>
         <div className="header-actions">
           <p className="page-intro">
             전 세계 증시에서 랜덤 종목과 시점을 뽑아요. 기간을 골라 챌린지를 완주하고, 닉네임으로 순위에 도전해 보세요.
           </p>
+          <button
+            type="button"
+            className={`sound-toggle ${soundOn ? "on" : ""}`}
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              if (next) playSfx("click");
+            }}
+            aria-label={soundOn ? "효과음 끄기" : "효과음 켜기"}
+            aria-pressed={soundOn}
+            title={soundOn ? "효과음 끄기" : "효과음 켜기"}
+          >
+            {soundOn ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
+          </button>
           <button
             type="button"
             className="action-button secondary lb-open"
@@ -765,8 +983,12 @@ export default function App() {
 
       <section className="account-bar" aria-label="누적 계좌">
         <span className="account-label">내 자산</span>
-        <strong className="account-value">{capitalKrw.toLocaleString("ko-KR")}원</strong>
-        <span className={`account-return ${returnTone}`}>누적 {signedPct(totalReturnPct)}</span>
+        <strong className="account-value" ref={capitalValueRef}>
+          {krw(capitalKrw)}
+        </strong>
+        <span className={`account-return ${returnTone}`}>
+          누적 <span ref={returnValueRef}>{signedPct(totalReturnPct)}</span>
+        </span>
         <span className="account-days">
           누적 <strong>{cumulativeDays.toLocaleString("ko-KR")}일</strong>
           <span className="account-days-total">
@@ -834,14 +1056,16 @@ export default function App() {
       )}
 
       {phase === "idle" && (
-        <section className="start-card">
-          <h2>어떤 챌린지를 도전할까요?</h2>
-          <p>
+        <section className="start-card" ref={lobbyRef}>
+          <div className="lobby-anim title-mask">
+            <h2>어떤 챌린지를 도전할까요?</h2>
+          </div>
+          <p className="lobby-anim">
             연 250거래일 기준으로 기간을 골라요. 누적 거래일을 채우면 S&P 500 같은 기간 상승률과
             비교해 승패와 <strong>티어</strong>가 정해지고, 닉네임으로 순위표에 남아요. 로그인은 필요 없어요.
             실제 주문은 나가지 않아요.
           </p>
-          <div className="years-select" role="radiogroup" aria-label="챌린지 기간">
+          <div className="years-select lobby-anim" role="radiogroup" aria-label="챌린지 기간">
             {CHALLENGES.map((option) => (
               <button
                 key={option.value}
@@ -849,14 +1073,17 @@ export default function App() {
                 role="radio"
                 aria-checked={selectedYears === option.value}
                 className={`year-option ${selectedYears === option.value ? "selected" : ""}`}
-                onClick={() => setSelectedYears(option.value)}
+                onClick={() => {
+                  setSelectedYears(option.value);
+                  playSfx("tick");
+                }}
               >
                 <strong>{option.label}</strong>
                 <span>{option.caption}</span>
               </button>
             ))}
           </div>
-          <div className="mode-select" role="radiogroup" aria-label="봉 진행 방식">
+          <div className="mode-select lobby-anim" role="radiogroup" aria-label="봉 진행 방식">
             {MODES.map((option) => (
               <button
                 key={option.value}
@@ -864,17 +1091,31 @@ export default function App() {
                 role="radio"
                 aria-checked={selectedMode === option.value}
                 className={`mode-option ${selectedMode === option.value ? "selected" : ""}`}
-                onClick={() => setSelectedMode(option.value)}
+                onClick={() => {
+                  setSelectedMode(option.value);
+                  playSfx("tick");
+                }}
               >
                 <strong>{option.label}</strong>
                 <span>{option.caption}</span>
+                {option.value !== "manual" && (
+                  <span
+                    className="beat-preview"
+                    style={{ "--beat-ms": `${MODE_BEAT_MS[option.value]}ms` } as CSSProperties}
+                    aria-hidden="true"
+                  >
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
               </button>
             ))}
           </div>
           {inProgress && (
             <button
               type="button"
-              className="action-button primary start-button"
+              className="action-button primary start-button lobby-anim"
               onClick={() => void launchRound(gameSession, capitalKrw)}
             >
               이어하기 ({gameSession?.challenge_years}년 · {cumulativeDays.toLocaleString("ko-KR")}/
@@ -883,7 +1124,7 @@ export default function App() {
           )}
           <button
             type="button"
-            className={`action-button ${inProgress ? "secondary" : "primary"} start-button`}
+            className={`action-button ${inProgress ? "secondary" : "primary"} start-button lobby-anim`}
             onClick={() => void startNewGame()}
           >
             {gameOver ? "새 챌린지 시작하기" : inProgress ? "새 챌린지 시작 (기록 초기화)" : "챌린지 시작하기"}
@@ -903,7 +1144,9 @@ export default function App() {
         <>
           <section className="round-head">
             <div className="round-title">
-              <strong className="symbol">{shownSymbol}</strong>
+              <strong className="symbol">
+                {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
+              </strong>
               <span className="stock-name">{shownName}</span>
               <span className={`market-badge ${marketBadgeClass(identity?.market)}`}>
                 {marketLabel}
@@ -912,14 +1155,20 @@ export default function App() {
             <div className="round-stats">
               <span className="stat">
                 <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
-                <strong>{identity?.decision_time ?? currentTime}</strong>
+                <strong>
+                  {revealed && identity ? (
+                    <span ref={decisionTimeRef}>{identity.decision_time}</span>
+                  ) : (
+                    currentTime
+                  )}
+                </strong>
               </span>
             </div>
           </section>
 
           <section className="chart-card">
             <CandleChart
-              bars={bars}
+              bars={displayBars}
               markers={markers}
               entryPrice={view?.entry_price ?? result?.entry_price ?? null}
               exitPrice={result?.exit_price ?? null}
@@ -944,6 +1193,30 @@ export default function App() {
               canPause={!revealed && round.mode !== "manual"}
               pauseBusy={pauseBusy}
               onTogglePause={() => void handleTogglePause()}
+              streaming={isStreaming}
+              onBridge={(bridge) => {
+                chartBridgeRef.current = bridge;
+              }}
+              overlay={
+                <>
+                  <ChartFxOverlay
+                    bridgeRef={chartBridgeRef}
+                    fx={fx}
+                    active={phase === "playing" || phase === "long"}
+                    tone={hudTone}
+                  />
+                  <LiveHud
+                    active={holding}
+                    pnlPct={holdingPct}
+                    pnlKrw={holdingKrw}
+                    holdingBars={view?.elapsed_bars ?? 0}
+                    remainingBars={view?.remaining_bars ?? null}
+                    beatMs={MODE_BEAT_MS[round.mode]}
+                    paused={paused}
+                  />
+                  <VerdictStamp result={result} visible={revealed} />
+                </>
+              }
             />
           </section>
 
@@ -995,8 +1268,14 @@ export default function App() {
         </>
       )}
 
-        </>
+        </> 
       )}
+
+      <MatchmakingShutter
+        active={phase === "loading"}
+        years={years}
+        mode={round?.mode ?? selectedMode}
+      />
 
       <footer>
         시드 1천만원 · 매수·매도 슬리피지 0.5% · 승·패 모두 익명 기록 · 자산·일수는 새로고침 후에도 유지돼요

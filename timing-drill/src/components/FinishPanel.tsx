@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import type { ShareCardData } from "../shareCard";
 import { tierClass, tierOf } from "../tier";
 import type { BenchmarkInfo, ChallengeYears, RecordResponse } from "../types";
@@ -45,6 +46,8 @@ export function FinishPanel({
 }: FinishPanelProps) {
   const [name, setName] = useState(nickname);
   const [shareOpen, setShareOpen] = useState(false);
+  const finaleRef = useRef<HTMLElement | null>(null);
+  const percentileRef = useRef<HTMLElement | null>(null);
   const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
   const isWin = record?.record.is_win ?? totalReturnPct > benchmark.return_pct;
   const alphaPct = record?.record.alpha_pct ?? totalReturnPct - benchmark.return_pct;
@@ -56,10 +59,76 @@ export function FinishPanel({
   const maxHold = Math.max(disposition.avgWinHold, disposition.avgLossHold, 1);
   const winWidth = (disposition.avgWinHold / maxHold) * 100;
   const lossWidth = (disposition.avgLossHold / maxHold) * 100;
+  const mineRace = Math.max(0, Math.min(100, totalReturnPct));
+  const benchRace = Math.max(0, Math.min(100, benchmark.return_pct));
+  const percentile = record?.my_rank?.percentile ?? null;
+
+  useGSAP(
+    () => {
+      const card = finaleRef.current;
+      if (!card || prefersReducedMotion()) return;
+      const timeline = gsap.timeline();
+      timeline
+        .fromTo(
+          card.querySelectorAll(".race-fill.mine"),
+          { width: "0%" },
+          { width: `${mineRace}%`, duration: 1, ease: "power3.out" },
+          0,
+        )
+        .fromTo(
+          card.querySelectorAll(".race-fill.bench"),
+          { width: "0%" },
+          { width: `${benchRace}%`, duration: 1, ease: "power3.out" },
+          0.08,
+        )
+        .fromTo(
+          card.querySelector(".tier-badge.large"),
+          { scale: 2.2, opacity: 0, rotation: -14 },
+          { scale: 1, opacity: 1, rotation: 0, duration: 0.5, ease: "back.out(2.2)" },
+          0.3,
+        )
+        .fromTo(
+          card.querySelectorAll(".tier-spark"),
+          { scale: 0, opacity: 1 },
+          { scale: 1.5, opacity: 0, duration: 0.65, stagger: 0.045, ease: "power2.out" },
+          0.55,
+        );
+      if (isWin) {
+        timeline.fromTo(
+          card.querySelector(".alpha-flash"),
+          { opacity: 0, scaleX: 0.6 },
+          { opacity: 1, scaleX: 1, duration: 0.24, yoyo: true, repeat: 1 },
+          0.85,
+        );
+      }
+      if (percentile !== null && percentileRef.current) {
+        const proxy = { value: 100 };
+        timeline.to(
+          proxy,
+          {
+            value: percentile,
+            duration: 0.9,
+            ease: "power2.out",
+            onUpdate: () => {
+              if (percentileRef.current) {
+                percentileRef.current.textContent = String(Math.round(proxy.value));
+              }
+            },
+          },
+          0.4,
+        );
+      }
+    },
+    { scope: finaleRef, dependencies: [tier, isWin, percentile], revertOnUpdate: true },
+  );
 
   return (
     <>
-      <section className={`finish-card ${isWin ? "win" : "lose"}`} aria-label="완주 결과">
+      <section
+        className={`finish-card ${isWin ? "win" : "lose"}`}
+        aria-label="완주 결과"
+        ref={finaleRef}
+      >
         <div className="finish-head">
           <span className="game-over-label">{years}년 완주 결과</span>
           <strong className={`tier-badge large ${tierClass(tier)}`}>{tier}</strong>
@@ -75,6 +144,29 @@ export function FinishPanel({
           {benchmark.name} 기준 · 누적 {cumulativeDays.toLocaleString("ko-KR")}일 · 초과 수익{" "}
           <strong>{signed(alphaPct)}</strong>
         </p>
+
+        <div className="finale-race" aria-label="나와 S&P 500 수익률 비교">
+          <div className="race-row">
+            <span className="race-name">나</span>
+            <div className="race-track">
+              <i className="race-fill mine" style={{ width: `${mineRace}%` }} />
+            </div>
+            <strong>{signed(totalReturnPct)}</strong>
+          </div>
+          <div className="race-row">
+            <span className="race-name">S&amp;P 500</span>
+            <div className="race-track">
+              <i className="race-fill bench" style={{ width: `${benchRace}%` }} />
+            </div>
+            <strong>{signed(benchmark.return_pct)}</strong>
+          </div>
+          {isWin && <div className="alpha-flash">ALPHA BREAKTHROUGH</div>}
+          <div className="tier-sparks" aria-hidden="true">
+            {Array.from({ length: 8 }, (_, index) => (
+              <i key={index} className="tier-spark" />
+            ))}
+          </div>
+        </div>
 
         <div className="finish-stats">
           <span>
@@ -148,7 +240,9 @@ export function FinishPanel({
           <p className="finish-rank">
             {record.my_rank.percentile <= 10 ? "🏆 " : ""}내 순위{" "}
             <strong>{record.my_rank.rank}위</strong> / {record.my_rank.total.toLocaleString("ko-KR")}명
-            <span>(상위 {record.my_rank.percentile}%)</span>
+            <span>
+              (상위 <span ref={percentileRef}>{record.my_rank.percentile}</span>%)
+            </span>
           </p>
         )}
         {!record && !busy && !error && <p className="finish-rank">기록을 남기고 있어요…</p>}

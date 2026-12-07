@@ -45,7 +45,7 @@ export function DecisionBar({
             onClick={onAdvance}
           >
             {blocked ? <span className="button-dot" aria-hidden="true" /> : null}
-            다음 봉 넘기기
+            다음 봉 넘기기 <kbd>→</kbd>
           </button>
           <span className="advance-note">버튼을 누를 때만 다음 봉이 열려요</span>
         </div>
@@ -58,7 +58,7 @@ export function DecisionBar({
           onClick={() => onDecide("BUY")}
         >
           {blocked && !holding ? <span className="button-dot" aria-hidden="true" /> : null}
-          매수
+          매수 <kbd>B</kbd>
         </button>
         <button
           type="button"
@@ -67,7 +67,7 @@ export function DecisionBar({
           onClick={() => onDecide("SELL")}
         >
           {blocked && holding ? <span className="button-dot" aria-hidden="true" /> : null}
-          매도
+          매도 <kbd>B</kbd>
         </button>
         <button
           type="button"
@@ -75,7 +75,7 @@ export function DecisionBar({
           disabled={holding || blocked}
           onClick={() => onDecide("PASS")}
         >
-          패스
+          패스 <kbd>P</kbd>
         </button>
       </div>
     </section>
