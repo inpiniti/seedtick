@@ -20,6 +20,14 @@ export type Market =
 /** 봉 진행 방식: 1s/3s/5s는 자동, manual은 플레이어가 직접 봉을 넘긴다. */
 export type TimingMode = "1s" | "3s" | "5s" | "manual";
 
+/** 챌린지 기간. 연 250거래일 기준 250 / 750 / 1250 / 2500일. */
+export type ChallengeYears = 1 | 3 | 5 | 10;
+
+/** 등급은 티어명으로 표시한다. */
+export type Tier = "챌린저" | "마스터" | "다이아몬드" | "플래티넘" | "골드" | "실버" | "브론즈";
+
+export type LeaderboardPeriod = "today" | "week" | "month" | "all";
+
 export type Tone = "good" | "ok" | "miss";
 export type DecisionAction = "SELL" | "PASS" | "AUTO_SELL" | "AUTO_PASS";
 export type UserAction = "BUY" | "SELL" | "PASS";
@@ -79,6 +87,8 @@ export interface RoundCreated {
   week52_high?: number | null;
   /** 최근 시점이 뽑히면 생성 즉시 자동 매도된 해답이 함께 온다. */
   result: DecisionResult | null;
+  /** 유효한 게임 토큰을 보냈으면 갱신된 세션이 함께 온다. */
+  game?: GameSession | null;
 }
 
 export interface BenchmarkInfo {
@@ -88,6 +98,24 @@ export interface BenchmarkInfo {
   return_pct: number;
   start_date: string;
   end_date: string;
+}
+
+export interface BenchmarksResponse {
+  items: BenchmarkInfo[];
+}
+
+export interface GameSession {
+  game_id: string;
+  challenge_years: ChallengeYears;
+  mode: TimingMode;
+  initial_capital_krw: number;
+  capital_krw: number;
+  target_days: number;
+  cumulative_days: number;
+  rounds_played: number;
+  trades_count: number;
+  win_trades_count: number;
+  game_token: string;
 }
 
 export interface ViewResponse {
@@ -101,5 +129,70 @@ export interface ViewResponse {
   /** 봉 진행에 따라 롤링되는 52주 최저·최고가(일봉만 해당). */
   week52_low?: number | null;
   week52_high?: number | null;
+  game?: GameSession | null;
   result: DecisionResult | null;
+}
+
+export interface TimingRecord {
+  game_id: string;
+  nickname: string;
+  challenge_years: ChallengeYears;
+  target_days: number;
+  cumulative_days: number;
+  speed_mode: TimingMode;
+  initial_capital_krw: number;
+  final_capital_krw: number;
+  total_return_pct: number;
+  benchmark_return_pct: number;
+  alpha_pct: number;
+  cagr_pct: number;
+  excess_cagr_pct: number;
+  is_win: boolean;
+  tier: Tier;
+  rounds_played: number;
+  trades_count: number;
+  win_trades_count: number;
+  created_at: string;
+}
+
+export interface MyRank {
+  rank: number;
+  total: number;
+  /** 상위 N% */
+  percentile: number;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  game_id: string;
+  nickname: string;
+  tier: Tier;
+  is_win: boolean;
+  total_return_pct: number;
+  challenge_years: ChallengeYears;
+  speed_mode: TimingMode;
+  trades_count: number;
+  cumulative_days: number;
+  target_days: number;
+  created_at: string;
+  is_mine: boolean;
+}
+
+export interface LeaderboardStats {
+  count: number;
+  avg_return_pct: number;
+  win_rate_pct: number;
+}
+
+export interface LeaderboardResponse {
+  years: ChallengeYears;
+  period: LeaderboardPeriod;
+  entries: LeaderboardEntry[];
+  stats: LeaderboardStats;
+  me: MyRank | null;
+}
+
+export interface RecordResponse {
+  record: TimingRecord;
+  my_rank: MyRank | null;
 }

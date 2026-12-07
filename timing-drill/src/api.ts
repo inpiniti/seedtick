@@ -1,6 +1,12 @@
 import type {
   BenchmarkInfo,
+  BenchmarksResponse,
+  ChallengeYears,
+  GameSession,
   Interval,
+  LeaderboardPeriod,
+  LeaderboardResponse,
+  RecordResponse,
   RoundCreated,
   TimingMode,
   UserAction,
@@ -97,10 +103,30 @@ export function fetchBenchmark(): Promise<BenchmarkInfo> {
   });
 }
 
+export function fetchBenchmarks(): Promise<BenchmarksResponse> {
+  return request<BenchmarksResponse>("/api/timing/benchmarks", undefined, {
+    retries: 2,
+    timeoutMs: 10_000,
+  });
+}
+
+/** 무로그인 챌린지 세션 시작 (서버가 상태를 HMAC 서명해 토큰을 발급한다). */
+export function startGame(years: ChallengeYears, mode: TimingMode): Promise<GameSession> {
+  return request<GameSession>(
+    "/api/timing/games",
+    {
+      method: "POST",
+      body: JSON.stringify({ challenge_years: years, mode }),
+    },
+    { timeoutMs: 12_000 },
+  );
+}
+
 export function createRound(
   interval: Interval,
   capitalKrw?: number,
-  mode?: TimingMode
+  mode?: TimingMode,
+  gameToken?: string,
 ): Promise<RoundCreated> {
   return request<RoundCreated>(
     "/api/timing/rounds",
@@ -110,6 +136,7 @@ export function createRound(
         interval,
         ...(mode !== undefined ? { mode } : {}),
         ...(capitalKrw !== undefined ? { capital_krw: capitalKrw } : {}),
+        ...(gameToken !== undefined ? { game_token: gameToken } : {}),
       }),
     },
     { retries: 2, timeoutMs: 15_000 },
@@ -136,5 +163,46 @@ export function decide(roundId: string, action: UserAction): Promise<ViewRespons
     method: "POST",
     body: JSON.stringify({ action }),
   }, { timeoutMs: 12_000 });
+}
+
+/** 완주 기록 자동 등록. 승·패 모두 저장되고 서명된 토큰만 인정된다. */
+export function saveRecord(gameToken: string, nickname: string): Promise<RecordResponse> {
+  return request<RecordResponse>(
+    "/api/timing/records",
+    {
+      method: "POST",
+      body: JSON.stringify({ game_token: gameToken, nickname }),
+    },
+    { retries: 1, timeoutMs: 12_000 },
+  );
+}
+
+/** 결과 화면에서 닉네임만 바로 수정한다. */
+export function updateNickname(
+  gameId: string,
+  gameToken: string,
+  nickname: string,
+): Promise<RecordResponse> {
+  return request<RecordResponse>(
+    `/api/timing/records/${encodeURIComponent(gameId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ game_token: gameToken, nickname }),
+    },
+    { timeoutMs: 12_000 },
+  );
+}
+
+export function fetchLeaderboard(
+  years: ChallengeYears,
+  period: LeaderboardPeriod,
+  gameId?: string | null,
+): Promise<LeaderboardResponse> {
+  const params = new URLSearchParams({ years: String(years), period });
+  if (gameId) params.set("game_id", gameId);
+  return request<LeaderboardResponse>(`/api/timing/leaderboard?${params.toString()}`, undefined, {
+    retries: 1,
+    timeoutMs: 12_000,
+  });
 }
 
