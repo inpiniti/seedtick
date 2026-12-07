@@ -1338,6 +1338,7 @@ footer {
 
 /* 헤더 버튼이 두꺼우면 제목 아래에 불필요한 빈 줄이 생긴다. */
 .lb-open,
+.feedback-open,
 .header-home {
   flex: 0 0 auto;
   min-height: 30px;
