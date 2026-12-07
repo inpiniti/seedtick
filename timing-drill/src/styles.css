@@ -895,6 +895,11 @@ h2 {
   min-width: 0;
 }
 
+/* 모바일 좁은 화면에서도 라벨과 단축키가 한 줄에 유지되도록 한다. */
+.next-button {
+  white-space: nowrap;
+}
+
 footer {
   flex: 0 0 auto;
   margin-top: 8px;
