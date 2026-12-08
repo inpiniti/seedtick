@@ -187,6 +187,7 @@ export function trimReplays(records: ReplayRecord[]): ReplayRecord[] {
   return kept;
 }
 
+/** 깨진 기록이 하나 섞여 있어도 나머지 기록은 살린다. */
 function parseRecords<T>(
   raw: string | null,
   isValid: (value: unknown) => value is T,
@@ -194,7 +195,7 @@ function parseRecords<T>(
   if (raw === null) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.every(isValid) ? parsed : null;
+    return Array.isArray(parsed) ? parsed.filter(isValid) : null;
   } catch {
     return null;
   }
@@ -210,13 +211,13 @@ export function loadReplayRecords(): ReplayRecord[] {
       window.localStorage.getItem(REPLAY_STORAGE_KEY),
       isReplayRecord,
     );
-    if (current) return trimReplays(current);
+    if (current && current.length > 0) return trimReplays(current);
     const legacy = parseRecords(
       window.localStorage.getItem(LEGACY_REPLAY_STORAGE_KEY),
       isLegacyReplayRecord,
     );
-    if (legacy) return trimReplays(legacy.map(fromLegacy));
-    return [];
+    if (legacy && legacy.length > 0) return trimReplays(legacy.map(fromLegacy));
+    return current ?? [];
   } catch {
     return [];
   }

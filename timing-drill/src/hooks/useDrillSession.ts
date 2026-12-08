@@ -256,7 +256,8 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   useEffect(() => {
     try {
       window.localStorage.setItem(REPLAY_STORAGE_KEY, JSON.stringify(replays));
-      window.localStorage.removeItem(LEGACY_REPLAY_STORAGE_KEY);
+      // 기록이 비어 있으면 구 기록 키를 지우지 않는다. 읽어오지 못한 구 기록이 남아 있어야 복구 여지가 있다.
+      if (replays.length > 0) window.localStorage.removeItem(LEGACY_REPLAY_STORAGE_KEY);
     } catch {
       if (replays.length > 1) {
         setReplays((previous) =>
