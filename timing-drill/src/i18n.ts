@@ -389,7 +389,6 @@ const en = {
 
   "lb.aria": "Timing Drill leaderboard",
   "lb.backAria": "Back to previous screen",
-  "lb.back": "Back",
   "lb.title": "Leaderboard",
   "lb.subtitle": "Completed challenge records, no login required.",
   "lb.searchPlaceholder": "View stats by nickname",
@@ -981,7 +980,6 @@ const ko: Record<MessageKey, string> = {
 
   "lb.aria": "타이밍 드릴 순위표",
   "lb.backAria": "이전 화면으로 돌아가기",
-  "lb.back": "뒤로",
   "lb.title": "순위표",
   "lb.subtitle": "로그인 없이 남긴 완주 기록이에요.",
   "lb.searchPlaceholder": "닉네임으로 통계 보기",

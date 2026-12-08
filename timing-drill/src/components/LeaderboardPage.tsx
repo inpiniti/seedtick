@@ -25,6 +25,7 @@ import type {
   LeaderboardResponse,
   TierLeaderboardResponse,
 } from "../types";
+import { BackButton } from "./BackButton";
 import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -196,14 +197,7 @@ export function LeaderboardPage({
   return (
     <section className="lb-page" ref={pageRef} aria-label={t("lb.aria")}>
       <header className="lb-page-head">
-        <button
-          type="button"
-          className="lb-back"
-          onClick={onBack}
-          aria-label={t("lb.backAria")}
-        >
-          <span aria-hidden="true">←</span> {t("lb.back")}
-        </button>
+        <BackButton label={t("lb.backAria")} onClick={onBack} />
         <div className="lb-page-title">
           <h1>{t("lb.title")}</h1>
           <p>{board === "records" ? t("lb.subtitleRecords") : t("lb.subtitleTier")}</p>

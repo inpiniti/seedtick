@@ -19,6 +19,7 @@ import {
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { tierClass } from "../tier";
 import type { ChallengeYears, PlayerStatsResponse } from "../types";
+import { BackButton } from "./BackButton";
 import { LanguageToggle } from "./LanguageToggle";
 import { RankProfileCard } from "./RankProfileCard";
 import { ThemeToggle } from "./ThemeToggle";
@@ -130,9 +131,7 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
   return (
     <section className="ps-page" ref={pageRef} aria-label={t("ps.aria", { name: displayName })}>
       <header className="lb-page-head">
-        <button type="button" className="lb-back" onClick={onBack} aria-label={t("lb.backAria")}>
-          <span aria-hidden="true">←</span> {t("lb.back")}
-        </button>
+        <BackButton label={t("lb.backAria")} onClick={onBack} />
         <div className="lb-page-title">
           <h1>{t("ps.title", { name: displayName })}</h1>
           <p>{t("ps.subtitle")}</p>

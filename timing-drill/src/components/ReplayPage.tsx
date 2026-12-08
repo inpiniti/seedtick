@@ -12,6 +12,7 @@ import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { marketBadgeClass } from "../markets";
 import { buildResultMarkers } from "../markers";
 import { decodeReplayBars, labelAt, type ReplayRecord } from "../replay";
+import { BackButton } from "./BackButton";
 import { CandleChart } from "./CandleChart";
 import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
@@ -137,21 +138,16 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
   return (
     <section className="replay-page" ref={pageRef} aria-label={t("replay.aria")}>
       <header className="replay-head">
+        <div className="replay-head-top">
+          <BackButton label={t("replay.back")} onClick={onBack} />
+          <div className="replay-head-actions">
+            <LanguageToggle />
+            <ThemeToggle />
+          </div>
+        </div>
         <div className="replay-head-copy">
           <h1>{t("replay.title")}</h1>
           <p>{t("replay.desc")}</p>
-        </div>
-        <div className="replay-head-actions">
-          <LanguageToggle />
-          <ThemeToggle />
-          <button
-            type="button"
-            className="action-button secondary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={onBack}
-          >
-            {t("replay.back")}
-          </button>
         </div>
       </header>
 

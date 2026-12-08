@@ -702,30 +702,28 @@
   margin-left: auto;
 }
 
-.lb-back {
+.back-button {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 0 10px;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.lb-back:hover {
+.back-button:hover {
   border-color: var(--line-strong);
   background: var(--surface-hover);
 }
 
-.lb-back:focus-visible {
+.back-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1081,6 +1079,26 @@
   overflow-y: auto;
   gap: 14px;
   padding-bottom: 20px;
+}
+
+.replay-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.replay-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.replay-head-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 가로로 밀어 넘기는 캐러셀. 한 장이 가운데에 멈추고 옆 카드 일부가 peek처럼 보인다. */
@@ -2348,7 +2366,7 @@
   .finish-steps > button,
   .finish-steps .step-num,
   .replay-item,
-  .lb-back {
+  .back-button {
     transition: none !important;
   }
 
