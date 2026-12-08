@@ -11,7 +11,7 @@ import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { marketBadgeClass } from "../markets";
 import { buildResultMarkers } from "../markers";
-import { labelAt, type ReplayRecord } from "../replay";
+import { decodeReplayBars, labelAt, type ReplayRecord } from "../replay";
 import { CandleChart } from "./CandleChart";
 import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
@@ -34,6 +34,13 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
   const [selectedId, setSelectedId] = useState<string | null>(records[0]?.roundId ?? null);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const pageRef = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
+
+  const selectRecord = (roundId: string) => {
+    setSelectedId(roundId);
+    setRevealView("full");
+  };
 
   const selected = useMemo(
     () => records.find((record) => record.roundId === selectedId) ?? null,
@@ -51,12 +58,57 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
     }
   }, [records, selectedId]);
 
-  const bars = selected?.result.reveal_bars ?? [];
+  // 선택한 기록의 봉만 튜플에서 객체로 되돌린다.
+  const bars = useMemo(() => (selected ? decodeReplayBars(selected) : []), [selected]);
   const labelByTime = useMemo(() => new Map(bars.map((bar) => [bar.time, bar.label])), [bars]);
   const markers = useMemo(
     () => (selected ? buildResultMarkers(selected.result) : []),
     [selected, locale],
   );
+
+  // 캐러셀에서 고른 기록이 가운데에 보이게 맞춘다.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !selectedId) return;
+    const target = Array.from(list.querySelectorAll<HTMLElement>("[data-replay-id]")).find(
+      (element) => element.dataset.replayId === selectedId,
+    );
+    target?.scrollIntoView({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      inline: "center",
+      block: "nearest",
+    });
+  }, [selectedId]);
+
+  useEffect(
+    () => () => {
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+    },
+    [],
+  );
+
+  // 밀어서 넘긴 캐러셀이 멈추면 가운데 기록을 고른다. 스크롤 중에는 차트를 바꾸지 않는다.
+  const handleListScroll = () => {
+    if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      const list = listRef.current;
+      if (!list) return;
+      const listRect = list.getBoundingClientRect();
+      const centerX = listRect.left + listRect.width / 2;
+      let nearestId: string | null = null;
+      let nearestDistance = Number.POSITIVE_INFINITY;
+      list.querySelectorAll<HTMLElement>("[data-replay-id]").forEach((element) => {
+        const rect = element.getBoundingClientRect();
+        const distance = Math.abs(rect.left + rect.width / 2 - centerX);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestId = element.dataset.replayId ?? null;
+        }
+      });
+      if (nearestId && nearestId !== selectedId) selectRecord(nearestId);
+    }, 150);
+  };
 
   useGSAP(
     () => {
@@ -119,7 +171,12 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
         </div>
       ) : (
         <>
-          <div className="replay-list" aria-label={t("replay.listAria")}>
+          <div
+            className="replay-list"
+            ref={listRef}
+            aria-label={t("replay.listAria")}
+            onScroll={handleListScroll}
+          >
             {records.map((record) => {
               const item = record.result.identity;
               if (!item) return null;
@@ -127,12 +184,10 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 <button
                   key={record.roundId}
                   type="button"
+                  data-replay-id={record.roundId}
                   className={`replay-item ${record.roundId === selectedId ? "selected" : ""}`}
                   aria-pressed={record.roundId === selectedId}
-                  onClick={() => {
-                    setSelectedId(record.roundId);
-                    setRevealView("full");
-                  }}
+                  onClick={() => selectRecord(record.roundId)}
                 >
                   <span className="replay-item-top">
                     <strong>{item.symbol}</strong>

@@ -1083,18 +1083,29 @@
   padding-bottom: 20px;
 }
 
+/* 가로로 밀어 넘기는 캐러셀. 한 장이 가운데에 멈추고 옆 카드 일부가 peek처럼 보인다. */
 .replay-list {
-  display: grid;
+  display: flex;
   flex: 0 0 auto;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 8px;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px max(12px, 9%) 12px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.replay-list::-webkit-scrollbar {
+  display: none;
 }
 
 .replay-item {
   display: flex;
+  flex: 0 0 min(82%, 300px);
   flex-direction: column;
   align-items: flex-start;
   gap: 5px;
+  scroll-snap-align: center;
   min-height: 102px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -1167,6 +1178,12 @@
 .replay-item-return.down,
 .replay-fact strong.down {
   color: var(--down-text);
+}
+
+@media (min-width: 1024px) {
+  .replay-item {
+    flex-basis: 280px;
+  }
 }
 
 .replay-empty {
