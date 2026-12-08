@@ -21,6 +21,8 @@ const TYPES: { value: FeedbackType; label: string }[] = [
 
 type Status = "idle" | "sending" | "done" | "error";
 
+const MIN_FEEDBACK_LENGTH = 5;
+
 export function FeedbackModal({
   open,
   onClose,
@@ -114,7 +116,7 @@ export function FeedbackModal({
 
   const trimmed = message.trim();
   const sending = status === "sending";
-  const canSubmit = trimmed.length >= 5 && !sending && status !== "done";
+  const canSubmit = trimmed.length >= MIN_FEEDBACK_LENGTH && !sending && status !== "done";
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -206,9 +208,14 @@ export function FeedbackModal({
                 placeholder="어디에서 무엇이 불편했는지 알려주시면 빨리 고칠 수 있어요."
                 aria-describedby="fb-count"
               />
-              <span id="fb-count" className="fb-count">
-                {trimmed.length} / 2000
-              </span>
+              <div className="fb-count-row">
+                {trimmed.length < MIN_FEEDBACK_LENGTH && (
+                  <span className="fb-hint">{MIN_FEEDBACK_LENGTH}자 이상 입력해 주세요</span>
+                )}
+                <span id="fb-count" className="fb-count">
+                  {trimmed.length} / 2000
+                </span>
+              </div>
             </div>
 
             <div className="fb-field">

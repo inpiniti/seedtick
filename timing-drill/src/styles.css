@@ -4742,11 +4742,26 @@ kbd {
   outline-offset: 1px;
 }
 
-.fb-count {
-  align-self: flex-end;
+.fb-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: -4px;
-  color: var(--muted);
+}
+
+.fb-hint,
+.fb-count {
   font-size: 11px;
+}
+
+.fb-hint {
+  color: var(--sub);
+}
+
+.fb-count {
+  flex: 0 0 auto;
+  color: var(--muted);
 }
 
 .fb-honeypot {
