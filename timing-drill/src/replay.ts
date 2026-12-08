@@ -16,9 +16,11 @@ export const LEGACY_REPLAY_STORAGE_KEY = "timing-drill:v2:records";
 /**
  * 기록 개수와 무게(직렬화 글자 수)를 함께 제한한다. 봉이 적은 기록은 많이
  * 남고, 10년치 일봉처럼 긴 기록은 저장 공간 안에서 적게 남는다.
+ * 크기 상한은 iOS Safari의 로컬스토리지 한도(약 2.6M자)보다 낮게 둬서
+ * 다른 키와 함께 있어도 한도를 넘지 않게 한다.
  */
 export const MAX_REPLAYS = 50;
-export const MAX_REPLAY_CHARS = 3_500_000;
+export const MAX_REPLAY_CHARS = 2_400_000;
 
 /** [time, label, open, high, low, close, volume] */
 export type BarTuple = [number, string, number, number, number, number, number];
@@ -220,6 +222,33 @@ export function loadReplayRecords(): ReplayRecord[] {
     return current ?? [];
   } catch {
     return [];
+  }
+}
+
+/**
+ * 기록을 저장한다. 공간이 부족하면 메모리 속 기록은 건드리지 않고
+ * 저장본만 오래된 것부터 덜어 다시 쓴다. 그래야 저장 실패가 세션의
+ * 기록 목록까지 지워 버리는 일이 없다. 저장에 성공하면 구 기록 키를
+ * 정리하되, 기록이 비어 있을 때는 지우지 않는다(복구 여지 유지).
+ */
+export function persistReplayRecords(records: ReplayRecord[]): void {
+  let candidate = trimReplays(records);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      window.localStorage.setItem(REPLAY_STORAGE_KEY, JSON.stringify(candidate));
+    } catch {
+      if (candidate.length <= 1) return;
+      candidate = candidate.slice(0, Math.max(1, Math.floor(candidate.length * 0.75)));
+      continue;
+    }
+    try {
+      if (candidate.length > 0) {
+        window.localStorage.removeItem(LEGACY_REPLAY_STORAGE_KEY);
+      }
+    } catch {
+      // 구 키 정리는 부수 작업이다. 실패해도 저장은 된 것으로 친다.
+    }
+    return;
   }
 }
 

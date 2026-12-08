@@ -26,11 +26,10 @@ import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import type { ChartBridge, FxEvent } from "../motion/types";
 import {
-  LEGACY_REPLAY_STORAGE_KEY,
-  REPLAY_STORAGE_KEY,
   appendReplay,
   buildReplayRecord,
   loadReplayRecords,
+  persistReplayRecords,
   type ReplayRecord,
 } from "../replay";
 import { SHARE_SITE_URL, type ShareCardData } from "../shareCard";
@@ -251,20 +250,9 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   );
   const [replays, setReplays] = useState<ReplayRecord[]>(() => loadReplayRecords());
 
-  // 기록 전체를 다시 쓰므로 저장 공간이 부족하면 오래된 기록부터 덜어내고 다시 쓴다.
-  // v3 저장에 성공하면 옮겨 온 v2 기록은 정리한다.
+  // 저장 실패 시에도 메모리 속 기록은 줄이지 않는다. 저장본만 조절하는 건 persistReplayRecords가 맡는다.
   useEffect(() => {
-    try {
-      window.localStorage.setItem(REPLAY_STORAGE_KEY, JSON.stringify(replays));
-      // 기록이 비어 있으면 구 기록 키를 지우지 않는다. 읽어오지 못한 구 기록이 남아 있어야 복구 여지가 있다.
-      if (replays.length > 0) window.localStorage.removeItem(LEGACY_REPLAY_STORAGE_KEY);
-    } catch {
-      if (replays.length > 1) {
-        setReplays((previous) =>
-          previous.slice(0, Math.max(1, Math.floor(previous.length * 0.75))),
-        );
-      }
-    }
+    persistReplayRecords(replays);
   }, [replays]);
 
   const [benchmarks, setBenchmarks] = useState<BenchmarkInfo[]>([]);
