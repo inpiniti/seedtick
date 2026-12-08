@@ -169,6 +169,27 @@ export interface TimingRecord {
   trades_count: number;
   win_trades_count: number;
   created_at: string;
+  /** Level A: 아래 필드는 업그레이드 배포 이후 완주한 판부터 채워진다. */
+  mdd_pct?: number;
+  min_capital_krw?: number | null;
+  peak_capital_krw?: number | null;
+  sum_win_pct?: number;
+  sum_loss_pct?: number;
+  max_win_pct?: number | null;
+  max_loss_pct?: number | null;
+  sum_win_hold_days?: number;
+  sum_loss_hold_days?: number;
+  archetype?: string | null;
+  pass_count?: number;
+  pass_good_count?: number;
+  pass_miss_count?: number;
+  auto_close_count?: number;
+  max_win_streak?: number;
+  max_loss_streak?: number;
+  sum_wait_days?: number;
+  pause_count?: number;
+  play_duration_sec?: number | null;
+  client_id?: string | null;
 }
 
 export interface MyRank {
@@ -233,4 +254,90 @@ export interface FeedbackResponse {
   /** 메일이 실제로 발송됐는지. 키 미설정 환경에서는 false일 수 있다. */
   delivered: boolean;
   message: string;
+}
+
+// ── 닉네임별 공개 통계 ────────────────────────────────────────────
+export interface PlayerSummary {
+  records: number;
+  wins: number;
+  win_rate_pct: number;
+  best_tier: Tier | null;
+  recent_tier: Tier | null;
+  best_return_pct: number;
+  avg_excess_cagr_pct: number;
+  /** 전체 기록의 연환산 초과수익률 기준 상위 N% (작을수록 잘한다) */
+  percentile: number | null;
+  total_trades: number;
+  payoff_ratio: number | null;
+  archetype: string | null;
+  mdd_pct: number | null;
+  pass_dodge_rate_pct: number | null;
+  level_a_count: number;
+}
+
+export interface PlayerTrendPoint {
+  created_at: string;
+  years: ChallengeYears;
+  total_return_pct: number;
+  excess_cagr_pct: number;
+  rolling_avg_pct: number;
+}
+
+export interface PlayerModeStat {
+  mode: TimingMode;
+  records: number;
+  wins: number;
+  win_rate_pct: number;
+  avg_excess_cagr_pct: number;
+}
+
+export interface PlayerYearStat {
+  years: ChallengeYears;
+  records: number;
+  wins: number;
+  win_rate_pct: number;
+  avg_return_pct: number;
+  tiers: Record<string, number>;
+}
+
+export interface PlayerRecordPoint {
+  game_id: string;
+  created_at: string;
+  years: ChallengeYears;
+  total_return_pct: number;
+  excess_cagr_pct: number;
+  trades_count: number;
+  rounds_played: number;
+  participation_pct: number;
+  tier: Tier;
+  is_win: boolean;
+}
+
+export interface PlayerGroupStat {
+  label: string;
+  rounds: number;
+  wins: number;
+  win_rate_pct: number;
+  avg_pnl_pct: number;
+}
+
+export interface PlayerLevelB {
+  rounds: number;
+  avg_mfe_pct: number | null;
+  avg_mae_pct: number | null;
+  capture_ratio_pct: number | null;
+  markets: PlayerGroupStat[];
+  contexts: PlayerGroupStat[];
+}
+
+export interface PlayerStatsResponse {
+  nickname: string;
+  summary: PlayerSummary;
+  trend: PlayerTrendPoint[];
+  modes: PlayerModeStat[];
+  years: PlayerYearStat[];
+  scatter: PlayerRecordPoint[];
+  recent: PlayerRecordPoint[];
+  level_b: PlayerLevelB;
+  note: string | null;
 }

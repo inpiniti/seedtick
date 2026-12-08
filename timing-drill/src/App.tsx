@@ -16,6 +16,7 @@ import {
   viewRound,
 } from "./api";
 import { buildAnalytics } from "./analytics";
+import { getClientId } from "./clientId";
 import { CandleChart } from "./components/CandleChart";
 import { ChartFxOverlay } from "./components/ChartFxOverlay";
 import { DecisionBar } from "./components/DecisionBar";
@@ -25,6 +26,7 @@ import { KineticCutin, type CutinEvent } from "./components/KineticCutin";
 import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
+import { PlayerStatsPage } from "./components/PlayerStatsPage";
 import { ReplayPage } from "./components/ReplayPage";
 import { RevealPanel } from "./components/RevealPanel";
 import { SessionTracker } from "./components/SessionTracker";
@@ -66,8 +68,28 @@ import type {
 } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
-/** 게임 화면과 독립 순위표·리플레이 화면을 구분한다. */
-type Page = "game" | "leaderboard" | "replay";
+/** 게임 화면과 독립 순위표·리플레이·공개 통계 화면을 구분한다. */
+type Page = "game" | "leaderboard" | "replay" | "player";
+
+/** /player/:nickname 경로에서 공개 통계 대상 닉네임을 읽는다. */
+function readPlayerNickname(): string | null {
+  if (typeof window === "undefined") return null;
+  const match = window.location.pathname.match(/^\/player\/([^/]+)\/?$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]) || null;
+  } catch {
+    return null;
+  }
+}
+
+function readPage(): Page {
+  if (typeof window === "undefined") return "game";
+  const path = window.location.pathname;
+  if (path.startsWith("/leaderboard")) return "leaderboard";
+  if (path === "/replay") return "replay";
+  return readPlayerNickname() ? "player" : "game";
+}
 /** 완주 후 2스텝 화면(1: 마지막 차트 리뷰, 2: 완주 결과 요약). */
 type FinishStep = "chart" | "result";
 /** 라운드 소실·세션 만료처럼 사용자가 직접 복구를 선택해야 하는 상태. */
@@ -222,13 +244,11 @@ export default function App() {
   const [recordBusy, setRecordBusy] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
   // 순위표는 팝업이 아닌 별도 페이지이며 /leaderboard URL과 동기화한다.
-  const [activePage, setActivePage] = useState<Page>(() => {
-    if (typeof window === "undefined") return "game";
-    const path = window.location.pathname;
-    if (path === "/leaderboard") return "leaderboard";
-    if (path === "/replay") return "replay";
-    return "game";
-  });
+  const [activePage, setActivePage] = useState<Page>(readPage);
+  // 닉네임별 통계 화면의 대상. 순위표/결과 화면에서 넘어올 때 갱신한다.
+  const [playerNickname, setPlayerNickname] = useState<string>(
+    () => readPlayerNickname() ?? "아무개",
+  );
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
   const settledRoundsRef = useRef<Set<string>>(new Set());
@@ -438,12 +458,41 @@ export default function App() {
     }
   }, [activePage]);
 
+  const openPlayerStats = useCallback((nickname: string) => {
+    const clean = nickname.trim() || "아무개";
+    window.history.pushState(
+      { timingDrillPage: "player" },
+      "",
+      `/player/${encodeURIComponent(clean)}`,
+    );
+    setPlayerNickname(clean);
+    setActivePage("player");
+  }, []);
+
+  const closePlayerStats = useCallback(() => {
+    if (activePage !== "player") return;
+    if (window.history.state?.timingDrillPage === "player") {
+      window.history.back();
+    } else {
+      window.history.replaceState({}, "", "/");
+      setActivePage("game");
+    }
+  }, [activePage]);
+
   useEffect(() => {
     const onPopState = () => {
       const path = window.location.pathname;
-      if (path === "/leaderboard") setActivePage("leaderboard");
-      else if (path === "/replay") setActivePage("replay");
-      else setActivePage("game");
+      const nickname = readPlayerNickname();
+      if (nickname) {
+        setPlayerNickname(nickname);
+        setActivePage("player");
+      } else if (path.startsWith("/leaderboard")) {
+        setActivePage("leaderboard");
+      } else if (path === "/replay") {
+        setActivePage("replay");
+      } else {
+        setActivePage("game");
+      }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -453,12 +502,13 @@ export default function App() {
     if (activePage === "game") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (activePage === "replay") closeReplay();
+      if (activePage === "player") closePlayerStats();
+      else if (activePage === "replay") closeReplay();
       else closeLeaderboard();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activePage, closeLeaderboard, closeReplay]);
+  }, [activePage, closeLeaderboard, closePlayerStats, closeReplay]);
 
   const benchmarkOf = useCallback(
     (years: ChallengeYears): BenchmarkInfo =>
@@ -539,7 +589,7 @@ export default function App() {
     setPhase("loading");
     setError(null);
     try {
-      const session = await startGame(selectedYears, selectedMode);
+      const session = await startGame(selectedYears, selectedMode, await getClientId());
       settledRoundsRef.current.clear();
       recordingRef.current.clear();
       setHistory([]);
@@ -973,9 +1023,9 @@ export default function App() {
     }
   }, [applyView, busy, pauseBusy, phase, paused, recovery, round]);
 
-  // 자동 진행 라운드 중 순위표·리플레이로 이동하면 라운드를 일시정지해 강제 종료를 막는다.
+  // 자동 진행 라운드 중 순위표·리플레이·통계 화면으로 이동하면 라운드를 일시정지해 강제 종료를 막는다.
   useEffect(() => {
-    if (activePage !== "leaderboard" && activePage !== "replay") {
+    if (activePage !== "leaderboard" && activePage !== "replay" && activePage !== "player") {
       awayPauseRef.current = false;
       return;
     }
@@ -1540,7 +1590,7 @@ export default function App() {
 
   return (
     <main
-      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""} ${isFinishResultStep ? "is-finish-result" : ""} ${activePage === "leaderboard" ? "is-leaderboard" : ""} ${phase === "idle" && activePage === "game" ? "is-lobby" : ""}`.trim()}
+      className={`app ${auraClass} ${urgentClose ? "aura-urgent" : ""} ${isFinishResultStep ? "is-finish-result" : ""} ${activePage === "leaderboard" || activePage === "player" ? "is-leaderboard" : ""} ${phase === "idle" && activePage === "game" ? "is-lobby" : ""}`.trim()}
       ref={rootRef}
     >
       <div className="cockpit-ambient" aria-hidden="true">
@@ -1554,7 +1604,16 @@ export default function App() {
         <LeaderboardPage
           initialYears={years}
           gameId={leaderboardGameId}
+          myNickname={nickname}
           onBack={closeLeaderboard}
+          onPlayerStats={openPlayerStats}
+        />
+      ) : activePage === "player" ? (
+        <PlayerStatsPage
+          nickname={playerNickname}
+          myNickname={nickname}
+          onBack={closePlayerStats}
+          onNavigate={openPlayerStats}
         />
       ) : (
         <>
@@ -1923,6 +1982,7 @@ export default function App() {
                   if (gameSession) void saveRecordNow(gameSession.game_token, nickname);
                 }}
                 onLeaderboard={openLeaderboard}
+                onPlayerStats={() => openPlayerStats(nickname)}
                 onRestart={() => void startNewGame()}
               />
             </div>

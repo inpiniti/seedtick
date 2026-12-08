@@ -174,6 +174,8 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     challenge_years: ChallengeYears = 3
     mode: TimingMode = "1s"
+    # 익명 기기 구분용 SHA-256 해시. 로그인은 아니며 닉네임 합산에 영향을 주지 않는다.
+    client_id: str | None = Field(default=None, max_length=64)
 
 
 class BenchmarksResponse(BaseModel):
@@ -202,6 +204,27 @@ class TimingRecord(BaseModel):
     trades_count: int
     win_trades_count: int
     created_at: str
+    # Level A (구데이터는 0/None으로 내려간다)
+    mdd_pct: float = 0.0
+    min_capital_krw: int | None = None
+    peak_capital_krw: int | None = None
+    sum_win_pct: float = 0.0
+    sum_loss_pct: float = 0.0
+    max_win_pct: float | None = None
+    max_loss_pct: float | None = None
+    sum_win_hold_days: int = 0
+    sum_loss_hold_days: int = 0
+    archetype: str | None = None
+    pass_count: int = 0
+    pass_good_count: int = 0
+    pass_miss_count: int = 0
+    auto_close_count: int = 0
+    max_win_streak: int = 0
+    max_loss_streak: int = 0
+    sum_wait_days: int = 0
+    pause_count: int = 0
+    play_duration_sec: int | None = None
+    client_id: str | None = None
 
 
 class MyRank(BaseModel):
@@ -254,6 +277,96 @@ class RecordUpdateRequest(BaseModel):
 class RecordResponse(BaseModel):
     record: TimingRecord
     my_rank: MyRank | None = None
+
+
+# ── 닉네임별 통계 (로그인 없이 공개 프로필) ────────────────────────
+class PlayerSummary(BaseModel):
+    records: int
+    wins: int
+    win_rate_pct: float
+    best_tier: Tier | None
+    recent_tier: Tier | None
+    best_return_pct: float
+    avg_excess_cagr_pct: float
+    # 전체 기록의 연환산 초과수익률 기준 상위 N% (작을수록 잘한다)
+    percentile: int | None
+    total_trades: int
+    payoff_ratio: float | None
+    archetype: str | None
+    mdd_pct: float | None
+    pass_dodge_rate_pct: float | None
+    level_a_count: int
+
+
+class PlayerTrendPoint(BaseModel):
+    created_at: str
+    years: ChallengeYears
+    total_return_pct: float
+    excess_cagr_pct: float
+    # 최근 5판 연환산 초과수익률 이동평균
+    rolling_avg_pct: float
+
+
+class PlayerModeStat(BaseModel):
+    mode: TimingMode
+    records: int
+    wins: int
+    win_rate_pct: float
+    avg_excess_cagr_pct: float
+
+
+class PlayerYearStat(BaseModel):
+    years: ChallengeYears
+    records: int
+    wins: int
+    win_rate_pct: float
+    avg_return_pct: float
+    tiers: dict[str, int]
+
+
+class PlayerRecordPoint(BaseModel):
+    game_id: str
+    created_at: str
+    years: ChallengeYears
+    total_return_pct: float
+    excess_cagr_pct: float
+    trades_count: int
+    rounds_played: int
+    # 거래 참여율 = 거래 수 / 라운드 수
+    participation_pct: float
+    tier: Tier
+    is_win: bool
+
+
+class PlayerGroupStat(BaseModel):
+    label: str
+    rounds: int
+    wins: int
+    win_rate_pct: float
+    avg_pnl_pct: float
+
+
+class PlayerLevelB(BaseModel):
+    rounds: int
+    avg_mfe_pct: float | None
+    avg_mae_pct: float | None
+    # 실현 수익률 / 보유 중 최대 평가익 (높을수록 고점을 잘 챙긴다)
+    capture_ratio_pct: float | None
+    markets: list[PlayerGroupStat]
+    contexts: list[PlayerGroupStat]
+
+
+class PlayerStatsResponse(BaseModel):
+    nickname: str
+    summary: PlayerSummary
+    trend: list[PlayerTrendPoint]
+    modes: list[PlayerModeStat]
+    years: list[PlayerYearStat]
+    scatter: list[PlayerRecordPoint]
+    recent: list[PlayerRecordPoint]
+    level_b: PlayerLevelB
+    # 구버전 기록에는 Level A/B 값이 없다는 안내
+    note: str | None = None
 
 
 # ── 개발자 피드백 ───────────────────────────────────────────────────

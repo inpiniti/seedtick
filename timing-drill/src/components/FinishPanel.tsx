@@ -28,6 +28,7 @@ interface FinishPanelProps {
   onSaveNickname: (name: string) => void;
   onRetryRecord: () => void;
   onLeaderboard: () => void;
+  onPlayerStats: () => void;
   onRestart: () => void;
 }
 
@@ -52,6 +53,7 @@ export function FinishPanel({
   onSaveNickname,
   onRetryRecord,
   onLeaderboard,
+  onPlayerStats,
   onRestart,
 }: FinishPanelProps) {
   const [name, setName] = useState(nickname);
@@ -211,6 +213,14 @@ export function FinishPanel({
             onClick={onLeaderboard}
           >
             순위표 보기
+          </button>
+          <button
+            type="button"
+            className="action-button secondary"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={onPlayerStats}
+          >
+            내 누적 통계
           </button>
           <button
             type="button"

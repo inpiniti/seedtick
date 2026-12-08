@@ -8,6 +8,7 @@ import type {
   Interval,
   LeaderboardPeriod,
   LeaderboardResponse,
+  PlayerStatsResponse,
   RecordResponse,
   RoundCreated,
   TimingMode,
@@ -152,12 +153,20 @@ export function fetchBenchmarks(): Promise<BenchmarksResponse> {
 }
 
 /** 무로그인 챌린지 세션 시작 (서버가 상태를 HMAC 서명해 토큰을 발급한다). */
-export function startGame(years: ChallengeYears, mode: TimingMode): Promise<GameSession> {
+export function startGame(
+  years: ChallengeYears,
+  mode: TimingMode,
+  clientId?: string,
+): Promise<GameSession> {
   return request<GameSession>(
     "/api/timing/games",
     {
       method: "POST",
-      body: JSON.stringify({ challenge_years: years, mode }),
+      body: JSON.stringify({
+        challenge_years: years,
+        mode,
+        ...(clientId ? { client_id: clientId } : {}),
+      }),
     },
     { timeoutMs: 12_000 },
   );
@@ -257,6 +266,19 @@ export function fetchLeaderboard(
     retries: 1,
     timeoutMs: 12_000,
   });
+}
+
+/** 닉네임별 공개 통계. 로그인 없이 누구나 조회할 수 있다. */
+export function fetchPlayerStats(nickname: string, years?: ChallengeYears | null): Promise<PlayerStatsResponse> {
+  const params = new URLSearchParams();
+  if (years) params.set("years", String(years));
+  const query = params.toString();
+  const suffix = query ? `?${query}` : "";
+  return request<PlayerStatsResponse>(
+    `/api/timing/players/${encodeURIComponent(nickname)}${suffix}`,
+    undefined,
+    { retries: 1, timeoutMs: 15_000 },
+  );
 }
 
 /** 개발자 피드백 전송. 메일이 중복 발송되지 않도록 자동 재시도하지 않는다. */

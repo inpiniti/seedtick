@@ -9,6 +9,7 @@ import asyncio
 import logging
 import math
 import random
+import statistics
 import time
 import uuid
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from app.domains.timing.errors import (
 )
 from app.domains.timing.grading import (
     CHALLENGE_YEARS,
+    TIERS,
     ChallengeYears,
     cagr_pct,
     excess_cagr_pct,
@@ -32,6 +34,7 @@ from app.domains.timing.grading import (
     normalize_nickname,
     target_days,
 )
+from app.domains.timing.insights import archetype_of, payoff_ratio, percentile_of
 from app.domains.timing.models import (
     BenchmarkResponse,
     BenchmarksResponse,
@@ -44,6 +47,14 @@ from app.domains.timing.models import (
     LeaderboardStats,
     Market,
     MyRank,
+    PlayerGroupStat,
+    PlayerLevelB,
+    PlayerModeStat,
+    PlayerRecordPoint,
+    PlayerStatsResponse,
+    PlayerSummary,
+    PlayerTrendPoint,
+    PlayerYearStat,
     RecordResponse,
     RoundCreated,
     RoundIdentity,
@@ -126,6 +137,15 @@ BENCHMARKS_CACHE_TTL_SECONDS = 24 * 60 * 60
 KST = ZoneInfo("Asia/Seoul")
 # Supabase 미설정 환경(로컬)에서도 기록·순위 흐름을 시험할 수 있는 인메모리 폴백.
 MAX_LOCAL_RECORDS = 2000
+# 라운드 로그도 Supabase 미설정 환경에서 시험할 수 있게 인메모리 폴백을 둔다.
+MAX_LOCAL_ROUND_LOGS = 5000
+MARKET_LABEL_KO: dict[str, str] = {
+    "US": "미국", "KR": "한국", "JP": "일본", "CN": "중국", "HK": "홍콩", "TW": "대만",
+    "IN": "인도", "SG": "싱가포르", "AU": "호주", "DE": "독일", "GB": "영국", "FR": "프랑스",
+    "CH": "스위스", "NL": "네덜란드", "IT": "이탈리아", "ES": "스페인", "SE": "스웨덴",
+    "CA": "캐나다", "BR": "브라질", "MX": "멕시코", "ZA": "남아프리카", "ID": "인도네시아",
+    "TR": "튀르키예", "NZ": "뉴질랜드",
+}
 
 # Yahoo가 제공하는 기간 제한에 맞춰 간격별 데이터 범위를 둔다.
 # 일봉은 10년치를 받아 전체 구간에서 시점을 뽑는다.
@@ -170,6 +190,8 @@ class RoundState:
     paused: bool = False
     paused_at: float | None = None
     paused_duration: float = 0.0
+    # 이번 라운드에서 일시정지를 누른 횟수 (완주 기록의 Level A 지표)
+    pause_count: int = 0
     # 무로그인 챌린지 세션(서명된 상태). 없으면 기존 자유 연습 모드다.
     game: dict | None = None
     # 유휴 TTL 기준 시각. view·advance·decide가 호출될 때마다 갱신한다.
@@ -194,6 +216,7 @@ class TimingService:
         self._benchmarks_cache: tuple[float, BenchmarksResponse] | None = None
         self._game_tokens: dict[str, str] = {}
         self._local_records: list[dict] = []
+        self._local_round_logs: list[dict] = []
         self._chart = ChartService()
 
     # ── 데이터 수집 ──────────────────────────────────────────────────
@@ -348,9 +371,15 @@ class TimingService:
             game=self._session_of(state),
         )
 
-    def start_game(self, years: ChallengeYears, mode: TimingMode) -> GameSession:
-        """무로그인 챌린지 세션을 만들고 서명된 토큰을 발급한다."""
+    def start_game(
+        self, years: ChallengeYears, mode: TimingMode, client_id: str | None = None
+    ) -> GameSession:
+        """무로그인 챌린지 세션을 만들고 서명된 토큰을 발급한다.
+
+        Level A 집계값도 토큰에 같이 담아, 서버가 계산한 값만 완주 기록으로 저장된다.
+        """
         capital = CAPITAL_KRW
+        now = int(time.time())
         payload = {
             "v": TOKEN_VERSION,
             "gid": uuid.uuid4().hex,
@@ -363,8 +392,28 @@ class TimingService:
             "rounds": 0,
             "trades": 0,
             "win_trades": 0,
-            "iat": int(time.time()),
-            "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+            "mdd_pct": 0.0,
+            "min_capital": capital,
+            "peak_capital": capital,
+            "sum_win_pct": 0.0,
+            "sum_loss_pct": 0.0,
+            "max_win_pct": None,
+            "max_loss_pct": None,
+            "sum_win_hold_days": 0,
+            "sum_loss_hold_days": 0,
+            "pass_count": 0,
+            "pass_good_count": 0,
+            "pass_miss_count": 0,
+            "auto_close_count": 0,
+            "cur_win_streak": 0,
+            "cur_loss_streak": 0,
+            "max_win_streak": 0,
+            "max_loss_streak": 0,
+            "sum_wait_days": 0,
+            "pause_count": 0,
+            "client_id": client_id,
+            "iat": now,
+            "exp": now + TOKEN_TTL_SECONDS,
         }
         token = issue_game_token(payload)
         self._game_tokens[payload["gid"]] = token
@@ -462,6 +511,8 @@ class TimingService:
             return
         game = dict(state.game)
         game.update(changes)
+        # 배포 전에 시작한 v1 판도 갱신되는 순간 v2로 올린다(기존 필드는 그대로).
+        game["v"] = TOKEN_VERSION
         game["exp"] = int(time.time()) + TOKEN_TTL_SECONDS
         token = issue_game_token(game)
         state.game = game
@@ -474,19 +525,67 @@ class TimingService:
         self._save_game(state, {"rounds": int(state.game["rounds"]) + 1})
 
     def _apply_result_to_game(self, state: RoundState, result: DecisionResult) -> None:
-        """라운드 확정 결과를 서명된 게임 상태에 반영한다."""
+        """라운드 확정 결과를 서명된 게임 상태에 반영한다 (Level A 누적)."""
         if not state.game:
             return
+        game = state.game
         is_sell = result.action in ("SELL", "AUTO_SELL")
-        self._save_game(
-            state,
-            {
-                "capital": max(0, int(state.game["capital"]) + result.pnl_krw),
-                "days": int(state.game["days"]) + (result.game_days or 1),
-                "trades": int(state.game["trades"]) + (1 if is_sell else 0),
-                "win_trades": int(state.game["win_trades"]) + (1 if is_sell and result.pnl_krw > 0 else 0),
-            },
-        )
+        is_win = is_sell and result.pnl_krw > 0
+        before = int(game.get("capital", CAPITAL_KRW))
+        capital = max(0, before + result.pnl_krw)
+        peak_before = game.get("peak_capital")
+        min_before = game.get("min_capital")
+        peak = max(before, capital, int(peak_before) if peak_before is not None else before)
+        trough = min(before, capital, int(min_before) if min_before is not None else before)
+        mdd = float(game.get("mdd_pct") or 0.0)
+        if peak > 0:
+            mdd = max(mdd, round((peak - trough) / peak * 100, 2))
+
+        changes: dict = {
+            "capital": capital,
+            "days": int(game.get("days") or 0) + (result.game_days or 1),
+            "trades": int(game.get("trades") or 0) + (1 if is_sell else 0),
+            "win_trades": int(game.get("win_trades") or 0) + (1 if is_win else 0),
+            "peak_capital": peak,
+            "min_capital": trough,
+            "mdd_pct": mdd,
+            "pause_count": int(game.get("pause_count") or 0) + int(state.pause_count or 0),
+            "auto_close_count": int(game.get("auto_close_count") or 0) + (1 if result.auto_closed else 0),
+            # 매수 전 관망일: 라운드 시작~확정 사이에서 실제 보유하지 않은 기간.
+            "sum_wait_days": int(game.get("sum_wait_days") or 0)
+            + max(0, (result.game_days or 0) - (result.holding_bars or 0)),
+        }
+        state.pause_count = 0  # 라운드당 한 번만 합산한다.
+
+        if is_sell:
+            pnl_pct = round(result.pnl_pct, 2)
+            hold = int(result.holding_bars or 0)
+            if is_win:
+                changes["sum_win_pct"] = round(float(game.get("sum_win_pct") or 0.0) + pnl_pct, 2)
+                changes["max_win_pct"] = max(float(game.get("max_win_pct") or 0.0), pnl_pct)
+                changes["sum_win_hold_days"] = int(game.get("sum_win_hold_days") or 0) + hold
+                streak = int(game.get("cur_win_streak") or 0) + 1
+                changes["cur_win_streak"] = streak
+                changes["cur_loss_streak"] = 0
+                changes["max_win_streak"] = max(int(game.get("max_win_streak") or 0), streak)
+            else:
+                changes["sum_loss_pct"] = round(float(game.get("sum_loss_pct") or 0.0) + pnl_pct, 2)
+                prev_loss = game.get("max_loss_pct")
+                changes["max_loss_pct"] = (
+                    min(float(prev_loss), pnl_pct) if prev_loss is not None else pnl_pct
+                )
+                changes["sum_loss_hold_days"] = int(game.get("sum_loss_hold_days") or 0) + hold
+                streak = int(game.get("cur_loss_streak") or 0) + 1
+                changes["cur_loss_streak"] = streak
+                changes["cur_win_streak"] = 0
+                changes["max_loss_streak"] = max(int(game.get("max_loss_streak") or 0), streak)
+        else:
+            changes["pass_count"] = int(game.get("pass_count") or 0) + 1
+            if result.tone == "good":
+                changes["pass_good_count"] = int(game.get("pass_good_count") or 0) + 1
+            elif result.tone == "miss":
+                changes["pass_miss_count"] = int(game.get("pass_miss_count") or 0) + 1
+        self._save_game(state, changes)
 
     async def _get_round(self, round_id: str) -> RoundState:
         """메모리에서 찾고, 없으면 Supabase 스냅샷을 지연 복원한다."""
@@ -712,6 +811,101 @@ class TimingService:
             game=self._session_of(state),
         )
 
+    @staticmethod
+    def _ma_gap(bars: list[TimingBar], idx: int, period: int, price: float) -> float | None:
+        """진입가가 N이평선 대비 몇 % 위/아래인지 (양수=돌파 매수)."""
+        if idx + 1 < period:
+            return None
+        window = bars[idx - period + 1 : idx + 1]
+        if not window:
+            return None
+        ma = sum(bar.close for bar in window) / len(window)
+        return round((price / ma - 1) * 100, 2) if ma > 0 else None
+
+    def _round_log_row(self, state: RoundState, result: DecisionResult, exit_idx: int) -> dict:
+        """해답 공개 시점에 서버가 이미 들고 있는 값만으로 Level B 로그를 만든다."""
+        bars = state.bars
+        decision_idx = state.decision_idx
+        entry_idx = state.entry_idx
+        is_sell = result.action in ("SELL", "AUTO_SELL") and entry_idx is not None
+        entry_price = state.entry_price if is_sell else None
+
+        week52_pos: float | None = None
+        ma20_gap: float | None = None
+        ma120_gap: float | None = None
+        mfe_pct: float | None = None
+        mae_pct: float | None = None
+        if entry_price and entry_idx is not None:
+            ma20_gap = self._ma_gap(bars, entry_idx, 20, entry_price)
+            ma120_gap = self._ma_gap(bars, entry_idx, 120, entry_price)
+            week52 = week52_range(bars, entry_idx) if state.interval == "1d" else None
+            if week52 and week52[1] > week52[0]:
+                week52_pos = round(
+                    min(100.0, max(0.0, (entry_price - week52[0]) / (week52[1] - week52[0]) * 100)),
+                    2,
+                )
+            held = bars[entry_idx : exit_idx + 1]
+            if held and entry_price > 0:
+                mfe_pct = round((max(bar.high for bar in held) / entry_price - 1) * 100, 2)
+                mae_pct = round((min(bar.low for bar in held) / entry_price - 1) * 100, 2)
+
+        trend_pct: float | None = None
+        vol_pct: float | None = None
+        ref_idx = max(0, decision_idx - 60)
+        if decision_idx > ref_idx and bars[ref_idx].close > 0:
+            trend_pct = round((bars[decision_idx].close / bars[ref_idx].close - 1) * 100, 2)
+        vol_start = max(1, decision_idx - 19)
+        returns = [
+            (bars[i].close / bars[i - 1].close - 1) * 100
+            for i in range(vol_start, decision_idx + 1)
+            if bars[i - 1].close > 0
+        ]
+        if len(returns) >= 2:
+            vol_pct = round(statistics.pstdev(returns), 2)
+
+        game = state.game
+        capital_after = (
+            int(game.get("capital") or 0) if game else max(0, state.capital_krw + result.pnl_krw)
+        )
+        return {
+            "round_id": state.round_id,
+            "game_id": str(game.get("gid")) if game else "free-play",
+            "round_seq": int(game.get("rounds") or 0) if game else 0,
+            "symbol": state.symbol,
+            "market": state.market,
+            "decision_date": bars[decision_idx].label,
+            "action": result.action,
+            "pnl_pct": round(result.pnl_pct, 2),
+            "pnl_krw": result.pnl_krw,
+            "capital_after": capital_after,
+            "entry_week52_pos": week52_pos,
+            "entry_ma20_gap_pct": ma20_gap,
+            "entry_ma120_gap_pct": ma120_gap,
+            "context_trend_60d_pct": trend_pct,
+            "context_vol_20d_pct": vol_pct,
+            "mfe_pct": mfe_pct,
+            "mae_pct": mae_pct,
+            "post_best_pct": result.best_return_pct,
+            "post_worst_pct": result.worst_return_pct,
+            "wait_bars": max(0, entry_idx - decision_idx) if is_sell and entry_idx is not None else 0,
+            "holding_bars": int(result.holding_bars or 0),
+            "game_days": int(result.game_days or 0),
+            "tone": result.tone,
+            "auto_closed": bool(result.auto_closed),
+        }
+
+    def _save_round_log(self, state: RoundState, result: DecisionResult, exit_idx: int) -> None:
+        """한 라운드 로그를 저장한다. 실패해도 게임 진행에는 영향을 주지 않는다."""
+        try:
+            row = self._round_log_row(state, result, exit_idx)
+        except Exception as exc:  # 로그 계산이 망가져도 해답 공개는 막지 않는다.
+            logger.warning(f"[timing] 라운드 로그 생성 실패 ({state.round_id}): {exc}")
+            return
+        if supabase_repo.insert_timing_round_log(row) is None and not supabase_repo.is_connected():
+            if len(self._local_round_logs) >= MAX_LOCAL_ROUND_LOGS:
+                self._local_round_logs.pop(0)
+            self._local_round_logs.append(row)
+
     def _finalize(
         self,
         state: RoundState,
@@ -754,6 +948,7 @@ class TimingService:
         state.cursor = state.end_idx
         state.last_accessed_at = time.monotonic()
         self._apply_result_to_game(state, result)
+        self._save_round_log(state, result, idx)
         # 종료된 라운드는 복원 대상이 아니다. 남아 있으면 재시작 후 죽은 라운드가 부활한다.
         supabase_repo.delete_timing_active_round(state.round_id)
         return result
@@ -817,6 +1012,7 @@ class TimingService:
             state.paused = True
             state.paused_at = current_now
             state.paused_duration = 0.0
+            state.pause_count += 1
             # 멈춘 봉을 스냅샷에 남겨 재배포 후 복원에서도 같은 시점에 머문다.
             self._save_snapshot(state)
             return self._response(state, new_bars)
@@ -940,6 +1136,32 @@ class TimingService:
             trades_count=int(row.get("trades_count") or 0),
             win_trades_count=int(row.get("win_trades_count") or 0),
             created_at=str(row.get("created_at") or ""),
+            mdd_pct=float(row.get("mdd_pct") or 0.0),
+            min_capital_krw=(
+                int(row["min_capital_krw"]) if row.get("min_capital_krw") is not None else None
+            ),
+            peak_capital_krw=(
+                int(row["peak_capital_krw"]) if row.get("peak_capital_krw") is not None else None
+            ),
+            sum_win_pct=float(row.get("sum_win_pct") or 0.0),
+            sum_loss_pct=float(row.get("sum_loss_pct") or 0.0),
+            max_win_pct=float(row["max_win_pct"]) if row.get("max_win_pct") is not None else None,
+            max_loss_pct=float(row["max_loss_pct"]) if row.get("max_loss_pct") is not None else None,
+            sum_win_hold_days=int(row.get("sum_win_hold_days") or 0),
+            sum_loss_hold_days=int(row.get("sum_loss_hold_days") or 0),
+            archetype=row.get("archetype"),
+            pass_count=int(row.get("pass_count") or 0),
+            pass_good_count=int(row.get("pass_good_count") or 0),
+            pass_miss_count=int(row.get("pass_miss_count") or 0),
+            auto_close_count=int(row.get("auto_close_count") or 0),
+            max_win_streak=int(row.get("max_win_streak") or 0),
+            max_loss_streak=int(row.get("max_loss_streak") or 0),
+            sum_wait_days=int(row.get("sum_wait_days") or 0),
+            pause_count=int(row.get("pause_count") or 0),
+            play_duration_sec=(
+                int(row["play_duration_sec"]) if row.get("play_duration_sec") is not None else None
+            ),
+            client_id=row.get("client_id"),
         )
 
     async def save_record(self, game_token: str, nickname: str) -> RecordResponse:
@@ -986,6 +1208,32 @@ class TimingService:
             "trades_count": int(game["trades"]),
             "win_trades_count": int(game["win_trades"]),
             "created_at": datetime.now(UTC).isoformat(),
+            # ── Level A: 서명된 게임 상태에서 그대로 옮긴다 ──
+            "mdd_pct": float(game.get("mdd_pct") or 0.0),
+            "min_capital_krw": int(game.get("min_capital") if game.get("min_capital") is not None else initial),
+            "peak_capital_krw": int(game.get("peak_capital") if game.get("peak_capital") is not None else initial),
+            "sum_win_pct": float(game.get("sum_win_pct") or 0.0),
+            "sum_loss_pct": float(game.get("sum_loss_pct") or 0.0),
+            "max_win_pct": game.get("max_win_pct"),
+            "max_loss_pct": game.get("max_loss_pct"),
+            "sum_win_hold_days": int(game.get("sum_win_hold_days") or 0),
+            "sum_loss_hold_days": int(game.get("sum_loss_hold_days") or 0),
+            "archetype": archetype_of(
+                int(game.get("win_trades") or 0),
+                max(0, int(game.get("trades") or 0) - int(game.get("win_trades") or 0)),
+                float(game.get("sum_win_hold_days") or 0),
+                float(game.get("sum_loss_hold_days") or 0),
+            ),
+            "pass_count": int(game.get("pass_count") or 0),
+            "pass_good_count": int(game.get("pass_good_count") or 0),
+            "pass_miss_count": int(game.get("pass_miss_count") or 0),
+            "auto_close_count": int(game.get("auto_close_count") or 0),
+            "max_win_streak": int(game.get("max_win_streak") or 0),
+            "max_loss_streak": int(game.get("max_loss_streak") or 0),
+            "sum_wait_days": int(game.get("sum_wait_days") or 0),
+            "pause_count": int(game.get("pause_count") or 0),
+            "play_duration_sec": max(0, int(time.time()) - int(game.get("iat") or time.time())),
+            "client_id": game.get("client_id"),
         }
         saved = supabase_repo.insert_timing_record(row)
         if saved is None:
@@ -1080,6 +1328,232 @@ class TimingService:
             entries=entries,
             stats=stats,
             me=me,
+        )
+
+    # ── 닉네임별 공개 통계 ──────────────────────────────────────────
+    @staticmethod
+    def _point_of(row: dict) -> PlayerRecordPoint:
+        played = int(row.get("rounds_played") or 0)
+        trades = int(row.get("trades_count") or 0)
+        return PlayerRecordPoint(
+            game_id=str(row["game_id"]),
+            created_at=str(row.get("created_at") or ""),
+            years=int(row["challenge_years"]),  # type: ignore[arg-type]
+            total_return_pct=float(row.get("total_return_pct") or 0),
+            excess_cagr_pct=float(row.get("excess_cagr_pct") or 0),
+            trades_count=trades,
+            rounds_played=played,
+            participation_pct=round(trades / played * 100, 1) if played > 0 else 0.0,
+            tier=str(row.get("tier") or "브론즈"),  # type: ignore[arg-type]
+            is_win=bool(row.get("is_win")),
+        )
+
+    @staticmethod
+    def _group_stats(logs: list[dict], key_of) -> list[PlayerGroupStat]:
+        groups: dict[str, list[dict]] = {}
+        for log in logs:
+            key = key_of(log)
+            if key is None:
+                continue
+            groups.setdefault(str(key), []).append(log)
+        result: list[PlayerGroupStat] = []
+        for label, items in groups.items():
+            wins = sum(1 for item in items if float(item.get("pnl_pct") or 0) > 0)
+            avg_pnl = sum(float(item.get("pnl_pct") or 0) for item in items) / len(items)
+            result.append(
+                PlayerGroupStat(
+                    label=label,
+                    rounds=len(items),
+                    wins=wins,
+                    win_rate_pct=round(wins / len(items) * 100, 1),
+                    avg_pnl_pct=round(avg_pnl, 2),
+                )
+            )
+        return sorted(result, key=lambda item: (-item.rounds, item.label))
+
+    def player_stats(self, nickname: str, years: int | None = None) -> PlayerStatsResponse:
+        """닉네임으로 완주 기록을 모아 공개 프로필 통계를 만든다 (로그인 없음)."""
+        name = normalize_nickname(nickname)
+        rows: list[dict] = []
+        if supabase_repo.is_connected():
+            rows = supabase_repo.list_timing_records_by_nickname(name, 200)
+        if not rows:
+            rows = [
+                dict(row)
+                for row in self._local_records
+                if str(row.get("nickname") or normalize_nickname(None)) == name
+            ]
+        if years is not None:
+            rows = [row for row in rows if int(row.get("challenge_years") or 0) == years]
+        rows.sort(key=lambda row: str(row.get("created_at") or ""))
+        count = len(rows)
+
+        def total(key: str) -> float:
+            return sum(float(row.get(key) or 0) for row in rows)
+
+        wins = sum(1 for row in rows if bool(row.get("is_win")))
+        avg_excess = round(total("excess_cagr_pct") / count, 2) if count else 0.0
+        best_tier = next(
+            (tier for tier in TIERS if any(str(row.get("tier")) == tier for row in rows)), None
+        )
+        win_trades = int(total("win_trades_count"))
+        loss_trades = max(0, int(total("trades_count")) - win_trades)
+        payoff = payoff_ratio(win_trades, loss_trades, total("sum_win_pct"), total("sum_loss_pct"))
+        dodge = total("pass_good_count") + total("pass_miss_count")
+        mdd_values = [float(row["mdd_pct"]) for row in rows if row.get("mdd_pct")]
+        level_a_count = sum(
+            1
+            for row in rows
+            if row.get("archetype")
+            or row.get("sum_win_pct") is not None
+            or int(row.get("pass_count") or 0) > 0
+        )
+
+        # 전체 유저의 연환산 초과수익률과 비교한 상위 위치.
+        all_excess = [
+            float(row.get("excess_cagr_pct") or 0)
+            for year in CHALLENGE_YEARS
+            for row in self._rows_for(year, "all")
+        ] or [float(row.get("excess_cagr_pct") or 0) for row in rows]
+        percentile = max(1, 100 - percentile_of(all_excess, avg_excess)) if count else None
+
+        summary = PlayerSummary(
+            records=count,
+            wins=wins,
+            win_rate_pct=round(wins / count * 100, 1) if count else 0.0,
+            best_tier=best_tier,  # type: ignore[arg-type]
+            recent_tier=str(rows[-1].get("tier")) if rows else None,  # type: ignore[arg-type]
+            best_return_pct=round(max((float(row.get("total_return_pct") or 0) for row in rows), default=0), 2),
+            avg_excess_cagr_pct=avg_excess,
+            percentile=percentile,
+            total_trades=int(total("trades_count")),
+            payoff_ratio=payoff,
+            archetype=archetype_of(
+                win_trades,
+                loss_trades,
+                total("sum_win_hold_days"),
+                total("sum_loss_hold_days"),
+            )
+            if level_a_count
+            else None,
+            mdd_pct=round(max(mdd_values), 2) if mdd_values else None,
+            pass_dodge_rate_pct=round(total("pass_good_count") / dodge * 100, 1) if dodge else None,
+            level_a_count=level_a_count,
+        )
+
+        trend: list[PlayerTrendPoint] = []
+        for index, row in enumerate(rows):
+            recent = rows[max(0, index - 4) : index + 1]
+            trend.append(
+                PlayerTrendPoint(
+                    created_at=str(row.get("created_at") or ""),
+                    years=int(row["challenge_years"]),  # type: ignore[arg-type]
+                    total_return_pct=float(row.get("total_return_pct") or 0),
+                    excess_cagr_pct=float(row.get("excess_cagr_pct") or 0),
+                    rolling_avg_pct=round(
+                        sum(float(item.get("excess_cagr_pct") or 0) for item in recent) / len(recent),
+                        2,
+                    ),
+                )
+            )
+
+        modes: list[PlayerModeStat] = []
+        for mode in ("1s", "3s", "5s", "manual"):
+            items = [row for row in rows if str(row.get("speed_mode")) == mode]
+            if not items:
+                continue
+            mode_wins = sum(1 for item in items if bool(item.get("is_win")))
+            modes.append(
+                PlayerModeStat(
+                    mode=mode,  # type: ignore[arg-type]
+                    records=len(items),
+                    wins=mode_wins,
+                    win_rate_pct=round(mode_wins / len(items) * 100, 1),
+                    avg_excess_cagr_pct=round(
+                        sum(float(item.get("excess_cagr_pct") or 0) for item in items) / len(items), 2
+                    ),
+                )
+            )
+
+        year_stats: list[PlayerYearStat] = []
+        for year in CHALLENGE_YEARS:
+            items = [row for row in rows if int(row.get("challenge_years") or 0) == year]
+            if not items:
+                continue
+            year_wins = sum(1 for item in items if bool(item.get("is_win")))
+            tiers: dict[str, int] = {}
+            for item in items:
+                tier = str(item.get("tier") or "브론즈")
+                tiers[tier] = tiers.get(tier, 0) + 1
+            year_stats.append(
+                PlayerYearStat(
+                    years=year,
+                    records=len(items),
+                    wins=year_wins,
+                    win_rate_pct=round(year_wins / len(items) * 100, 1),
+                    avg_return_pct=round(
+                        sum(float(item.get("total_return_pct") or 0) for item in items) / len(items), 2
+                    ),
+                    tiers=tiers,
+                )
+            )
+
+        points = [self._point_of(row) for row in rows]
+        game_ids = [str(row["game_id"]) for row in rows[-100:]]
+        logs: list[dict] = []
+        if supabase_repo.is_connected() and game_ids:
+            logs = supabase_repo.list_timing_round_logs(game_ids)
+        if not logs:
+            wanted = set(game_ids)
+            logs = [dict(log) for log in self._local_round_logs if log.get("game_id") in wanted]
+
+        trades = [log for log in logs if str(log.get("action")) in ("SELL", "AUTO_SELL")]
+        mfe_values = [float(log["mfe_pct"]) for log in trades if log.get("mfe_pct") is not None]
+        mae_values = [float(log["mae_pct"]) for log in trades if log.get("mae_pct") is not None]
+        avg_mfe = sum(mfe_values) / len(mfe_values) if mfe_values else None
+        avg_mae = sum(mae_values) / len(mae_values) if mae_values else None
+        avg_realized = (
+            sum(float(log.get("pnl_pct") or 0) for log in trades) / len(trades) if trades else None
+        )
+        capture = (
+            round(avg_realized / avg_mfe * 100, 1)
+            if avg_mfe is not None and avg_mfe > 0 and avg_realized is not None
+            else None
+        )
+        level_b = PlayerLevelB(
+            rounds=len(logs),
+            avg_mfe_pct=round(avg_mfe, 2) if avg_mfe is not None else None,
+            avg_mae_pct=round(avg_mae, 2) if avg_mae is not None else None,
+            capture_ratio_pct=capture,
+            markets=self._group_stats(
+                logs, lambda log: MARKET_LABEL_KO.get(str(log.get("market")), str(log.get("market") or ""))
+            ),
+            contexts=self._group_stats(
+                logs,
+                lambda log: (
+                    "상승장"
+                    if float(log.get("context_trend_60d_pct") or 0) >= 1
+                    else "하락장"
+                    if float(log.get("context_trend_60d_pct") or 0) <= -1
+                    else "횡보장"
+                )
+                if log.get("context_trend_60d_pct") is not None
+                else None,
+            ),
+        )
+        note: str | None = None
+        if count and level_a_count == 0:
+            note = "예전에 남긴 기록이라 세부 매매 지표가 없어요. 다음 완주부터 쌓여요."
+        return PlayerStatsResponse(
+            nickname=name,
+            summary=summary,
+            trend=trend,
+            modes=modes,
+            years=year_stats,
+            scatter=points,
+            recent=list(reversed(points[-8:])),
+            level_b=level_b,
+            note=note,
         )
 
 

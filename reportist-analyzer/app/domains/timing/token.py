@@ -13,13 +13,27 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import time
 
 from app.config.settings import settings
 
-TOKEN_VERSION = 1
+TOKEN_VERSION = 2
+# v1 토큰으로 시작한 판도 배포 후 그대로 완주할 수 있도록 하위 호환한다.
+SUPPORTED_TOKEN_VERSIONS = (1, 2)
 TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60  # 30일
 SIGNATURE_LENGTH = 32
+
+# Level A 집계값. 서명되어 있으므로 클라이언트가 수익률·승률을 조작할 수 없다.
+# v1 토큰에는 없을 수 있어 모두 선택 필드로 검증한다.
+V2_INT_KEYS = (
+    "min_capital", "peak_capital", "sum_win_hold_days", "sum_loss_hold_days",
+    "pass_count", "pass_good_count", "pass_miss_count", "auto_close_count",
+    "max_win_streak", "max_loss_streak", "cur_win_streak", "cur_loss_streak",
+    "sum_wait_days", "pause_count", "play_duration_sec",
+)
+V2_FLOAT_KEYS = ("sum_win_pct", "sum_loss_pct", "max_win_pct", "max_loss_pct", "mdd_pct")
+V2_TEXT_KEYS = ("archetype", "client_id")
 
 
 def _secret() -> bytes:
@@ -66,7 +80,7 @@ def verify_game_token(token: str | None) -> dict | None:
         return None
     if not isinstance(payload, dict):
         return None
-    if payload.get("v") != TOKEN_VERSION:
+    if payload.get("v") not in SUPPORTED_TOKEN_VERSIONS:
         return None
     expiry = payload.get("exp")
     if not isinstance(expiry, (int, float)) or expiry < time.time():
@@ -79,5 +93,19 @@ def verify_game_token(token: str | None) -> dict | None:
         return None
     for key in ("initial", "capital", "target", "days", "rounds", "trades", "win_trades"):
         if not isinstance(payload.get(key), int) or payload[key] < 0:
+            return None
+    for key in V2_INT_KEYS:
+        value = payload.get(key)
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
+            return None
+    for key in V2_FLOAT_KEYS:
+        value = payload.get(key)
+        if value is not None and (
+            not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value)
+        ):
+            return None
+    for key in V2_TEXT_KEYS:
+        value = payload.get(key)
+        if value is not None and (not isinstance(value, str) or len(value) > 64):
             return None
     return payload

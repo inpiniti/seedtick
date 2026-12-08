@@ -15,7 +15,9 @@ import { ThemeToggle } from "./ThemeToggle";
 interface LeaderboardPageProps {
   initialYears: ChallengeYears;
   gameId: string | null;
+  myNickname: string;
   onBack: () => void;
+  onPlayerStats: (nickname: string) => void;
 }
 
 const YEARS: { value: ChallengeYears; label: string }[] = [
@@ -57,9 +59,16 @@ function relativeTime(iso: string): string {
 }
 
 /** 순위표는 팝업이 아니라 100dvh를 채우는 독립 화면이다. 목록 수와 무관하게 상단 컨트롤 위치가 고정된다. */
-export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPageProps) {
+export function LeaderboardPage({
+  initialYears,
+  gameId,
+  myNickname,
+  onBack,
+  onPlayerStats,
+}: LeaderboardPageProps) {
   const [years, setYears] = useState<ChallengeYears>(initialYears);
   const [period, setPeriod] = useState<LeaderboardPeriod>("all");
+  const [search, setSearch] = useState("");
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -168,6 +177,36 @@ export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPag
         </div>
       </header>
 
+      {/* 닉네임 검색·내 통계 진입. 로그인 없이 닉네임만으로 공개 프로필을 연다. */}
+      <form
+        className="lb-search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const name = search.trim();
+          if (name) onPlayerStats(name);
+        }}
+      >
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="닉네임으로 통계 보기"
+          aria-label="닉네임 검색"
+          maxLength={12}
+        />
+        <button type="submit" disabled={!search.trim()}>
+          통계 보기
+        </button>
+        <button
+          type="button"
+          className="lb-search-mine"
+          onClick={() => onPlayerStats(myNickname)}
+          title="내 닉네임으로 통계 보기"
+        >
+          내 통계
+        </button>
+      </form>
+
       {/* 1차 필터: 보드를 전환하는 언더라인 탭 */}
       <div className="lb-tabs" ref={tabsRef} role="group" aria-label="챌린지 기간">
         <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
@@ -262,7 +301,14 @@ export function LeaderboardPage({ initialYears, gameId, onBack }: LeaderboardPag
                 <span className="lb-rank">{entry.rank}</span>
                 <span className={`tier-badge ${tierClass(entry.tier)}`}>{entry.tier}</span>
                 <span className="lb-name">
-                  <strong>{entry.nickname}</strong>
+                  <button
+                    type="button"
+                    className="lb-nickname-link"
+                    onClick={() => onPlayerStats(entry.nickname)}
+                    title={`${entry.nickname}의 통계 보기`}
+                  >
+                    <strong>{entry.nickname}</strong>
+                  </button>
                   <small>
                     {MODE_LABEL[entry.speed_mode]} · 거래 {entry.trades_count}회 ·{" "}
                     {relativeTime(entry.created_at)}

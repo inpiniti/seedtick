@@ -881,6 +881,58 @@ class SupabaseRepo:
             logger.warning(f"[Supabase] timing_records 리더보드 조회 실패 ({years}년): {e}")
             return []
 
+    def list_timing_records_by_nickname(self, nickname: str, limit: int = 200) -> list[dict]:
+        """닉네임별 공개 프로필용 완주 기록. 닉네임은 로그인 없이 합산 집계한다."""
+        if not self._client:
+            return []
+        try:
+            res = (
+                self._client.table("timing_records")
+                .select("*")
+                .eq("nickname", nickname)
+                .order("created_at", desc=False)
+                .limit(max(1, min(limit, 500)))
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_records 닉네임 조회 실패 ({nickname}): {e}")
+            return []
+
+    # ── 타이밍 드릴 라운드 단위 로그 (Level B) ──────────────────────
+    def insert_timing_round_log(self, row: dict) -> dict | None:
+        """해답 공개 직후 1라운드 1행 저장. 재시도로 중복돼도 round_id로 덮어쓴다."""
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_round_logs")
+                .upsert(row, on_conflict="round_id")
+                .execute()
+            )
+            return (res.data or [row])[0]
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_round_logs 저장 실패 ({row.get('round_id')}): {e}")
+            return None
+
+    def list_timing_round_logs(self, game_ids: list[str], limit: int = 3000) -> list[dict]:
+        """게임 ID 목록에 해당하는 라운드 로그. 조회 경로는 service_role만 쓴다."""
+        if not self._client or not game_ids:
+            return []
+        try:
+            res = (
+                self._client.table("timing_round_logs")
+                .select("*")
+                .in_("game_id", game_ids[:200])
+                .order("round_seq", desc=False)
+                .limit(max(1, min(limit, 5000)))
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_round_logs 조회 실패 ({len(game_ids)}게임): {e}")
+            return []
+
     # ── 타이밍 드릴 진행 중 라운드 스냅샷 ──────────────────────────
     # 캔들 전체가 아니라 재생성에 필요한 메타데이터만 저장한다. 쓰기는 라운드
     # 생성·매수·종료 시점에만 일어난다 (250ms view 폴링마다 쓰지 않는다).

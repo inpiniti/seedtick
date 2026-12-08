@@ -51,9 +51,18 @@ class FakeSnapshotRepo:
 
     def __init__(self) -> None:
         self.rows: dict[str, dict] = {}
+        self.round_logs: dict[str, dict] = {}
 
     def is_connected(self) -> bool:
         return True
+
+    def insert_timing_round_log(self, row: dict) -> dict | None:
+        self.round_logs[row["round_id"]] = dict(row)
+        return row
+
+    def list_timing_round_logs(self, game_ids: list[str], limit: int = 3000) -> list[dict]:
+        wanted = set(game_ids)
+        return [dict(row) for row in self.round_logs.values() if row.get("game_id") in wanted]
 
     def upsert_timing_active_round(self, row: dict) -> bool:
         self.rows[row["round_id"]] = dict(row)
@@ -192,3 +201,4 @@ async def test_snapshot_hydrates_long_round_after_restart(svc, monkeypatch):
     # 종료하면 스냅샷도 사라져 죽은 라운드가 부활하지 않는다.
     await svc.decide(rid, "SELL")
     assert rid not in fake.rows
+    assert rid in fake.round_logs  # 해답 공개 시 라운드 로그(Level B)도 남는다.

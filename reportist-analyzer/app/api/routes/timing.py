@@ -19,6 +19,7 @@ from app.domains.timing.models import (
     LeaderboardPeriod,
     LeaderboardResponse,
     PauseRequest,
+    PlayerStatsResponse,
     RecordCreateRequest,
     RecordResponse,
     RecordUpdateRequest,
@@ -73,7 +74,8 @@ async def get_benchmarks() -> BenchmarksResponse:
 async def start_game(request: GameStartRequest | None = None) -> GameSession:
     years = request.challenge_years if request else 3
     mode = request.mode if request else "1s"
-    return timing_service.start_game(years=years, mode=mode)
+    client_id = request.client_id if request else None
+    return timing_service.start_game(years=years, mode=mode, client_id=client_id)
 
 
 @router.post("/rounds", response_model=RoundCreated, summary="타이밍 연습 라운드 시작 (과거 봉만 제공)")
@@ -189,6 +191,20 @@ async def get_leaderboard(
         return timing_service.leaderboard(years, period, game_id)  # type: ignore[arg-type]
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"순위표를 불러오지 못했어요: {exc}") from exc
+
+
+@router.get(
+    "/players/{nickname}",
+    response_model=PlayerStatsResponse,
+    summary="닉네임별 공개 통계 (로그인 없이 누구나 열람 가능)",
+)
+async def get_player_stats(nickname: str, years: int | None = None) -> PlayerStatsResponse:
+    if years is not None and years not in (1, 3, 5, 10):
+        raise HTTPException(status_code=400, detail="기간은 1 / 3 / 5 / 10년만 선택할 수 있어요.")
+    try:
+        return timing_service.player_stats(nickname, years)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"통계를 불러오지 못했어요: {exc}") from exc
 
 
 @router.post("/feedback", response_model=FeedbackResponse, summary="개발자 피드백 전송 (이메일·Discord)")
