@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '..', '..');
+const dataDir = process.env.KD_DATA_DIR ?? join(root, 'data');
 
 function envString(...keys: string[]): string {
   for (const key of keys) {
@@ -12,13 +13,17 @@ function envString(...keys: string[]): string {
 
 export const config = {
   root,
-  port: Number.parseInt(process.env.KD_PORT ?? '4100', 10),
-  dbPath: process.env.KD_DB_PATH ?? join(root, 'data', 'drill.sqlite'),
+  port: Number.parseInt(process.env.KD_PORT ?? process.env.PORT ?? '4100', 10),
+  dbPath: process.env.KD_DB_PATH ?? join(dataDir, 'drill.sqlite'),
   webDist: join(root, 'web', 'dist'),
   kbDir: join(root, 'kb'),
   seedFile: join(root, 'kb', 'atoms.jsonl.gz'),
-  dataDir: join(root, 'data'),
-  reposDir: join(root, 'data', 'repos'),
+  dataDir,
+  reposDir: join(dataDir, 'repos'),
+  auth: {
+    user: envString('KD_AUTH_USER'),
+    pass: envString('KD_AUTH_PASS'),
+  },
   env: {
     llmProvider: envString('KD_LLM_PROVIDER', 'LLM_PROVIDER') || 'seedtick-gateway',
     llmBaseUrl: envString('KD_LLM_BASE_URL', 'LLM_BASE_URL'),

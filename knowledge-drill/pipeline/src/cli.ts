@@ -60,7 +60,7 @@ async function main(): Promise<void> {
         enabled: source.enabled,
       }))
     );
-    const result = seedAll();
+    const result = seedAll({ force: true });
     console.log(
       `큐레이션 ${result.curated.atoms}개 (생성 ${result.curated.created} · 병합 ${result.curated.merged} · 문제 ${result.curated.questions})`
     );

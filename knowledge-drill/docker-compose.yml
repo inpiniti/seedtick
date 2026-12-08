@@ -1,0 +1,18 @@
+services:
+  knowledge-drill:
+    build:
+      context: .
+    image: knowledge-drill:local
+    ports:
+      - "4100:4100"
+    environment:
+      KD_DB_PATH: /data/drill.sqlite
+      KD_DATA_DIR: /data
+      KD_AUTH_USER: ${KD_AUTH_USER:-}
+      KD_AUTH_PASS: ${KD_AUTH_PASS:-}
+    volumes:
+      - drill-data:/data
+    restart: unless-stopped
+
+volumes:
+  drill-data:

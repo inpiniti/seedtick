@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { config } from '../config.ts';
-import { insertRelations, upsertAtom } from '../db/atoms.ts';
+import { countAtoms, insertRelations, upsertAtom } from '../db/atoms.ts';
 import { insertQuestion } from '../db/questions.ts';
+import { readAppSetting, writeAppSetting } from '../db/settings.ts';
 import { domainExists, makeAtomId, shortHash } from '../domain/taxonomy.ts';
 import { ALGO_ATOMS } from './atoms-algo.ts';
 import { BACKEND_ATOMS } from './atoms-backend.ts';
@@ -36,6 +38,30 @@ export interface SeedResult {
   created: number;
   merged: number;
   questions: number;
+}
+
+const SEED_MARKER_KEY = 'seed_marker_v1';
+
+interface SeedMarker {
+  curated: string;
+  file: string;
+}
+
+function emptySeedResult(): SeedResult {
+  return { atoms: 0, created: 0, merged: 0, questions: 0 };
+}
+
+function hashText(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+function hashFile(path: string): string {
+  if (!existsSync(path)) return 'missing';
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 16);
+  } catch {
+    return 'unreadable';
+  }
 }
 
 function questionFingerprint(atomId: string, stage: number, stem: string): string {
@@ -200,8 +226,33 @@ export function seedFromFile(filePath = config.seedFile): SeedResult {
   return { atoms, created, merged, questions: 0 };
 }
 
-export function seedAll(): { curated: SeedResult; file: SeedResult } {
+export function seedAll(options: { force?: boolean } = {}): {
+  curated: SeedResult;
+  file: SeedResult;
+  skipped: boolean;
+} {
+  const curatedHash = hashText(JSON.stringify(CURATED_ATOMS));
+  const fileHash = hashFile(config.seedFile);
+  const marker = readAppSetting<SeedMarker>(SEED_MARKER_KEY);
+  const unchanged = marker?.curated === curatedHash && marker?.file === fileHash;
+
+  // Railway 같은 환경에서 재시작할 때마다 1,775개를 다시 병합하지 않도록,
+  // 시드 내용과 DB가 그대로면 건너뛴다. bun run seed는 force로 항상 실행한다.
+  if (!options.force && unchanged && countAtoms() > 0) {
+    return { curated: emptySeedResult(), file: emptySeedResult(), skipped: true };
+  }
+
   const curated = seedCuratedAtoms();
   const file = seedFromFile();
-  return { curated, file };
+
+  // 시드 파일이 존재하는데 한 장도 읽지 못했다면 손상됐을 수 있으므로
+  // 마커를 남기지 않고 다음 부팅에서 다시 시도한다.
+  if (!existsSync(config.seedFile) || file.atoms > 0) {
+    writeAppSetting(SEED_MARKER_KEY, {
+      curated: curatedHash,
+      file: fileHash,
+    } satisfies SeedMarker);
+  }
+
+  return { curated, file, skipped: false };
 }

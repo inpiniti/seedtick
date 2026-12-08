@@ -1,0 +1,31 @@
+node_modules
+**/node_modules
+
+# 로컬 데이터·빌드 산출물은 이미지에 넣지 않는다
+data
+dist
+web/dist
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# 비밀·로컬 설정
+.env
+.env.*
+!.env.example
+
+# 문서·설계 자료 (런타임에 불필요)
+plan
+docs
+README.md
+
+# Git·에디터
+.git
+.gitignore
+.vscode
+.idea
+
+# 테스트·임시 파일
+test-results
+tmp
+*.log

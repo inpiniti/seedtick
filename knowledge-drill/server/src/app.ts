@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Elysia, t } from 'elysia';
@@ -72,6 +73,34 @@ function corsHeaders(): Record<string, string> {
     'Access-Control-Max-Age': '86400',
   };
 }
+
+function safeEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left, 'utf8');
+  const b = Buffer.from(right, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * 선택적 HTTP Basic 인증.
+ * KD_AUTH_USER와 KD_AUTH_PASS가 모두 설정된 경우에만 켜진다.
+ */
+function authEnabled(): boolean {
+  return Boolean(config.auth.user && config.auth.pass);
+}
+
+function isAuthorized(header: string | null): boolean {
+  if (!authEnabled()) return true;
+  if (!header?.startsWith('Basic ')) return false;
+  const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
+  const separator = decoded.indexOf(':');
+  if (separator < 0) return false;
+  const user = decoded.slice(0, separator);
+  const pass = decoded.slice(separator + 1);
+  return safeEqual(user, config.auth.user) && safeEqual(pass, config.auth.pass);
+}
+
+const AUTH_EXEMPT_PATHS = new Set(['/api/health']);
 
 function contentTypeFor(path: string): string {
   const extension = extname(path).toLowerCase();
@@ -171,6 +200,19 @@ function decodeParam(value: string): string {
 const activeSyncs = new Set<string>();
 
 export const app = new Elysia()
+  .onRequest(({ request, set }) => {
+    if (!authEnabled()) return;
+    if (request.method === 'OPTIONS') return;
+    const { pathname } = new URL(request.url);
+    if (AUTH_EXEMPT_PATHS.has(pathname)) return;
+    if (isAuthorized(request.headers.get('authorization'))) return;
+    set.status = 401;
+    set.headers['www-authenticate'] = 'Basic realm="Knowledge Drill", charset="UTF-8"';
+    for (const [key, value] of Object.entries(corsHeaders())) {
+      set.headers[key.toLowerCase()] = value;
+    }
+    return { error: '인증이 필요해요.' };
+  })
   .onAfterHandle(({ set }) => {
     for (const [key, value] of Object.entries(corsHeaders())) {
       set.headers[key.toLowerCase()] = value;

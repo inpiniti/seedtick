@@ -74,6 +74,10 @@ function readSetting<T>(key: string): T | null {
   return row ? parseJson<T | null>(row.value_json, null) : null;
 }
 
+export function readAppSetting<T>(key: string): T | null {
+  return readSetting<T>(key);
+}
+
 function writeSetting(key: string, value: unknown): void {
   getDb()
     .query(
@@ -81,6 +85,10 @@ function writeSetting(key: string, value: unknown): void {
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
     )
     .run(key, JSON.stringify(value), nowIso());
+}
+
+export function writeAppSetting(key: string, value: unknown): void {
+  writeSetting(key, value);
 }
 
 export function getLLMConfig(): LLMConfig {

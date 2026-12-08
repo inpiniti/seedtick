@@ -273,3 +273,49 @@ knowledge-drill/
 - `huihut/interview` 원문이 중국어라 29개 카드가 `zh`로 유지된다. 번역 파이프라인은 LLM을 붙이면 `export` 단계에서 확장 가능하다.
 - `papers-we-love`는 링크 목록 비중이 높아 15개만 유지했다. PDF 본문 수집은 `data/repos`에 PDF를 내려받은 뒤 `pipeline`의 PDF 추출기를 확장하면 된다.
 - 수집 커버리지 42.7%는 "문서 전체를 다 카드로 만들지 않고, 의미 있는 섹션만 남긴다"는 정책의 결과다. 나머지는 `dropped_items`에 사유가 남아 있어 언제든 복구·재검토할 수 있다.
+
+---
+
+## 10. 배포 (Railway)
+
+UI와 API를 **단일 Docker 서비스**로 올리고, SQLite는 Railway 볼륨 `/data`에 보존한다. Free 플랜(카드 등록 없이 월 $5 크레딧) 기준이다.
+
+```text
+Railway Service (Dockerfile)
+├── Bun + Elysia : PORT (Railway 주입)
+│   ├── /api/*   API
+│   └── /*       web/dist (React SPA)
+└── Volume /data
+    └── drill.sqlite
+```
+
+### 최소 설정
+
+| 항목 | 값 |
+| :--- | :--- |
+| Root Directory | `knowledge-drill` |
+| Volume mount | `/data` |
+| `KD_DB_PATH` | `/data/drill.sqlite` |
+| `KD_DATA_DIR` | `/data` |
+| `KD_AUTH_USER` / `KD_AUTH_PASS` | 선택 — 공개 URL 보호용 Basic Auth |
+| `KD_LLM_*` | 선택 — 없으면 규칙 기반 fallback |
+| `GITHUB_TOKEN` | 선택 — 소스 재수집 API 제한 회피 |
+
+- `PORT`는 Railway가 주입하므로 직접 설정하지 않는다. 앱은 `KD_PORT` → `PORT` → `4100` 순으로 읽고 `0.0.0.0`에 바인딩한다.
+- `railway.json`에는 **healthcheck를 넣지 않았다.** Free 플랜의 유휴 sleep을 유지하기 위한 의도된 설정이다.
+- 첫 부팅 시 `kb/atoms.jsonl.gz`에서 1,775개 카드를 자동 시드한다. 재배포해도 볼륨의 DB가 유지된다.
+
+### 로컬 Docker 검증
+
+```bash
+docker build -t knowledge-drill:local .
+docker run --rm -p 4100:4100 \
+  -v kd-data:/data \
+  -e KD_DB_PATH=/data/drill.sqlite \
+  -e KD_DATA_DIR=/data \
+  knowledge-drill:local
+```
+
+또는 `docker compose up --build`.
+
+단계별 대시보드 절차·환경변수·문제 해결은 **[docs/deploy-railway.md](./docs/deploy-railway.md)**에 정리되어 있다.
