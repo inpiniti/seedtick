@@ -233,7 +233,7 @@ export function CandleChart({
       layout: {
         background: { type: ColorType.Solid, color: initialPalette.chartBg },
         textColor: initialPalette.muted,
-        fontFamily: "Pretendard, -apple-system, BlinkMacSystemFont, sans-serif",
+        fontFamily: '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, sans-serif',
         fontSize: 11,
       },
       grid: {
@@ -603,7 +603,7 @@ export function CandleChart({
         <div ref={containerRef} className="candle-chart" />
         {paused && !revealed && (
           <div className="chart-pause-frost" aria-hidden="true">
-            <span className="frost-badge">PAUSED</span>
+            <span className="frost-badge">일시정지</span>
             <small>시간이 멈춰 있어요</small>
           </div>
         )}

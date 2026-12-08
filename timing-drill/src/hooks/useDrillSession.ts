@@ -1,0 +1,971 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
+import {
+  advanceRound,
+  createRound,
+  decide,
+  fetchBenchmarks,
+  isRoundAlreadyEnded,
+  isRoundLost,
+  isSessionExpired,
+  saveRecord,
+  setRoundPaused,
+  startGame,
+  updateNickname,
+  viewRound,
+} from "../api";
+import { buildAnalytics } from "../analytics";
+import { getClientId } from "../clientId";
+import type { CutinEvent } from "../components/KineticCutin";
+import type { ShutterOutcome } from "../components/MatchmakingShutter";
+import { useTheme } from "../components/ThemeProvider";
+import { buildResultMarkers } from "../markers";
+import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
+import { playSfx } from "../motion/sfx";
+import type { ChartBridge, FxEvent } from "../motion/types";
+import {
+  REPLAY_STORAGE_KEY,
+  appendReplay,
+  buildReplayRecord,
+  isReplayRecord,
+  type ReplayRecord,
+} from "../replay";
+import { SHARE_SITE_URL, type ShareCardData } from "../shareCard";
+import { targetDays, tierOf } from "../tier";
+import type {
+  Bar,
+  BenchmarkInfo,
+  ChallengeYears,
+  DecisionResult,
+  GameSession,
+  RecordResponse,
+  RoundCreated,
+  RoundSummary,
+  TimingMode,
+  UserAction,
+  ViewResponse,
+} from "../types";
+import { usePersistedState } from "../usePersistedState";
+import type { Page } from "./useDrillNavigation";
+
+export type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
+export type FinishStep = "chart" | "result";
+export type Recovery = "round-lost" | "session-expired" | null;
+
+export const INITIAL_CAPITAL_KRW = 10_000_000;
+
+export const MODE_BEAT_MS: Record<TimingMode, number> = {
+  "1s": 1000,
+  "3s": 3000,
+  "5s": 5000,
+  manual: 0,
+};
+
+const FALLBACK_BENCHMARKS: Record<ChallengeYears, BenchmarkInfo> = {
+  1: { symbol: "SPY", name: "S&P 500 (추정)", years: 1, return_pct: 12, start_date: "", end_date: "" },
+  3: { symbol: "SPY", name: "S&P 500 (추정)", years: 3, return_pct: 40, start_date: "", end_date: "" },
+  5: { symbol: "SPY", name: "S&P 500 (추정)", years: 5, return_pct: 80, start_date: "", end_date: "" },
+  10: { symbol: "SPY", name: "S&P 500 (추정)", years: 10, return_pct: 200, start_date: "", end_date: "" },
+};
+
+const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요.";
+
+export function signedPct(value: number): string {
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
+export function krw(value: number): string {
+  return `${Math.round(value).toLocaleString("ko-KR")}원`;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "잠시 연결이 어려워요. 다시 시도해 주세요.";
+}
+
+function isChallengeYears(value: unknown): value is ChallengeYears {
+  return value === 1 || value === 3 || value === 5 || value === 10;
+}
+
+function isGameSession(value: unknown): value is GameSession {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.game_id === "string" &&
+    isChallengeYears(item.challenge_years) &&
+    typeof item.target_days === "number" &&
+    typeof item.cumulative_days === "number" &&
+    typeof item.capital_krw === "number" &&
+    typeof item.game_token === "string"
+  );
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isRoundSummary(value: unknown): value is RoundSummary {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.gameId === "string" &&
+    typeof row.roundId === "string" &&
+    (row.action === "SELL" ||
+      row.action === "PASS" ||
+      row.action === "AUTO_SELL" ||
+      row.action === "AUTO_PASS") &&
+    isFiniteNumber(row.pnlPct) &&
+    isFiniteNumber(row.pnlKrw) &&
+    isFiniteNumber(row.holdingBars) &&
+    isFiniteNumber(row.gameDays) &&
+    isFiniteNumber(row.capitalAfter) &&
+    isFiniteNumber(row.cumulativeDaysAfter)
+  );
+}
+
+interface UseDrillSessionOptions {
+  activePage: Page;
+  rootRef: RefObject<HTMLElement | null>;
+  chartBridgeRef: RefObject<ChartBridge | null>;
+}
+
+/**
+ * 타이밍 드릴 게임 세션·라운드 폴링·복구·정산·리플레이·모션 이벤트를 통합 관리하는 딥 모듈 훅.
+ */
+export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDrillSessionOptions) {
+  const { palette } = useTheme();
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [round, setRound] = useState<RoundCreated | null>(null);
+  const [view, setView] = useState<ViewResponse | null>(null);
+  const [bars, setBars] = useState<Bar[]>([]);
+  const [liveBuyTime, setLiveBuyTime] = useState<number | null>(null);
+  const [revealView, setRevealView] = useState<"full" | "trade">("full");
+  const [finishStep, setFinishStep] = useState<FinishStep>("chart");
+  const [busy, setBusy] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<Recovery>(null);
+
+  const [selectedMode, setSelectedMode] = usePersistedState<TimingMode>(
+    "timing-drill:v1:mode",
+    "1s",
+    (value): value is TimingMode =>
+      value === "1s" || value === "3s" || value === "5s" || value === "manual",
+  );
+  const [selectedYears, setSelectedYears] = usePersistedState<ChallengeYears>(
+    "timing-drill:v2:years",
+    3,
+    isChallengeYears,
+  );
+  const [gameSession, setGameSession] = usePersistedState<GameSession | null>(
+    "timing-drill:v2:game",
+    null,
+    (value): value is GameSession | null => value === null || isGameSession(value),
+  );
+  const [nickname, setNickname] = usePersistedState(
+    "timing-drill:v2:nickname",
+    "아무개",
+    (value): value is string => typeof value === "string",
+  );
+  const [capitalKrw, setCapitalKrw] = usePersistedState(
+    "timing-drill:v1:capital",
+    INITIAL_CAPITAL_KRW,
+    (value): value is number =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  const [cumulativeDays, setCumulativeDays] = usePersistedState(
+    "timing-drill:v1:days",
+    0,
+    (value): value is number =>
+      typeof value === "number" && Number.isInteger(value) && value >= 0,
+  );
+  const [history, setHistory] = usePersistedState<RoundSummary[]>(
+    "timing-drill:v2:history",
+    [],
+    (value): value is RoundSummary[] => Array.isArray(value) && value.every(isRoundSummary),
+  );
+  const [replays, setReplays] = usePersistedState<ReplayRecord[]>(
+    REPLAY_STORAGE_KEY,
+    [],
+    (value): value is ReplayRecord[] => Array.isArray(value) && value.every(isReplayRecord),
+  );
+
+  const [benchmarks, setBenchmarks] = useState<BenchmarkInfo[]>([]);
+  const [record, setRecord] = useState<RecordResponse | null>(null);
+  const [recordBusy, setRecordBusy] = useState(false);
+  const [recordError, setRecordError] = useState<string | null>(null);
+
+  const [shutterOutcome, setShutterOutcome] = useState<ShutterOutcome>("success");
+  const [fx, setFx] = useState<FxEvent | null>(null);
+  const [beatKey, setBeatKey] = useState(0);
+  const [cutin, setCutin] = useState<CutinEvent | null>(null);
+  const [streakView, setStreakView] = useState<{ value: number; breaking: boolean }>({
+    value: 0,
+    breaking: false,
+  });
+  const [capitalDelta, setCapitalDelta] = useState<{ id: number; amount: number } | null>(null);
+
+  const settledRoundsRef = useRef<Set<string>>(new Set());
+  const decisionSeqRef = useRef(0);
+  const recordingRef = useRef<Set<string>>(new Set());
+  const awayPauseRef = useRef(false);
+  const retryRef = useRef<() => void>(() => {});
+  const firedCutinKeysRef = useRef<Set<string>>(new Set());
+  const streakTimerRef = useRef<number | null>(null);
+  const fxIdRef = useRef(0);
+  const cutinIdRef = useRef(0);
+  const deltaIdRef = useRef(0);
+  const lastBeatRef = useRef<string | null>(null);
+
+  const maybeFireResultCutin = useCallback((result: DecisionResult | null) => {
+    if (!result) return;
+    const isTrade = result.action === "SELL" || result.action === "AUTO_SELL";
+    const isPass = result.action === "PASS" || result.action === "AUTO_PASS";
+    const key = `${result.action}:${result.entry_time ?? 0}:${result.pnl_pct.toFixed(3)}`;
+    if (firedCutinKeysRef.current.has(key)) return;
+    if (isTrade && result.pnl_pct >= 12) {
+      firedCutinKeysRef.current.add(key);
+      setCutin({
+        id: ++cutinIdRef.current,
+        label: `수익 실현 ${signedPct(result.pnl_pct)}`,
+        sub: result.action === "AUTO_SELL" ? "자동 익절" : "대박 익절",
+        tone: "hot",
+      });
+    } else if (isPass && result.tone === "good" && result.worst_return_pct <= -10) {
+      firedCutinKeysRef.current.add(key);
+      setCutin({
+        id: ++cutinIdRef.current,
+        label: "하락 방어",
+        sub: `최악 ${signedPct(result.worst_return_pct)} 회피`,
+        tone: "cool",
+      });
+    }
+  }, []);
+
+  const triggerChallengeCompleteCutin = useCallback(() => {
+    setCutin({
+      id: ++cutinIdRef.current,
+      label: "챌린지 완주",
+      sub: "완주 결과를 확인해 보세요",
+      tone: "win",
+    });
+  }, []);
+
+  const applyView = useCallback(
+    (res: ViewResponse) => {
+      if (res.new_bars.length > 0) {
+        setBars((previous) => [...previous, ...res.new_bars]);
+      }
+      maybeFireResultCutin(res.result);
+      if (res.game) setGameSession(res.game);
+      setPaused(res.paused);
+      setView(res);
+      setPhase(res.status);
+    },
+    [maybeFireResultCutin, setGameSession],
+  );
+
+  const goHome = useCallback(() => {
+    setRecovery(null);
+    setPaused(false);
+    setRound(null);
+    setView(null);
+    setBars([]);
+    setLiveBuyTime(null);
+    setFinishStep("chart");
+    setError(null);
+    setBusy(false);
+    setShutterOutcome("cancel");
+    setPhase("idle");
+    setFx(null);
+    setCapitalDelta(null);
+  }, []);
+
+  const benchmarkOf = useCallback(
+    (years: ChallengeYears): BenchmarkInfo =>
+      benchmarks.find((item) => item.years === years) ?? FALLBACK_BENCHMARKS[years],
+    [benchmarks],
+  );
+
+  const launchRound = useCallback(
+    async (session: GameSession | null, nextCapital: number) => {
+      setShutterOutcome("success");
+      setPhase("loading");
+      setError(null);
+      setRecovery(null);
+      setPaused(false);
+      setRound(null);
+      setView(null);
+      setBars([]);
+      setLiveBuyTime(null);
+      setRevealView("full");
+      setFinishStep("chart");
+      setFx(null);
+      try {
+        const created = await createRound("1d", nextCapital, selectedMode, session?.game_token);
+        if (created.game) {
+          setGameSession(created.game);
+          setCapitalKrw(created.game.capital_krw);
+          setCumulativeDays(created.game.cumulative_days);
+        }
+        setRound(created);
+        if (created.result) {
+          setBars(created.result.reveal_bars);
+          setView({
+            status: "revealed",
+            new_bars: [],
+            current_price: created.result.exit_fill_price ?? created.result.exit_price,
+            current_time: created.result.identity?.decision_time ?? "지금",
+            elapsed_bars: created.result.holding_bars,
+            remaining_bars: 0,
+            entry_price: created.result.entry_price,
+            paused: false,
+            result: created.result,
+            game: created.game ?? null,
+          });
+          setShutterOutcome("success");
+          setPhase("revealed");
+          return;
+        }
+        setBars(created.context_bars);
+        setShutterOutcome("success");
+        setPhase("playing");
+      } catch (err) {
+        if (isSessionExpired(err)) {
+          setRecovery("session-expired");
+          setError(null);
+        } else {
+          retryRef.current = () => void launchRound(session, nextCapital);
+          setError(messageOf(err));
+        }
+        setShutterOutcome("cancel");
+        setPhase("idle");
+      }
+    },
+    [selectedMode, setCapitalKrw, setCumulativeDays, setGameSession],
+  );
+
+  const startRound = useCallback(
+    async (nextCapital?: number) => {
+      await launchRound(gameSession, nextCapital ?? capitalKrw);
+    },
+    [capitalKrw, gameSession, launchRound],
+  );
+
+  const startNewGame = useCallback(async () => {
+    setShutterOutcome("success");
+    setPhase("loading");
+    setError(null);
+    try {
+      const session = await startGame(selectedYears, selectedMode, await getClientId());
+      settledRoundsRef.current.clear();
+      recordingRef.current.clear();
+      setHistory([]);
+      setRecord(null);
+      setRecordError(null);
+      setCapitalDelta(null);
+      setFinishStep("chart");
+      setGameSession(session);
+      setCapitalKrw(session.initial_capital_krw);
+      setCumulativeDays(0);
+      await launchRound(session, session.initial_capital_krw);
+    } catch (err) {
+      retryRef.current = () => void startNewGame();
+      setError(messageOf(err));
+      setShutterOutcome("cancel");
+      setPhase("idle");
+    }
+  }, [
+    launchRound,
+    selectedMode,
+    selectedYears,
+    setCapitalKrw,
+    setCumulativeDays,
+    setGameSession,
+    setHistory,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchBenchmarks()
+      .then((res) => {
+        if (!cancelled && res.items.length > 0) setBenchmarks(res.items);
+      })
+      .catch(() => {
+        // 조회 실패 시 기간별 추정치를 사용한다.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "playing" && phase !== "long") return;
+    if (recovery !== null) return;
+    if (activePage !== "game") return;
+    if (paused) return;
+    if (round?.mode === "manual") return;
+    const roundId = round?.round_id;
+    if (!roundId) return;
+
+    let cancelled = false;
+    let stopped = false;
+    let inFlight = false;
+    let failures = 0;
+    let timer = 0;
+
+    const schedule = (delay: number) => {
+      if (!cancelled && !stopped) timer = window.setTimeout(tick, delay);
+    };
+
+    const tick = () => {
+      if (cancelled || stopped) return;
+      if (document.visibilityState !== "visible") {
+        schedule(1000);
+        return;
+      }
+      if (inFlight) {
+        schedule(250);
+        return;
+      }
+      inFlight = true;
+      const seq = decisionSeqRef.current;
+      void viewRound(roundId)
+        .then((res) => {
+          if (cancelled || stopped || decisionSeqRef.current !== seq) return;
+          failures = 0;
+          setError((current) => (current === POLL_ERROR ? null : current));
+          applyView(res);
+        })
+        .catch((err: unknown) => {
+          if (cancelled || stopped || decisionSeqRef.current !== seq) return;
+          if (isRoundLost(err)) {
+            stopped = true;
+            setRecovery("round-lost");
+            setError(null);
+            return;
+          }
+          if (isSessionExpired(err)) {
+            stopped = true;
+            setRecovery("session-expired");
+            setError(null);
+            return;
+          }
+          if (isRoundAlreadyEnded(err)) {
+            void viewRound(roundId)
+              .then((res) => {
+                if (!cancelled && !stopped) applyView(res);
+              })
+              .catch(() => {
+                failures += 1;
+                if (failures === 4) setError(POLL_ERROR);
+              });
+            return;
+          }
+          failures += 1;
+          if (failures === 4) {
+            setError(POLL_ERROR);
+            retryRef.current = () => {
+              failures = 0;
+              setError(null);
+              schedule(0);
+            };
+          }
+        })
+        .finally(() => {
+          inFlight = false;
+          schedule(Math.min(250 * 2 ** Math.min(failures, 4), 4000));
+        });
+    };
+
+    schedule(0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [phase, recovery, paused, round?.round_id, round?.mode, activePage, applyView]);
+
+  const result = view?.result ?? null;
+  const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;
+
+  useEffect(() => {
+    if (!result || !round || settledRoundsRef.current.has(round.round_id)) return;
+    settledRoundsRef.current.add(round.round_id);
+    if (result.instant) return;
+    setReplays((previous) => appendReplay(previous, buildReplayRecord(round.round_id, result)));
+    const game = view?.game;
+    const capitalAfter = game ? game.capital_krw : Math.max(0, capitalKrw + result.pnl_krw);
+    const daysAfter = game ? game.cumulative_days : cumulativeDays + (result.game_days || 1);
+    if (game) {
+      setGameSession(game);
+      setCapitalKrw(game.capital_krw);
+      setCumulativeDays(game.cumulative_days);
+    } else {
+      setCapitalKrw((previous) => Math.max(0, previous + result.pnl_krw));
+      setCumulativeDays((previous) => previous + (result.game_days || 1));
+    }
+    setHistory((previous) => [
+      ...previous,
+      {
+        gameId: game?.game_id ?? gameSession?.game_id ?? "",
+        roundId: round.round_id,
+        action: result.action,
+        pnlPct: result.pnl_pct,
+        pnlKrw: result.pnl_krw,
+        holdingBars: result.holding_bars,
+        gameDays: result.game_days,
+        capitalAfter,
+        cumulativeDaysAfter: daysAfter,
+      },
+    ]);
+    if (result.pnl_krw !== 0) {
+      setCapitalDelta({ id: ++deltaIdRef.current, amount: result.pnl_krw });
+    }
+  }, [
+    result,
+    round,
+    view?.game,
+    gameSession?.game_id,
+    capitalKrw,
+    cumulativeDays,
+    setCapitalKrw,
+    setCumulativeDays,
+    setGameSession,
+    setHistory,
+    setReplays,
+  ]);
+
+  const saveRecordNow = useCallback(
+    async (token: string, name: string) => {
+      setRecordBusy(true);
+      setRecordError(null);
+      try {
+        const saved = await saveRecord(token, name);
+        setRecord(saved);
+        setNickname(name.trim() || "아무개");
+      } catch (err) {
+        setRecordError(messageOf(err));
+      } finally {
+        setRecordBusy(false);
+      }
+    },
+    [setNickname],
+  );
+
+  useEffect(() => {
+    if (!gameSession) return;
+    if (cumulativeDays < gameSession.target_days) return;
+    if (recordingRef.current.has(gameSession.game_id)) return;
+    recordingRef.current.add(gameSession.game_id);
+    void saveRecordNow(gameSession.game_token, nickname);
+  }, [cumulativeDays, gameSession, nickname, saveRecordNow]);
+
+  const handleDecide = useCallback(
+    async (action: UserAction) => {
+      if (!round || busy || paused) return;
+      const seq = ++decisionSeqRef.current;
+      setBusy(true);
+      setError(null);
+
+      playSfx(action === "BUY" ? "buy" : action === "SELL" ? "sell" : "pass");
+      if (rootRef.current && !prefersReducedMotion()) {
+        gsap.fromTo(
+          rootRef.current,
+          { scale: 1.012 },
+          { scale: 1, duration: 0.26, ease: "power2.out", clearProps: "transform" },
+        );
+      }
+      const lastBar = bars[bars.length - 1];
+      const point = lastBar
+        ? chartBridgeRef.current?.getPoint(
+            lastBar.time,
+            action === "PASS" ? (view?.current_price ?? lastBar.close) : lastBar.close,
+          ) ?? null
+        : null;
+      if (point) {
+        const liveEntry = view?.entry_price ?? round.decision_price;
+        const liveCurrent = view?.current_price ?? lastBar?.close ?? null;
+        const livePct =
+          action === "SELL" && liveEntry > 0 && liveCurrent !== null
+            ? ((liveCurrent - liveEntry) / liveEntry) * 100
+            : null;
+        const label =
+          action === "BUY"
+            ? "매수"
+            : action === "PASS"
+              ? "패스"
+              : livePct !== null
+                ? `매도 ${signedPct(livePct)}`
+                : "매도";
+        const fxTone =
+          action === "SELL" && livePct !== null
+            ? livePct > 0
+              ? "up"
+              : livePct < 0
+                ? "down"
+                : "neutral"
+            : "neutral";
+        setFx({
+          id: ++fxIdRef.current,
+          type: action === "BUY" ? "buy" : action === "SELL" ? "sell" : "pass",
+          point,
+          label,
+          tone: fxTone,
+          intensity: action === "SELL" && livePct !== null && livePct >= 12 ? "critical" : "normal",
+        });
+      }
+
+      try {
+        const res = await decide(round.round_id, action);
+        if (res.new_bars.length > 0) {
+          setBars((previous) => [...previous, ...res.new_bars]);
+        }
+        if (action === "BUY" && res.status === "long") {
+          const entryBar = res.new_bars[res.new_bars.length - 1] ?? bars[bars.length - 1];
+          if (entryBar) setLiveBuyTime(entryBar.time);
+        }
+        if (decisionSeqRef.current !== seq) return;
+        maybeFireResultCutin(res.result);
+        if (res.game) setGameSession(res.game);
+        setPaused(res.paused);
+        setView(res);
+        setPhase(res.status);
+      } catch (err) {
+        if (isRoundLost(err)) {
+          setRecovery("round-lost");
+          setError(null);
+        } else if (isSessionExpired(err)) {
+          setRecovery("session-expired");
+          setError(null);
+        } else if (isRoundAlreadyEnded(err)) {
+          void viewRound(round.round_id)
+            .then((res) => applyView(res))
+            .catch(() => {
+              retryRef.current = () => void handleDecide(action);
+              setError(messageOf(err));
+            });
+        } else {
+          retryRef.current = () => void handleDecide(action);
+          setError(messageOf(err));
+        }
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyView, bars, busy, chartBridgeRef, maybeFireResultCutin, paused, rootRef, round, setGameSession, view?.current_price, view?.entry_price],
+  );
+
+  const handleAdvance = useCallback(async () => {
+    if (!round || round.mode !== "manual" || busy) return;
+    const seq = decisionSeqRef.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await advanceRound(round.round_id);
+      if (decisionSeqRef.current !== seq) return;
+      if (res.new_bars.length > 0) {
+        setBars((previous) => [...previous, ...res.new_bars]);
+      }
+      maybeFireResultCutin(res.result);
+      if (res.game) setGameSession(res.game);
+      setPaused(res.paused);
+      setView(res);
+      setPhase(res.status);
+    } catch (err) {
+      if (isRoundLost(err)) {
+        setRecovery("round-lost");
+        setError(null);
+      } else if (isSessionExpired(err)) {
+        setRecovery("session-expired");
+        setError(null);
+      } else if (isRoundAlreadyEnded(err)) {
+        void viewRound(round.round_id)
+          .then((res) => applyView(res))
+          .catch(() => {
+            retryRef.current = () => void handleAdvance();
+            setError(messageOf(err));
+          });
+      } else {
+        retryRef.current = () => void handleAdvance();
+        setError(messageOf(err));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [applyView, busy, maybeFireResultCutin, round, setGameSession]);
+
+  const handleTogglePause = useCallback(async () => {
+    if (!round || busy || pauseBusy || recovery !== null) return;
+    if (round.mode === "manual" || phase === "revealed") return;
+    const next = !paused;
+    setPauseBusy(true);
+    setError(null);
+    try {
+      const res = await setRoundPaused(round.round_id, next);
+      applyView(res);
+    } catch (err) {
+      if (isRoundLost(err)) {
+        setRecovery("round-lost");
+        setError(null);
+      } else if (isSessionExpired(err)) {
+        setRecovery("session-expired");
+        setError(null);
+      } else {
+        retryRef.current = () => void handleTogglePause();
+        setError(messageOf(err));
+      }
+    } finally {
+      setPauseBusy(false);
+    }
+  }, [applyView, busy, pauseBusy, phase, paused, recovery, round]);
+
+  useEffect(() => {
+    if (activePage !== "leaderboard" && activePage !== "replay" && activePage !== "player") {
+      awayPauseRef.current = false;
+      return;
+    }
+    if (
+      awayPauseRef.current ||
+      !round ||
+      busy ||
+      pauseBusy ||
+      paused ||
+      recovery !== null ||
+      round.mode === "manual" ||
+      (phase !== "playing" && phase !== "long")
+    ) {
+      return;
+    }
+    awayPauseRef.current = true;
+    void setRoundPaused(round.round_id, true)
+      .then((res) => applyView(res))
+      .catch(() => {});
+  }, [activePage, applyView, busy, pauseBusy, phase, paused, recovery, round]);
+
+  const handlePatchNickname = useCallback(
+    async (name: string) => {
+      if (!record || !gameSession) return;
+      setRecordBusy(true);
+      setRecordError(null);
+      try {
+        const updated = await updateNickname(record.record.game_id, gameSession.game_token, name);
+        setRecord(updated);
+        setNickname(name.trim() || "아무개");
+      } catch (err) {
+        setRecordError(messageOf(err));
+      } finally {
+        setRecordBusy(false);
+      }
+    },
+    [gameSession, record, setNickname],
+  );
+
+  // 새 봉 도착마다 박자 게이지 리셋 & 박자음
+  useEffect(() => {
+    const time = view?.current_time;
+    if (!time || time === lastBeatRef.current) return;
+    lastBeatRef.current = time;
+    setBeatKey((value) => value + 1);
+    if ((phase === "playing" || phase === "long") && !paused && recovery === null) {
+      playSfx("beat");
+    }
+  }, [view?.current_time, phase, paused, recovery]);
+
+  const markers = useMemo<SeriesMarker<Time>[]>(() => {
+    if (result) return buildResultMarkers(result, palette);
+    if (liveBuyTime !== null) {
+      return [
+        {
+          time: liveBuyTime as UTCTimestamp,
+          position: "belowBar",
+          shape: "arrowUp",
+          color: palette.markerBuy,
+          text: "매수",
+          size: 2,
+        },
+      ];
+    }
+    return [];
+  }, [liveBuyTime, palette, result]);
+
+  const years = gameSession?.challenge_years ?? selectedYears;
+  const totalTargetDays = gameSession?.target_days ?? targetDays(years);
+  const benchmark = benchmarkOf(years);
+  const totalReturnPct = ((capitalKrw - INITIAL_CAPITAL_KRW) / INITIAL_CAPITAL_KRW) * 100;
+  const gameOver = cumulativeDays >= totalTargetDays;
+  const gameId = gameSession?.game_id ?? null;
+  const gameHistory = useMemo(
+    () => (gameId ? history.filter((row) => row.gameId === gameId) : history),
+    [gameId, history],
+  );
+
+  const currentStreak = useMemo(() => {
+    let streak = 0;
+    for (const row of gameHistory) {
+      if (row.action === "SELL" || row.action === "AUTO_SELL") {
+        streak = row.pnlPct > 0 ? streak + 1 : 0;
+      }
+    }
+    return streak;
+  }, [gameHistory]);
+
+  useEffect(() => {
+    if (currentStreak > streakView.value) {
+      if (streakTimerRef.current !== null) {
+        window.clearTimeout(streakTimerRef.current);
+        streakTimerRef.current = null;
+      }
+      setStreakView({ value: currentStreak, breaking: false });
+      playSfx("combo", currentStreak - 2);
+    } else if (currentStreak < streakView.value && !streakView.breaking) {
+      if (streakView.value >= 2) {
+        setStreakView((previous) => ({ ...previous, breaking: true }));
+        streakTimerRef.current = window.setTimeout(() => {
+          setStreakView({ value: currentStreak, breaking: false });
+          streakTimerRef.current = null;
+        }, 260);
+      } else {
+        setStreakView({ value: currentStreak, breaking: false });
+      }
+    }
+  }, [currentStreak, streakView.value, streakView.breaking]);
+
+  useEffect(
+    () => () => {
+      if (streakTimerRef.current !== null) window.clearTimeout(streakTimerRef.current);
+    },
+    [],
+  );
+
+  const analytics = useMemo(() => buildAnalytics(gameHistory, INITIAL_CAPITAL_KRW), [gameHistory]);
+  const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
+  const isWin = record?.record.is_win ?? totalReturnPct > benchmark.return_pct;
+  const alphaPct = record?.record.alpha_pct ?? totalReturnPct - benchmark.return_pct;
+  const tradesCount = gameSession?.trades_count ?? 0;
+  const winTradesCount = gameSession?.win_trades_count ?? 0;
+  const winRatePct = tradesCount > 0 ? Math.round((winTradesCount / tradesCount) * 100) : 0;
+  const roundsPlayed =
+    record?.record.rounds_played ??
+    gameSession?.rounds_played ??
+    (gameHistory.length > 0 ? gameHistory.length : null);
+
+  const shareData = useMemo<ShareCardData>(
+    () => ({
+      years,
+      mode: gameSession?.mode ?? selectedMode,
+      nickname,
+      tier,
+      isWin,
+      totalReturnPct,
+      benchmarkReturnPct: benchmark.return_pct,
+      alphaPct,
+      finalCapitalKrw: record?.record.final_capital_krw ?? capitalKrw,
+      cumulativeDays: record?.record.cumulative_days ?? cumulativeDays,
+      roundsPlayed,
+      equityCurve: analytics.equityCurve,
+      mddPct: analytics.mddPct,
+      tradesCount,
+      winRatePct,
+      rank: record?.my_rank?.rank ?? null,
+      totalPlayers: record?.my_rank?.total ?? null,
+      percentile: record?.my_rank?.percentile ?? null,
+      disposition: analytics.disposition,
+      siteUrl: SHARE_SITE_URL,
+    }),
+    [
+      years,
+      gameSession?.mode,
+      selectedMode,
+      nickname,
+      tier,
+      isWin,
+      totalReturnPct,
+      benchmark.return_pct,
+      alphaPct,
+      record?.record.final_capital_krw,
+      record?.record.cumulative_days,
+      capitalKrw,
+      cumulativeDays,
+      roundsPlayed,
+      analytics,
+      tradesCount,
+      winRatePct,
+      record?.my_rank?.rank,
+      record?.my_rank?.total,
+      record?.my_rank?.percentile,
+    ],
+  );
+
+  return {
+    phase,
+    round,
+    view,
+    bars,
+    markers,
+    result,
+    resultKey,
+    revealView,
+    setRevealView,
+    finishStep,
+    setFinishStep,
+    busy,
+    pauseBusy,
+    paused,
+    error,
+    clearError: () => setError(null),
+    retryError: () => retryRef.current(),
+    recovery,
+    selectedMode,
+    setSelectedMode,
+    selectedYears,
+    setSelectedYears,
+    gameSession,
+    nickname,
+    capitalKrw,
+    cumulativeDays,
+    replays,
+    record,
+    recordBusy,
+    recordError,
+    shutterOutcome,
+    fx,
+    clearFx: () => setFx(null),
+    beatKey,
+    cutin,
+    clearCutin: (id: number) => setCutin((cur) => (cur?.id === id ? null : cur)),
+    streakView,
+    capitalDelta,
+    clearCapitalDelta: () => setCapitalDelta(null),
+    years,
+    totalTargetDays,
+    benchmark,
+    benchmarkOf,
+    totalReturnPct,
+    gameOver,
+    inProgress: !!gameSession && cumulativeDays > 0 && !gameOver,
+    gameHistory,
+    currentStreak,
+    analytics,
+    tier,
+    isWin,
+    alphaPct,
+    tradesCount,
+    winTradesCount,
+    winRatePct,
+    roundsPlayed,
+    shareData,
+    leaderboardGameId: record?.record.game_id ?? gameSession?.game_id ?? null,
+    launchRound,
+    startRound,
+    startNewGame,
+    goHome,
+    handleDecide,
+    handleAdvance,
+    handleTogglePause,
+    handlePatchNickname,
+    retrySaveRecord: () => {
+      if (gameSession) void saveRecordNow(gameSession.game_token, nickname);
+    },
+    triggerChallengeCompleteCutin,
+  };
+}

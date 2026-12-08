@@ -9,9 +9,7 @@ interface MatchmakingShutterProps {
   active: boolean;
   years: ChallengeYears;
   mode: TimingMode;
-  /** 응답 성공이면 락온 연출을, 에러·취소면 락온 없이 즉시 닫는다. */
   outcome?: ShutterOutcome;
-  /** 셔터가 실제로 열리기 시작하는 시점에 차트 카드 줌 리빌을 동기화한다. */
   onOpen?: () => void;
 }
 
@@ -23,38 +21,37 @@ const MODE_LABEL: Record<TimingMode, string> = {
 };
 
 const MARKETS = [
-  "SCAN · US", "SCAN · KR", "SCAN · JP", "SCAN · DE",
-  "SCAN · GB", "SCAN · TW", "SCAN · HK", "SCAN · CA",
+  "미국 탐색", "한국 탐색", "일본 탐색", "독일 탐색",
+  "영국 탐색", "대만 탐색", "홍콩 탐색", "캐나다 탐색",
 ];
 const ERAS = [
-  "ERA · 1999", "ERA · 2003", "ERA · 2008", "ERA · 2012",
-  "ERA · 2016", "ERA · 2020", "ERA · 2022", "ERA · 2024",
+  "1999년 구간", "2003년 구간", "2008년 구간", "2012년 구간",
+  "2016년 구간", "2020년 구간", "2022년 구간", "2024년 구간",
 ];
 const STATUS_MESSAGES = [
   "전 세계 24개 증시 탐색 중",
-  "과거 캔들 구간 무작위 추출 중",
-  "분석 서버를 깨우는 중 · 곧 열려요",
+  "과거 일봉 구간 무작위 추출 중",
+  "서버 연결 중 · 곧 시작해요",
 ] as const;
 
 const TICKER_TOP: { market: string; change: string; up: boolean }[] = [
-  { market: "US", change: "+3.42% ▲", up: true },
-  { market: "KR", change: "-1.18% ▼", up: false },
-  { market: "JP", change: "+2.05% ▲", up: true },
-  { market: "DE", change: "+1.64% ▲", up: true },
-  { market: "GB", change: "-0.82% ▼", up: false },
-  { market: "TW", change: "+4.11% ▲", up: true },
+  { market: "미국", change: "+3.42% ▲", up: true },
+  { market: "한국", change: "-1.18% ▼", up: false },
+  { market: "일본", change: "+2.05% ▲", up: true },
+  { market: "독일", change: "+1.64% ▲", up: true },
+  { market: "영국", change: "-0.82% ▼", up: false },
+  { market: "대만", change: "+4.11% ▲", up: true },
 ];
 const TICKER_BOTTOM = [
-  "ERA 1999 · DOTCOM", "ERA 2008 · LEHMAN", "ERA 2016 · BREXIT",
-  "ERA 2020 · COVID", "ERA 2022 · RATE HIKE", "ERA 2024 · AI RALLY",
+  "1999 · 닷컴 버블", "2008 · 글로벌 금융위기", "2016 · 브렉시트",
+  "2020 · 팬데믹 급락장", "2022 · 금리 인상기", "2024 · 기술주 랠리",
 ];
 const GHOST_INITIAL = [26, 38, 46, 30, 52, 40, 24, 48, 34];
 const GHOST_LOCKED = [22, 34, 28, 44, 36, 50, 42, 56, 48];
 
 /**
- * 매칭 대기 화면. 응답 전까지 레이더 스캔을 계속 돌리고,
- * 응답이 오면 그제서야 3슬롯을 순차 락온한 뒤 셔터를 연다.
- * 에러·취소로 복귀할 때는 락온/효과음 없이 즉시 닫힌다.
+ * 매칭 대기 셔터. 응답 전까지 레이더 스캔과 티커를 돌리고,
+ * 응답이 오면 3슬롯을 순차 잠금(락온)한 뒤 상하 셔터를 열어 차트를 드러낸다.
  */
 export function MatchmakingShutter({
   active,
@@ -107,7 +104,7 @@ export function MatchmakingShutter({
     if (active) {
       root.classList.remove("is-locked", "is-laser", "is-open", "is-slow");
       root.classList.add("is-scanning");
-      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "TARGET SCANNING";
+      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "종목 탐색 중";
       if (valMarketRef.current) valMarketRef.current.textContent = MARKETS[0];
       if (valEraRef.current) valEraRef.current.textContent = ERAS[2];
       if (valRuleRef.current) valRuleRef.current.textContent = drillLabel;
@@ -146,28 +143,26 @@ export function MatchmakingShutter({
       return clearAll;
     }
 
-    // 에러·취소(또는 모션 감소)로 돌아온 경우 락온 없이 바로 닫는다.
     if (outcome !== "success" || prefersReducedMotion()) {
       setMounted(false);
       return clearAll;
     }
 
-    // API가 아주 빨라도 스캔 비트가 최소 450ms는 보이도록 한다.
     const elapsed = performance.now() - startedAtRef.current;
     const wait = Math.max(0, 450 - elapsed);
 
     const lockOn = () => {
       root.classList.remove("is-scanning", "is-slow");
       root.classList.add("is-locked");
-      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "TARGET LOCKED!";
+      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "차트 준비 완료";
       if (statusMessageRef.current) statusMessageRef.current.textContent = "블라인드 차트 동기화 완료";
 
-      if (valMarketRef.current) valMarketRef.current.textContent = "BLIND TARGET";
+      if (valMarketRef.current) valMarketRef.current.textContent = "비공개 종목";
       slotMarketRef.current?.classList.add("locked");
       playSfx("tick");
 
       later(() => {
-        if (valEraRef.current) valEraRef.current.textContent = "TIME WARP";
+        if (valEraRef.current) valEraRef.current.textContent = "비공개 시점";
         slotEraRef.current?.classList.add("locked");
         playSfx("tick");
       }, 80);
@@ -229,7 +224,7 @@ export function MatchmakingShutter({
       <div className="shutter-stage">
         <div className="eyebrow-tag">
           <i className="eyebrow-dot" />
-          <span ref={eyebrowTextRef}>TARGET SCANNING</span>
+          <span ref={eyebrowTextRef}>종목 탐색 중</span>
         </div>
 
         <div className="reticle-wrap">
@@ -250,15 +245,15 @@ export function MatchmakingShutter({
 
         <div className="telemetry-grid">
           <div className="t-slot" ref={slotMarketRef}>
-            <span className="t-slot-label">MARKET</span>
+            <span className="t-slot-label">시장</span>
             <span className="t-slot-val" ref={valMarketRef}>{MARKETS[0]}</span>
           </div>
           <div className="t-slot" ref={slotEraRef}>
-            <span className="t-slot-label">TIMELINE</span>
+            <span className="t-slot-label">시점</span>
             <span className="t-slot-val" ref={valEraRef}>{ERAS[2]}</span>
           </div>
           <div className="t-slot" ref={slotRuleRef}>
-            <span className="t-slot-label">DRILL</span>
+            <span className="t-slot-label">규칙</span>
             <span className="t-slot-val" ref={valRuleRef}>{drillLabel}</span>
           </div>
         </div>

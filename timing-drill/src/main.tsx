@@ -4,8 +4,13 @@ import App from "./App";
 import { SharedResultPage } from "./components/SharedResultPage";
 import { ThemeProvider } from "./components/ThemeProvider";
 import { preventMobileZoom } from "./preventZoom";
-import "./styles.css";
-import "./styles.desktop.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/layout.css";
+import "./styles/lobby.css";
+import "./styles/arena.css";
+import "./styles/motion.css";
+import "./styles/pages.css";
 
 preventMobileZoom();
 

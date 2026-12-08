@@ -19,15 +19,15 @@ export type SfxName =
 
 const SOUND_KEY = "timing-drill:v1:sound";
 
-let enabled = true;
+let enabled = false;
 let context: AudioContext | null = null;
 
 export function readSoundPreference(): boolean {
   try {
     const saved = window.localStorage.getItem(SOUND_KEY);
-    return saved === null ? true : saved === "1";
+    return saved === "1";
   } catch {
-    return true;
+    return false;
   }
 }
 

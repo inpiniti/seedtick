@@ -1,0 +1,207 @@
+/* ────────────────────────────────────────────────────────────────
+   타이밍 드릴 · 디자인 토큰 (Geist Paper 라이트 기본 / 흑연 다크)
+   색상 규칙: 크롬은 무채색 헤어라인, 유채색은 한국식 상승(빨강)·하락(파랑)에 집중
+   ──────────────────────────────────────────────────────────────── */
+
+:root {
+  color-scheme: light;
+
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 9999px;
+
+  /* 라이트 테마 (기본값 · Geist Paper) */
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;
+  --surface-elevated: #ffffff;
+  --surface-inset: #f4f4f5;
+  --surface-sheet: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.94);
+  --surface-glass-strong: rgba(255, 255, 255, 0.98);
+  --surface-hover: #f4f4f5;
+  --surface-hover-strong: #e4e4e7;
+  --track: #e4e4e7;
+
+  --text: #171717;
+  --sub: #52525b;
+  --muted: #71717a;
+  --faint: #a1a1aa;
+  --ghost-ink: #d4d4d8;
+
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
+  --line-soft: #f4f4f5;
+
+  /* 일반 조작 CTA: Vercel Geist Ink */
+  --primary: #171717;
+  --primary-dark: #27272a;
+  --primary-deep: #09090b;
+  --on-primary: #ffffff;
+  --primary-soft: #f4f4f5;
+  --primary-text: #171717;
+  --primary-text-2: #171717;
+  --primary-text-3: #171717;
+  --accent: #0070f3;
+  --accent-soft: #eff6ff;
+
+  /* 한국식 증권 시맨틱 컬러 (상승=빨강, 하락=파랑) */
+  --up: #e5484d;
+  --up-deep: #cd2b31;
+  --up-text: #cd2b31;
+  --up-soft: #fff1f2;
+  --down: #2563eb;
+  --down-deep: #1d4ed8;
+  --down-text: #1d4ed8;
+  --down-soft: #eff6ff;
+  --warn: #d97706;
+  --warn-text: #92400e;
+  --warn-soft: #fffbeb;
+
+  --primary-rgb: 23, 23, 23;
+  --accent-rgb: 0, 112, 243;
+  --up-rgb: 229, 72, 77;
+  --down-rgb: 37, 99, 235;
+  --warn-rgb: 217, 119, 6;
+  --slate-rgb: 113, 113, 122;
+
+  --skeleton-base: #f4f4f5;
+  --skeleton-hi: #e4e4e7;
+  --grid-line: rgba(23, 23, 23, 0.032);
+  --spotlight-color: rgba(23, 23, 23, 0.03);
+  --scanline-color: rgba(23, 23, 23, 0.024);
+
+  --modal-backdrop: rgba(9, 9, 11, 0.44);
+  --backdrop-soft: rgba(250, 250, 250, 0.85);
+  --frost-glass: rgba(255, 255, 255, 0.72);
+  --tooltip-bg: rgba(255, 255, 255, 0.98);
+  --kbd-bg: #f4f4f5;
+  --kbd-line: #d4d4d8;
+  --kbd-fg: #52525b;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --sheet-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--line);
+  --cutin-bg: #ffffff;
+  --cutin-fg: #171717;
+  --cutin-sub: #52525b;
+
+  /* 절제된 헤어라인 칩용 시장/티어 토큰 */
+  --badge-bg: #f4f4f5;
+  --badge-fg: #3f3f46;
+  --tier-0-fg: #92400e;
+  --tier-0-bg: #fef3c7;
+  --tier-1-fg: #3730a3;
+  --tier-1-bg: #eef2ff;
+  --tier-2-fg: #0e7490;
+  --tier-2-bg: #ecfeff;
+  --tier-3-fg: #334155;
+  --tier-3-bg: #f1f5f9;
+  --tier-4-fg: #854d0e;
+  --tier-4-bg: #fef9c3;
+  --tier-5-fg: #52525b;
+  --tier-5-bg: #f4f4f5;
+  --tier-6-fg: #9a3412;
+  --tier-6-bg: #ffedd5;
+
+  font-family: var(--font-sans);
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 다크 테마 (순수 흑연 차콜 · Obsidian Graphite, 네이비/네온 배제) */
+  --bg: #09090b;
+  --surface: #111113;
+  --surface-2: #18181b;
+  --surface-elevated: #141417;
+  --surface-inset: #18181b;
+  --surface-sheet: #111113;
+  --surface-glass: rgba(17, 17, 19, 0.94);
+  --surface-glass-strong: rgba(17, 17, 19, 0.98);
+  --surface-hover: #1f1f23;
+  --surface-hover-strong: #27272a;
+  --track: #27272a;
+
+  --text: #f4f4f5;
+  --sub: #a1a1aa;
+  --muted: #71717a;
+  --faint: #52525b;
+  --ghost-ink: #3f3f46;
+
+  --line: #27272a;
+  --line-strong: #3f3f46;
+  --line-soft: #18181b;
+
+  --primary: #f4f4f5;
+  --primary-dark: #ffffff;
+  --primary-deep: #ffffff;
+  --on-primary: #09090b;
+  --primary-soft: #27272a;
+  --primary-text: #f4f4f5;
+  --primary-text-2: #f4f4f5;
+  --primary-text-3: #ffffff;
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+
+  --up: #f25f64;
+  --up-deep: #e5484d;
+  --up-text: #ff8589;
+  --up-soft: rgba(242, 95, 100, 0.14);
+  --down: #4b8bf5;
+  --down-deep: #3b82f6;
+  --down-text: #7cb0ff;
+  --down-soft: rgba(75, 139, 245, 0.14);
+  --warn: #f59e0b;
+  --warn-text: #fcd34d;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+
+  --primary-rgb: 244, 244, 245;
+  --accent-rgb: 59, 130, 246;
+  --up-rgb: 242, 95, 100;
+  --down-rgb: 75, 139, 245;
+  --warn-rgb: 245, 158, 11;
+  --slate-rgb: 161, 161, 170;
+
+  --skeleton-base: #18181b;
+  --skeleton-hi: #27272a;
+  --grid-line: rgba(255, 255, 255, 0.03);
+  --spotlight-color: rgba(255, 255, 255, 0.035);
+  --scanline-color: rgba(255, 255, 255, 0.022);
+
+  --modal-backdrop: rgba(0, 0, 0, 0.72);
+  --backdrop-soft: rgba(9, 9, 11, 0.85);
+  --frost-glass: rgba(9, 9, 11, 0.65);
+  --tooltip-bg: rgba(17, 17, 19, 0.98);
+  --kbd-bg: #27272a;
+  --kbd-line: #3f3f46;
+  --kbd-fg: #d4d4d8;
+  --card-shadow: none;
+  --sheet-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--line-strong);
+  --cutin-bg: #141417;
+  --cutin-fg: #f4f4f5;
+  --cutin-sub: #a1a1aa;
+
+  --badge-bg: #18181b;
+  --badge-fg: #d4d4d8;
+  --tier-0-fg: #fcd34d;
+  --tier-0-bg: rgba(245, 158, 11, 0.14);
+  --tier-1-fg: #a5b4fc;
+  --tier-1-bg: rgba(99, 102, 241, 0.16);
+  --tier-2-fg: #67e8f9;
+  --tier-2-bg: rgba(6, 182, 212, 0.14);
+  --tier-3-fg: #cbd5e1;
+  --tier-3-bg: rgba(148, 163, 184, 0.14);
+  --tier-4-fg: #fde047;
+  --tier-4-bg: rgba(234, 179, 8, 0.14);
+  --tier-5-fg: #a1a1aa;
+  --tier-5-bg: rgba(113, 113, 122, 0.18);
+  --tier-6-fg: #fdba74;
+  --tier-6-bg: rgba(234, 88, 12, 0.16);
+}

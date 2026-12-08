@@ -1,9 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   applyThemeToDom,
-  getSystemTheme,
   getThemePalette,
-  readStoredTheme,
   resolveInitialTheme,
   storeTheme,
   type Theme,
@@ -25,17 +23,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     applyThemeToDom(theme);
   }, [theme]);
-
-  // 수동 저장 전에는 OS 설정 변경을 따라간다.
-  useEffect(() => {
-    const media = window.matchMedia?.("(prefers-color-scheme: light)");
-    if (!media) return;
-    const onChange = () => {
-      if (readStoredTheme() === null) setThemeState(getSystemTheme());
-    };
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
 
   const setTheme = useCallback((next: Theme) => {
     storeTheme(next);

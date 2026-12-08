@@ -2,14 +2,16 @@ export type Theme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "timing-drill:v1:theme";
 export const THEME_COLOR: Record<Theme, string> = {
-  light: "#f7f9fc",
-  dark: "#070c16",
+  light: "#fafafa",
+  dark: "#09090b",
 };
 
 /** 차트·SVG·Canvas·모션이 CSS 변수와 같은 팔레트를 쓰도록 단일 소스로 정의한다. */
 export interface ThemePalette {
   primary: string;
   primaryDeep: string;
+  onPrimary: string;
+  accent: string;
   up: string;
   down: string;
   warn: string;
@@ -37,6 +39,7 @@ export interface ThemePalette {
   canvas: {
     bg0: string;
     bg1: string;
+    border: string;
     primary: string;
     muted: string;
     sub: string;
@@ -49,83 +52,89 @@ export interface ThemePalette {
 }
 
 export const THEME_PALETTES: Record<Theme, ThemePalette> = {
-  dark: {
-    primary: "#4d8dff",
-    primaryDeep: "#2f6fe4",
-    up: "#ff5468",
-    down: "#00d28a",
-    warn: "#ffb547",
-    muted: "#7f8ca3",
-    text: "#e8eef8",
-    surface: "#0e1728",
-    surfaceElevated: "#142038",
-    bg: "#070c16",
-    chartBg: "#0a1120",
-    grid: "#17243a",
-    crosshair: "#6f86ad",
-    border: "#22314b",
-    candleUp: "#ff5468",
-    candleDown: "#00d28a",
-    candleBorderUp: "#ff7282",
-    candleBorderDown: "#33e3a8",
-    volumeUp: "rgba(255, 84, 104, 0.3)",
-    volumeDown: "rgba(0, 210, 138, 0.3)",
-    ma: ["#ff9500", "#3182f6", "#6b7684", "#b0b8c1"],
-    markerBuy: "#3182f6",
-    markerSell: "#f04452",
-    markerPass: "#8b95a1",
-    fxRgb: { buy: "77, 141, 255", sell: "255, 84, 104", pass: "148, 163, 184" },
-    canvas: {
-      bg0: "#0e1728",
-      bg1: "#070c16",
-      primary: "#4d8dff",
-      muted: "#6c7a92",
-      sub: "#9aa9c0",
-      text: "#e8eef8",
-      up: "#ff6b7d",
-      down: "#00d28a",
-    },
-    glowRgb: "77, 141, 255",
-    glowAlpha: "0.55",
-  },
   light: {
-    primary: "#3182f6",
-    primaryDeep: "#1c64d6",
-    up: "#f04452",
-    down: "#03b26c",
-    warn: "#ff9500",
-    muted: "#8b95a1",
-    text: "#191f28",
+    primary: "#171717",
+    primaryDeep: "#27272a",
+    onPrimary: "#ffffff",
+    accent: "#0070f3",
+    up: "#e5484d",
+    down: "#2563eb",
+    warn: "#d97706",
+    muted: "#71717a",
+    text: "#171717",
     surface: "#ffffff",
-    surfaceElevated: "#f7f9fc",
-    bg: "#f7f9fc",
+    surfaceElevated: "#fafafa",
+    bg: "#fafafa",
     chartBg: "#ffffff",
-    grid: "#e5e8eb",
-    crosshair: "#b0b8c1",
-    border: "#e5e8eb",
-    candleUp: "#f04452",
-    candleDown: "#03b26c",
-    candleBorderUp: "#f04452",
-    candleBorderDown: "#03b26c",
-    volumeUp: "rgba(240, 68, 82, 0.22)",
-    volumeDown: "rgba(3, 178, 108, 0.22)",
-    ma: ["#ff9500", "#3182f6", "#6b7684", "#8b95a1"],
-    markerBuy: "#3182f6",
-    markerSell: "#f04452",
-    markerPass: "#8b95a1",
-    fxRgb: { buy: "49, 130, 246", sell: "240, 68, 82", pass: "139, 149, 161" },
+    grid: "#f4f4f5",
+    crosshair: "#a1a1aa",
+    border: "#e4e4e7",
+    candleUp: "#e5484d",
+    candleDown: "#2563eb",
+    candleBorderUp: "#e5484d",
+    candleBorderDown: "#2563eb",
+    volumeUp: "rgba(229, 72, 77, 0.2)",
+    volumeDown: "rgba(37, 99, 235, 0.2)",
+    ma: ["#d97706", "#2563eb", "#71717a", "#a1a1aa"],
+    markerBuy: "#e5484d",
+    markerSell: "#2563eb",
+    markerPass: "#71717a",
+    fxRgb: { buy: "229, 72, 77", sell: "37, 99, 235", pass: "113, 113, 122" },
     canvas: {
       bg0: "#ffffff",
-      bg1: "#f7f9fc",
-      primary: "#3182f6",
-      muted: "#8b95a1",
-      sub: "#4e5968",
-      text: "#191f28",
-      up: "#f04452",
-      down: "#03b26c",
+      bg1: "#fafafa",
+      border: "#e4e4e7",
+      primary: "#171717",
+      muted: "#71717a",
+      sub: "#52525b",
+      text: "#171717",
+      up: "#e5484d",
+      down: "#2563eb",
     },
-    glowRgb: "49, 130, 246",
-    glowAlpha: "0.22",
+    glowRgb: "23, 23, 23",
+    glowAlpha: "0.14",
+  },
+  dark: {
+    primary: "#f4f4f5",
+    primaryDeep: "#ffffff",
+    onPrimary: "#09090b",
+    accent: "#3b82f6",
+    up: "#f25f64",
+    down: "#4b8bf5",
+    warn: "#f59e0b",
+    muted: "#71717a",
+    text: "#f4f4f5",
+    surface: "#111113",
+    surfaceElevated: "#18181b",
+    bg: "#09090b",
+    chartBg: "#111113",
+    grid: "#1c1c20",
+    crosshair: "#71717a",
+    border: "#27272a",
+    candleUp: "#f25f64",
+    candleDown: "#4b8bf5",
+    candleBorderUp: "#ff787c",
+    candleBorderDown: "#6ea2ff",
+    volumeUp: "rgba(242, 95, 100, 0.26)",
+    volumeDown: "rgba(75, 139, 245, 0.26)",
+    ma: ["#f59e0b", "#60a5fa", "#a1a1aa", "#52525b"],
+    markerBuy: "#f25f64",
+    markerSell: "#4b8bf5",
+    markerPass: "#a1a1aa",
+    fxRgb: { buy: "242, 95, 100", sell: "75, 139, 245", pass: "161, 161, 170" },
+    canvas: {
+      bg0: "#111113",
+      bg1: "#09090b",
+      border: "#27272a",
+      primary: "#f4f4f5",
+      muted: "#71717a",
+      sub: "#a1a1aa",
+      text: "#f4f4f5",
+      up: "#f25f64",
+      down: "#4b8bf5",
+    },
+    glowRgb: "244, 244, 245",
+    glowAlpha: "0.18",
   },
 };
 
@@ -134,8 +143,8 @@ export function getThemePalette(theme: Theme): ThemePalette {
 }
 
 export function getSystemTheme(): Theme {
-  if (typeof window === "undefined") return "dark";
-  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  if (typeof window === "undefined") return "light";
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 /** JSON.stringify로 저장된 값(`"light"`)과 raw 문자열을 모두 허용한다. */
@@ -162,8 +171,9 @@ export function storeTheme(theme: Theme): void {
   }
 }
 
+/** 기본 테마는 라이트(Geist Paper)이며, 사용자가 다크를 저장한 경우에만 다크를 연다. */
 export function resolveInitialTheme(): Theme {
-  return readStoredTheme() ?? getSystemTheme();
+  return readStoredTheme() ?? "light";
 }
 
 export function isTheme(value: unknown): value is Theme {

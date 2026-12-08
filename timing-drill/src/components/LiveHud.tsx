@@ -10,7 +10,6 @@ interface LiveHudProps {
   remainingBars: number | null;
   beatMs: number;
   paused: boolean;
-  /** strip: 차트 툴바(모바일) / panel: 우측 사이드바(데스크탑). */
   variant?: "strip" | "panel";
 }
 
@@ -27,11 +26,6 @@ function milestoneBucket(pct: number): number {
   return sign;
 }
 
-/**
- * 보유 중 실시간 손익 상태.
- * strip은 차트 툴바(모바일), panel은 우측 트레이딩 사이드바(데스크탑)에 붙어
- * 캔들·이평선·가격축을 가리지 않는다.
- */
 export function LiveHud({
   active,
   pnlPct,
@@ -52,14 +46,13 @@ export function LiveHud({
       if (!active || !stripRef.current || prefersReducedMotion()) return;
       gsap.fromTo(
         stripRef.current,
-        { x: -14, opacity: 0, scale: 0.96 },
-        { x: 0, opacity: 1, scale: 1, duration: 0.34, ease: EASE.slide, clearProps: "transform" },
+        { x: -12, opacity: 0, scale: 0.97 },
+        { x: 0, opacity: 1, scale: 1, duration: 0.32, ease: EASE.slide, clearProps: "transform" },
       );
     },
     { dependencies: [active] },
   );
 
-  // 부호 반전이나 ±5% / ±10% / ±20% 구간 돌파 시 수익률 숫자가 살짝 튀며 변화를 알린다.
   useEffect(() => {
     if (!active) {
       prevBucketRef.current = null;
@@ -77,14 +70,13 @@ export function LiveHud({
     }
   }, [active, pnlPct, pctRef]);
 
-  // 데스크탑 사이드바는 미보유 시에도 같은 높이를 유지해 매수 순간의 레이아웃 시프트를 막는다.
   if (!active) {
     if (variant !== "panel") return null;
     return (
       <div className="hud-panel empty" aria-label="보유 중인 포지션 없음">
-        <span className="hud-panel-title">POSITION</span>
+        <span className="hud-panel-title">포지션</span>
         <strong className="hud-panel-empty-value">대기 중</strong>
-        <span className="hud-panel-empty-note">매수하면 실시간 손익이 여기에 표시돼요</span>
+        <span className="hud-panel-empty-note">매수하면 실시간 손익을 보여드려요</span>
         <span className="hud-panel-empty-ghost" aria-hidden="true">
           +0.00%
         </span>
@@ -98,24 +90,59 @@ export function LiveHud({
     remainingBars === null ? 0 : Math.max(4, Math.min(100, (remainingBars / 30) * 100));
   const beatStyle = { "--beat-ms": `${beatMs}ms` } as CSSProperties;
 
+  if (variant === "panel") {
+    return (
+      <div
+        ref={stripRef}
+        className={`hud-panel ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`.trim()}
+      >
+        <div className="hud-panel-head">
+          <span className="hud-label">
+            <span className="hud-beat" style={beatStyle} aria-hidden="true" />
+            보유 중
+          </span>
+          <span className="hud-bars" translate="no">{holdingBars}봉째</span>
+        </div>
+        <strong className="hud-pct" translate="no" ref={pctRef}>
+          {pctFormat(pnlPct)}
+        </strong>
+        <div className="hud-panel-meta">
+          <span className="hud-money" translate="no" ref={moneyRef}>
+            {moneyFormat(pnlKrw)}
+          </span>
+        </div>
+        {remainingBars !== null && (
+          <span className="hud-countdown">
+            <span className="hud-countdown-label">
+              자동 청산까지 <strong translate="no">{remainingBars}봉</strong>
+            </span>
+            <span className="hud-countdown-track">
+              <i style={{ width: `${countdownWidth}%` }} />
+            </span>
+          </span>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       ref={stripRef}
-      className={`${variant === "panel" ? "hud-panel" : "hud-strip"} ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`.trim()}
+      className={`hud-strip ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`.trim()}
     >
       <span className="hud-beat" style={beatStyle} aria-hidden="true" />
       <span className="hud-label">보유 중</span>
-      <strong className="hud-pct" ref={pctRef}>
+      <strong className="hud-pct" translate="no" ref={pctRef}>
         {pctFormat(pnlPct)}
       </strong>
-      <span className="hud-money" ref={moneyRef}>
+      <span className="hud-money" translate="no" ref={moneyRef}>
         {moneyFormat(pnlKrw)}
       </span>
-      <span className="hud-bars">{holdingBars}봉째</span>
+      <span className="hud-bars" translate="no">{holdingBars}봉째</span>
       {remainingBars !== null && (
         <span className="hud-countdown">
           <span className="hud-countdown-label">
-            자동 청산까지 <strong>{remainingBars}봉</strong>
+            남은 <strong translate="no">{remainingBars}봉</strong>
           </span>
           <span className="hud-countdown-track">
             <i style={{ width: `${countdownWidth}%` }} />

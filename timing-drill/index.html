@@ -2,57 +2,59 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
-    />
-    <meta name="theme-color" content="#070c16" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#fafafa" />
     <script>
-      // React 마운트 전에 테마를 확정해 라이트 모드 새로고침 시 다크 화면 번쩍임을 막는다.
+      // React 마운트 전에 테마를 확정해 새로고침 시 화면 깜빡임을 막는다. (기본값: 라이트)
       (function () {
         try {
           var raw = window.localStorage.getItem("timing-drill:v1:theme");
           var saved = raw ? raw.replace(/^"|"$/g, "") : "";
-          var theme = saved === "light" || saved === "dark"
-            ? saved
-            : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+          var theme = saved === "dark" ? "dark" : "light";
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = theme;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", theme === "light" ? "#f7f9fc" : "#070c16");
+          if (meta) meta.setAttribute("content", theme === "dark" ? "#09090b" : "#fafafa");
         } catch (e) {
-          document.documentElement.dataset.theme = "dark";
+          document.documentElement.dataset.theme = "light";
         }
       })();
     </script>
     <meta
       name="description"
-      content="랜덤 종목, 랜덤 시점에서 매수·매도 타이밍을 연습하는 모의 트레이딩 드릴이에요."
+      content="종목도 날짜도 모른 채 차트만 보고 매수·매도 타이밍을 훈련하는 블라인드 모의 트레이딩 드릴이에요."
     />
-    <title>타이밍 드릴 — 매수·매도 감각 연습</title>
+    <title>타이밍 드릴 — 블라인드 차트 타이밍 훈련</title>
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="타이밍 드릴" />
-    <meta property="og:title" content="타이밍 드릴 — 매수·매도 감각 연습" />
+    <meta property="og:title" content="타이밍 드릴 — 블라인드 차트 타이밍 훈련" />
     <meta
       property="og:description"
-      content="전 세계 증시에서 랜덤 종목과 시점을 뽑아요. 기간을 골라 챌린지를 완주하고 닉네임으로 순위에 도전해 보세요."
+      content="전 세계 증시 랜덤 구간에서 차트만 보고 매매해요. 챌린지를 완주해 S&P 500과 수익률을 겨뤄보세요."
     />
     <meta property="og:url" content="https://timing-drill.vercel.app/" />
     <meta property="og:image" content="https://timing-drill.vercel.app/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="타이밍 드릴 — 매수·매도 감각 연습" />
+    <meta name="twitter:title" content="타이밍 드릴 — 블라인드 차트 타이밍 훈련" />
     <meta
       name="twitter:description"
-      content="랜덤 종목, 랜덤 시점에서 매수·매도 타이밍을 연습하는 모의 트레이딩 드릴이에요."
+      content="종목도 날짜도 모른 채 차트만 보고 매수·매도 타이밍을 훈련하는 블라인드 모의 트레이딩 드릴이에요."
     />
     <meta name="twitter:image" content="https://timing-drill.vercel.app/og.png" />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link
       rel="stylesheet"
       as="style"
       crossorigin
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap"
     />
   </head>
   <body>
