@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { EquityPoint } from "../analytics";
 import {
+  displayNickname,
   formatBars,
   formatInteger,
   formatSignedPct,
@@ -401,7 +402,7 @@ export function FinishPanel({
             {!error && record && !pendingPreview && (
               <div className="finish-nickname-link">
                 <span>
-                  {t("finish.nickname")} <strong>{record.record.nickname}</strong>
+                  {t("finish.nickname")} <strong>{displayNickname(record.record.nickname)}</strong>
                 </span>
                 <button type="button" className="text-button" onClick={onOpenNicknamePrompt}>
                   {isDefaultNickname(record.record.nickname)
