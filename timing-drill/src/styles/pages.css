@@ -1,5 +1,5 @@
 /* ────────────────────────────────────────────────────────────────
-   완주 성적표 · 공유 페이지 (/r) · 순위표 · 타임라인 리플레이 · 닉네임 통계
+   완주 성적표 · 공유 페이지 (/r) · 순위표 · 내 플레이 기록 · 닉네임 통계
    ──────────────────────────────────────────────────────────────── */
 
 /* ── 완주 2스텝 전환 바 ── */
@@ -991,7 +991,7 @@
   }
 }
 
-/* ── 타임라인 리플레이 페이지 ── */
+/* ── 내 플레이 기록 페이지 (결과처럼 전체 차트) ── */
 .replay-page {
   overflow-y: auto;
   gap: 14px;
@@ -1164,104 +1164,11 @@
 .replay-chart-card {
   display: flex;
   flex-direction: column;
-  height: 320px;
+  height: 440px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
-}
-
-.replay-player {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.replay-play,
-.replay-reset {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
-}
-
-.replay-play {
-  width: 38px;
-  padding: 0;
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
-.replay-play:hover { background: var(--primary-dark); }
-.replay-reset:hover { background: var(--surface-hover); border-color: var(--line-strong); }
-.replay-play:active,
-.replay-reset:active { transform: scale(0.97); }
-.replay-play:focus-visible,
-.replay-reset:focus-visible,
-.replay-range:focus-visible,
-.replay-speeds button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.replay-range {
-  flex: 1 1 200px;
-  min-width: 140px;
-  height: 5px;
-  margin: 0;
-  accent-color: var(--primary);
-  cursor: pointer;
-}
-
-.replay-clock {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 92px;
-  font-family: var(--font-mono);
-}
-
-.replay-clock strong { font-size: 12px; }
-.replay-clock small { color: var(--muted); font-size: 11px; }
-
-.replay-speeds {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-
-.replay-speeds button {
-  min-width: 34px;
-  min-height: 28px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--sub);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.replay-speeds button.active {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--card-shadow);
 }
 
 .replay-facts {
@@ -1605,8 +1512,6 @@
   .finish-steps > button,
   .finish-steps .step-num,
   .replay-item,
-  .replay-play,
-  .replay-reset,
   .lb-back {
     transition: none !important;
   }

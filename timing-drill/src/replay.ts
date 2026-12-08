@@ -2,17 +2,13 @@ import { MARKET_LABELS } from "./markets";
 import type { Bar, DecisionAction, DecisionResult, RoundIdentity } from "./types";
 
 /**
- * 타임라인 리플레이는 서버에 저장하지 않는다. 라운드가 확정될 때 브라우저의
- * localStorage에만 기록하고, 게임 화면과 독립된 리플레이 화면에서 읽어온다.
+ * 지난 플레이 기록은 서버에 저장하지 않는다. 라운드가 확정될 때 브라우저의
+ * localStorage에만 기록하고, 결과처럼 전체 차트를 다시 보여줄 때 읽어온다.
  */
-export const REPLAY_STORAGE_KEY = "timing-drill:v1:replays";
+export const REPLAY_STORAGE_KEY = "timing-drill:v2:records";
 
-/** 브라우저 저장소 용량을 지키기 위해 최근 라운드만 남긴다. */
-export const MAX_REPLAYS = 30;
-
-/** 결정 시점 앞뒤로 함께 보여줄 과거·미래 봉 수. */
-const CONTEXT_BARS = 60;
-const FUTURE_BARS = 240;
+/** 전체 봉을 담기 때문에 브라우저 저장소 용량을 지키 위해 최근 라운드만 남긴다. */
+export const MAX_REPLAYS = 10;
 
 export interface ReplayRecord {
   /** 라운드 ID. 같은 라운드가 두 번 저장되지 않도록 하는 키다. */
@@ -100,29 +96,25 @@ export function isReplayRecord(value: unknown): value is ReplayRecord {
   );
 }
 
-/** 확정된 라운드에서 리플레이에 필요한 최소 봉 구간만 잘라 기록을 만든다. */
+/** 결과 화면과 같은 전체 흐름을 다시 볼 수 있도록 봉을 자르지 않고 기록한다. */
 export function buildReplayRecord(roundId: string, result: DecisionResult): ReplayRecord | null {
   const identity = result.identity;
-  const bars = result.reveal_bars;
-  if (!identity || bars.length === 0) return null;
+  if (!identity || result.reveal_bars.length === 0) return null;
 
   // 결정 시점 라벨은 봉의 label과 같다. 없으면 매도·패스 시점에서 찾는다.
-  let decisionIndex = bars.findIndex((bar) => bar.label === identity.decision_time);
+  let decisionIndex = result.reveal_bars.findIndex((bar) => bar.label === identity.decision_time);
   if (decisionIndex < 0) decisionIndex = 0;
-  let exitIndex = bars.findIndex((bar) => bar.time === result.exit_time);
-  if (exitIndex < 0) exitIndex = bars.length - 1;
+  let exitIndex = result.reveal_bars.findIndex((bar) => bar.time === result.exit_time);
+  if (exitIndex < 0) exitIndex = result.reveal_bars.length - 1;
 
-  const from = Math.max(0, decisionIndex - CONTEXT_BARS);
-  const to = Math.min(bars.length - 1, Math.max(exitIndex, decisionIndex) + FUTURE_BARS);
-  const revealBars = bars.slice(from, to + 1);
-  const trimmed: DecisionResult = { ...result, reveal_bars: revealBars, future_bars: [] };
-
+  // future_bars는 reveal_bars의 일부라 중복 저장하지 않는다.
+  const stored: DecisionResult = { ...result, future_bars: [] };
   return {
     roundId,
     savedAt: new Date().toISOString(),
-    result: trimmed,
-    decisionIndex: decisionIndex - from,
-    exitIndex: exitIndex - from,
+    result: stored,
+    decisionIndex,
+    exitIndex,
   };
 }
 

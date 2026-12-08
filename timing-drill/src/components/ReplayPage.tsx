@@ -1,16 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { MARKET_LABELS, marketBadgeClass } from "../markets";
 import { buildResultMarkers } from "../markers";
-import {
-  actionLabel,
-  labelAt,
-  lessonOf,
-  signedPct,
-  type ReplayRecord,
-} from "../replay";
+import { actionLabel, labelAt, lessonOf, signedPct, type ReplayRecord } from "../replay";
 import { CandleChart } from "./CandleChart";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -19,36 +12,23 @@ interface ReplayPageProps {
   onBack: () => void;
 }
 
-const SPEEDS = [1, 2, 4] as const;
-/** 봉 한 개가 흐르는 기본 간격. 배속으로 나눠 재생한다. */
-const BASE_BEAT_MS = 180;
-
 function pnlClass(value: number): string {
   return value > 0 ? "up" : value < 0 ? "down" : "";
 }
 
 /**
- * 서버에 저장하지 않고 브라우저에 쌓은 라운드를 시간순으로 다시 보여주는 화면.
- * 다시 매매하지는 않고, 결정 뒤의 흐름과 배울 점만 확인한다.
+ * 서버에 저장하지 않고 브라우저에 쌓은 라운드를 결과 화면처럼 다시 보여준다.
+ * 시간을 흘려보내지 않고 전체 차트와 매수·매도 지점을 바로 보여주는 것이 목적이다.
  */
 export function ReplayPage({ records, onBack }: ReplayPageProps) {
   const [selectedId, setSelectedId] = useState<string | null>(records[0]?.roundId ?? null);
-  const [playhead, setPlayhead] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<number>(2);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
-  // 타임라인을 되감으면 차트를 비우고 다시 그리기 위한 세대 번호다.
-  const [chartEpoch, setChartEpoch] = useState(0);
-  const playheadRef = useRef(0);
   const pageRef = useRef<HTMLElement | null>(null);
 
   const selected = useMemo(
     () => records.find((record) => record.roundId === selectedId) ?? null,
     [records, selectedId],
   );
-  const allBars = selected?.result.reveal_bars ?? [];
-  const barCount = allBars.length;
-  const beatMs = Math.max(40, Math.round(BASE_BEAT_MS / speed));
 
   // 새 기록이 추가되거나 저장소가 바뀌어도 선택이 유효한 라운드를 가리키게 한다.
   useEffect(() => {
@@ -61,57 +41,8 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
     }
   }, [records, selectedId]);
 
-  const seek = useCallback(
-    (next: number) => {
-      const clamped = Math.max(0, Math.min(next, barCount - 1));
-      if (clamped < playheadRef.current) setChartEpoch((value) => value + 1);
-      playheadRef.current = clamped;
-      setPlayhead(clamped);
-    },
-    [barCount],
-  );
-
-  const selectRecord = useCallback((record: ReplayRecord) => {
-    setSelectedId(record.roundId);
-    setRevealView("full");
-    setChartEpoch((value) => value + 1);
-    // 움직임을 줄이려는 설정이면 처음부터 재생하지 않고 전체 흐름을 바로 보여준다.
-    if (prefersReducedMotion()) {
-      const end = record.result.reveal_bars.length - 1;
-      playheadRef.current = end;
-      setPlayhead(end);
-      setPlaying(false);
-      return;
-    }
-    const start = Math.max(0, record.decisionIndex);
-    playheadRef.current = start;
-    setPlayhead(start);
-    setPlaying(true);
-  }, []);
-
-  useEffect(() => {
-    if (!playing || !selected || barCount === 0) return;
-    const timer = window.setInterval(() => {
-      const next = Math.min(playheadRef.current + 1, barCount - 1);
-      playheadRef.current = next;
-      setPlayhead(next);
-      if (next >= barCount - 1) setPlaying(false);
-    }, beatMs);
-    return () => window.clearInterval(timer);
-  }, [playing, selected, barCount, beatMs]);
-
-  const togglePlay = () => {
-    if (!selected || barCount === 0) return;
-    if (playing) {
-      setPlaying(false);
-      return;
-    }
-    if (playheadRef.current >= barCount - 1) seek(selected.decisionIndex);
-    setPlaying(true);
-  };
-
-  const visibleBars = useMemo(() => allBars.slice(0, playhead + 1), [allBars, playhead]);
-  const labelByTime = useMemo(() => new Map(allBars.map((bar) => [bar.time, bar.label])), [allBars]);
+  const bars = selected?.result.reveal_bars ?? [];
+  const labelByTime = useMemo(() => new Map(bars.map((bar) => [bar.time, bar.label])), [bars]);
   const markers = useMemo(() => (selected ? buildResultMarkers(selected.result) : []), [selected]);
   const lesson = useMemo(() => (selected ? lessonOf(selected) : null), [selected]);
 
@@ -135,18 +66,17 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
     { scope: pageRef },
   );
 
-  const currentLabel = allBars[playhead]?.label ?? "—";
   const result = selected?.result ?? null;
   const identity = result?.identity ?? null;
   const isSell = result ? result.action === "SELL" || result.action === "AUTO_SELL" : false;
 
   return (
-    <section className="replay-page" ref={pageRef} aria-label="타임라인 리플레이">
+    <section className="replay-page" ref={pageRef} aria-label="내 플레이 기록">
       <header className="replay-head">
         <div className="replay-head-copy">
-          <h1>타임라인 리플레이</h1>
+          <h1>내 플레이 기록</h1>
           <p>
-            내가 결정한 시점부터 그 뒤의 흐름을 시간순으로 다시 볼 수 있어요. 기록은 서버로 보내지 않고 이 브라우저에만 남아요.
+            결정한 종목과 매수·매도 시점을 결과 화면처럼 다시 볼 수 있어요. 기록은 서버로 보내지 않고 이 브라우저에만 남아요.
           </p>
         </div>
         <div className="replay-head-actions">
@@ -188,7 +118,10 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                   type="button"
                   className={`replay-item ${record.roundId === selectedId ? "selected" : ""}`}
                   aria-pressed={record.roundId === selectedId}
-                  onClick={() => selectRecord(record)}
+                  onClick={() => {
+                    setSelectedId(record.roundId);
+                    setRevealView("full");
+                  }}
                 >
                   <span className="replay-item-top">
                     <strong>{item.symbol}</strong>
@@ -222,7 +155,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
 
             <div className="replay-chart-card">
               <CandleChart
-                bars={visibleBars}
+                bars={bars}
                 markers={markers}
                 entryPrice={result.entry_price}
                 exitPrice={result.exit_price}
@@ -230,7 +163,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 revealed
                 revealView={revealView}
                 onRevealView={setRevealView}
-                resetKey={`replay:${selected.roundId}:${chartEpoch}`}
+                resetKey={`record:${selected.roundId}`}
                 labelByTime={labelByTime}
                 hoverTooltip
                 hoverBasePrice={result.exit_price}
@@ -239,63 +172,13 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 canPause={false}
                 pauseBusy={false}
                 onTogglePause={() => {}}
-                streaming={playing}
               />
-            </div>
-
-            <div className="replay-player" aria-label="타임라인 재생">
-              <button
-                type="button"
-                className="replay-play"
-                onClick={togglePlay}
-                aria-label={playing ? "일시정지" : "재생"}
-                aria-pressed={playing}
-              >
-                {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
-                className="replay-reset"
-                onClick={() => seek(selected.decisionIndex)}
-                aria-label="결정 시점으로 되돌리기"
-              >
-                <RotateCcw size={14} aria-hidden="true" />
-                결정 시점
-              </button>
-              <input
-                type="range"
-                className="replay-range"
-                min={0}
-                max={Math.max(0, barCount - 1)}
-                value={Math.min(playhead, Math.max(0, barCount - 1))}
-                onChange={(event) => seek(Number(event.target.value))}
-                aria-label="타임라인 위치"
-              />
-              <span className="replay-clock">
-                <strong>{currentLabel}</strong>
-                <small>
-                  {Math.min(playhead + 1, barCount)}/{barCount}
-                </small>
-              </span>
-              <div className="replay-speeds" role="group" aria-label="재생 속도">
-                {SPEEDS.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={speed === option ? "active" : ""}
-                    aria-pressed={speed === option}
-                    onClick={() => setSpeed(option)}
-                  >
-                    {option}×
-                  </button>
-                ))}
-              </div>
             </div>
 
             <div className="replay-facts">
               <div className="replay-fact">
                 <small>매수일</small>
-                <strong>{result.entry_time ? labelAt(selected, result.entry_time) : "매수 없음"}</strong>
+                <strong>{result.entry_time !== null ? labelAt(selected, result.entry_time) : "매수 없음"}</strong>
               </div>
               <div className="replay-fact">
                 <small>{isSell ? "매도일" : "패스한 날"}</small>

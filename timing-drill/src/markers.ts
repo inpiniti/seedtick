@@ -2,7 +2,7 @@ import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
 import { THEME_PALETTES, type ThemePalette } from "./theme";
 import type { DecisionResult } from "./types";
 
-/** 매수·매도(또는 패스) 지점을 차트 마커로 만든다. 게임·리플레이가 함께 쓴다. */
+/** 매수·매도(또는 패스) 지점을 차트 마커로 만든다. 게임·내 기록이 함께 쓴다. */
 export function buildResultMarkers(
   result: DecisionResult,
   palette: ThemePalette = THEME_PALETTES.light,

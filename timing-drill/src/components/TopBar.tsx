@@ -172,7 +172,7 @@ export function TopBar({
             }
             onClick={onOpenReplay}
           >
-            리플레이
+            내 기록
           </a>
           <button
             type="button"

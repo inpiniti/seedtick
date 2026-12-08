@@ -14,7 +14,7 @@ const EUROPEAN_MARKETS: Market[] = ["DE", "GB", "FR", "CH", "NL", "IT", "ES", "S
 const OCEANIAN_MARKETS: Market[] = ["AU", "NZ"];
 const AMERICAS_MARKETS: Market[] = ["CA", "BR", "MX"];
 
-/** 시장 뱃지 색상 클래스. 게임 화면과 리플레이 화면이 같은 토큰을 쓴다. */
+/** 시장 뱃지 색상 클래스. 게임 화면과 내 기록 화면이 같은 토큰을 쓴다. */
 export function marketBadgeClass(market: Market | undefined): string {
   if (!market) return "hidden";
   if (market === "KR") return "kr";
