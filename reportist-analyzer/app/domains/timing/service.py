@@ -46,7 +46,11 @@ from app.domains.timing.models import (
     LeaderboardResponse,
     LeaderboardStats,
     Market,
+    MatchGrade,
+    MyProfileResponse,
     MyRank,
+    NicknameCheckResponse,
+    NicknameRecoveryResponse,
     PlayerGroupStat,
     PlayerLevelB,
     PlayerModeStat,
@@ -55,13 +59,34 @@ from app.domains.timing.models import (
     PlayerSummary,
     PlayerTrendPoint,
     PlayerYearStat,
+    RankProfile,
     RecordResponse,
     RoundCreated,
     RoundIdentity,
+    TierLeaderboardEntry,
+    TierLeaderboardResponse,
+    TierPreview,
+    TierUpdate,
     TimingBar,
     TimingMode,
     TimingRecord,
     ViewResponse,
+)
+from app.domains.timing.ranking import (
+    PlayerRating,
+    apply_abandon,
+    apply_match,
+    band_ceiling,
+    band_floor,
+    generate_recovery_code,
+    is_default_nickname,
+    preview_match,
+    recovery_hash,
+    tier_of_rating,
+    verify_recovery_code,
+)
+from app.domains.timing.ranking import (
+    match_grade as grade_of_match,
 )
 from app.domains.timing.session import (
     first_52w_index,
@@ -217,6 +242,8 @@ class TimingService:
         self._game_tokens: dict[str, str] = {}
         self._local_records: list[dict] = []
         self._local_round_logs: list[dict] = []
+        # Supabase 미설정 환경에서도 누적 티어 흐름을 시험할 수 있는 인메모리 폴백.
+        self._local_players: list[dict] = []
         self._chart = ChartService()
 
     # ── 데이터 수집 ──────────────────────────────────────────────────
@@ -371,6 +398,324 @@ class TimingService:
             game=self._session_of(state),
         )
 
+    # ── 누적 티어 헬퍼 ────────────────────────────────────────────────
+    @staticmethod
+    def _player_rating(row: dict) -> PlayerRating:
+        return PlayerRating(
+            rating=int(row.get("rating") or 0),
+            tier=str(row.get("tier") or tier_of_rating(int(row.get("rating") or 0))),  # type: ignore[arg-type]
+            win_streak=int(row.get("win_streak") or 0),
+            max_win_streak=int(row.get("max_win_streak") or 0),
+            games_played=int(row.get("games_played") or 0),
+            wins=int(row.get("wins") or 0),
+            demotion_shield=int(row.get("demotion_shield") or 0),
+        )
+
+    @staticmethod
+    def _rating_changes(state: PlayerRating, row: dict | None = None) -> dict:
+        previous_peak = int((row or {}).get("peak_rating") or 0)
+        peak_rating = max(previous_peak, state.rating)
+        return {
+            "rating": state.rating,
+            "tier": state.tier,
+            "win_streak": state.win_streak,
+            "max_win_streak": state.max_win_streak,
+            "games_played": state.games_played,
+            "wins": state.wins,
+            "demotion_shield": state.demotion_shield,
+            "peak_rating": peak_rating,
+            "peak_tier": tier_of_rating(peak_rating),
+        }
+
+    def _find_player_by_client(self, client_id: str | None) -> dict | None:
+        if not client_id:
+            return None
+        row = supabase_repo.get_timing_player_by_client(client_id)
+        if row is None:
+            row = next((item for item in self._local_players if item.get("client_id") == client_id), None)
+        return row
+
+    def _find_player_by_nickname(self, nickname: str) -> dict | None:
+        row = supabase_repo.get_timing_player_by_nickname(nickname)
+        if row is None:
+            target = nickname.casefold()
+            row = next(
+                (item for item in self._local_players if str(item.get("nickname") or "").casefold() == target),
+                None,
+            )
+        return row
+
+    def _save_player(self, row: dict, changes: dict) -> dict:
+        """플레이어 상태를 갱신한다. 연결된 저장소가 없으면 로컬 사본만 갱신한다."""
+        is_local = any(item is row for item in self._local_players)
+        if is_local:
+            row.update(changes)
+            return row
+        updated = supabase_repo.update_timing_player(str(row["player_id"]), changes)
+        if updated:
+            row.update(changes)
+            return row
+        if not supabase_repo.is_connected():
+            # DB 연결은 없는데 객체만 넘어온 경우(테스트 더블) 로컬로 편입한다.
+            self._local_players.append({**row, **changes})
+            return self._local_players[-1]
+        row.update(changes)
+        return row
+
+    def _create_player(self, nickname: str, client_id: str) -> tuple[dict, str]:
+        code = generate_recovery_code()
+        row = {
+            "player_id": uuid.uuid4().hex,
+            "client_id": client_id,
+            "nickname": nickname,
+            "rating": 0,
+            "tier": "브론즈",
+            "peak_rating": 0,
+            "peak_tier": "브론즈",
+            "win_streak": 0,
+            "max_win_streak": 0,
+            "games_played": 0,
+            "wins": 0,
+            "demotion_shield": 0,
+            "active_game_id": None,
+            "active_game_trades": 0,
+            "recovery_hash": recovery_hash(code),
+        }
+        created = supabase_repo.insert_timing_player(row)
+        if created is None:
+            self._local_players.append(row)
+            created = row
+        return created, code
+
+    def _all_players(self) -> list[dict]:
+        rows = supabase_repo.list_timing_players(100)
+        if not rows:
+            rows = list(self._local_players)
+        return rows
+
+    def _tier_rank(self, player_id: str, rows: list[dict] | None = None) -> int | None:
+        ordered = rows if rows is not None else self._all_players()
+        ordered = sorted(
+            ordered,
+            key=lambda row: (-int(row.get("rating") or 0), -int(row.get("wins") or 0)),
+        )
+        for index, row in enumerate(ordered):
+            if str(row.get("player_id")) == player_id:
+                return index + 1
+        return None
+
+    def _profile_of(self, row: dict | None, recovery_code: str | None = None) -> RankProfile:
+        players = self._all_players()
+        if row is None:
+            bronze_ceiling = band_ceiling("브론즈") or 99
+            return RankProfile(
+                registered=False,
+                tier="브론즈",
+                rating=0,
+                lp_in_tier=0,
+                lp_to_next=bronze_ceiling + 1,
+                tier_floor=0,
+                tier_rank=None,
+                total_players=len(players),
+            )
+        rating = int(row.get("rating") or 0)
+        tier = str(row.get("tier") or tier_of_rating(rating))  # type: ignore[arg-type]
+        floor = band_floor(tier)  # type: ignore[arg-type]
+        ceiling = band_ceiling(tier)  # type: ignore[arg-type]
+        at_risk = floor > 0 and rating == floor and int(row.get("demotion_shield") or 0) == 0
+        return RankProfile(
+            registered=True,
+            nickname=str(row.get("nickname") or ""),
+            tier=tier,  # type: ignore[arg-type]
+            rating=rating,
+            lp_in_tier=max(0, rating - floor),
+            lp_to_next=None if ceiling is None else ceiling + 1 - rating,
+            tier_floor=floor,
+            peak_tier=str(row.get("peak_tier") or tier),  # type: ignore[arg-type]
+            win_streak=int(row.get("win_streak") or 0),
+            max_win_streak=int(row.get("max_win_streak") or 0),
+            games_played=int(row.get("games_played") or 0),
+            wins=int(row.get("wins") or 0),
+            at_risk=at_risk,
+            tier_rank=self._tier_rank(str(row.get("player_id")), players),
+            total_players=len(players),
+            recovery_code=recovery_code,
+        )
+
+    def _tier_update_of(
+        self,
+        before: PlayerRating,
+        outcome,
+        row: dict,
+        rank: int | None,
+    ) -> TierUpdate:
+        after = outcome.after
+        floor = band_floor(after.tier)
+        ceiling = band_ceiling(after.tier)
+        return TierUpdate(
+            grade=outcome.grade,
+            tier_before=before.tier,
+            tier_after=after.tier,
+            rating_before=before.rating,
+            rating_after=after.rating,
+            lp_delta=outcome.lp_delta,
+            lp_chips=outcome.breakdown.chips(),
+            lp_in_tier=max(0, after.rating - floor),
+            lp_to_next=None if ceiling is None else ceiling + 1 - after.rating,
+            tier_floor=floor,
+            total_players=len(self._all_players()),
+            win_streak=after.win_streak,
+            max_win_streak=after.max_win_streak,
+            promoted=outcome.promoted,
+            demoted=outcome.demoted,
+            at_risk=bool(
+                outcome.at_risk
+                or (floor > 0 and after.rating == floor and after.demotion_shield == 0)
+            ),
+            peak_tier=str(row.get("peak_tier") or after.tier),  # type: ignore[arg-type]
+            games_played=after.games_played,
+            wins=after.wins,
+            tier_rank=rank,
+        )
+
+    # ── 누적 티어 공개 API ────────────────────────────────────────────
+    def nickname_check(self, nickname: str, client_id: str | None = None) -> NicknameCheckResponse:
+        """닉네임 사용 가능 여부. 같은 기기의 내 닉네임은 사용 가능으로 본다."""
+        name = normalize_nickname(nickname)
+        if is_default_nickname(name):
+            return NicknameCheckResponse(
+                available=False,
+                reason="디폴트 닉네임으로는 티어가 쌓이지 않아요. 다른 이름을 입력해 주세요.",
+                is_default=True,
+            )
+        if len(name) < 2:
+            return NicknameCheckResponse(
+                available=False,
+                reason="닉네임은 2자 이상 입력해 주세요.",
+            )
+        row = self._find_player_by_nickname(name)
+        if row is None or str(row.get("client_id") or "") == str(client_id or ""):
+            return NicknameCheckResponse(available=True)
+        return NicknameCheckResponse(
+            available=False,
+            reason="이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.",
+        )
+
+    def my_profile(self, client_id: str | None) -> MyProfileResponse:
+        """이 기기에 연결된 누적 랭크. 미등록 기기는 registered=False."""
+        return MyProfileResponse(profile=self._profile_of(self._find_player_by_client(client_id)))
+
+    def tier_leaderboard(
+        self, client_id: str | None = None, limit: int = 100
+    ) -> TierLeaderboardResponse:
+        """누적 LP 기준 티어 순위표."""
+        players = sorted(
+            self._all_players(),
+            key=lambda row: (-int(row.get("rating") or 0), -int(row.get("wins") or 0)),
+        )
+        entries: list[TierLeaderboardEntry] = []
+        for index, row in enumerate(players[: max(1, min(limit, 200))]):
+            rating = int(row.get("rating") or 0)
+            tier = tier_of_rating(rating)
+            floor = band_floor(tier)
+            entries.append(
+                TierLeaderboardEntry(
+                    rank=index + 1,
+                    nickname=str(row.get("nickname") or "아무개"),
+                    tier=tier,
+                    rating=rating,
+                    lp_in_tier=max(0, rating - floor),
+                    win_streak=int(row.get("win_streak") or 0),
+                    games_played=int(row.get("games_played") or 0),
+                    wins=int(row.get("wins") or 0),
+                    peak_tier=str(row.get("peak_tier") or tier_of_rating(int(row.get("peak_rating") or 0))),  # type: ignore[arg-type]
+                    is_mine=bool(client_id) and str(row.get("client_id") or "") == str(client_id),
+                )
+            )
+        return TierLeaderboardResponse(entries=entries, total=len(players))
+
+    def recover_nickname(
+        self, nickname: str, recovery_code: str, client_id: str | None = None
+    ) -> NicknameRecoveryResponse:
+        """복구 코드로 닉네임의 누적 티어를 새 기기에 다시 연결한다."""
+        name = normalize_nickname(nickname)
+        row = self._find_player_by_nickname(name)
+        if row is None or not verify_recovery_code(recovery_code, row.get("recovery_hash")):
+            return NicknameRecoveryResponse(
+                ok=False,
+                message="닉네임 또는 복구 코드가 맞지 않아요.",
+            )
+        if client_id:
+            current = self._find_player_by_client(client_id)
+            if current is not None and str(current.get("player_id")) != str(row.get("player_id")):
+                return NicknameRecoveryResponse(
+                    ok=False,
+                    message="이 기기에는 이미 다른 닉네임이 연결돼 있어요. 먼저 그 닉네임을 정리해 주세요.",
+                )
+            if str(row.get("client_id") or "") != client_id:
+                self._save_player(row, {"client_id": client_id})
+        return NicknameRecoveryResponse(
+            ok=True,
+            message="누적 티어를 이 기기에 다시 연결했어요.",
+            profile=self._profile_of(row),
+        )
+
+    def _pending_preview(
+        self,
+        before: PlayerRating,
+        grade: MatchGrade,
+        years: ChallengeYears,
+        conflict: bool = False,
+    ) -> TierPreview:
+        outcome = preview_match(before, grade, years)
+        if conflict:
+            message = "이미 사용 중인 닉네임이에요. 다른 이름을 정하면 티어를 반영할 수 있어요."
+        elif outcome.lp_delta >= 0:
+            message = (
+                "아무개 상태에서는 티어가 쌓이지 않아요. 닉네임을 정하면 "
+                f"이번 판 승리(+{outcome.lp_delta} LP)부터 티어가 이어져요."
+            )
+        else:
+            message = (
+                "아무개 상태에서는 티어가 쌓이지 않아요. "
+                "닉네임을 정하면 지금부터 티어와 전적이 계속 따라다녀요."
+            )
+        return TierPreview(
+            message=message,
+            tier_before=before.tier,
+            rating_before=before.rating,
+            lp_delta=outcome.lp_delta,
+            tier_after=outcome.after.tier,
+            grade=grade,
+        )
+
+    def _register_active_game(self, client_id: str, game_id: str) -> None:
+        """새 챌린지 시작 시 중도 포기 페널티를 적용하고 활성 게임을 갱신한다."""
+        row = self._find_player_by_client(client_id)
+        if row is None:
+            return
+        active = row.get("active_game_id")
+        if active and active != game_id and int(row.get("active_game_trades") or 0) >= 1:
+            after = apply_abandon(self._player_rating(row))
+            changes = self._rating_changes(after, row)
+            changes.update({"active_game_id": game_id, "active_game_trades": 0})
+            self._save_player(row, changes)
+        elif active != game_id:
+            self._save_player(row, {"active_game_id": game_id, "active_game_trades": 0})
+
+    def _note_game_trade(self, game: dict | None, is_sell: bool) -> None:
+        """매도 확정 1건을 활성 게임의 거래 수에 더한다(중도 포기 판정용)."""
+        if not game or not is_sell:
+            return
+        client_id = game.get("client_id")
+        gid = game.get("gid")
+        if not client_id or not gid:
+            return
+        row = self._find_player_by_client(client_id)
+        if row is None or row.get("active_game_id") != gid:
+            return
+        self._save_player(row, {"active_game_trades": int(row.get("active_game_trades") or 0) + 1})
+
     def start_game(
         self, years: ChallengeYears, mode: TimingMode, client_id: str | None = None
     ) -> GameSession:
@@ -417,6 +762,8 @@ class TimingService:
         }
         token = issue_game_token(payload)
         self._game_tokens[payload["gid"]] = token
+        if client_id:
+            self._register_active_game(client_id, payload["gid"])
         return self._session_from(payload, token)
 
     async def benchmark(self, years: ChallengeYears = 10) -> BenchmarkResponse:
@@ -948,6 +1295,7 @@ class TimingService:
         state.cursor = state.end_idx
         state.last_accessed_at = time.monotonic()
         self._apply_result_to_game(state, result)
+        self._note_game_trade(state.game, is_sell)
         self._save_round_log(state, result, idx)
         # 종료된 라운드는 복원 대상이 아니다. 남아 있으면 재시작 후 죽은 라운드가 부활한다.
         supabase_repo.delete_timing_active_round(state.round_id)
@@ -1164,6 +1512,40 @@ class TimingService:
             client_id=row.get("client_id"),
         )
 
+    def _record_response(
+        self, row: dict, years: ChallengeYears, game_id: str
+    ) -> RecordResponse:
+        """기존 기록을 응답으로 변환한다. 티어 반영 내역이 있으면 함께 돌려준다."""
+        tier_update: TierUpdate | None = None
+        if bool(row.get("tier_applied")) and row.get("rating_after") is not None:
+            before = PlayerRating(
+                rating=int(row.get("rating_before") or 0),
+                tier=str(row.get("tier_before") or row.get("tier") or "브론즈"),  # type: ignore[arg-type]
+            )
+            after = PlayerRating(
+                rating=int(row.get("rating_after") or 0),
+                tier=str(row.get("tier") or "브론즈"),  # type: ignore[arg-type]
+            )
+            grade = str(row.get("match_grade") or "승리")
+            tier_update = TierUpdate(
+                grade=grade,  # type: ignore[arg-type]
+                tier_before=before.tier,
+                tier_after=after.tier,
+                rating_before=before.rating,
+                rating_after=after.rating,
+                lp_delta=int(row.get("lp_delta") or 0),
+                win_streak=int(row.get("win_streak") or 0),
+                max_win_streak=int(row.get("max_win_streak") or 0),
+                promoted=bool(row.get("promoted")),
+                demoted=bool(row.get("demoted")),
+                at_risk=bool(row.get("at_risk")),
+            )
+        return RecordResponse(
+            record=self._to_record(row),
+            my_rank=self.leaderboard(years, "all", game_id).me,
+            tier_update=tier_update,
+        )
+
     async def save_record(self, game_token: str, nickname: str) -> RecordResponse:
         """완주한 게임을 기록한다. 서명된 상태만 믿고 수익률은 서버가 다시 계산한다."""
         game = verify_game_token(game_token)
@@ -1178,19 +1560,69 @@ class TimingService:
         if existing is None:
             existing = next((row for row in self._local_records if row["game_id"] == gid), None)
         if existing is not None:
-            return RecordResponse(
-                record=self._to_record(existing),
-                my_rank=self.leaderboard(years, "all", gid).me,
-            )
+            return self._record_response(existing, years, gid)
 
         benchmark = await self.benchmark(years)
         initial = int(game["initial"])
         capital = int(game["capital"])
         total_return = round((capital / initial - 1) * 100, 2) if initial > 0 else 0.0
+        excess = excess_cagr_pct(total_return, benchmark.return_pct, years)
         is_win = total_return > benchmark.return_pct
+        grade = grade_of_match(is_win, excess, total_return)
+
+        # 닉네임을 등록한 기기면 기존 랭크가 이어진다. 디폴트면 티어 반영을 보류한다.
+        player_row = self._find_player_by_client(game.get("client_id"))
+        name = normalize_nickname(nickname)
+        effective_name = str(player_row.get("nickname")) if player_row else name
+        is_default = is_default_nickname(effective_name)
+        tier_update: TierUpdate | None = None
+        pending_preview: TierPreview | None = None
+        recovery_code: str | None = None
+        ranking_fields: dict = {
+            "player_id": None,
+            "match_grade": grade,
+            "rating_before": 0,
+            "rating_after": 0,
+            "lp_delta": 0,
+            "tier_applied": False,
+        }
+        if not is_default:
+            conflict = False
+            if player_row is None:
+                conflict = self._find_player_by_nickname(effective_name) is not None
+                if not conflict and game.get("client_id"):
+                    player_row, recovery_code = self._create_player(effective_name, str(game["client_id"]))
+            if player_row is not None:
+                before = self._player_rating(player_row)
+                outcome = apply_match(before, grade, years)
+                changes = self._rating_changes(outcome.after, player_row)
+                changes.update({"active_game_id": None, "active_game_trades": 0})
+                updated = self._save_player(player_row, changes)
+                player_id = str(updated.get("player_id") or "")
+                ranking_fields.update(
+                    player_id=updated.get("player_id"),
+                    rating_before=before.rating,
+                    rating_after=outcome.after.rating,
+                    lp_delta=outcome.lp_delta,
+                    tier_applied=True,
+                    promoted=outcome.promoted,
+                    demoted=outcome.demoted,
+                    at_risk=outcome.at_risk,
+                    win_streak=outcome.after.win_streak,
+                    max_win_streak=outcome.after.max_win_streak,
+                    tier_before=before.tier,
+                )
+                tier_update = self._tier_update_of(
+                    before, outcome, updated, self._tier_rank(player_id)
+                )
+            else:
+                pending_preview = self._pending_preview(PlayerRating(), grade, years, conflict=True)
+        else:
+            pending_preview = self._pending_preview(PlayerRating(), grade, years)
+
         row = {
             "game_id": gid,
-            "nickname": normalize_nickname(nickname),
+            "nickname": effective_name,
             "challenge_years": years,
             "target_days": int(game["target"]),
             "cumulative_days": int(game["days"]),
@@ -1234,6 +1666,7 @@ class TimingService:
             "pause_count": int(game.get("pause_count") or 0),
             "play_duration_sec": max(0, int(time.time()) - int(game.get("iat") or time.time())),
             "client_id": game.get("client_id"),
+            **ranking_fields,
         }
         saved = supabase_repo.insert_timing_record(row)
         if saved is None:
@@ -1246,32 +1679,92 @@ class TimingService:
         return RecordResponse(
             record=self._to_record(saved),
             my_rank=self.leaderboard(years, "all", gid).me,
+            tier_update=tier_update,
+            pending_tier_preview=pending_preview,
+            recovery_code=recovery_code,
         )
 
     async def update_nickname(
         self, game_id: str, game_token: str, nickname: str
     ) -> RecordResponse:
-        """완주 기록의 닉네임만 수정한다 (토큰의 game_id와 경로가 같아야 한다)."""
+        """닉네임을 등록·변경하고, 보류된 티어를 1회만 소급 반영한다."""
         game = verify_game_token(game_token)
         if game is None or game["gid"] != game_id:
             raise GameSessionExpiredError("게임 세션이 일치하지 않아요. 새로고침 뒤 다시 시도해 주세요.")
         name = normalize_nickname(nickname)
+        if is_default_nickname(name):
+            raise ValueError("디폴트 닉네임은 사용할 수 없어요. 다른 이름을 입력해 주세요.")
+        if len(name) < 2:
+            raise ValueError("닉네임은 2자 이상 입력해 주세요.")
+
         row = supabase_repo.get_timing_record(game_id) if supabase_repo.is_connected() else None
         local = next((item for item in self._local_records if item["game_id"] == game_id), None)
-        if row is None and local is None:
+        base = row or local
+        if base is None:
             raise ValueError("기록을 찾지 못했어요. 먼저 완주 기록을 남겨 주세요.")
-        if local is not None:
-            local["nickname"] = name
+        source: dict = row or local or {}  # type: ignore[assignment]
+
+        client_id = str(game.get("client_id") or source.get("client_id") or f"rec-{game_id}")
+        player = self._find_player_by_client(client_id)
+        recovery_code: str | None = None
+        if player is None:
+            taken = self._find_player_by_nickname(name)
+            if taken is not None and str(taken.get("client_id")) != client_id:
+                raise ValueError("이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.")
+            player, recovery_code = self._create_player(name, client_id)
+        elif str(player.get("nickname") or "").casefold() != name.casefold():
+            taken = self._find_player_by_nickname(name)
+            if taken is not None and str(taken.get("player_id")) != str(player.get("player_id")):
+                raise ValueError("이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.")
+            player = self._save_player(player, {"nickname": name})
+
+        changes: dict = {"nickname": name}
+        tier_update: TierUpdate | None = None
+        if not bool(source.get("tier_applied")):
+            years = int(source.get("challenge_years") or 3)  # type: ignore[arg-type]
+            grade = str(source.get("match_grade") or "")
+            if grade not in ("압승", "대승", "우수", "승리", "석패", "패배", "완패"):
+                grade = grade_of_match(
+                    bool(source.get("is_win")),
+                    float(source.get("excess_cagr_pct") or 0),
+                    float(source.get("total_return_pct") or 0),
+                )
+            before = self._player_rating(player)
+            outcome = apply_match(before, grade, years)  # type: ignore[arg-type]
+            updated = self._save_player(player, self._rating_changes(outcome.after, player))
+            player_id = str(updated.get("player_id") or "")
+            changes.update(
+                player_id=updated.get("player_id"),
+                match_grade=grade,
+                rating_before=before.rating,
+                rating_after=outcome.after.rating,
+                lp_delta=outcome.lp_delta,
+                tier_applied=True,
+                promoted=outcome.promoted,
+                demoted=outcome.demoted,
+                at_risk=outcome.at_risk,
+                win_streak=outcome.after.win_streak,
+                max_win_streak=outcome.after.max_win_streak,
+                tier_before=before.tier,
+            )
+            tier_update = self._tier_update_of(
+                before, outcome, updated, self._tier_rank(player_id)
+            )
+        else:
+            tier_update = self._record_response(source, int(source.get("challenge_years") or 3), game_id).tier_update  # type: ignore[arg-type]
+
+        for target in (row, local):
+            if target is not None:
+                target.update(changes)
         if row is not None:
-            updated = supabase_repo.update_timing_nickname(game_id, name)
-            if updated:
-                row = updated
-            else:
-                row["nickname"] = name
-        record = self._to_record(row or local or {})
+            saved = supabase_repo.update_timing_record_ranking(game_id, changes) or row
+        else:
+            saved = local or {}
         return RecordResponse(
-            record=record,
-            my_rank=self.leaderboard(record.challenge_years, "all", game_id).me,
+            record=self._to_record(saved),
+            my_rank=self.leaderboard(int(source.get("challenge_years") or 3), "all", game_id).me,  # type: ignore[arg-type]
+            tier_update=tier_update,
+            recovery_code=recovery_code,
         )
 
     def leaderboard(
@@ -1544,6 +2037,7 @@ class TimingService:
         note: str | None = None
         if count and level_a_count == 0:
             note = "예전에 남긴 기록이라 세부 매매 지표가 없어요. 다음 완주부터 쌓여요."
+        rank_profile = self._profile_of(self._find_player_by_nickname(name)) if count else None
         return PlayerStatsResponse(
             nickname=name,
             summary=summary,
@@ -1553,6 +2047,7 @@ class TimingService:
             scatter=points,
             recent=list(reversed(points[-8:])),
             level_b=level_b,
+            rank_profile=rank_profile,
             note=note,
         )
 

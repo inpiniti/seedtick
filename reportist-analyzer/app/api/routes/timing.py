@@ -18,6 +18,10 @@ from app.domains.timing.models import (
     GameStartRequest,
     LeaderboardPeriod,
     LeaderboardResponse,
+    MyProfileResponse,
+    NicknameCheckResponse,
+    NicknameRecoveryRequest,
+    NicknameRecoveryResponse,
     PauseRequest,
     PlayerStatsResponse,
     RecordCreateRequest,
@@ -25,6 +29,7 @@ from app.domains.timing.models import (
     RecordUpdateRequest,
     RoundCreated,
     RoundRequest,
+    TierLeaderboardResponse,
     ViewResponse,
 )
 from app.domains.timing.service import timing_service
@@ -191,6 +196,47 @@ async def get_leaderboard(
         return timing_service.leaderboard(years, period, game_id)  # type: ignore[arg-type]
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"순위표를 불러오지 못했어요: {exc}") from exc
+
+
+@router.get(
+    "/rank/me",
+    response_model=MyProfileResponse,
+    summary="기기에 연결된 누적 티어 프로필",
+)
+async def get_my_rank(client_id: str | None = None) -> MyProfileResponse:
+    return timing_service.my_profile(client_id)
+
+
+@router.get(
+    "/rank/leaderboard",
+    response_model=TierLeaderboardResponse,
+    summary="누적 LP 기준 티어 순위표",
+)
+async def get_tier_leaderboard(
+    client_id: str | None = None,
+    limit: int = 100,
+) -> TierLeaderboardResponse:
+    return timing_service.tier_leaderboard(client_id, limit)
+
+
+@router.get(
+    "/nickname/check",
+    response_model=NicknameCheckResponse,
+    summary="닉네임 사용 가능 여부",
+)
+async def check_nickname(nickname: str, client_id: str | None = None) -> NicknameCheckResponse:
+    return timing_service.nickname_check(nickname, client_id)
+
+
+@router.post(
+    "/nickname/recover",
+    response_model=NicknameRecoveryResponse,
+    summary="복구 코드로 닉네임 누적 티어를 새 기기에 연결",
+)
+async def recover_nickname(request: NicknameRecoveryRequest) -> NicknameRecoveryResponse:
+    return timing_service.recover_nickname(
+        request.nickname, request.recovery_code, request.client_id
+    )
 
 
 @router.get(

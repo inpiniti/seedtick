@@ -57,6 +57,12 @@ def service(monkeypatch):
     monkeypatch.setattr(supabase_repo, "insert_timing_record", lambda row: None)
     monkeypatch.setattr(supabase_repo, "get_timing_record", lambda game_id: None)
     monkeypatch.setattr(supabase_repo, "list_timing_records", lambda years, since=None: [])
+    monkeypatch.setattr(supabase_repo, "get_timing_player_by_client", lambda client_id: None)
+    monkeypatch.setattr(supabase_repo, "get_timing_player_by_nickname", lambda nickname: None)
+    monkeypatch.setattr(supabase_repo, "insert_timing_player", lambda row: None)
+    monkeypatch.setattr(supabase_repo, "update_timing_player", lambda player_id, changes: None)
+    monkeypatch.setattr(supabase_repo, "list_timing_players", lambda limit=100: [])
+    svc._local_players.clear()
     return svc
 
 
@@ -148,3 +154,95 @@ async def test_incomplete_game_cannot_be_recorded(service):
         await service.save_record(session.game_token, "아무개")
     with pytest.raises(ValueError):
         await service.save_record(issue_game_token({**verify_game_token(session.game_token), "gid": "hack"}), "아무개")
+
+
+@pytest.mark.asyncio
+async def test_registered_player_accumulates_tier_across_games(service):
+    first_game = service.start_game(years=1, mode="1s", client_id="device-tier")
+    first = await service.save_record(
+        completed_token(first_game, capital=13_000_000), "티어장인"
+    )
+    assert first.record.nickname == "티어장인"
+    assert first.tier_update is not None
+    assert first.tier_update.tier_after == "브론즈"
+    assert first.tier_update.lp_delta > 0
+    assert first.recovery_code and first.recovery_code.startswith("TD-")
+    assert first.pending_tier_preview is None
+
+    second_game = service.start_game(years=1, mode="1s", client_id="device-tier")
+    second = await service.save_record(
+        completed_token(second_game, capital=14_000_000), "무시되는이름"
+    )
+    assert second.record.nickname == "티어장인"  # 기기에 연결된 이름이 우선한다.
+    assert second.tier_update is not None
+    assert second.tier_update.games_played == 2
+    assert second.tier_update.rating_after > first.tier_update.rating_after
+
+    profile = service.my_profile("device-tier").profile
+    assert profile.registered is True
+    assert profile.nickname == "티어장인"
+    assert profile.games_played == 2
+    assert profile.wins == 2
+
+    board = service.tier_leaderboard("device-tier")
+    assert board.total == 1
+    assert board.entries[0].nickname == "티어장인"
+    assert board.entries[0].is_mine is True
+
+    assert service.nickname_check("티어장인", "device-tier").available is True
+    assert service.nickname_check("티어장인", "other-device").available is False
+    assert service.nickname_check("아무개", "other-device").is_default is True
+
+
+@pytest.mark.asyncio
+async def test_default_nickname_preview_then_register_and_recover(service):
+    session = service.start_game(years=1, mode="1s", client_id="device-default")
+    saved = await service.save_record(
+        completed_token(session, capital=13_000_000), "아무개"
+    )
+    assert saved.record.nickname == "아무개"
+    assert saved.tier_update is None
+    assert saved.pending_tier_preview is not None
+    assert saved.pending_tier_preview.lp_delta > 0
+    assert service.my_profile("device-default").profile.registered is False
+
+    registered = await service.update_nickname(session.game_id, completed_token(session, capital=13_000_000), "드릴마스터")
+    assert registered.record.nickname == "드릴마스터"
+    assert registered.tier_update is not None
+    assert registered.tier_update.rating_after > 0
+    assert registered.recovery_code is not None
+
+    profile = service.my_profile("device-default").profile
+    assert profile.registered is True
+    assert profile.nickname == "드릴마스터"
+    assert profile.rating == registered.tier_update.rating_after
+
+    recovered = service.recover_nickname(
+        "드릴마스터", registered.recovery_code, "device-new"
+    )
+    assert recovered.ok is True
+    assert recovered.profile is not None
+    assert recovered.profile.rating == profile.rating
+    assert service.my_profile("device-new").profile.registered is True
+    assert service.my_profile("device-default").profile.registered is False
+
+    wrong = service.recover_nickname("드릴마스터", "TD-000000-X", "device-other")
+    assert wrong.ok is False
+
+
+@pytest.mark.asyncio
+async def test_duplicate_nickname_is_not_applied(service):
+    owner = service.start_game(years=1, mode="1s", client_id="device-owner")
+    await service.save_record(completed_token(owner, capital=13_000_000), "중복닉")
+
+    other = service.start_game(years=1, mode="1s", client_id="device-other")
+    other_saved = await service.save_record(
+        completed_token(other, capital=13_000_000), "중복닉"
+    )
+    assert other_saved.tier_update is None
+    assert other_saved.pending_tier_preview is not None
+    assert "이미 사용 중" in other_saved.pending_tier_preview.message
+    with pytest.raises(ValueError, match="이미 사용 중"):
+        await service.update_nickname(
+            other.game_id, completed_token(other, capital=13_000_000), "중복닉"
+        )

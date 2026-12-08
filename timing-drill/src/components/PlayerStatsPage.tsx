@@ -3,6 +3,7 @@ import { fetchPlayerStats } from "../api";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { tierClass } from "../tier";
 import type { ChallengeYears, PlayerStatsResponse } from "../types";
+import { RankProfileCard } from "./RankProfileCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { BarCompareChart, ScatterChart, TierDistribution, TrendChart } from "./PlayerCharts";
 
@@ -185,6 +186,10 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
 
           {summary.records > 0 && (
             <>
+              {data.rank_profile?.registered && (
+                <RankProfileCard profile={data.rank_profile} heading="누적 티어" className="ps-rank" />
+              )}
+
               <div className="ps-kpis">
                 <div className="ps-kpi">
                   <span>완주</span>

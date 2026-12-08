@@ -899,6 +899,97 @@ class SupabaseRepo:
             logger.warning(f"[Supabase] timing_records 닉네임 조회 실패 ({nickname}): {e}")
             return []
 
+    # ── 타이밍 드릴 누적 티어(플레이어) ────────────────────────────
+    def get_timing_player_by_client(self, client_id: str) -> dict | None:
+        if not self._client or not client_id:
+            return None
+        try:
+            res = (
+                self._client.table("timing_players")
+                .select("*")
+                .eq("client_id", client_id)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_players 기기 조회 실패: {e}")
+            return None
+
+    def get_timing_player_by_nickname(self, nickname: str) -> dict | None:
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_players")
+                .select("*")
+                .ilike("nickname", nickname)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_players 닉네임 조회 실패 ({nickname}): {e}")
+            return None
+
+    def insert_timing_player(self, row: dict) -> dict | None:
+        if not self._client:
+            return None
+        try:
+            res = self._client.table("timing_players").insert(row).execute()
+            return (res.data or [row])[0]
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_players 저장 실패 ({row.get('nickname')}): {e}")
+            return None
+
+    def update_timing_player(self, player_id: str, changes: dict) -> dict | None:
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_players")
+                .update(changes)
+                .eq("player_id", player_id)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_players 갱신 실패 ({player_id}): {e}")
+            return None
+
+    def list_timing_players(self, limit: int = 100) -> list[dict]:
+        if not self._client:
+            return []
+        try:
+            res = (
+                self._client.table("timing_players")
+                .select("*")
+                .order("rating", desc=True)
+                .order("wins", desc=True)
+                .limit(max(1, min(limit, 500)))
+                .execute()
+            )
+            return res.data or []
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_players 랭킹 조회 실패: {e}")
+            return []
+
+    def update_timing_record_ranking(self, game_id: str, changes: dict) -> dict | None:
+        """완주 기록에 티어 반영 결과를 기록한다(중복 반영 방지 포함)."""
+        if not self._client:
+            return None
+        try:
+            res = (
+                self._client.table("timing_records")
+                .update(changes)
+                .eq("game_id", game_id)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.warning(f"[Supabase] timing_records 랭킹 갱신 실패 ({game_id}): {e}")
+            return None
+
     # ── 타이밍 드릴 라운드 단위 로그 (Level B) ──────────────────────
     def insert_timing_round_log(self, row: dict) -> dict | None:
         """해답 공개 직후 1라운드 1행 저장. 재시도로 중복돼도 round_id로 덮어쓴다."""

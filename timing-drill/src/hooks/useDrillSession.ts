@@ -5,6 +5,7 @@ import {
   createRound,
   decide,
   fetchBenchmarks,
+  fetchMyRankProfile,
   isRoundAlreadyEnded,
   isRoundLost,
   isSessionExpired,
@@ -38,6 +39,7 @@ import type {
   ChallengeYears,
   DecisionResult,
   GameSession,
+  RankProfile,
   RecordResponse,
   RoundCreated,
   RoundSummary,
@@ -194,6 +196,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const [record, setRecord] = useState<RecordResponse | null>(null);
   const [recordBusy, setRecordBusy] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
+  const [rankProfile, setRankProfile] = useState<RankProfile | null>(null);
 
   const [shutterOutcome, setShutterOutcome] = useState<ShutterOutcome>("success");
   const [fx, setFx] = useState<FxEvent | null>(null);
@@ -542,7 +545,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       try {
         const saved = await saveRecord(token, name);
         setRecord(saved);
-        setNickname(name.trim() || "아무개");
+        setNickname(saved.record.nickname);
       } catch (err) {
         setRecordError(messageOf(err));
       } finally {
@@ -551,6 +554,26 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     },
     [setNickname],
   );
+
+  const refreshRankProfile = useCallback(async () => {
+    try {
+      const clientId = await getClientId();
+      const res = await fetchMyRankProfile(clientId);
+      setRankProfile(res.profile);
+    } catch {
+      // 랭크 UI는 보조 정보라 조회 실패 시 기존 값을 유지한다.
+    }
+  }, []);
+
+  // 기기 랭크는 최초 진입, 새 게임, 티어 반영, 닉네임 복구 시 갱신한다.
+  useEffect(() => {
+    void refreshRankProfile();
+  }, [
+    refreshRankProfile,
+    gameSession?.game_id,
+    record?.recovery_code,
+    record?.tier_update?.rating_after,
+  ]);
 
   useEffect(() => {
     if (!gameSession) return;
@@ -743,16 +766,18 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   }, [activePage, applyView, busy, pauseBusy, phase, paused, recovery, round]);
 
   const handlePatchNickname = useCallback(
-    async (name: string) => {
-      if (!record || !gameSession) return;
+    async (name: string): Promise<RecordResponse | null> => {
+      if (!record || !gameSession) return null;
       setRecordBusy(true);
       setRecordError(null);
       try {
         const updated = await updateNickname(record.record.game_id, gameSession.game_token, name);
         setRecord(updated);
-        setNickname(name.trim() || "아무개");
+        setNickname(updated.record.nickname);
+        return updated;
       } catch (err) {
         setRecordError(messageOf(err));
+        return null;
       } finally {
         setRecordBusy(false);
       }
@@ -927,6 +952,8 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     record,
     recordBusy,
     recordError,
+    rankProfile,
+    refreshRankProfile,
     shutterOutcome,
     fx,
     clearFx: () => setFx(null),

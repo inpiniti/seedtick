@@ -274,9 +274,113 @@ class RecordUpdateRequest(BaseModel):
     nickname: str
 
 
+# ── 누적 티어 / 랭킹 ────────────────────────────────────────────────
+MatchGrade = Literal["압승", "대승", "우수", "승리", "석패", "패배", "완패"]
+
+
+class TierUpdate(BaseModel):
+    """한 판 반영 후의 티어 변동. 결과 화면의 LP 게이지·승급 연출에 쓴다."""
+
+    grade: MatchGrade
+    tier_before: Tier
+    tier_after: Tier
+    rating_before: int
+    rating_after: int
+    lp_delta: int
+    lp_chips: list[str] = Field(default_factory=list)
+    lp_in_tier: int = 0
+    lp_to_next: int | None = None
+    tier_floor: int = 0
+    total_players: int = 0
+    win_streak: int = 0
+    max_win_streak: int = 0
+    promoted: bool = False
+    demoted: bool = False
+    at_risk: bool = False
+    peak_tier: Tier = "브론즈"
+    games_played: int = 0
+    wins: int = 0
+    tier_rank: int | None = None
+
+
+class TierPreview(BaseModel):
+    """디폴트 닉네임 상태에서 "닉네임을 정하면" 보여줄 미리보기."""
+
+    message: str
+    tier_before: Tier
+    rating_before: int
+    lp_delta: int
+    tier_after: Tier
+    grade: MatchGrade
+
+
+class RankProfile(BaseModel):
+    """로비·헤더용 내 현재 랭크."""
+
+    registered: bool
+    nickname: str | None = None
+    tier: Tier = "브론즈"
+    rating: int = 0
+    lp_in_tier: int = 0
+    lp_to_next: int | None = None
+    tier_floor: int = 0
+    peak_tier: Tier = "브론즈"
+    win_streak: int = 0
+    max_win_streak: int = 0
+    games_played: int = 0
+    wins: int = 0
+    at_risk: bool = False
+    tier_rank: int | None = None
+    total_players: int = 0
+    recovery_code: str | None = None
+
+
+class MyProfileResponse(BaseModel):
+    profile: RankProfile
+
+
+class NicknameCheckResponse(BaseModel):
+    available: bool
+    reason: str | None = None
+    is_default: bool = False
+
+
+class NicknameRecoveryRequest(BaseModel):
+    nickname: str = Field(min_length=2, max_length=12)
+    recovery_code: str = Field(min_length=8, max_length=16)
+    client_id: str | None = Field(default=None, max_length=64)
+
+
+class NicknameRecoveryResponse(BaseModel):
+    ok: bool
+    message: str
+    profile: RankProfile | None = None
+
+
+class TierLeaderboardEntry(BaseModel):
+    rank: int
+    nickname: str
+    tier: Tier
+    rating: int
+    lp_in_tier: int
+    win_streak: int
+    games_played: int
+    wins: int
+    peak_tier: Tier
+    is_mine: bool = False
+
+
+class TierLeaderboardResponse(BaseModel):
+    entries: list[TierLeaderboardEntry]
+    total: int
+
+
 class RecordResponse(BaseModel):
     record: TimingRecord
     my_rank: MyRank | None = None
+    tier_update: TierUpdate | None = None
+    pending_tier_preview: TierPreview | None = None
+    recovery_code: str | None = None
 
 
 # ── 닉네임별 통계 (로그인 없이 공개 프로필) ────────────────────────
@@ -365,6 +469,8 @@ class PlayerStatsResponse(BaseModel):
     scatter: list[PlayerRecordPoint]
     recent: list[PlayerRecordPoint]
     level_b: PlayerLevelB
+    # 누적 티어 프로필 (닉네임을 등록한 플레이어만 값이 채워진다)
+    rank_profile: RankProfile | None = None
     # 구버전 기록에는 Level A/B 값이 없다는 안내
     note: str | None = None
 

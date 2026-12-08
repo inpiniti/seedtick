@@ -8,9 +8,13 @@ import type {
   Interval,
   LeaderboardPeriod,
   LeaderboardResponse,
+  MyProfileResponse,
+  NicknameCheckResponse,
+  NicknameRecoveryResponse,
   PlayerStatsResponse,
   RecordResponse,
   RoundCreated,
+  TierLeaderboardResponse,
   TimingMode,
   UserAction,
   ViewResponse,
@@ -278,6 +282,60 @@ export function fetchPlayerStats(nickname: string, years?: ChallengeYears | null
     `/api/timing/players/${encodeURIComponent(nickname)}${suffix}`,
     undefined,
     { retries: 1, timeoutMs: 15_000 },
+  );
+}
+
+// ── 누적 티어 API ─────────────────────────────────────────────────
+export function fetchMyRankProfile(clientId: string): Promise<MyProfileResponse> {
+  const params = new URLSearchParams({ client_id: clientId });
+  return request<MyProfileResponse>(`/api/timing/rank/me?${params.toString()}`, undefined, {
+    retries: 1,
+    timeoutMs: 8_000,
+  });
+}
+
+export function fetchTierLeaderboard(
+  clientId?: string | null,
+  limit = 100,
+): Promise<TierLeaderboardResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (clientId) params.set("client_id", clientId);
+  return request<TierLeaderboardResponse>(
+    `/api/timing/rank/leaderboard?${params.toString()}`,
+    undefined,
+    { retries: 1, timeoutMs: 12_000 },
+  );
+}
+
+export function checkNickname(
+  nickname: string,
+  clientId?: string | null,
+): Promise<NicknameCheckResponse> {
+  const params = new URLSearchParams({ nickname });
+  if (clientId) params.set("client_id", clientId);
+  return request<NicknameCheckResponse>(
+    `/api/timing/nickname/check?${params.toString()}`,
+    undefined,
+    { timeoutMs: 8_000 },
+  );
+}
+
+export function recoverNickname(
+  nickname: string,
+  recoveryCode: string,
+  clientId: string,
+): Promise<NicknameRecoveryResponse> {
+  return request<NicknameRecoveryResponse>(
+    "/api/timing/nickname/recover",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        nickname,
+        recovery_code: recoveryCode,
+        client_id: clientId,
+      }),
+    },
+    { timeoutMs: 10_000 },
   );
 }
 

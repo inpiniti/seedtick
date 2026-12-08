@@ -1,11 +1,19 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { EquityPoint } from "../analytics";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { useFinishChoreography } from "../motion/useFinishChoreography";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import type { ShareCardData } from "../shareCard";
-import { tierOf } from "../tier";
-import type { Bar, BenchmarkInfo, ChallengeYears, RecordResponse } from "../types";
+import { lpProgressPct, tierClass, tierOf } from "../tier";
+import type {
+  Bar,
+  BenchmarkInfo,
+  ChallengeYears,
+  RankProfile,
+  RecordResponse,
+  TierPreview,
+  TierUpdate,
+} from "../types";
 import { FinishResultCard } from "./FinishResultCard";
 import { ShareCardModal } from "./ShareCardModal";
 import { Sparkline } from "./Sparkline";
@@ -15,6 +23,7 @@ interface FinishPanelProps {
   years: ChallengeYears;
   nickname: string;
   record: RecordResponse | null;
+  rankProfile: RankProfile | null;
   busy: boolean;
   error: string | null;
   totalReturnPct: number;
@@ -27,6 +36,7 @@ interface FinishPanelProps {
   shareData: ShareCardData;
   onSaveNickname: (name: string) => void;
   onRetryRecord: () => void;
+  onOpenNicknamePrompt: () => void;
   onLeaderboard: () => void;
   onPlayerStats: () => void;
   onRestart: () => void;
@@ -36,10 +46,162 @@ function signed(value: number, suffix = "%"): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
 }
 
+function signedLp(value: number): string {
+  return `${value > 0 ? "+" : ""}${value} LP`;
+}
+
+function TierUpdateBlock({ update }: { update: TierUpdate }) {
+  const progress = lpProgressPct(update.lp_in_tier, update.lp_to_next);
+  return (
+    <section className="rank-update" aria-label="누적 티어 변동">
+      <div className="rank-update-head">
+        <span className="rank-update-eyebrow">누적 티어</span>
+        {update.promoted && <span className="rank-flag promote">승급</span>}
+        {update.demoted && <span className="rank-flag demote">강등</span>}
+        {update.at_risk && !update.demoted && <span className="rank-flag risk">강등 위기</span>}
+      </div>
+
+      <div className="rank-update-main">
+        <div className="rank-update-tiers">
+          <span className={`tier-badge ${tierClass(update.tier_before)}`}>{update.tier_before}</span>
+          <span className="rank-arrow" aria-hidden="true">
+            →
+          </span>
+          <span className={`tier-badge ${tierClass(update.tier_after)}`}>{update.tier_after}</span>
+        </div>
+        <strong className={`rank-lp-delta ${update.lp_delta >= 0 ? "up" : "down"}`}>
+          {signedLp(update.lp_delta)}
+        </strong>
+        <span className="rank-grade">{update.grade}</span>
+      </div>
+
+      <div className="rank-progress">
+        <div className="rank-progress-head">
+          <span>
+            <strong>{update.lp_in_tier}</strong> LP
+          </span>
+          <span>
+            {update.lp_to_next === null
+              ? "최고 티어"
+              : `다음 티어까지 ${update.lp_to_next} LP`}
+          </span>
+        </div>
+        <div
+          className="rank-progress-track"
+          role="progressbar"
+          aria-valuenow={Math.round(progress)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`${update.tier_after} 진행률`}
+        >
+          <i style={{ width: `${progress}%` }} />
+        </div>
+      </div>
+
+      {update.lp_chips.length > 0 && (
+        <div className="rank-chips">
+          {update.lp_chips.map((chip) => (
+            <span key={chip}>{chip}</span>
+          ))}
+        </div>
+      )}
+
+      <p className="rank-update-meta">
+        {update.tier_rank !== null
+          ? `${update.total_players.toLocaleString("ko-KR")}명 중 ${update.tier_rank}위`
+          : "첫 랭크"}
+        <span>·</span>
+        {update.games_played}판 {update.wins}승
+        {update.win_streak >= 2 && (
+          <>
+            <span>·</span>
+            {update.win_streak}연승 중
+          </>
+        )}
+      </p>
+    </section>
+  );
+}
+
+function PendingTierBlock({
+  preview,
+  onOpenNicknamePrompt,
+}: {
+  preview: TierPreview;
+  onOpenNicknamePrompt: () => void;
+}) {
+  return (
+    <section className="rank-update pending" aria-label="보류된 누적 티어">
+      <div className="rank-update-head">
+        <span className="rank-update-eyebrow">누적 티어</span>
+        <span className="rank-flag muted">보류</span>
+      </div>
+      <div className="rank-update-main">
+        <div className="rank-update-tiers">
+          <span className={`tier-badge ${tierClass(preview.tier_before)}`}>{preview.tier_before}</span>
+          <span className="rank-arrow" aria-hidden="true">
+            →
+          </span>
+          <span className={`tier-badge ${tierClass(preview.tier_after)}`}>{preview.tier_after}</span>
+        </div>
+        <strong className={`rank-lp-delta ${preview.lp_delta >= 0 ? "up" : "down"}`}>
+          {signedLp(preview.lp_delta)}
+        </strong>
+        <span className="rank-grade">{preview.grade}</span>
+      </div>
+      <p className="rank-pending-message">{preview.message}</p>
+      <button type="button" className="rank-pending-cta" onClick={onOpenNicknamePrompt}>
+        닉네임 등록하고 티어 쌓기
+      </button>
+    </section>
+  );
+}
+
+function RankProfileBlock({ profile }: { profile: RankProfile }) {
+  const progress = lpProgressPct(profile.lp_in_tier, profile.lp_to_next);
+  return (
+    <section className="rank-update" aria-label="내 누적 티어">
+      <div className="rank-update-head">
+        <span className="rank-update-eyebrow">누적 티어</span>
+        <span className={`tier-badge ${tierClass(profile.tier)}`}>{profile.tier}</span>
+        {profile.at_risk && <span className="rank-flag risk">강등 위기</span>}
+      </div>
+      <div className="rank-progress">
+        <div className="rank-progress-head">
+          <span>
+            <strong>{profile.lp_in_tier}</strong> LP
+          </span>
+          <span>
+            {profile.lp_to_next === null ? "최고 티어" : `다음 티어까지 ${profile.lp_to_next} LP`}
+          </span>
+        </div>
+        <div
+          className="rank-progress-track"
+          role="progressbar"
+          aria-valuenow={Math.round(progress)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`${profile.tier} 진행률`}
+        >
+          <i style={{ width: `${progress}%` }} />
+        </div>
+      </div>
+      <p className="rank-update-meta">
+        {profile.tier_rank !== null
+          ? `${profile.total_players.toLocaleString("ko-KR")}명 중 ${profile.tier_rank}위`
+          : "첫 랭크"}
+        <span>·</span>
+        {profile.games_played}판 {profile.wins}승
+      </p>
+    </section>
+  );
+}
+
 export function FinishPanel({
   years,
   nickname,
   record,
+  rankProfile,
   busy,
   error,
   totalReturnPct,
@@ -52,6 +214,7 @@ export function FinishPanel({
   shareData,
   onSaveNickname,
   onRetryRecord,
+  onOpenNicknamePrompt,
   onLeaderboard,
   onPlayerStats,
   onRestart,
@@ -66,11 +229,18 @@ export function FinishPanel({
   const chartTabsPillRef = useSlidingIndicator(chartTabsRef, "button.active", [chartTab]);
   const onTierSlam = useCallback(() => setConfettiTrigger((value) => value + 1), []);
   const tier = record?.record.tier ?? tierOf(totalReturnPct, benchmark.return_pct, years);
+  const tierUpdate = record?.tier_update ?? null;
+  const pendingPreview = record?.pending_tier_preview ?? null;
   const isWin = record?.record.is_win ?? totalReturnPct > benchmark.return_pct;
   const alphaPct = record?.record.alpha_pct ?? totalReturnPct - benchmark.return_pct;
   const winRate = tradesCount > 0 ? Math.round((winTradesCount / tradesCount) * 100) : 0;
   const savedName = record?.record.nickname;
   const changed = savedName !== undefined && name.trim() !== savedName;
+
+  // 모달에서 닉네임을 등록하면 결과 화면의 입력값도 같은 이름으로 맞춘다.
+  useEffect(() => {
+    if (savedName !== undefined) setName(savedName);
+  }, [savedName]);
 
   const { disposition } = shareData;
   const maxHold = Math.max(disposition.avgWinHold, disposition.avgLossHold, 1);
@@ -170,6 +340,17 @@ export function FinishPanel({
               percentile={percentile}
               percentileRef={percentileRef}
             />
+
+            {tierUpdate ? (
+              <TierUpdateBlock update={tierUpdate} />
+            ) : pendingPreview ? (
+              <PendingTierBlock
+                preview={pendingPreview}
+                onOpenNicknamePrompt={onOpenNicknamePrompt}
+              />
+            ) : rankProfile?.registered ? (
+              <RankProfileBlock profile={rankProfile} />
+            ) : null}
 
         {error ? (
           <div className="finish-error" role="alert">

@@ -6,6 +6,7 @@ import { KineticCutin } from "./components/KineticCutin";
 import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LobbyView } from "./components/LobbyView";
 import { MatchmakingShutter } from "./components/MatchmakingShutter";
+import { NicknamePromptModal } from "./components/NicknamePromptModal";
 import { PlayerStatsPage } from "./components/PlayerStatsPage";
 import { ReplayPage } from "./components/ReplayPage";
 import { TopBar } from "./components/TopBar";
@@ -22,6 +23,9 @@ export default function App() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(readSoundPreference);
+  const [nicknamePromptOpen, setNicknamePromptOpen] = useState(false);
+  const [nicknamePromptMode, setNicknamePromptMode] = useState<"register" | "recover">("register");
+  const dismissedNicknameGamesRef = useRef<Set<string>>(new Set());
 
   const rootRef = useRef<HTMLElement | null>(null);
   const spotlightRef = useRef<HTMLDivElement | null>(null);
@@ -120,11 +124,39 @@ export default function App() {
     revealed &&
     !!session.result;
   const isFinishResultStep = showFinishFlow && session.finishStep === "result";
+  const pendingTierPreview = session.record?.pending_tier_preview ?? null;
+  const finishGameId = session.record?.record.game_id ?? null;
   const isArenaActive =
     nav.activePage === "game" &&
     !!session.round &&
     !session.recovery &&
     (session.phase === "playing" || session.phase === "long" || (revealed && !isFinishResultStep));
+
+  // 디폴트 닉네임으로 완주하고 결과 화면을 열면 티어를 이어갈 닉네임을 묻는다.
+  useEffect(() => {
+    if (nav.activePage !== "game" || !isFinishResultStep) return;
+    if (!pendingTierPreview || !finishGameId) return;
+    if (dismissedNicknameGamesRef.current.has(finishGameId)) return;
+    setNicknamePromptMode("register");
+    setNicknamePromptOpen(true);
+  }, [nav.activePage, isFinishResultStep, pendingTierPreview, finishGameId]);
+
+  const closeNicknamePrompt = useCallback(() => {
+    if (finishGameId && pendingTierPreview) {
+      dismissedNicknameGamesRef.current.add(finishGameId);
+    }
+    setNicknamePromptOpen(false);
+  }, [finishGameId, pendingTierPreview]);
+
+  const openNicknamePrompt = useCallback(() => {
+    setNicknamePromptMode("register");
+    setNicknamePromptOpen(true);
+  }, []);
+
+  const openNicknameRecovery = useCallback(() => {
+    setNicknamePromptMode("recover");
+    setNicknamePromptOpen(true);
+  }, []);
 
   const finishStepPillRef = useSlidingIndicator(finishStepsRef, "button.active", [
     showFinishFlow,
@@ -376,6 +408,8 @@ export default function App() {
                       gameSession={session.gameSession}
                       cumulativeDays={session.cumulativeDays}
                       totalTargetDays={session.totalTargetDays}
+                      rankProfile={session.rankProfile}
+                      onOpenRankRecovery={openNicknameRecovery}
                       onResume={() => void session.launchRound(session.gameSession, session.capitalKrw)}
                       onStartNew={() => void session.startNewGame()}
                     />
@@ -427,6 +461,9 @@ export default function App() {
                           >
                             <span className="step-num">2</span>
                             완주 결과
+                            {pendingTierPreview && (
+                              <span className="tab-attention" aria-label="닉네임 등록 필요" />
+                            )}
                           </button>
                         </div>
                       )}
@@ -437,6 +474,7 @@ export default function App() {
                             years={session.years}
                             nickname={session.nickname}
                             record={session.record}
+                            rankProfile={session.rankProfile}
                             busy={session.recordBusy}
                             error={session.recordError}
                             totalReturnPct={session.totalReturnPct}
@@ -449,6 +487,7 @@ export default function App() {
                             shareData={session.shareData}
                             onSaveNickname={(name) => void session.handlePatchNickname(name)}
                             onRetryRecord={session.retrySaveRecord}
+                            onOpenNicknamePrompt={openNicknamePrompt}
                             onLeaderboard={() => nav.openLeaderboard()}
                             onPlayerStats={() => nav.openPlayerStats(session.nickname)}
                             onRestart={() => void session.startNewGame()}
@@ -515,6 +554,17 @@ export default function App() {
           mode={session.round?.mode ?? session.selectedMode}
           outcome={session.shutterOutcome}
           onOpen={handleShutterOpen}
+        />
+
+        <NicknamePromptModal
+          open={nicknamePromptOpen}
+          mode={nicknamePromptMode}
+          pendingPreview={pendingTierPreview}
+          busy={session.recordBusy}
+          error={session.recordError}
+          onClose={closeNicknamePrompt}
+          onRegister={session.handlePatchNickname}
+          onProfileChanged={session.refreshRankProfile}
         />
 
         <FeedbackModal

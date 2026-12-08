@@ -5,8 +5,9 @@ import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import { targetDays } from "../tier";
-import type { BenchmarkInfo, ChallengeYears, GameSession, TimingMode } from "../types";
+import type { BenchmarkInfo, ChallengeYears, GameSession, RankProfile, TimingMode } from "../types";
 import { LobbyChartPreview } from "./LobbyChartPreview";
+import { RankProfileCard } from "./RankProfileCard";
 
 export const MODES: { value: TimingMode; label: string; caption: string }[] = [
   { value: "1s", label: "1초", caption: "1초마다 새 일봉이 열려요" },
@@ -33,6 +34,8 @@ interface LobbyViewProps {
   gameSession: GameSession | null;
   cumulativeDays: number;
   totalTargetDays: number;
+  rankProfile: RankProfile | null;
+  onOpenRankRecovery: () => void;
   onResume: () => void;
   onStartNew: () => void;
 }
@@ -52,6 +55,8 @@ export function LobbyView({
   gameSession,
   cumulativeDays,
   totalTargetDays,
+  rankProfile,
+  onOpenRankRecovery,
   onResume,
   onStartNew,
 }: LobbyViewProps) {
@@ -136,6 +141,12 @@ export function LobbyView({
       </div>
 
       <div className="lobby-console lobby-anim">
+        <RankProfileCard
+          profile={rankProfile}
+          heading="내 누적 티어"
+          onRecover={onOpenRankRecovery}
+          className="lobby-rank"
+        />
         <div className="lobby-options">
           <section className="lobby-group lobby-group-period">
             <div className="lobby-group-head">

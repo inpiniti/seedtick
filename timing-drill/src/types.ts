@@ -232,6 +232,100 @@ export interface LeaderboardResponse {
 export interface RecordResponse {
   record: TimingRecord;
   my_rank: MyRank | null;
+  /** 누적 티어에 반영된 이번 판 결과. 디폴트 닉네임이면 null. */
+  tier_update?: TierUpdate | null;
+  /** 디폴트 닉네임이라 반영을 보류한 이번 판 미리보기. */
+  pending_tier_preview?: TierPreview | null;
+  /** 닉네임 최초 등록 시 1회만 내려주는 복구 코드. */
+  recovery_code?: string | null;
+}
+
+// ── 누적 티어 / LP ────────────────────────────────────────────────
+export type MatchGrade = "압승" | "대승" | "우수" | "승리" | "석패" | "패배" | "완패";
+
+export interface TierUpdate {
+  grade: MatchGrade;
+  tier_before: Tier;
+  tier_after: Tier;
+  rating_before: number;
+  rating_after: number;
+  lp_delta: number;
+  lp_chips: string[];
+  lp_in_tier: number;
+  lp_to_next: number | null;
+  tier_floor: number;
+  total_players: number;
+  win_streak: number;
+  max_win_streak: number;
+  promoted: boolean;
+  demoted: boolean;
+  at_risk: boolean;
+  peak_tier: Tier;
+  games_played: number;
+  wins: number;
+  tier_rank: number | null;
+}
+
+export interface TierPreview {
+  message: string;
+  tier_before: Tier;
+  rating_before: number;
+  lp_delta: number;
+  tier_after: Tier;
+  grade: MatchGrade;
+}
+
+export interface RankProfile {
+  registered: boolean;
+  nickname: string | null;
+  tier: Tier;
+  rating: number;
+  lp_in_tier: number;
+  lp_to_next: number | null;
+  tier_floor: number;
+  peak_tier: Tier;
+  win_streak: number;
+  max_win_streak: number;
+  games_played: number;
+  wins: number;
+  at_risk: boolean;
+  tier_rank: number | null;
+  total_players: number;
+  recovery_code: string | null;
+}
+
+export interface MyProfileResponse {
+  profile: RankProfile;
+}
+
+export interface NicknameCheckResponse {
+  available: boolean;
+  reason: string | null;
+  is_default: boolean;
+}
+
+export interface NicknameRecoveryResponse {
+  ok: boolean;
+  message: string;
+  profile: RankProfile | null;
+}
+
+export interface TierLeaderboardEntry {
+  rank: number;
+  nickname: string;
+  tier: Tier;
+  rating: number;
+  lp_in_tier: number;
+  win_streak: number;
+  games_played: number;
+  wins: number;
+  peak_tier: Tier;
+  is_mine: boolean;
+}
+
+export interface TierLeaderboardResponse {
+  entries: TierLeaderboardEntry[];
+  total: number;
 }
 
 /** 개발자 피드백 유형. */
@@ -339,5 +433,6 @@ export interface PlayerStatsResponse {
   scatter: PlayerRecordPoint[];
   recent: PlayerRecordPoint[];
   level_b: PlayerLevelB;
+  rank_profile?: RankProfile | null;
   note: string | null;
 }

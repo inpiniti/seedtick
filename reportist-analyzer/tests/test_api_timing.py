@@ -56,11 +56,18 @@ def patched(monkeypatch):
     monkeypatch.setattr(supabase_repo, "insert_timing_record", lambda row: None)
     monkeypatch.setattr(supabase_repo, "get_timing_record", lambda game_id: None)
     monkeypatch.setattr(supabase_repo, "list_timing_records", lambda years, since=None: [])
+    monkeypatch.setattr(supabase_repo, "get_timing_player_by_client", lambda client_id: None)
+    monkeypatch.setattr(supabase_repo, "get_timing_player_by_nickname", lambda nickname: None)
+    monkeypatch.setattr(supabase_repo, "insert_timing_player", lambda row: None)
+    monkeypatch.setattr(supabase_repo, "update_timing_player", lambda player_id, changes: None)
+    monkeypatch.setattr(supabase_repo, "list_timing_players", lambda limit=100: [])
     timing_service._local_records.clear()
+    timing_service._local_players.clear()
     timing_service._benchmark_cache = None
     timing_service._benchmarks_cache = None
     yield
     timing_service._local_records.clear()
+    timing_service._local_players.clear()
 
 
 @pytest.mark.asyncio
@@ -163,3 +170,70 @@ async def test_zero_capital_round_is_created(patched):
         )
         assert created.status_code == 200, created.text
         assert created.json()["capital_krw"] == 0
+
+
+@pytest.mark.asyncio
+async def test_rank_routes_register_and_recover(patched):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        started = await ac.post(
+            "/api/timing/games",
+            json={"challenge_years": 1, "mode": "1s", "client_id": "api-device"},
+        )
+        session = started.json()
+        game = verify_game_token(session["game_token"])
+        game.update(
+            {
+                "days": game["target"],
+                "capital": 13_000_000,
+                "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+            }
+        )
+        token = issue_game_token(game)
+
+        check = await ac.get(
+            "/api/timing/nickname/check",
+            params={"nickname": "API장인", "client_id": "api-device"},
+        )
+        assert check.status_code == 200, check.text
+        assert check.json()["available"] is True
+
+        saved = await ac.post(
+            "/api/timing/records", json={"game_token": token, "nickname": "아무개"}
+        )
+        assert saved.status_code == 200, saved.text
+        body = saved.json()
+        assert body["pending_tier_preview"] is not None
+        assert body["tier_update"] is None
+
+        registered = await ac.patch(
+            f"/api/timing/records/{session['game_id']}",
+            json={"game_token": token, "nickname": "API장인"},
+        )
+        assert registered.status_code == 200, registered.text
+        registered_body = registered.json()
+        assert registered_body["tier_update"] is not None
+        assert registered_body["recovery_code"]
+
+        me = await ac.get("/api/timing/rank/me", params={"client_id": "api-device"})
+        assert me.status_code == 200, me.text
+        assert me.json()["profile"]["registered"] is True
+        assert me.json()["profile"]["nickname"] == "API장인"
+
+        board = await ac.get(
+            "/api/timing/rank/leaderboard", params={"client_id": "api-device"}
+        )
+        assert board.status_code == 200, board.text
+        assert board.json()["total"] == 1
+        assert board.json()["entries"][0]["is_mine"] is True
+
+        recovered = await ac.post(
+            "/api/timing/nickname/recover",
+            json={
+                "nickname": "API장인",
+                "recovery_code": registered_body["recovery_code"],
+                "client_id": "api-device-2",
+            },
+        )
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["ok"] is True
+        assert recovered.json()["profile"]["rating"] == me.json()["profile"]["rating"]
