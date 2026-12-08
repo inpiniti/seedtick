@@ -25,6 +25,7 @@ import { KineticCutin, type CutinEvent } from "./components/KineticCutin";
 import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LiveHud } from "./components/LiveHud";
 import { MatchmakingShutter, type ShutterOutcome } from "./components/MatchmakingShutter";
+import { ReplayPage } from "./components/ReplayPage";
 import { RevealPanel } from "./components/RevealPanel";
 import { SessionTracker } from "./components/SessionTracker";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -36,6 +37,15 @@ import type { ChartBridge, FxEvent } from "./motion/types";
 import { useOdometer } from "./motion/useOdometer";
 import { useScrambleText } from "./motion/useScrambleText";
 import { useSlidingIndicator } from "./motion/useSlidingIndicator";
+import { MARKET_LABELS, marketBadgeClass } from "./markets";
+import { buildResultMarkers } from "./markers";
+import {
+  REPLAY_STORAGE_KEY,
+  appendReplay,
+  buildReplayRecord,
+  isReplayRecord,
+  type ReplayRecord,
+} from "./replay";
 import { SHARE_SITE_URL, type ShareCardData } from "./shareCard";
 import { tierOf, targetDays } from "./tier";
 import { useMediaQuery } from "./useMediaQuery";
@@ -46,7 +56,6 @@ import type {
   ChallengeYears,
   DecisionResult,
   GameSession,
-  Market,
   RecordResponse,
   RoundCreated,
   RoundSummary,
@@ -57,8 +66,8 @@ import type {
 } from "./types";
 
 type Phase = "idle" | "loading" | "playing" | "long" | "revealed";
-/** 게임 화면과 독립 순위표 화면을 구분한다. */
-type Page = "game" | "leaderboard";
+/** 게임 화면과 독립 순위표·리플레이 화면을 구분한다. */
+type Page = "game" | "leaderboard" | "replay";
 /** 완주 후 2스텝 화면(1: 마지막 차트 리뷰, 2: 완주 결과 요약). */
 type FinishStep = "chart" | "result";
 /** 라운드 소실·세션 만료처럼 사용자가 직접 복구를 선택해야 하는 상태. */
@@ -84,59 +93,6 @@ const CHALLENGES: { value: ChallengeYears; label: string; caption: string }[] = 
   { value: 5, label: "5년", caption: "약 1,250일 · 챌린지" },
   { value: 10, label: "10년", caption: "약 2,500일 · 마라톤" },
 ];
-
-const MARKET_LABELS: Record<Market, string> = {
-  US: "미국", KR: "한국", JP: "일본", CN: "중국", HK: "홍콩", TW: "대만",
-  IN: "인도", SG: "싱가포르", AU: "호주", DE: "독일", GB: "영국", FR: "프랑스",
-  CH: "스위스", NL: "네덜란드", IT: "이탈리아", ES: "스페인", SE: "스웨덴",
-  CA: "캐나다", BR: "브라질", MX: "멕시코", ZA: "남아프리카", ID: "인도네시아",
-  TR: "튀르키예", NZ: "뉴질랜드",
-};
-
-const ASIAN_MARKETS: Market[] = ["JP", "CN", "HK", "TW", "IN", "SG", "ID", "TR"];
-const EUROPEAN_MARKETS: Market[] = ["DE", "GB", "FR", "CH", "NL", "IT", "ES", "SE"];
-const OCEANIAN_MARKETS: Market[] = ["AU", "NZ"];
-const AMERICAS_MARKETS: Market[] = ["CA", "BR", "MX"];
-
-function marketBadgeClass(market: Market | undefined): string {
-  if (!market) return "hidden";
-  if (market === "KR") return "kr";
-  if (market === "US") return "us";
-  if (ASIAN_MARKETS.includes(market)) return "asia";
-  if (EUROPEAN_MARKETS.includes(market)) return "europe";
-  if (OCEANIAN_MARKETS.includes(market)) return "oceania";
-  if (AMERICAS_MARKETS.includes(market)) return "americas";
-  if (market === "ZA") return "africa";
-  return "global";
-}
-
-function buildResultMarkers(result: DecisionResult): SeriesMarker<Time>[] {
-  const markers: SeriesMarker<Time>[] = [];
-  const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
-  if (result.entry_time && result.entry_price !== null) {
-    markers.push({
-      time: result.entry_time as UTCTimestamp,
-      position: "atPriceBottom",
-      shape: "arrowUp",
-      color: "#3182f6",
-      text: "매수",
-      size: 2,
-      price: result.entry_price,
-    });
-  }
-  if (result.exit_time) {
-    markers.push({
-      time: result.exit_time as UTCTimestamp,
-      position: "atPriceTop",
-      shape: "arrowDown",
-      color: isSell ? "#f04452" : "#8b95a1",
-      text: isSell ? "매도" : "패스",
-      size: 2,
-      price: result.exit_price,
-    });
-  }
-  return markers;
-}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "잠시 연결이 어려워요. 다시 시도해 주세요.";
@@ -255,16 +211,24 @@ export default function App() {
     [],
     (value): value is RoundSummary[] => Array.isArray(value) && value.every(isRoundSummary),
   );
+  // 라운드별 타임라인 리플레이. 서버로 보내지 않고 이 브라우저에만 저장한다.
+  const [replays, setReplays] = usePersistedState<ReplayRecord[]>(
+    REPLAY_STORAGE_KEY,
+    [],
+    (value): value is ReplayRecord[] => Array.isArray(value) && value.every(isReplayRecord),
+  );
   const [benchmarks, setBenchmarks] = useState<BenchmarkInfo[]>([]);
   const [record, setRecord] = useState<RecordResponse | null>(null);
   const [recordBusy, setRecordBusy] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
   // 순위표는 팝업이 아닌 별도 페이지이며 /leaderboard URL과 동기화한다.
-  const [activePage, setActivePage] = useState<Page>(() =>
-    typeof window !== "undefined" && window.location.pathname === "/leaderboard"
-      ? "leaderboard"
-      : "game",
-  );
+  const [activePage, setActivePage] = useState<Page>(() => {
+    if (typeof window === "undefined") return "game";
+    const path = window.location.pathname;
+    if (path === "/leaderboard") return "leaderboard";
+    if (path === "/replay") return "replay";
+    return "game";
+  });
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   // view 폴링이 같은 결과를 여러 번 줘도 손익은 라운드당 한 번만 반영한다.
   const settledRoundsRef = useRef<Set<string>>(new Set());
@@ -272,8 +236,8 @@ export default function App() {
   const decisionSeqRef = useRef(0);
   // 완주 기록은 한 게임당 한 번만 자동 저장한다.
   const recordingRef = useRef<Set<string>>(new Set());
-  // 순위표 진입 시 자동 일시정지는 한 번만 요청한다.
-  const leaderboardPauseRef = useRef(false);
+  // 순위표·리플레이 진입 시 자동 일시정지는 한 번만 요청한다.
+  const awayPauseRef = useRef(false);
   // 오류 배너의 '다시 시도하기'가 실패한 요청을 다시 보내도록 한다.
   const retryRef = useRef<() => void>(() => {});
 
@@ -457,22 +421,44 @@ export default function App() {
     }
   }, [activePage]);
 
+  // 리플레이도 순위표와 같은 방식으로 별도 URL을 갖는다.
+  const openReplay = useCallback(() => {
+    if (activePage === "replay") return;
+    window.history.pushState({ timingDrillPage: "replay" }, "", "/replay");
+    setActivePage("replay");
+  }, [activePage]);
+
+  const closeReplay = useCallback(() => {
+    if (activePage !== "replay") return;
+    if (window.history.state?.timingDrillPage === "replay") {
+      window.history.back();
+    } else {
+      window.history.replaceState({}, "", "/");
+      setActivePage("game");
+    }
+  }, [activePage]);
+
   useEffect(() => {
     const onPopState = () => {
-      setActivePage(window.location.pathname === "/leaderboard" ? "leaderboard" : "game");
+      const path = window.location.pathname;
+      if (path === "/leaderboard") setActivePage("leaderboard");
+      else if (path === "/replay") setActivePage("replay");
+      else setActivePage("game");
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
   useEffect(() => {
-    if (activePage !== "leaderboard") return;
+    if (activePage === "game") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeLeaderboard();
+      if (event.key !== "Escape") return;
+      if (activePage === "replay") closeReplay();
+      else closeLeaderboard();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activePage, closeLeaderboard]);
+  }, [activePage, closeLeaderboard, closeReplay]);
 
   const benchmarkOf = useCallback(
     (years: ChallengeYears): BenchmarkInfo =>
@@ -590,8 +576,8 @@ export default function App() {
   useEffect(() => {
     if (phase !== "playing" && phase !== "long") return;
     if (recovery !== null) return;
-    // 순위표를 보는 동안에는 백그라운드 폴링을 멈춘다.
-    if (activePage === "leaderboard") return;
+    // 순위표·리플레이를 보는 동안에는 백그라운드 폴링을 멈춘다.
+    if (activePage !== "game") return;
     // 일시정지 중에는 서버 시계가 멈춰 있으므로 요청하지 않는다. 재개 시 이 이펙트가 다시 돈다.
     if (paused) return;
     // 수동 모드는 서버 시계가 봉을 밀어주지 않으므로 폴링하지 않는다.
@@ -754,6 +740,8 @@ export default function App() {
     settledRoundsRef.current.add(round.round_id);
     // 플레이 없이 자동 청산된 라운드(구버전 분석기 응답)는 손익·일수에 반영하지 않는다.
     if (result.instant) return;
+    // 타임라인 리플레이는 서버가 아닌 브라우저에만 저장한다.
+    setReplays((previous) => appendReplay(previous, buildReplayRecord(round.round_id, result)));
     const game = view?.game;
     const capitalAfter = game ? game.capital_krw : Math.max(0, capitalKrw + result.pnl_krw);
     const daysAfter = game ? game.cumulative_days : cumulativeDays + (result.game_days || 1);
@@ -784,7 +772,7 @@ export default function App() {
     if (result.pnl_krw !== 0) {
       setCapitalDelta({ id: ++deltaIdRef.current, amount: result.pnl_krw });
     }
-  }, [result, round, view?.game, gameSession?.game_id, capitalKrw, cumulativeDays, setCapitalKrw, setCumulativeDays, setGameSession, setHistory]);
+  }, [result, round, view?.game, gameSession?.game_id, capitalKrw, cumulativeDays, setCapitalKrw, setCumulativeDays, setGameSession, setHistory, setReplays]);
 
   const saveRecordNow = useCallback(
     async (token: string, name: string) => {
@@ -985,14 +973,14 @@ export default function App() {
     }
   }, [applyView, busy, pauseBusy, phase, paused, recovery, round]);
 
-  // 자동 진행 라운드 중 순위표로 이동하면 라운드를 일시정지해 강제 종료를 막는다.
+  // 자동 진행 라운드 중 순위표·리플레이로 이동하면 라운드를 일시정지해 강제 종료를 막는다.
   useEffect(() => {
-    if (activePage !== "leaderboard") {
-      leaderboardPauseRef.current = false;
+    if (activePage !== "leaderboard" && activePage !== "replay") {
+      awayPauseRef.current = false;
       return;
     }
     if (
-      leaderboardPauseRef.current ||
+      awayPauseRef.current ||
       !round ||
       busy ||
       pauseBusy ||
@@ -1003,11 +991,11 @@ export default function App() {
     ) {
       return;
     }
-    leaderboardPauseRef.current = true;
+    awayPauseRef.current = true;
     void setRoundPaused(round.round_id, true)
       .then((res) => applyView(res))
       .catch(() => {
-        // 순위표 진입 자체는 실패하지 않게 하고, 복귀 후 폴링으로 상태를 맞춘다.
+        // 다른 화면 진입 자체는 실패하지 않게 하고, 복귀 후 폴링으로 상태를 맞춘다.
       });
   }, [activePage, applyView, busy, pauseBusy, phase, paused, recovery, round]);
 
@@ -1559,7 +1547,9 @@ export default function App() {
         <div className="cockpit-scanline" />
       </div>
       <div className="app-shell">
-      {activePage === "leaderboard" ? (
+      {activePage === "replay" ? (
+        <ReplayPage records={replays} onBack={closeReplay} />
+      ) : activePage === "leaderboard" ? (
         <LeaderboardPage
           initialYears={years}
           gameId={leaderboardGameId}
@@ -1597,6 +1587,14 @@ export default function App() {
             onClick={openLeaderboard}
           >
             순위표
+          </button>
+          <button
+            type="button"
+            className="action-button secondary replay-open"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={openReplay}
+          >
+            리플레이
           </button>
           <button
             type="button"
