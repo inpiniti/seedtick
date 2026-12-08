@@ -65,7 +65,10 @@ bun run ingest:all   # 10개 소스 전체 재수집 (GITHUB_TOKEN 권장)
 bun run ingest --source=Chalarangelo/30-seconds-of-code
 bun run audit        # 소스별 문서·섹션·원자·커버리지 리포트
 bun run export       # SQLite → kb/domains/*.md + kb/atoms.jsonl.gz 재생성
+bun run import:file ./my-atoms.jsonl  # JSONL 카드 추가·병합
 ```
+
+새 개념 카드를 직접 쓰거나, 새 저장소를 붙이거나, JSONL로 대량 추가하는 방법은 **[docs/adding-knowledge.md](./docs/adding-knowledge.md)**에 정리되어 있다.
 
 GitHub API는 토큰 없이 시간당 60회 제한이 있으므로 재수집 시 아래를 권장한다.
 
@@ -207,6 +210,7 @@ flowchart LR
 ```text
 knowledge-drill/
 ├── plan/                  # 상세 설계 문서 01 ~ 06
+├── docs/                  # 운영 가이드 (지식 추가·수정)
 ├── kb/                    # 정제된 지식 베이스 (커밋 대상)
 │   ├── domains/           # 11개 도메인 백과사전 마크다운
 │   ├── audit/             # 소스별 수집·제외 감사 리포트

@@ -22,6 +22,7 @@
     "seed": "bun pipeline/src/cli.ts seed",
     "audit": "bun pipeline/src/cli.ts audit",
     "export": "bun pipeline/src/cli.ts export",
+    "import:file": "bun scripts/import-file.ts",
     "smoke": "bun scripts/smoke.ts"
   },
   "dependencies": {

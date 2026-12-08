@@ -166,6 +166,7 @@ export function seedFromFile(filePath = config.seedFile): SeedResult {
   try {
     const raw = readFileSync(filePath);
     text = filePath.endsWith('.gz') ? gunzipSync(raw).toString('utf8') : raw.toString('utf8');
+    text = text.replace(/^\uFEFF/, ''); // PowerShell UTF-8 BOM 허용
   } catch {
     return { atoms: 0, created: 0, merged: 0, questions: 0 };
   }
