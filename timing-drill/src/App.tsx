@@ -11,6 +11,7 @@ import { PlayerStatsPage } from "./components/PlayerStatsPage";
 import { RankProfileModal } from "./components/RankProfileModal";
 import { ReplayPage } from "./components/ReplayPage";
 import { TopBar } from "./components/TopBar";
+import { t, useLocale } from "./i18n";
 import { useDrillHotkeys } from "./hooks/useDrillHotkeys";
 import { useDrillNavigation } from "./hooks/useDrillNavigation";
 import { useDrillSession } from "./hooks/useDrillSession";
@@ -21,6 +22,7 @@ import { useSlidingIndicator } from "./motion/useSlidingIndicator";
 import { useMediaQuery } from "./useMediaQuery";
 
 export default function App() {
+  const locale = useLocale();
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(readSoundPreference);
@@ -47,6 +49,11 @@ export default function App() {
   useEffect(() => {
     setSfxEnabled(soundOn);
   }, [soundOn]);
+
+  // 언어 전환 시 브라우저 탭 제목도 현재 언어로 맞춘다.
+  useEffect(() => {
+    document.title = t("app.title");
+  }, [locale]);
 
   // PC 포인터 환경에서 커서를 은은하게 따라오는 배경 스포트라이트
   useEffect(() => {
@@ -302,7 +309,7 @@ export default function App() {
   return (
     <main className={appClasses} ref={rootRef}>
       <a className="skip-link" href="#main-content">
-        본문으로 바로가기
+        {t("app.skip")}
       </a>
       <div className="cockpit-ambient" aria-hidden="true">
         <div className="cockpit-spotlight" ref={spotlightRef} />
@@ -363,13 +370,13 @@ export default function App() {
                 <section className="recovery-card" role="alert">
                   <h2>
                     {session.recovery === "round-lost"
-                      ? "진행하던 라운드 연결이 끊어졌어요"
-                      : "게임 세션이 만료됐어요"}
+                      ? t("app.recovery.roundLostTitle")
+                      : t("app.recovery.sessionTitle")}
                   </h2>
                   <p>
                     {session.recovery === "round-lost"
-                      ? "지금까지 쌓은 자산과 누적 일수는 그대로 유지돼요. 이어서 새 라운드를 시작할게요."
-                      : "보안을 위해 새 챌린지를 시작해 주세요. 순위표는 그대로 남아 있어요."}
+                      ? t("app.recovery.roundLostBody")
+                      : t("app.recovery.sessionBody")}
                   </p>
                   <div className="recovery-actions">
                     <button
@@ -381,11 +388,11 @@ export default function App() {
                       }}
                     >
                       {session.recovery === "round-lost"
-                        ? "새 라운드 시작하기"
-                        : "새 챌린지 시작하기"}
+                        ? t("app.recovery.roundLostCta")
+                        : t("app.recovery.sessionCta")}
                     </button>
                     <button type="button" className="action-button secondary" onClick={session.goHome}>
-                      처음으로
+                      {t("app.recovery.home")}
                     </button>
                   </div>
                 </section>
@@ -402,7 +409,7 @@ export default function App() {
                           session.retryError();
                         }}
                       >
-                        다시 시도하기
+                        {t("app.errorRetry")}
                       </button>
                     </div>
                   )}
@@ -427,10 +434,10 @@ export default function App() {
                   )}
 
                   {session.phase === "loading" && (
-                    <section className="skeleton-card" aria-label="라운드를 준비하고 있어요">
+                    <section className="skeleton-card" aria-label={t("app.loadingAria")}>
                       <div className="skeleton-line short" />
                       <div className="skeleton-chart" />
-                      <p className="loading-note">랜덤 종목과 시점을 고르고 있어요…</p>
+                      <p className="loading-note">{t("app.loadingNote")}</p>
                     </section>
                   )}
 
@@ -441,7 +448,7 @@ export default function App() {
                           className="finish-steps"
                           ref={finishStepsRef}
                           role="tablist"
-                          aria-label="완주 화면 단계"
+                          aria-label={t("app.finishStepsAria")}
                         >
                           <span className="sliding-pill" ref={finishStepPillRef} aria-hidden="true" />
                           <button
@@ -457,7 +464,7 @@ export default function App() {
                             }}
                           >
                             <span className="step-num">1</span>
-                            마지막 차트
+                            {t("app.finishStepChart")}
                           </button>
                           <button
                             type="button"
@@ -471,9 +478,12 @@ export default function App() {
                             }}
                           >
                             <span className="step-num">2</span>
-                            완주 결과
+                            {t("app.finishStepResult")}
                             {pendingTierPreview && (
-                              <span className="tab-attention" aria-label="닉네임 등록 필요" />
+                              <span
+                                className="tab-attention"
+                                aria-label={t("app.finishStepNicknameNeeded")}
+                              />
                             )}
                           </button>
                         </div>
@@ -549,7 +559,7 @@ export default function App() {
 
             {!isArenaActive && (
               <footer className="app-footer">
-                가상 시드 1,000만원 · 슬리피지 0.5% · 승·패 모두 익명 기록 · 새로고침 후에도 유지돼요
+                {t("app.footer")}
               </footer>
             )}
           </>

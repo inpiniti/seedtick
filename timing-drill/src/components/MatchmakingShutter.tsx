@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { formatInteger, marketLabel, t, timingModeLabel, useLocale } from "../i18n";
 import { prefersReducedMotion } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
-import type { ChallengeYears, TimingMode } from "../types";
+import type { ChallengeYears, Market, TimingMode } from "../types";
 
 export type ShutterOutcome = "success" | "cancel";
 
@@ -13,38 +14,16 @@ interface MatchmakingShutterProps {
   onOpen?: () => void;
 }
 
-const MODE_LABEL: Record<TimingMode, string> = {
-  "1s": "1초",
-  "3s": "3초",
-  "5s": "5초",
-  manual: "수동",
-};
+const SCAN_MARKETS: Market[] = ["US", "KR", "JP", "DE", "GB", "TW", "HK", "CA"];
+const SCAN_ERAS = [1999, 2003, 2008, 2012, 2016, 2020, 2022, 2024];
 
-const MARKETS = [
-  "미국 탐색", "한국 탐색", "일본 탐색", "독일 탐색",
-  "영국 탐색", "대만 탐색", "홍콩 탐색", "캐나다 탐색",
-];
-const ERAS = [
-  "1999년 구간", "2003년 구간", "2008년 구간", "2012년 구간",
-  "2016년 구간", "2020년 구간", "2022년 구간", "2024년 구간",
-];
-const STATUS_MESSAGES = [
-  "전 세계 24개 증시 탐색 중",
-  "과거 일봉 구간 무작위 추출 중",
-  "서버 연결 중 · 곧 시작해요",
-] as const;
-
-const TICKER_TOP: { market: string; change: string; up: boolean }[] = [
-  { market: "미국", change: "+3.42% ▲", up: true },
-  { market: "한국", change: "-1.18% ▼", up: false },
-  { market: "일본", change: "+2.05% ▲", up: true },
-  { market: "독일", change: "+1.64% ▲", up: true },
-  { market: "영국", change: "-0.82% ▼", up: false },
-  { market: "대만", change: "+4.11% ▲", up: true },
-];
-const TICKER_BOTTOM = [
-  "1999 · 닷컴 버블", "2008 · 글로벌 금융위기", "2016 · 브렉시트",
-  "2020 · 팬데믹 급락장", "2022 · 금리 인상기", "2024 · 기술주 랠리",
+const TICKER_TOP: { market: Market; change: string; up: boolean }[] = [
+  { market: "US", change: "+3.42% ▲", up: true },
+  { market: "KR", change: "-1.18% ▼", up: false },
+  { market: "JP", change: "+2.05% ▲", up: true },
+  { market: "DE", change: "+1.64% ▲", up: true },
+  { market: "GB", change: "-0.82% ▼", up: false },
+  { market: "TW", change: "+4.11% ▲", up: true },
 ];
 const GHOST_INITIAL = [26, 38, 46, 30, 52, 40, 24, 48, 34];
 const GHOST_LOCKED = [22, 34, 28, 44, 36, 50, 42, 56, 48];
@@ -60,6 +39,7 @@ export function MatchmakingShutter({
   outcome = "success",
   onOpen,
 }: MatchmakingShutterProps) {
+  const locale = useLocale();
   const [mounted, setMounted] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const onOpenRef = useRef(onOpen);
@@ -76,7 +56,24 @@ export function MatchmakingShutter({
   const startedAtRef = useRef(0);
 
   const syncBars = years * 250;
-  const drillLabel = `${syncBars.toLocaleString("ko-KR")}봉 · ${MODE_LABEL[mode]}`;
+  const drillLabel = t("shutter.rule", {
+    bars: formatInteger(syncBars),
+    mode: timingModeLabel(mode),
+  });
+  const markets = SCAN_MARKETS.map((market) =>
+    t("shutter.marketScan", { market: marketLabel(market) }),
+  );
+  const eras = SCAN_ERAS.map((year) => t("shutter.era", { year }));
+  const statusMessages = [t("shutter.status0"), t("shutter.status1"), t("shutter.status2")];
+  const tickerTop = TICKER_TOP.map((item) => ({ ...item, market: marketLabel(item.market) }));
+  const tickerBottom = [
+    t("shutter.event1999"),
+    t("shutter.event2008"),
+    t("shutter.event2016"),
+    t("shutter.event2020"),
+    t("shutter.event2022"),
+    t("shutter.event2024"),
+  ];
 
   useEffect(() => {
     if (!active) return;
@@ -104,16 +101,16 @@ export function MatchmakingShutter({
     if (active) {
       root.classList.remove("is-locked", "is-laser", "is-open", "is-slow");
       root.classList.add("is-scanning");
-      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "종목 탐색 중";
-      if (valMarketRef.current) valMarketRef.current.textContent = MARKETS[0];
-      if (valEraRef.current) valEraRef.current.textContent = ERAS[2];
+      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = t("shutter.marketSearch");
+      if (valMarketRef.current) valMarketRef.current.textContent = markets[0];
+      if (valEraRef.current) valEraRef.current.textContent = eras[2];
       if (valRuleRef.current) valRuleRef.current.textContent = drillLabel;
       [slotMarketRef, slotEraRef, slotRuleRef].forEach((ref) =>
         ref.current?.classList.remove("locked"),
       );
 
       if (prefersReducedMotion()) {
-        if (statusMessageRef.current) statusMessageRef.current.textContent = STATUS_MESSAGES[0];
+        if (statusMessageRef.current) statusMessageRef.current.textContent = statusMessages[0];
         if (statusTimerRef.current) statusTimerRef.current.textContent = "0.0s";
         return clearAll;
       }
@@ -126,7 +123,7 @@ export function MatchmakingShutter({
         if (next !== bucket) {
           bucket = next;
           root.classList.toggle("is-slow", next === 2);
-          if (statusMessageRef.current) statusMessageRef.current.textContent = STATUS_MESSAGES[next];
+          if (statusMessageRef.current) statusMessageRef.current.textContent = statusMessages[next];
         }
       };
       updateStatus();
@@ -136,8 +133,8 @@ export function MatchmakingShutter({
       intervals.push(
         window.setInterval(() => {
           tick += 1;
-          if (valMarketRef.current) valMarketRef.current.textContent = MARKETS[tick % MARKETS.length];
-          if (valEraRef.current) valEraRef.current.textContent = ERAS[(tick * 3) % ERAS.length];
+          if (valMarketRef.current) valMarketRef.current.textContent = markets[tick % markets.length];
+          if (valEraRef.current) valEraRef.current.textContent = eras[(tick * 3) % eras.length];
         }, 160),
       );
       return clearAll;
@@ -154,15 +151,15 @@ export function MatchmakingShutter({
     const lockOn = () => {
       root.classList.remove("is-scanning", "is-slow");
       root.classList.add("is-locked");
-      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = "차트 준비 완료";
-      if (statusMessageRef.current) statusMessageRef.current.textContent = "블라인드 차트 동기화 완료";
+      if (eyebrowTextRef.current) eyebrowTextRef.current.textContent = t("shutter.ready");
+      if (statusMessageRef.current) statusMessageRef.current.textContent = t("shutter.synced");
 
-      if (valMarketRef.current) valMarketRef.current.textContent = "비공개 종목";
+      if (valMarketRef.current) valMarketRef.current.textContent = t("shutter.undisclosedStock");
       slotMarketRef.current?.classList.add("locked");
       playSfx("tick");
 
       later(() => {
-        if (valEraRef.current) valEraRef.current.textContent = "비공개 시점";
+        if (valEraRef.current) valEraRef.current.textContent = t("shutter.undisclosedTime");
         slotEraRef.current?.classList.add("locked");
         playSfx("tick");
       }, 80);
@@ -183,7 +180,7 @@ export function MatchmakingShutter({
     else lockOn();
 
     return clearAll;
-  }, [active, mounted, outcome, drillLabel]);
+  }, [active, mounted, outcome, drillLabel, locale]);
 
   if (!mounted) return null;
 
@@ -200,7 +197,7 @@ export function MatchmakingShutter({
         <div className="arena-grid-bg" />
         <div className="ticker-band top">
           <div className="ticker-track">
-            {[...TICKER_TOP, ...TICKER_TOP].map((item, index) => (
+            {[...tickerTop, ...tickerTop].map((item, index) => (
               <span key={index}>
                 {item.market} · ??? <b className={item.up ? "t-up" : "t-down"}>{item.change}</b>
               </span>
@@ -212,7 +209,7 @@ export function MatchmakingShutter({
         <div className="arena-grid-bg" />
         <div className="ticker-band bottom">
           <div className="ticker-track">
-            {[...TICKER_BOTTOM, ...TICKER_BOTTOM].map((item, index) => (
+            {[...tickerBottom, ...tickerBottom].map((item, index) => (
               <span key={index}>{item}</span>
             ))}
           </div>
@@ -224,7 +221,7 @@ export function MatchmakingShutter({
       <div className="shutter-stage">
         <div className="eyebrow-tag">
           <i className="eyebrow-dot" />
-          <span ref={eyebrowTextRef}>종목 탐색 중</span>
+          <span ref={eyebrowTextRef}>{t("shutter.marketSearch")}</span>
         </div>
 
         <div className="reticle-wrap">
@@ -245,15 +242,15 @@ export function MatchmakingShutter({
 
         <div className="telemetry-grid">
           <div className="t-slot" ref={slotMarketRef}>
-            <span className="t-slot-label">시장</span>
-            <span className="t-slot-val" ref={valMarketRef}>{MARKETS[0]}</span>
+            <span className="t-slot-label">{t("shutter.labelMarket")}</span>
+            <span className="t-slot-val" ref={valMarketRef}>{markets[0]}</span>
           </div>
           <div className="t-slot" ref={slotEraRef}>
-            <span className="t-slot-label">시점</span>
-            <span className="t-slot-val" ref={valEraRef}>{ERAS[2]}</span>
+            <span className="t-slot-label">{t("shutter.labelTime")}</span>
+            <span className="t-slot-val" ref={valEraRef}>{eras[2]}</span>
           </div>
           <div className="t-slot" ref={slotRuleRef}>
-            <span className="t-slot-label">규칙</span>
+            <span className="t-slot-label">{t("shutter.labelRule")}</span>
             <span className="t-slot-val" ref={valRuleRef}>{drillLabel}</span>
           </div>
         </div>
@@ -263,7 +260,7 @@ export function MatchmakingShutter({
         </div>
 
         <div className="status-row">
-          <span ref={statusMessageRef}>{STATUS_MESSAGES[0]}</span>
+          <span ref={statusMessageRef}>{statusMessages[0]}</span>
           <span className="status-timer" ref={statusTimerRef}>0.0s</span>
         </div>
       </div>

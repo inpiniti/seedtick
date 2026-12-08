@@ -1,10 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  actionLabel,
+  formatSignedPct,
+  formatTradingDays,
+  marketLabel,
+  t,
+  useLocale,
+} from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
-import { MARKET_LABELS, marketBadgeClass } from "../markets";
+import { marketBadgeClass } from "../markets";
 import { buildResultMarkers } from "../markers";
-import { actionLabel, labelAt, signedPct, type ReplayRecord } from "../replay";
+import { labelAt, type ReplayRecord } from "../replay";
 import { CandleChart } from "./CandleChart";
+import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface ReplayPageProps {
@@ -21,6 +30,7 @@ function pnlClass(value: number): string {
  * 시간을 흘려보내지 않고 전체 차트와 매수·매도 지점을 바로 보여주는 것이 목적이다.
  */
 export function ReplayPage({ records, onBack }: ReplayPageProps) {
+  const locale = useLocale();
   const [selectedId, setSelectedId] = useState<string | null>(records[0]?.roundId ?? null);
   const [revealView, setRevealView] = useState<"full" | "trade">("full");
   const pageRef = useRef<HTMLElement | null>(null);
@@ -43,7 +53,10 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
 
   const bars = selected?.result.reveal_bars ?? [];
   const labelByTime = useMemo(() => new Map(bars.map((bar) => [bar.time, bar.label])), [bars]);
-  const markers = useMemo(() => (selected ? buildResultMarkers(selected.result) : []), [selected]);
+  const markers = useMemo(
+    () => (selected ? buildResultMarkers(selected.result) : []),
+    [selected, locale],
+  );
 
   useGSAP(
     () => {
@@ -70,15 +83,14 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
   const isSell = result ? result.action === "SELL" || result.action === "AUTO_SELL" : false;
 
   return (
-    <section className="replay-page" ref={pageRef} aria-label="내 플레이 기록">
+    <section className="replay-page" ref={pageRef} aria-label={t("replay.aria")}>
       <header className="replay-head">
         <div className="replay-head-copy">
-          <h1>내 플레이 기록</h1>
-          <p>
-            결정한 종목과 매수·매도 시점을 결과 화면처럼 다시 볼 수 있어요. 기록은 서버로 보내지 않고 이 브라우저에만 남아요.
-          </p>
+          <h1>{t("replay.title")}</h1>
+          <p>{t("replay.desc")}</p>
         </div>
         <div className="replay-head-actions">
+          <LanguageToggle />
           <ThemeToggle />
           <button
             type="button"
@@ -86,7 +98,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
             onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={onBack}
           >
-            게임으로 돌아가기
+            {t("replay.back")}
           </button>
         </div>
       </header>
@@ -94,20 +106,20 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
       {records.length === 0 || !selected || !result || !identity ? (
         <div className="replay-empty">
           <span className="replay-empty-icon" aria-hidden="true">📼</span>
-          <h2>아직 저장된 라운드가 없어요</h2>
-          <p>라운드를 하나 끝내면 여기에 기록이 쌓여요. 서버로 올리지 않고 이 기기에만 보관해요.</p>
+          <h2>{t("replay.emptyTitle")}</h2>
+          <p>{t("replay.emptyBody")}</p>
           <button
             type="button"
             className="action-button primary"
             onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
             onClick={onBack}
           >
-            게임 시작하기
+            {t("replay.start")}
           </button>
         </div>
       ) : (
         <>
-          <div className="replay-list" aria-label="저장된 라운드">
+          <div className="replay-list" aria-label={t("replay.listAria")}>
             {records.map((record) => {
               const item = record.result.identity;
               if (!item) return null;
@@ -125,7 +137,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                   <span className="replay-item-top">
                     <strong>{item.symbol}</strong>
                     <span className={`market-badge ${marketBadgeClass(item.market)}`}>
-                      {MARKET_LABELS[item.market]}
+                      {marketLabel(item.market)}
                     </span>
                   </span>
                   <span className="replay-item-name">{item.name}</span>
@@ -133,7 +145,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                     {item.decision_time} · {actionLabel(record.result.action)}
                   </span>
                   <span className={`replay-item-return ${pnlClass(record.result.pnl_pct)}`}>
-                    {signedPct(record.result.pnl_pct)}
+                    {formatSignedPct(record.result.pnl_pct)}
                   </span>
                 </button>
               );
@@ -144,12 +156,14 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
             <div className="replay-detail-head">
               <div className="replay-detail-title">
                 <span className={`market-badge ${marketBadgeClass(identity.market)}`}>
-                  {MARKET_LABELS[identity.market]}
+                  {marketLabel(identity.market)}
                 </span>
                 <strong>{identity.symbol}</strong>
                 <span>{identity.name}</span>
               </div>
-              <span className="replay-decided">{identity.decision_time}에 선택</span>
+              <span className="replay-decided">
+                {t("replay.decidedAt", { date: identity.decision_time })}
+              </span>
             </div>
 
             <div className="replay-chart-card">
@@ -158,7 +172,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 markers={markers}
                 entryPrice={result.entry_price}
                 exitPrice={result.exit_price}
-                exitTitle={isSell ? "매도가" : "패스가"}
+                exitTitle={isSell ? t("arena.exitSell") : t("arena.exitPass")}
                 revealed
                 revealView={revealView}
                 onRevealView={setRevealView}
@@ -166,7 +180,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 labelByTime={labelByTime}
                 hoverTooltip
                 hoverBasePrice={result.exit_price}
-                hoverBaseLabel={isSell ? "매도가" : "패스가"}
+                hoverBaseLabel={isSell ? t("arena.exitSell") : t("arena.exitPass")}
                 paused={false}
                 canPause={false}
                 pauseBusy={false}
@@ -176,20 +190,24 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
 
             <div className="replay-facts">
               <div className="replay-fact">
-                <small>매수일</small>
-                <strong>{result.entry_time !== null ? labelAt(selected, result.entry_time) : "매수 없음"}</strong>
+                <small>{t("replay.buyDate")}</small>
+                <strong>
+                  {result.entry_time !== null
+                    ? labelAt(selected, result.entry_time)
+                    : t("replay.noBuy")}
+                </strong>
               </div>
               <div className="replay-fact">
-                <small>{isSell ? "매도일" : "패스한 날"}</small>
+                <small>{isSell ? t("replay.sellDate") : t("replay.passDate")}</small>
                 <strong>{labelAt(selected, result.exit_time)}</strong>
               </div>
               <div className="replay-fact">
-                <small>보유 기간</small>
-                <strong>{result.holding_bars.toLocaleString("ko-KR")}거래일</strong>
+                <small>{t("replay.holding")}</small>
+                <strong>{formatTradingDays(result.holding_bars)}</strong>
               </div>
               <div className="replay-fact">
-                <small>이번 턴 수익률</small>
-                <strong className={pnlClass(result.pnl_pct)}>{signedPct(result.pnl_pct)}</strong>
+                <small>{t("replay.turnReturn")}</small>
+                <strong className={pnlClass(result.pnl_pct)}>{formatSignedPct(result.pnl_pct)}</strong>
               </div>
             </div>
           </div>

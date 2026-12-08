@@ -1,5 +1,6 @@
 import { useRef, type CSSProperties } from "react";
 import { MODE_BEAT_MS } from "../hooks/useDrillSession";
+import { formatInteger, formatSignedPct, formatYears, t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
@@ -7,20 +8,6 @@ import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import { targetDays, tierClass } from "../tier";
 import type { BenchmarkInfo, ChallengeYears, GameSession, RankProfile, TimingMode } from "../types";
 import { LobbyChartPreview } from "./LobbyChartPreview";
-
-export const MODES: { value: TimingMode; label: string; caption: string }[] = [
-  { value: "1s", label: "1초", caption: "1초마다 새 일봉이 열려요" },
-  { value: "3s", label: "3초", caption: "3초마다 새 일봉이 열려요" },
-  { value: "5s", label: "5초", caption: "5초마다 새 일봉이 열려요" },
-  { value: "manual", label: "수동", caption: "버튼을 누를 때마다 진행해요" },
-];
-
-const CHALLENGES: { value: ChallengeYears; label: string; caption: string }[] = [
-  { value: 1, label: "1년", caption: "250거래일 · 스피드전" },
-  { value: 3, label: "3년", caption: "750거래일 · 밸런스" },
-  { value: 5, label: "5년", caption: "1,250거래일 · 챌린지" },
-  { value: 10, label: "10년", caption: "2,500거래일 · 마라톤" },
-];
 
 interface LobbyViewProps {
   selectedYears: ChallengeYears;
@@ -39,10 +26,6 @@ interface LobbyViewProps {
   onStartNew: () => void;
 }
 
-function signedPct(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-}
-
 export function LobbyView({
   selectedYears,
   onSelectYears,
@@ -59,6 +42,7 @@ export function LobbyView({
   onResume,
   onStartNew,
 }: LobbyViewProps) {
+  useLocale();
   const lobbyRef = useRef<HTMLElement | null>(null);
   const yearsSelectRef = useRef<HTMLDivElement | null>(null);
   const modeSelectRef = useRef<HTMLDivElement | null>(null);
@@ -89,30 +73,43 @@ export function LobbyView({
     { scope: lobbyRef, dependencies: [selectedYears, selectedMode], revertOnUpdate: true },
   );
 
+  const MODES: { value: TimingMode; label: string; caption: string }[] = [
+    { value: "1s", label: t("lobby.mode1"), caption: t("lobby.mode1Caption") },
+    { value: "3s", label: t("lobby.mode3"), caption: t("lobby.mode3Caption") },
+    { value: "5s", label: t("lobby.mode5"), caption: t("lobby.mode5Caption") },
+    { value: "manual", label: t("lobby.modeManual"), caption: t("lobby.modeManualCaption") },
+  ];
+
+  const CHALLENGES: { value: ChallengeYears; label: string; caption: string }[] = [
+    { value: 1, label: t("lobby.years1"), caption: t("lobby.years1Caption") },
+    { value: 3, label: t("lobby.years3"), caption: t("lobby.years3Caption") },
+    { value: 5, label: t("lobby.years5"), caption: t("lobby.years5Caption") },
+    { value: 10, label: t("lobby.years10"), caption: t("lobby.years10Caption") },
+  ];
+
   const selectedModeObj = MODES.find((item) => item.value === selectedMode) ?? MODES[0];
   const dynamicCtaLabel = gameOver
-    ? `${selectedYears}년 · ${selectedModeObj.label} 새 챌린지 시작하기`
+    ? t("lobby.startGameOver", { years: formatYears(selectedYears), mode: selectedModeObj.label })
     : inProgress
-      ? "새 챌린지 시작하기 (기록 초기화)"
-      : `${selectedYears}년 · ${selectedModeObj.label} 드릴 시작하기`;
+      ? t("lobby.startNew")
+      : t("lobby.start", { years: formatYears(selectedYears), mode: selectedModeObj.label });
 
   return (
     <section className="start-card" ref={lobbyRef}>
       <div className="lobby-brief">
         <span className="lobby-eyebrow lobby-anim">
           <i aria-hidden="true" />
-          전 세계 24개 증시 블라인드 훈련
+          {t("lobby.eyebrow")}
         </span>
         <div className="lobby-anim title-mask">
           <h2>
-            종목도 날짜도 모른 채,
+            {t("lobby.headline1")}
             <br />
-            차트만 보고 매매하세요.
+            {t("lobby.headline2")}
           </h2>
         </div>
         <p className="lobby-desc lobby-anim">
-          무작위로 뽑힌 과거 일봉 구간에서 매매 타이밍을 훈련해요. 목표 거래일을 채우면{" "}
-          {benchmark.symbol} 같은 기간 수익률과 비교해 티어가 결정돼요.
+          {t("lobby.desc", { symbol: benchmark.symbol })}
         </p>
 
         <div className="lobby-anim">
@@ -123,18 +120,18 @@ export function LobbyView({
           />
         </div>
 
-        <div className="lobby-shortcuts lobby-anim" aria-label="키보드 단축키">
+        <div className="lobby-shortcuts lobby-anim" aria-label={t("lobby.shortcutsAria")}>
           <span>
-            <kbd translate="no">B</kbd> 매수·매도
+            <kbd translate="no">B</kbd> {t("lobby.buySell")}
           </span>
           <span>
-            <kbd translate="no">P</kbd> 패스
+            <kbd translate="no">P</kbd> {t("lobby.pass")}
           </span>
           <span>
-            <kbd translate="no">K</kbd> 일시정지
+            <kbd translate="no">K</kbd> {t("lobby.pause")}
           </span>
           <span>
-            <kbd translate="no">→</kbd> 다음 봉
+            <kbd translate="no">→</kbd> {t("lobby.nextBar")}
           </span>
         </div>
       </div>
@@ -165,17 +162,19 @@ export function LobbyView({
         <div className="lobby-options">
           <section className="lobby-group lobby-group-period">
             <div className="lobby-group-head">
-              <h3>챌린지 기간</h3>
+              <h3>{t("lobby.periodTitle")}</h3>
               <span className="lobby-group-note" translate="no">
-                목표 {targetDays(selectedYears).toLocaleString("ko-KR")}일 · S&amp;P{" "}
-                {signedPct(benchmark.return_pct)}
+                {t("lobby.periodNote", {
+                  days: formatInteger(targetDays(selectedYears)),
+                  pct: formatSignedPct(benchmark.return_pct),
+                })}
               </span>
             </div>
             <div
               className="years-select"
               ref={yearsSelectRef}
               role="radiogroup"
-              aria-label="챌린지 기간"
+              aria-label={t("lobby.periodAria")}
             >
               <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
               {CHALLENGES.map((option) => (
@@ -199,7 +198,7 @@ export function LobbyView({
 
           <section className="lobby-group lobby-group-speed">
             <div className="lobby-group-head">
-              <h3>봉 진행 속도</h3>
+              <h3>{t("lobby.speedTitle")}</h3>
               <span className="lobby-group-note">
                 {selectedModeObj.caption}
                 {selectedMode !== "manual" && (
@@ -219,7 +218,7 @@ export function LobbyView({
               className="mode-select"
               ref={modeSelectRef}
               role="radiogroup"
-              aria-label="봉 진행 방식"
+              aria-label={t("lobby.speedAria")}
             >
               <span className="sliding-pill" ref={modePillRef} aria-hidden="true" />
               {MODES.map((option) => (
@@ -251,8 +250,11 @@ export function LobbyView({
               }
               onClick={onResume}
             >
-              이어하기 ({gameSession?.challenge_years}년 · {cumulativeDays.toLocaleString("ko-KR")}/
-              {totalTargetDays.toLocaleString("ko-KR")}일)
+              {t("lobby.resume", {
+                years: formatYears(gameSession?.challenge_years ?? selectedYears),
+                days: formatInteger(cumulativeDays),
+                target: formatInteger(totalTargetDays),
+              })}
             </button>
           )}
           <button
@@ -265,7 +267,7 @@ export function LobbyView({
           >
             {dynamicCtaLabel}
           </button>
-          <p className="lobby-meta-note">로그인 없음 · 가상 시드 1,000만원 · 실제 주문 없음</p>
+          <p className="lobby-meta-note">{t("lobby.meta")}</p>
         </div>
       </div>
     </section>

@@ -1,5 +1,6 @@
 import { useId } from "react";
-import type { PlayerRecordPoint, PlayerTrendPoint } from "../types";
+import { formatDate, formatInteger, formatSignedPct, formatYears, t, tierLabel, useLocale } from "../i18n";
+import type { PlayerRecordPoint, PlayerTrendPoint, Tier } from "../types";
 
 /** 외부 차트 라이브러리 없이 CSS 토큰을 그대로 쓰는 경량 SVG 차트 모음. */
 
@@ -7,14 +8,11 @@ function nice(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-function formatSigned(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
-}
-
 export function TrendChart({ points }: { points: PlayerTrendPoint[] }) {
+  useLocale();
   const gradientId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   if (points.length < 2) {
-    return <p className="ps-chart-empty">완주가 쌓이면 추이가 그려져요.</p>;
+    return <p className="ps-chart-empty">{t("charts.trendEmpty")}</p>;
   }
   const width = 320;
   const height = 132;
@@ -35,7 +33,7 @@ export function TrendChart({ points }: { points: PlayerTrendPoint[] }) {
       className="ps-svg"
       viewBox={`0 0 ${width} ${height}`}
       role="img"
-      aria-label={`최근 ${points.length}판의 연환산 초과수익률 추이`}
+      aria-label={t("charts.trendAria", { count: formatInteger(points.length) })}
       preserveAspectRatio="none"
     >
       <defs>
@@ -50,7 +48,13 @@ export function TrendChart({ points }: { points: PlayerTrendPoint[] }) {
       <path d={path((point) => point.excess_cagr_pct)} className="ps-line" />
       {points.map((point, index) => (
         <circle key={`${point.created_at}-${index}`} cx={x(index)} cy={y(point.excess_cagr_pct)} r="2.6" className="ps-dot">
-          <title>{`${new Date(point.created_at).toLocaleDateString("ko-KR")} · ${point.years}년 · ${formatSigned(point.excess_cagr_pct)}`}</title>
+          <title>
+            {t("charts.trendPoint", {
+              date: formatDate(point.created_at),
+              years: formatYears(point.years),
+              ret: formatSignedPct(point.excess_cagr_pct, 1),
+            })}
+          </title>
         </circle>
       ))}
     </svg>
@@ -65,8 +69,9 @@ export interface BarItem {
 }
 
 export function BarCompareChart({ items, suffix = "%" }: { items: BarItem[]; suffix?: string }) {
+  useLocale();
   if (items.length === 0) {
-    return <p className="ps-chart-empty">비교할 기록이 없어요.</p>;
+    return <p className="ps-chart-empty">{t("charts.barsEmpty")}</p>;
   }
   const max = Math.max(1, ...items.map((item) => Math.abs(nice(item.value))));
   return (
@@ -81,7 +86,7 @@ export function BarCompareChart({ items, suffix = "%" }: { items: BarItem[]; suf
             />
           </span>
           <span className="ps-bar-value">
-            {formatSigned(item.value).replace("%", suffix)}
+            {formatSignedPct(item.value, 1).replace("%", suffix)}
             {item.caption && <small>{item.caption}</small>}
           </span>
         </div>
@@ -91,8 +96,9 @@ export function BarCompareChart({ items, suffix = "%" }: { items: BarItem[]; suf
 }
 
 export function ScatterChart({ points }: { points: PlayerRecordPoint[] }) {
+  useLocale();
   if (points.length === 0) {
-    return <p className="ps-chart-empty">완주 기록이 쌓이면 분포가 보여요.</p>;
+    return <p className="ps-chart-empty">{t("charts.scatterEmpty")}</p>;
   }
   const width = 320;
   const height = 150;
@@ -110,7 +116,7 @@ export function ScatterChart({ points }: { points: PlayerRecordPoint[] }) {
       className="ps-svg"
       viewBox={`0 0 ${width} ${height}`}
       role="img"
-      aria-label="거래 참여율과 연환산 초과수익률 분포"
+      aria-label={t("charts.scatterAria")}
       preserveAspectRatio="none"
     >
       <line x1={pad} x2={width - pad} y1={yOf(0)} y2={yOf(0)} className="ps-axis" />
@@ -122,7 +128,13 @@ export function ScatterChart({ points }: { points: PlayerRecordPoint[] }) {
           r={point.is_win ? 4 : 3}
           className={point.is_win ? "ps-scatter-win" : "ps-scatter-loss"}
         >
-          <title>{`참여율 ${point.participation_pct}% · 초과수익 ${formatSigned(point.excess_cagr_pct)} · ${point.years}년`}</title>
+          <title>
+            {t("charts.scatterPoint", {
+              pct: formatInteger(point.participation_pct),
+              ret: formatSignedPct(point.excess_cagr_pct, 1),
+              years: formatYears(point.years),
+            })}
+          </title>
         </circle>
       ))}
     </svg>
@@ -130,13 +142,14 @@ export function ScatterChart({ points }: { points: PlayerRecordPoint[] }) {
 }
 
 export function TierDistribution({ tiers }: { tiers: Record<string, number> }) {
+  useLocale();
   const entries = Object.entries(tiers).filter(([, count]) => count > 0);
   if (entries.length === 0) return null;
   return (
     <div className="ps-tier-list">
       {entries.map(([tier, count]) => (
         <span className="ps-tier-chip" key={tier}>
-          {tier} <strong>{count}</strong>
+          {tierLabel(tier as Tier)} <strong>{formatInteger(count)}</strong>
         </span>
       ))}
     </div>

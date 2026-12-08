@@ -1,6 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchLeaderboard, fetchTierLeaderboard } from "../api";
 import { getClientId } from "../clientId";
+import {
+  displayNickname,
+  formatInteger,
+  formatPct,
+  formatRank,
+  formatSignedPct,
+  formatYears,
+  localizeError,
+  relativeTime,
+  t,
+  tierLabel,
+  timingModeLabel,
+  useLocale,
+} from "../i18n";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { useOdometer } from "../motion/useOdometer";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
@@ -10,8 +24,8 @@ import type {
   LeaderboardPeriod,
   LeaderboardResponse,
   TierLeaderboardResponse,
-  TimingMode,
 } from "../types";
+import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface LeaderboardPageProps {
@@ -24,43 +38,14 @@ interface LeaderboardPageProps {
 
 type Board = "records" | "tier";
 
-const YEARS: { value: ChallengeYears; label: string }[] = [
-  { value: 1, label: "1년" },
-  { value: 3, label: "3년" },
-  { value: 5, label: "5년" },
-  { value: 10, label: "10년" },
-];
-
-const PERIODS: { value: LeaderboardPeriod; label: string }[] = [
-  { value: "today", label: "오늘" },
-  { value: "week", label: "이번 주" },
-  { value: "month", label: "이번 달" },
-  { value: "all", label: "전체" },
-];
-
-const MODE_LABEL: Record<TimingMode, string> = {
-  "1s": "1초",
-  "3s": "3초",
-  "5s": "5초",
-  manual: "수동",
-};
-
-function signed(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-}
-
-function relativeTime(iso: string): string {
-  const elapsed = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(elapsed)) return "";
-  const minutes = Math.floor(elapsed / 60_000);
-  if (minutes < 1) return "방금 전";
-  if (minutes < 60) return `${minutes}분 전`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}시간 전`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}일 전`;
-  return new Date(iso).toLocaleDateString("ko-KR");
-}
+const YEAR_VALUES: ChallengeYears[] = [1, 3, 5, 10];
+const PERIOD_VALUES: LeaderboardPeriod[] = ["today", "week", "month", "all"];
+const PERIOD_LABEL_KEYS = {
+  today: "lb.periodToday",
+  week: "lb.periodWeek",
+  month: "lb.periodMonth",
+  all: "lb.periodAll",
+} as const;
 
 /** 순위표는 팝업이 아니라 100dvh를 채우는 독립 화면이다. 목록 수와 무관하게 상단 컨트롤 위치가 고정된다. */
 export function LeaderboardPage({
@@ -89,17 +74,28 @@ export function LeaderboardPage({
   const boardPillRef = useSlidingIndicator(boardTabsRef, "button.active", [board]);
   const yearsPillRef = useSlidingIndicator(tabsRef, "button.active", [years]);
   const periodPillRef = useSlidingIndicator(filtersRef, "button.active", [period]);
+  useLocale();
+
+  const yearOptions = YEAR_VALUES.map((value) => ({ value, label: formatYears(value) }));
+  const periodOptions = PERIOD_VALUES.map((value) => ({
+    value,
+    label: t(PERIOD_LABEL_KEYS[value]),
+  }));
 
   // 요약 수치는 로딩 → 데이터 도착 시 0에서 목표값으로 카운트업한다.
   const summaryCountRef = useOdometer(
     data?.stats.count ?? 0,
-    (value) => Math.round(value).toLocaleString("ko-KR"),
+    (value) => formatInteger(value),
     0,
   );
-  const summaryAvgRef = useOdometer(data?.stats.avg_return_pct ?? 0, signed, 0);
+  const summaryAvgRef = useOdometer(
+    data?.stats.avg_return_pct ?? 0,
+    (value) => formatSignedPct(value),
+    0,
+  );
   const summaryWinRef = useOdometer(
     data?.stats.win_rate_pct ?? 0,
-    (value) => `${value.toFixed(1)}%`,
+    (value) => formatPct(value, 1),
     0,
   );
 
@@ -113,7 +109,9 @@ export function LeaderboardPage({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "순위표를 불러오지 못했어요.");
+          setError(
+            localizeError(err instanceof Error ? err.message : null) ?? t("error.leaderboard"),
+          );
         }
       })
       .finally(() => {
@@ -136,7 +134,9 @@ export function LeaderboardPage({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setTierError(err instanceof Error ? err.message : "누적 티어를 불러오지 못했어요.");
+          setTierError(
+            localizeError(err instanceof Error ? err.message : null) ?? t("lb.tierError"),
+          );
         }
       })
       .finally(() => {
@@ -194,25 +194,22 @@ export function LeaderboardPage({
   const tierMine = tierData?.entries.find((entry) => entry.is_mine) ?? null;
 
   return (
-    <section className="lb-page" ref={pageRef} aria-label="타이밍 드릴 순위표">
+    <section className="lb-page" ref={pageRef} aria-label={t("lb.aria")}>
       <header className="lb-page-head">
         <button
           type="button"
           className="lb-back"
           onClick={onBack}
-          aria-label="이전 화면으로 돌아가기"
+          aria-label={t("lb.backAria")}
         >
-          <span aria-hidden="true">←</span> 뒤로
+          <span aria-hidden="true">←</span> {t("lb.back")}
         </button>
         <div className="lb-page-title">
-          <h1>순위표</h1>
-          <p>
-            {board === "records"
-              ? "로그인 없이 남긴 완주 기록이에요."
-              : "닉네임에 연결된 누적 LP 순위예요."}
-          </p>
+          <h1>{t("lb.title")}</h1>
+          <p>{board === "records" ? t("lb.subtitleRecords") : t("lb.subtitleTier")}</p>
         </div>
         <div className="lb-page-actions">
+          <LanguageToggle />
           <ThemeToggle />
         </div>
       </header>
@@ -230,25 +227,25 @@ export function LeaderboardPage({
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="닉네임으로 통계 보기"
-          aria-label="닉네임 검색"
+          placeholder={t("lb.searchPlaceholder")}
+          aria-label={t("lb.searchAria")}
           maxLength={12}
         />
         <button type="submit" disabled={!search.trim()}>
-          통계 보기
+          {t("lb.viewStats")}
         </button>
         <button
           type="button"
           className="lb-search-mine"
           onClick={() => onPlayerStats(myNickname)}
-          title="내 닉네임으로 통계 보기"
+          title={t("lb.mineTitle")}
         >
-          내 통계
+          {t("lb.mine")}
         </button>
       </form>
 
       {/* 보드 전환: 완주 1판 기록 vs 닉네임 누적 티어 */}
-      <div className="lb-board-tabs" ref={boardTabsRef} role="tablist" aria-label="순위표 종류">
+      <div className="lb-board-tabs" ref={boardTabsRef} role="tablist" aria-label={t("lb.boardAria")}>
         <span className="sliding-pill" ref={boardPillRef} aria-hidden="true" />
         <button
           type="button"
@@ -257,7 +254,7 @@ export function LeaderboardPage({
           className={board === "records" ? "active" : ""}
           onClick={() => setBoard("records")}
         >
-          완주 기록
+          {t("lb.boardRecords")}
         </button>
         <button
           type="button"
@@ -266,16 +263,16 @@ export function LeaderboardPage({
           className={board === "tier" ? "active" : ""}
           onClick={() => setBoard("tier")}
         >
-          누적 티어
+          {t("lb.boardTier")}
         </button>
       </div>
 
       {board === "records" ? (
         <>
           {/* 1차 필터: 보드를 전환하는 언더라인 탭 */}
-          <div className="lb-tabs" ref={tabsRef} role="group" aria-label="챌린지 기간">
+          <div className="lb-tabs" ref={tabsRef} role="group" aria-label={t("lb.yearsAria")}>
             <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
-            {YEARS.map((option) => (
+            {yearOptions.map((option) => (
               <button
                 key={option.value}
                 type="button"
@@ -290,10 +287,10 @@ export function LeaderboardPage({
 
           {/* 2차 필터: 같은 보드 안에서 집계 범위를 좁히는 캡슐 칩 */}
           <div className="lb-filter-row">
-            <span className="lb-filter-label">집계</span>
-            <div className="lb-filters" ref={filtersRef} role="group" aria-label="집계 기간">
+            <span className="lb-filter-label">{t("lb.filterLabel")}</span>
+            <div className="lb-filters" ref={filtersRef} role="group" aria-label={t("lb.periodAria")}>
               <span className="sliding-pill" ref={periodPillRef} aria-hidden="true" />
-              {PERIODS.map((option) => (
+              {periodOptions.map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -312,13 +309,17 @@ export function LeaderboardPage({
             {data && !loading && !error ? (
               <>
                 <span>
-                  총 <strong ref={summaryCountRef}>{data.stats.count.toLocaleString("ko-KR")}</strong>건
+                  {t("lb.countPrefix")}
+                  <strong ref={summaryCountRef}>{formatInteger(data.stats.count)}</strong>
+                  {t("lb.countSuffix")}
                 </span>
                 <span>
-                  평균 <strong ref={summaryAvgRef}>{signed(data.stats.avg_return_pct)}</strong>
+                  {t("lb.avgPrefix")}
+                  <strong ref={summaryAvgRef}>{formatSignedPct(data.stats.avg_return_pct)}</strong>
                 </span>
                 <span>
-                  승률 <strong ref={summaryWinRef}>{data.stats.win_rate_pct.toFixed(1)}%</strong>
+                  {t("lb.winRateLabel")}{" "}
+                  <strong ref={summaryWinRef}>{formatPct(data.stats.win_rate_pct, 1)}</strong>
                 </span>
               </>
             ) : (
@@ -332,7 +333,7 @@ export function LeaderboardPage({
 
           <div className="lb-list">
             {loading && (
-              <div className="lb-placeholder" aria-label="불러오는 중">
+              <div className="lb-placeholder" aria-label={t("lb.loadingAria")}>
                 {[0, 1, 2, 3, 4, 5].map((index) => (
                   <div key={index} className="lb-skeleton" />
                 ))}
@@ -347,52 +348,63 @@ export function LeaderboardPage({
                   className="action-button secondary"
                   onClick={() => setRetryKey((key) => key + 1)}
                 >
-                  다시 시도하기
+                  {t("app.errorRetry")}
                 </button>
               </div>
             )}
 
             {!loading && !error && data && data.entries.length === 0 && (
               <div className="lb-placeholder">
-                <p>아직 이 기간의 기록이 없어요.</p>
-                <p className="lb-hint">첫 기록을 남겨보세요!</p>
+                <p>{t("lb.empty")}</p>
+                <p className="lb-hint">{t("lb.emptyHint")}</p>
               </div>
             )}
 
             {!loading && !error && data && data.entries.length > 0 && (
               <ol className="lb-rows">
-                {data.entries.map((entry) => (
-                  <li key={entry.game_id} className={`lb-row ${entry.is_mine ? "mine" : ""}`}>
-                    <span className="lb-rank">{entry.rank}</span>
-                    <span className={`tier-badge ${tierClass(entry.tier)}`}>{entry.tier}</span>
-                    <span className="lb-name">
-                      <button
-                        type="button"
-                        className="lb-nickname-link"
-                        onClick={() => onPlayerStats(entry.nickname)}
-                        title={`${entry.nickname}의 통계 보기`}
-                      >
-                        <strong>{entry.nickname}</strong>
-                      </button>
-                      <small>
-                        {MODE_LABEL[entry.speed_mode]} · 거래 {entry.trades_count}회 ·{" "}
-                        {relativeTime(entry.created_at)}
-                      </small>
-                    </span>
-                    <span className={`lb-return ${entry.is_win ? "up" : "down"}`}>
-                      <strong>{signed(entry.total_return_pct)}</strong>
-                      <small>{entry.is_win ? "승" : "패"}</small>
-                    </span>
-                  </li>
-                ))}
+                {data.entries.map((entry) => {
+                  const name = displayNickname(entry.nickname);
+                  return (
+                    <li key={entry.game_id} className={`lb-row ${entry.is_mine ? "mine" : ""}`}>
+                      <span className="lb-rank">{formatInteger(entry.rank)}</span>
+                      <span className={`tier-badge ${tierClass(entry.tier)}`}>
+                        {tierLabel(entry.tier)}
+                      </span>
+                      <span className="lb-name">
+                        <button
+                          type="button"
+                          className="lb-nickname-link"
+                          onClick={() => onPlayerStats(entry.nickname)}
+                          title={t("lb.nicknameTitle", { name })}
+                        >
+                          <strong>{name}</strong>
+                        </button>
+                        <small>
+                          {t("lb.rowMeta", {
+                            mode: timingModeLabel(entry.speed_mode),
+                            trades: formatInteger(entry.trades_count),
+                            time: relativeTime(entry.created_at),
+                          })}
+                        </small>
+                      </span>
+                      <span className={`lb-return ${entry.is_win ? "up" : "down"}`}>
+                        <strong>{formatSignedPct(entry.total_return_pct)}</strong>
+                        <small>{entry.is_win ? t("lb.win") : t("lb.loss")}</small>
+                      </span>
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </div>
 
           {!loading && !error && data?.me && (
             <footer className="lb-me">
-              내 순위 <strong>{data.me.rank}위</strong> / {data.me.total.toLocaleString("ko-KR")}명
-              <span>상위 {data.me.percentile}%</span>
+              {t("lb.meFooter", {
+                rank: formatRank(data.me.rank),
+                total: formatInteger(data.me.total),
+              })}
+              <span>{t("lb.top", { pct: formatInteger(data.me.percentile) })}</span>
             </footer>
           )}
         </>
@@ -400,15 +412,17 @@ export function LeaderboardPage({
         <>
           <div className="lb-summary lb-summary-tier" aria-live="polite">
             <span>
-              티어 플레이어 <strong>{(tierData?.total ?? 0).toLocaleString("ko-KR")}</strong>명
+              {t("lb.tierCountPrefix")}
+              <strong>{formatInteger(tierData?.total ?? 0)}</strong>
+              {t("lb.tierCountSuffix")}
             </span>
-            <span>닉네임을 등록한 기기만 집계돼요</span>
-            <span>상위 LP가 1위</span>
+            <span>{t("lb.tierNote")}</span>
+            <span>{t("lb.tierRankNote")}</span>
           </div>
 
           <div className="lb-list">
             {tierLoading && (
-              <div className="lb-placeholder" aria-label="불러오는 중">
+              <div className="lb-placeholder" aria-label={t("lb.loadingAria")}>
                 {[0, 1, 2, 3, 4, 5].map((index) => (
                   <div key={index} className="lb-skeleton" />
                 ))}
@@ -423,58 +437,73 @@ export function LeaderboardPage({
                   className="action-button secondary"
                   onClick={() => setTierRetryKey((key) => key + 1)}
                 >
-                  다시 시도하기
+                  {t("app.errorRetry")}
                 </button>
               </div>
             )}
 
             {!tierLoading && !tierError && tierData && tierData.entries.length === 0 && (
               <div className="lb-placeholder">
-                <p>아직 누적 티어가 있는 플레이어가 없어요.</p>
-                <p className="lb-hint">챌린지를 완주하고 닉네임을 등록하면 여기에 이름이 올라가요.</p>
+                <p>{t("lb.tierEmpty")}</p>
+                <p className="lb-hint">{t("lb.tierEmptyHint")}</p>
               </div>
             )}
 
             {!tierLoading && !tierError && tierData && tierData.entries.length > 0 && (
               <ol className="lb-rows">
-                {tierData.entries.map((entry) => (
-                  <li
-                    key={`${entry.rank}-${entry.nickname}`}
-                    className={`lb-row lb-tier-row ${entry.is_mine ? "mine" : ""}`}
-                  >
-                    <span className="lb-rank">{entry.rank}</span>
-                    <span className={`tier-badge ${tierClass(entry.tier)}`}>{entry.tier}</span>
-                    <span className="lb-name">
-                      <button
-                        type="button"
-                        className="lb-nickname-link"
-                        onClick={() => onPlayerStats(entry.nickname)}
-                        title={`${entry.nickname}의 통계 보기`}
-                      >
-                        <strong>{entry.nickname}</strong>
-                      </button>
-                      <small>
-                        {entry.games_played}판 · {entry.wins}승 · 최고 {entry.peak_tier}
-                      </small>
-                    </span>
-                    <span className="lb-tier-lp">
-                      <strong>{entry.rating} LP</strong>
-                      <small>
-                        {entry.lp_in_tier} LP
-                        {entry.win_streak > 0 ? ` · ${entry.win_streak}연승` : ""}
-                      </small>
-                    </span>
-                  </li>
-                ))}
+                {tierData.entries.map((entry) => {
+                  const name = displayNickname(entry.nickname);
+                  return (
+                    <li
+                      key={`${entry.rank}-${entry.nickname}`}
+                      className={`lb-row lb-tier-row ${entry.is_mine ? "mine" : ""}`}
+                    >
+                      <span className="lb-rank">{formatInteger(entry.rank)}</span>
+                      <span className={`tier-badge ${tierClass(entry.tier)}`}>
+                        {tierLabel(entry.tier)}
+                      </span>
+                      <span className="lb-name">
+                        <button
+                          type="button"
+                          className="lb-nickname-link"
+                          onClick={() => onPlayerStats(entry.nickname)}
+                          title={t("lb.nicknameTitle", { name })}
+                        >
+                          <strong>{name}</strong>
+                        </button>
+                        <small>
+                          {t("lb.tierRowMeta", {
+                            games: formatInteger(entry.games_played),
+                            wins: formatInteger(entry.wins),
+                            peak: tierLabel(entry.peak_tier),
+                          })}
+                        </small>
+                      </span>
+                      <span className="lb-tier-lp">
+                        <strong>{t("lb.lp", { value: formatInteger(entry.rating) })}</strong>
+                        <small>
+                          {t("lb.lp", { value: formatInteger(entry.lp_in_tier) })}
+                          {entry.win_streak > 0
+                            ? ` · ${t("lb.tierWinStreak", { count: entry.win_streak })}`
+                            : ""}
+                        </small>
+                      </span>
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </div>
 
           {!tierLoading && !tierError && tierMine && (
             <footer className="lb-me">
-              내 티어 <strong>{tierMine.rank}위</strong> /{" "}
-              {(tierData?.total ?? 0).toLocaleString("ko-KR")}명
-              <span>{tierMine.tier} · {tierMine.rating} LP</span>
+              {t("lb.tierMeFooter", {
+                rank: formatRank(tierMine.rank),
+                total: formatInteger(tierData?.total ?? 0),
+              })}
+              <span>
+                {tierLabel(tierMine.tier)} · {t("lb.lp", { value: formatInteger(tierMine.rating) })}
+              </span>
             </footer>
           )}
         </>

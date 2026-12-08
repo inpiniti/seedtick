@@ -1,4 +1,5 @@
 import { useEffect, useRef, type CSSProperties } from "react";
+import { formatSignedKrw, formatSignedPct, t, useLocale } from "../i18n";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { useOdometer } from "../motion/useOdometer";
 
@@ -13,9 +14,8 @@ interface LiveHudProps {
   variant?: "strip" | "panel";
 }
 
-const pctFormat = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-const moneyFormat = (value: number) =>
-  `${value > 0 ? "+" : ""}${Math.round(value).toLocaleString("ko-KR")}원`;
+const pctFormat = (value: number) => formatSignedPct(value);
+const moneyFormat = (value: number) => formatSignedKrw(value);
 
 function milestoneBucket(pct: number): number {
   const sign = pct > 0 ? 1 : pct < 0 ? -1 : 0;
@@ -36,6 +36,7 @@ export function LiveHud({
   paused,
   variant = "strip",
 }: LiveHudProps) {
+  useLocale();
   const stripRef = useRef<HTMLDivElement | null>(null);
   const pctRef = useOdometer(pnlPct, pctFormat);
   const moneyRef = useOdometer(pnlKrw, moneyFormat);
@@ -73,10 +74,10 @@ export function LiveHud({
   if (!active) {
     if (variant !== "panel") return null;
     return (
-      <div className="hud-panel empty" aria-label="보유 중인 포지션 없음">
-        <span className="hud-panel-title">포지션</span>
-        <strong className="hud-panel-empty-value">대기 중</strong>
-        <span className="hud-panel-empty-note">매수하면 실시간 손익을 보여드려요</span>
+      <div className="hud-panel empty" aria-label={t("hud.noPositionAria")}>
+        <span className="hud-panel-title">{t("hud.position")}</span>
+        <strong className="hud-panel-empty-value">{t("hud.waiting")}</strong>
+        <span className="hud-panel-empty-note">{t("hud.emptyNote")}</span>
         <span className="hud-panel-empty-ghost" aria-hidden="true">
           +0.00%
         </span>
@@ -99,9 +100,9 @@ export function LiveHud({
         <div className="hud-panel-head">
           <span className="hud-label">
             <span className="hud-beat" style={beatStyle} aria-hidden="true" />
-            보유 중
+            {t("hud.holding")}
           </span>
-          <span className="hud-bars" translate="no">{holdingBars}봉째</span>
+          <span className="hud-bars" translate="no">{t("hud.barCount", { count: holdingBars })}</span>
         </div>
         <strong className="hud-pct" translate="no" ref={pctRef}>
           {pctFormat(pnlPct)}
@@ -114,7 +115,7 @@ export function LiveHud({
         {remainingBars !== null && (
           <span className="hud-countdown">
             <span className="hud-countdown-label">
-              자동 청산까지 <strong translate="no">{remainingBars}봉</strong>
+              {t("hud.autoExit", { count: remainingBars })}
             </span>
             <span className="hud-countdown-track">
               <i style={{ width: `${countdownWidth}%` }} />
@@ -131,18 +132,18 @@ export function LiveHud({
       className={`hud-strip ${tone} ${urgent ? "urgent" : ""} ${paused ? "paused" : ""}`.trim()}
     >
       <span className="hud-beat" style={beatStyle} aria-hidden="true" />
-      <span className="hud-label">보유 중</span>
+      <span className="hud-label">{t("hud.holding")}</span>
       <strong className="hud-pct" translate="no" ref={pctRef}>
         {pctFormat(pnlPct)}
       </strong>
       <span className="hud-money" translate="no" ref={moneyRef}>
         {moneyFormat(pnlKrw)}
       </span>
-      <span className="hud-bars" translate="no">{holdingBars}봉째</span>
+      <span className="hud-bars" translate="no">{t("hud.barCount", { count: holdingBars })}</span>
       {remainingBars !== null && (
         <span className="hud-countdown">
           <span className="hud-countdown-label">
-            남은 <strong translate="no">{remainingBars}봉</strong>
+            {t("hud.remaining", { count: remainingBars })}
           </span>
           <span className="hud-countdown-track">
             <i style={{ width: `${countdownWidth}%` }} />

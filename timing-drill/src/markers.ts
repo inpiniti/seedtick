@@ -1,4 +1,5 @@
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
+import { t } from "./i18n";
 import { THEME_PALETTES, type ThemePalette } from "./theme";
 import type { DecisionResult } from "./types";
 
@@ -15,7 +16,7 @@ export function buildResultMarkers(
       position: "atPriceBottom",
       shape: "arrowUp",
       color: palette.markerBuy,
-      text: "매수",
+      text: t("decision.buy"),
       size: 2,
       price: result.entry_price,
     });
@@ -26,7 +27,7 @@ export function buildResultMarkers(
       position: "atPriceTop",
       shape: "arrowDown",
       color: isSell ? palette.markerSell : palette.markerPass,
-      text: isSell ? "매도" : "패스",
+      text: isSell ? t("decision.sell") : t("decision.pass"),
       size: 2,
       price: result.exit_price,
     });

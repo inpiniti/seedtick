@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  displayNickname,
+  dispositionTagLabel,
+  formatInteger,
+  formatSignedPct,
+  formatYears,
+  t,
+  tierLabel,
+  timingModeLabel,
+  useLocale,
+} from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
-import { buildShareUrl, MODE_LABELS, type ShareCardData } from "../shareCard";
+import { buildShareUrl, type ShareCardData } from "../shareCard";
 import { tierClass } from "../tier";
 import type { ThemePalette } from "../theme";
 import { useMediaQuery } from "../useMediaQuery";
@@ -19,22 +30,41 @@ type ShareNavigator = Navigator & {
   canShare?: (payload: { files?: File[] }) => boolean;
 };
 
-function signed(value: number, suffix = "%"): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+function signed(value: number): string {
+  return formatSignedPct(value);
 }
 
 function summaryOf(data: ShareCardData, shareUrl: string): string {
-  const name = data.nickname.trim() || "아무개";
+  const name = displayNickname(data.nickname.trim() || "아무개");
   const rankLine =
     data.rank !== null && data.totalPlayers !== null
-      ? ` · ${data.rank}위/${data.totalPlayers.toLocaleString("ko-KR")}명(상위 ${data.percentile ?? "—"}%)`
+      ? t("share.summaryRank", {
+          rank: formatInteger(data.rank),
+          total: formatInteger(data.totalPlayers),
+          pct: data.percentile ?? "—",
+        })
       : data.percentile !== null
-        ? ` · 상위 ${data.percentile}%`
+        ? t("share.summaryTop", { pct: data.percentile })
         : "";
   return [
-    `[타이밍 드릴] ${name}님의 ${data.years}년 챌린지 (${MODE_LABELS[data.mode]})`,
-    `${data.tier} · ${data.isWin ? "승리" : "패배"} ${signed(data.totalReturnPct)} (S&P 500 대비 ${signed(data.alphaPct)})${rankLine}`,
-    `매매 성향 ${data.disposition.tag} · 거래 ${data.tradesCount}회(승률 ${data.winRatePct}%) · MDD -${data.mddPct.toFixed(1)}%`,
+    t("share.summaryTitle", {
+      name,
+      years: formatYears(data.years),
+      mode: timingModeLabel(data.mode),
+    }),
+    t("share.summaryLine", {
+      tier: tierLabel(data.tier),
+      result: data.isWin ? t("result.win") : t("result.loss"),
+      ret: signed(data.totalReturnPct),
+      alpha: signed(data.alphaPct),
+      rank: rankLine,
+    }),
+    t("share.summaryStyle", {
+      tag: dispositionTagLabel(data.disposition.tag),
+      trades: formatInteger(data.tradesCount),
+      pct: data.winRatePct,
+      mdd: data.mddPct.toFixed(1),
+    }),
     shareUrl,
   ].join("\n");
 }
@@ -58,10 +88,17 @@ function saveShareImage(data: ShareCardData, playerName: string, palette: ThemeP
 
   ctx.fillStyle = colors.muted;
   ctx.font = "600 24px Pretendard, sans-serif";
-  ctx.fillText("타이밍 드릴", 72, 86);
+  ctx.fillText(t("share.imageBrand"), 72, 86);
   ctx.fillStyle = colors.sub;
   ctx.font = "500 20px Pretendard, sans-serif";
-  ctx.fillText(`${data.years}년 챌린지 · ${MODE_LABELS[data.mode]}`, 72, 120);
+  ctx.fillText(
+    t("share.imageSub", {
+      years: formatYears(data.years),
+      mode: timingModeLabel(data.mode),
+    }),
+    72,
+    120,
+  );
 
   ctx.fillStyle = colors.text;
   ctx.font = "800 52px Pretendard, sans-serif";
@@ -69,11 +106,25 @@ function saveShareImage(data: ShareCardData, playerName: string, palette: ThemeP
 
   ctx.fillStyle = data.isWin ? colors.up : colors.down;
   ctx.font = "800 76px Pretendard, sans-serif";
-  ctx.fillText(`${data.isWin ? "승리" : "패배"} ${signed(data.totalReturnPct)}`, 72, 300);
+  ctx.fillText(
+    t("share.imageResult", {
+      result: data.isWin ? t("result.win") : t("result.loss"),
+      ret: signed(data.totalReturnPct),
+    }),
+    72,
+    300,
+  );
 
   ctx.fillStyle = colors.sub;
   ctx.font = "600 24px Pretendard, sans-serif";
-  ctx.fillText(`${data.tier} · S&P 500 대비 ${signed(data.alphaPct)}`, 72, 344);
+  ctx.fillText(
+    t("share.imageMeta", {
+      tier: tierLabel(data.tier),
+      alpha: signed(data.alphaPct),
+    }),
+    72,
+    344,
+  );
 
   const curve = data.equityCurve.map((point) => point.returnPct).filter(Number.isFinite);
   if (curve.length >= 2) {
@@ -96,7 +147,12 @@ function saveShareImage(data: ShareCardData, playerName: string, palette: ThemeP
   ctx.fillStyle = colors.muted;
   ctx.font = "500 20px Pretendard, sans-serif";
   ctx.fillText(
-    `매매 성향 ${data.disposition.tag} · 거래 ${data.tradesCount}회(승률 ${data.winRatePct}%) · MDD -${data.mddPct.toFixed(1)}%`,
+    t("share.imageFoot", {
+      tag: dispositionTagLabel(data.disposition.tag),
+      trades: formatInteger(data.tradesCount),
+      pct: data.winRatePct,
+      mdd: data.mddPct.toFixed(1),
+    }),
     72,
     578,
   );
@@ -114,6 +170,7 @@ function saveShareImage(data: ShareCardData, playerName: string, palette: ThemeP
 
 /** 플레이 기록이 담긴 공유 링크와 요약 텍스트를 공유·복사한다. */
 export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
+  useLocale();
   const { palette } = useTheme();
   const [rendered, setRendered] = useState(open);
   const [error, setError] = useState<string | null>(null);
@@ -124,7 +181,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const shareUrl = useMemo(() => buildShareUrl(data), [data]);
-  const playerName = data.nickname.trim() || "아무개";
+  const playerName = displayNickname(data.nickname.trim() || "아무개");
   const supportsShare =
     typeof navigator !== "undefined" &&
     typeof (navigator as ShareNavigator).canShare === "function";
@@ -202,7 +259,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
       setError(null);
       window.setTimeout(() => setLinkCopied(false), 2000);
     } catch {
-      setError("링크를 복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.");
+      setError(t("share.copyLinkError"));
     }
   };
 
@@ -229,7 +286,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
       setError(null);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError("클립보드에 복사하지 못했어요.");
+      setError(t("share.copyTextError"));
     }
   };
 
@@ -249,64 +306,76 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label="결과 공유하기"
+        aria-label={t("share.aria")}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="share-sheet-head">
-          <strong>결과 공유하기</strong>
-          <button type="button" className="share-close" onClick={onClose} aria-label="닫기">
+          <strong>{t("share.title")}</strong>
+          <button type="button" className="share-close" onClick={onClose} aria-label={t("feedback.close")}>
             ✕
           </button>
         </div>
-        <p className="share-sheet-note">
-          링크를 공유하면 내 완주 기록과 매매 성향 리포트를 함께 볼 수 있어요.
-        </p>
+        <p className="share-sheet-note">{t("share.note")}</p>
 
-        <div className="share-preview" aria-label="공유 카드 미리보기">
+        <div className="share-preview" aria-label={t("share.previewAria")}>
           <div className="share-preview-card">
             <div className="share-preview-top">
-              <span>타이밍 드릴 · {data.years}년</span>
-              <span className={`tier-badge ${tierClass(data.tier)}`}>{data.tier}</span>
+              <span>{t("share.previewTop", { years: formatYears(data.years) })}</span>
+              <span className={`tier-badge ${tierClass(data.tier)}`}>{tierLabel(data.tier)}</span>
             </div>
             <strong className="share-preview-name">{playerName}</strong>
             <strong className={`share-preview-return ${data.isWin ? "up" : "down"}`}>
-              {data.isWin ? "승리" : "패배"} {signed(data.totalReturnPct)}
+              {data.isWin ? t("result.win") : t("result.loss")} {signed(data.totalReturnPct)}
             </strong>
             <Sparkline
               values={data.equityCurve.map((point) => point.returnPct)}
               width={320}
               height={72}
               color={data.isWin ? "var(--up)" : "var(--down)"}
-              ariaLabel="누적 수익률 곡선"
+              ariaLabel={t("finish.equityAria")}
             />
             <div className="share-preview-foot">
-              <span>{data.disposition.tag}</span>
-              <span>거래 {data.tradesCount}회 · 승률 {data.winRatePct}%</span>
+              <span>{dispositionTagLabel(data.disposition.tag)}</span>
+              <span>
+                {t("share.summaryTrades", {
+                  trades: formatInteger(data.tradesCount),
+                  pct: data.winRatePct,
+                })}
+              </span>
             </div>
           </div>
-          <p className="share-preview-hint">카톡에 붙여넣으면 성향 미리보기와 함께 내 기록이 열려요.</p>
+          <p className="share-preview-hint">{t("share.previewHint")}</p>
         </div>
 
         <div className="share-controls">
           <div className="share-summary">
             <div className="share-summary-top">
               <span className="share-summary-player">
-                <strong>{playerName}</strong> · {data.years}년 챌린지 ({MODE_LABELS[data.mode]})
+                {t("share.summaryPlayer", {
+                  name: playerName,
+                  years: formatYears(data.years),
+                  mode: timingModeLabel(data.mode),
+                })}
               </span>
-              <span className={`tier-badge ${tierClass(data.tier)}`}>{data.tier}</span>
+              <span className={`tier-badge ${tierClass(data.tier)}`}>{tierLabel(data.tier)}</span>
             </div>
             <div className="share-summary-main">
               <strong className={`share-summary-return ${data.isWin ? "up" : "down"}`}>
-                {data.isWin ? "승리" : "패배"} {signed(data.totalReturnPct)}
+                {data.isWin ? t("result.win") : t("result.loss")} {signed(data.totalReturnPct)}
               </strong>
-              <span className="share-summary-alpha">S&amp;P 500 대비 {signed(data.alphaPct)}</span>
+              <span className="share-summary-alpha">
+                {t("share.summaryAlpha", { pct: signed(data.alphaPct) })}
+              </span>
             </div>
             <div className="share-summary-meta">
-              <span>{data.disposition.tag}</span>
+              <span>{dispositionTagLabel(data.disposition.tag)}</span>
               <span>
-                거래 {data.tradesCount}회 · 승률 {data.winRatePct}%
+                {t("share.summaryTrades", {
+                  trades: formatInteger(data.tradesCount),
+                  pct: data.winRatePct,
+                })}
               </span>
-              <span>MDD -{data.mddPct.toFixed(1)}%</span>
+              <span>{t("share.summaryMdd", { pct: data.mddPct.toFixed(1) })}</span>
             </div>
           </div>
 
@@ -317,7 +386,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
           )}
 
           <div className="share-link">
-            <span className="share-link-label">공유할 결과 링크</span>
+            <span className="share-link-label">{t("share.linkLabel")}</span>
             <div className="share-link-row">
               <input
                 className="share-link-url"
@@ -325,7 +394,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
                 readOnly
                 value={shareUrl}
                 onFocus={(event) => event.currentTarget.select()}
-                aria-label="공유할 결과 페이지 주소"
+                aria-label={t("share.linkAria")}
               />
               <button
                 type="button"
@@ -333,10 +402,10 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={() => void copyLinkOnly()}
               >
-                {linkCopied ? "복사했어요" : "링크 복사"}
+                {linkCopied ? t("share.linkCopied") : t("share.copyLink")}
               </button>
             </div>
-            <p className="share-link-note">카톡으로 보내면 결과 미리보기와 함께 내 기록이 열려요.</p>
+            <p className="share-link-note">{t("share.linkNote")}</p>
           </div>
 
           <div className="share-actions">
@@ -347,7 +416,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={handleSaveImage}
               >
-                {imageSaved ? "저장했어요" : "이미지 저장하기"}
+                {imageSaved ? t("share.imageSaved") : t("share.saveImage")}
               </button>
             ) : (
               <button
@@ -356,7 +425,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={() => void handleShareLink()}
               >
-                링크 공유하기
+                {t("share.shareLink")}
               </button>
             )}
             <button
@@ -365,7 +434,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
               onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
               onClick={() => void handleCopyText()}
             >
-              {copied ? "복사했어요" : "요약 텍스트 복사하기"}
+              {copied ? t("share.copied") : t("share.copyText")}
             </button>
             {isDesktop && !supportsShare && (
               <button
@@ -373,7 +442,7 @@ export function ShareCardModal({ open, data, onClose }: ShareCardModalProps) {
                 className="action-button ghost"
                 onClick={() => void handleShareLink()}
               >
-                링크 공유하기
+                {t("share.shareLink")}
               </button>
             )}
           </div>

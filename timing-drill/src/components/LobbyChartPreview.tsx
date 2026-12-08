@@ -1,4 +1,5 @@
 import type { ChallengeYears, TimingMode } from "../types";
+import { formatSignedPct, formatYears, t, useLocale } from "../i18n";
 
 interface LobbyChartPreviewProps {
   years: ChallengeYears;
@@ -40,6 +41,7 @@ export function LobbyChartPreview({
   benchmarkReturnPct,
   modeLabel,
 }: LobbyChartPreviewProps) {
+  useLocale();
   const width = 440;
   const height = 120;
   const padX = 14;
@@ -58,18 +60,20 @@ export function LobbyChartPreview({
 
   const entryX = padX + 7 * stepX + stepX * 0.5;
   const entryY = yOf(52);
-  const sign = benchmarkReturnPct > 0 ? "+" : "";
 
   return (
     <div className="lobby-preview" aria-hidden="true">
       <div className="lobby-preview-head">
         <span className="lobby-preview-symbol">
           <strong translate="no">???</strong>
-          <span className="market-badge hidden">비공개</span>
+          <span className="market-badge hidden">{t("preview.undisclosed")}</span>
         </span>
         <span className="lobby-preview-meta" translate="no">
-          {years}년 목표 · S&amp;P 500 {sign}
-          {benchmarkReturnPct.toFixed(0)}% · {modeLabel}
+          {t("preview.meta", {
+            years: formatYears(years),
+            pct: formatSignedPct(benchmarkReturnPct, 0),
+            mode: modeLabel,
+          })}
         </span>
       </div>
 
@@ -99,7 +103,7 @@ export function LobbyChartPreview({
           fontSize="10"
           fontWeight="700"
         >
-          매수
+          {t("preview.buy")}
         </text>
       </svg>
 
@@ -107,14 +111,14 @@ export function LobbyChartPreview({
         <span className="lobby-preview-legend">
           <span>
             <i style={{ backgroundColor: "var(--up)" }} />
-            상승 · 매수
+            {t("preview.upBuy")}
           </span>
           <span>
             <i style={{ backgroundColor: "var(--down)" }} />
-            하락 · 매도
+            {t("preview.downSell")}
           </span>
         </span>
-        <span>결정 직후 종목·날짜 공개</span>
+        <span>{t("preview.reveal")}</span>
       </div>
     </div>
   );

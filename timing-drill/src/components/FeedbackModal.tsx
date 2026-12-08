@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { sendFeedback } from "../api";
+import { localizeError, t, useLocale } from "../i18n";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import type { ChallengeYears, FeedbackType, TimingMode } from "../types";
 
@@ -13,10 +14,10 @@ interface FeedbackModalProps {
   nickname: string;
 }
 
-const TYPES: { value: FeedbackType; label: string }[] = [
-  { value: "bug", label: "버그 제보" },
-  { value: "idea", label: "개선 제안" },
-  { value: "other", label: "기타 의견" },
+const TYPES: { value: FeedbackType; labelKey: "feedback.bug" | "feedback.idea" | "feedback.other" }[] = [
+  { value: "bug", labelKey: "feedback.bug" },
+  { value: "idea", labelKey: "feedback.idea" },
+  { value: "other", labelKey: "feedback.other" },
 ];
 
 type Status = "idle" | "sending" | "done" | "error";
@@ -32,6 +33,7 @@ export function FeedbackModal({
   roundId,
   nickname,
 }: FeedbackModalProps) {
+  useLocale();
   const [rendered, setRendered] = useState(open);
   const [type, setType] = useState<FeedbackType>("bug");
   const [message, setMessage] = useState("");
@@ -142,12 +144,14 @@ export function FeedbackModal({
     } catch (error) {
       setStatus("error");
       setErrorMessage(
-        error instanceof Error
+        error instanceof Error && error.message
           ? error.message
-          : "잠시 연결이 어려워요. 조금 뒤에 다시 보내주세요.",
+          : t("feedback.errorGeneric"),
       );
     }
   };
+
+  const displayError = errorMessage ? localizeError(errorMessage) ?? errorMessage : null;
 
   return (
     <div className="fb-overlay" ref={overlayRef} onMouseDown={onClose}>
@@ -156,15 +160,15 @@ export function FeedbackModal({
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label="개발자 피드백 보내기"
+        aria-label={t("feedback.aria")}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="fb-head">
           <div>
-            <h2>피드백 보내기</h2>
-            <p>불편한 점이나 좋은 아이디어를 알려주세요.</p>
+            <h2>{t("feedback.title")}</h2>
+            <p>{t("feedback.desc")}</p>
           </div>
-          <button type="button" className="fb-close" onClick={onClose} aria-label="닫기">
+          <button type="button" className="fb-close" onClick={onClose} aria-label={t("feedback.close")}>
             ✕
           </button>
         </header>
@@ -174,15 +178,15 @@ export function FeedbackModal({
             <span className="fb-done-icon" aria-hidden="true">
               ✓
             </span>
-            <strong>소중한 의견을 보냈어요</strong>
-            <p>확인하는 대로 살펴볼게요. 도와주셔서 고마워요!</p>
+            <strong>{t("feedback.doneTitle")}</strong>
+            <p>{t("feedback.doneBody")}</p>
             <button type="button" className="fb-submit" onClick={onClose}>
-              닫기
+              {t("feedback.doneClose")}
             </button>
           </div>
         ) : (
           <form onSubmit={(event) => void handleSubmit(event)}>
-            <div className="fb-types" role="group" aria-label="피드백 유형">
+            <div className="fb-types" role="group" aria-label={t("feedback.typesAria")}>
               {TYPES.map((option) => (
                 <button
                   key={option.value}
@@ -191,13 +195,13 @@ export function FeedbackModal({
                   aria-pressed={type === option.value}
                   onClick={() => setType(option.value)}
                 >
-                  {option.label}
+                  {t(option.labelKey)}
                 </button>
               ))}
             </div>
 
             <div className="fb-field">
-              <label htmlFor="fb-message">내용</label>
+              <label htmlFor="fb-message">{t("feedback.message")}</label>
               <textarea
                 id="fb-message"
                 ref={messageRef}
@@ -205,12 +209,14 @@ export function FeedbackModal({
                 onChange={(event) => setMessage(event.target.value)}
                 maxLength={2000}
                 rows={5}
-                placeholder="어디에서 무엇이 불편했는지 알려주시면 빨리 고칠 수 있어요."
+                placeholder={t("feedback.placeholder")}
                 aria-describedby="fb-count"
               />
               <div className="fb-count-row">
                 {trimmed.length < MIN_FEEDBACK_LENGTH && (
-                  <span className="fb-hint">{MIN_FEEDBACK_LENGTH}자 이상 입력해 주세요</span>
+                  <span className="fb-hint">
+                    {t("feedback.minLength", { count: MIN_FEEDBACK_LENGTH })}
+                  </span>
                 )}
                 <span id="fb-count" className="fb-count">
                   {trimmed.length} / 2000
@@ -219,19 +225,19 @@ export function FeedbackModal({
             </div>
 
             <div className="fb-field">
-              <label htmlFor="fb-email">답장 받을 이메일 (선택)</label>
+              <label htmlFor="fb-email">{t("feedback.email")}</label>
               <input
                 id="fb-email"
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="메일 주소를 남기면 답장드릴 수 있어요"
+                placeholder={t("feedback.emailPlaceholder")}
                 maxLength={200}
               />
             </div>
 
             <div className="fb-honeypot" aria-hidden="true">
-              <label htmlFor="fb-website">웹사이트</label>
+              <label htmlFor="fb-website">{t("feedback.honeypot")}</label>
               <input
                 id="fb-website"
                 type="text"
@@ -242,9 +248,9 @@ export function FeedbackModal({
               />
             </div>
 
-            {errorMessage && (
+            {displayError && (
               <p className="fb-error" role="alert">
-                {errorMessage}
+                {displayError}
               </p>
             )}
 
@@ -252,15 +258,15 @@ export function FeedbackModal({
               {sending ? (
                 <>
                   <span className="fb-spinner" aria-hidden="true" />
-                  보내는 중...
+                  {t("feedback.sending")}
                 </>
               ) : status === "error" ? (
-                "다시 보내기"
+                t("feedback.retry")
               ) : (
-                "보내기"
+                t("feedback.send")
               )}
             </button>
-            <p className="fb-note">닉네임 · 현재 화면 · 화면 크기 정도만 함께 보내져요.</p>
+            <p className="fb-note">{t("feedback.note")}</p>
           </form>
         )}
       </section>

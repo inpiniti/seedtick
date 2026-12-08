@@ -1,5 +1,19 @@
 import type { RefObject } from "react";
 import type { DispositionInsight } from "../analytics";
+import {
+  benchmarkDisplayName,
+  dispositionTagLabel,
+  dispositionText,
+  formatDays,
+  formatInteger,
+  formatRank,
+  formatSignedPct,
+  formatYearCount,
+  formatYears,
+  t,
+  tierLabel,
+  useLocale,
+} from "../i18n";
 import { tierClass } from "../tier";
 import type { ChallengeYears, Tier } from "../types";
 
@@ -25,8 +39,8 @@ interface FinishResultCardProps {
   heading?: string;
 }
 
-function signed(value: number, suffix = "%"): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+function signed(value: number): string {
+  return formatSignedPct(value);
 }
 
 /**
@@ -52,6 +66,7 @@ export function FinishResultCard({
   percentileRef,
   heading,
 }: FinishResultCardProps) {
+  useLocale();
   const maxHold = Math.max(disposition.avgWinHold, disposition.avgLossHold, 1);
   const winWidth = (disposition.avgWinHold / maxHold) * 100;
   const lossWidth = (disposition.avgLossHold / maxHold) * 100;
@@ -62,26 +77,34 @@ export function FinishResultCard({
   return (
     <>
       <div className="finish-head">
-        <span className="game-over-label">{heading ?? `${years}년 완주 결과`}</span>
+        <span className="game-over-label">
+          {heading ?? t("result.heading", { years: formatYears(years) })}
+        </span>
       </div>
       <div className="finish-verdict-row">
         <strong className={`game-over-verdict ${isWin ? "up" : "down"}`}>
-          {isWin ? "승리" : "패배"}
+          {isWin ? t("result.win") : t("result.loss")}
         </strong>
-        <strong className={`tier-badge large ${tierClass(tier)}`}>{tier}</strong>
+        <strong className={`tier-badge large ${tierClass(tier)}`}>{tierLabel(tier)}</strong>
       </div>
       <p className="game-over-compare">
-        내 누적 수익률 <strong>{signed(totalReturnPct)}</strong> vs S&amp;P 500 {years}년{" "}
-        <strong>{signed(benchmarkReturnPct)}</strong>
+        {t("result.compare", {
+          mine: signed(totalReturnPct),
+          bench: signed(benchmarkReturnPct),
+          years: formatYearCount(years),
+        })}
       </p>
       <p className="game-over-note">
-        {benchmarkName} 기준 · 누적 {cumulativeDays.toLocaleString("ko-KR")}일 · 초과 수익{" "}
-        <strong>{signed(alphaPct)}</strong>
+        {t("result.note", {
+          name: benchmarkDisplayName(benchmarkName),
+          days: formatDays(cumulativeDays),
+          alpha: signed(alphaPct),
+        })}
       </p>
 
-      <div className="finale-race" aria-label="나와 S&P 500 수익률 비교">
+      <div className="finale-race" aria-label={t("result.raceAria")}>
         <div className="race-row">
-          <span className="race-name">나</span>
+          <span className="race-name">{t("result.me")}</span>
           <div className="race-track">
             <i className="race-fill mine" style={{ width: `${mineRace}%` }} />
           </div>
@@ -94,7 +117,7 @@ export function FinishResultCard({
           </div>
           <strong>{signed(benchmarkReturnPct)}</strong>
         </div>
-        {isWin && <div className="alpha-flash">ALPHA BREAKTHROUGH</div>}
+        {isWin && <div className="alpha-flash">{t("result.alphaFlash")}</div>}
         <div className="tier-sparks" aria-hidden="true">
           {Array.from({ length: 8 }, (_, index) => (
             <i key={index} className="tier-spark" />
@@ -104,47 +127,53 @@ export function FinishResultCard({
 
       <div className="finish-stats">
         <span>
-          총 거래 <strong>{tradesCount}회</strong>
+          {t("result.statsTrades")}{" "}
+          <strong>{t("result.tradesValue", { count: formatInteger(tradesCount) })}</strong>
         </span>
         <span>
-          매수 승률 <strong>{winRatePct}%</strong>
+          {t("result.statsWinRate")} <strong>{winRatePct}%</strong>
         </span>
         <span>
-          플레이 라운드 <strong>{roundsPlayed ?? "—"}</strong>
+          {t("result.statsRounds")} <strong>{roundsPlayed ?? "—"}</strong>
         </span>
       </div>
 
       <div className="disposition">
         <div className="disposition-head">
-          <span className="disposition-title">매매 성향</span>
-          <span className="disposition-tag">{disposition.tag}</span>
+          <span className="disposition-title">{t("result.disposition")}</span>
+          <span className="disposition-tag">{dispositionTagLabel(disposition.tag)}</span>
         </div>
         <div className="hold-rows">
           <div className="hold-row">
-            <span>익절 평균 보유</span>
+            <span>{t("result.avgWinHold")}</span>
             <div className="hold-track">
               <div className="hold-fill win" style={{ width: `${winWidth}%` }} />
             </div>
-            <strong>{Math.round(disposition.avgWinHold)}일</strong>
+            <strong>{t("result.days", { count: formatInteger(Math.round(disposition.avgWinHold)) })}</strong>
           </div>
           <div className="hold-row">
-            <span>손절 평균 보유</span>
+            <span>{t("result.avgLossHold")}</span>
             <div className="hold-track">
               <div className="hold-fill loss" style={{ width: `${lossWidth}%` }} />
             </div>
-            <strong>{Math.round(disposition.avgLossHold)}일</strong>
+            <strong>{t("result.days", { count: formatInteger(Math.round(disposition.avgLossHold)) })}</strong>
           </div>
         </div>
-        <p className="disposition-note">{disposition.message}</p>
+        <p className="disposition-note">
+          {dispositionText(disposition.tag, disposition.avgLossHold, disposition.message)}
+        </p>
       </div>
 
       {showRank && (
         <p className="finish-rank">
-          {percentile !== null && percentile <= 10 ? "🏆 " : ""}내 순위{" "}
-          <strong>{rank !== null ? `${rank}위` : "—"}</strong>
-          {totalPlayers !== null ? ` / ${totalPlayers.toLocaleString("ko-KR")}명 ` : " "}
+          {percentile !== null && percentile <= 10 ? "🏆 " : ""}
+          {t("result.rank")} <strong>{rank !== null ? formatRank(rank) : "—"}</strong>
+          {totalPlayers !== null
+            ? ` ${t("result.ofPlayers", { count: formatInteger(totalPlayers) })} `
+            : " "}
           <span>
-            (상위 <span ref={percentileRef}>{percentile ?? "—"}</span>%)
+            {t("result.topPrefix")}
+            <span ref={percentileRef}>{percentile ?? "—"}</span>%)
           </span>
         </p>
       )}

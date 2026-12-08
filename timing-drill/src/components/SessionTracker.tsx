@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import type { EquityPoint } from "../analytics";
+import { actionLabel, formatDays, formatSignedPct, t, useLocale } from "../i18n";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
-import type { DecisionAction, RoundSummary } from "../types";
+import type { RoundSummary } from "../types";
 import { Sparkline } from "./Sparkline";
 
 interface SessionTrackerProps {
@@ -15,15 +16,8 @@ interface SessionTrackerProps {
   streak?: number;
 }
 
-const ACTION_LABEL: Record<DecisionAction, string> = {
-  SELL: "매도",
-  PASS: "패스",
-  AUTO_SELL: "자동 매도",
-  AUTO_PASS: "자동 패스",
-};
-
 function signedPct(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+  return formatSignedPct(value);
 }
 
 export function SessionTracker({
@@ -36,6 +30,7 @@ export function SessionTracker({
   targetDays,
   streak = 0,
 }: SessionTrackerProps) {
+  useLocale();
   const rootRef = useRef<HTMLElement | null>(null);
   const lastRoundIdRef = useRef<string | null>(null);
   const progress = targetDays > 0 ? Math.min(100, (cumulativeDays / targetDays) * 100) : 0;
@@ -74,16 +69,16 @@ export function SessionTracker({
   );
 
   return (
-    <section className="session-tracker" ref={rootRef} aria-label="진행 기록">
+    <section className="session-tracker" ref={rootRef} aria-label={t("tracker.aria")}>
       <div className="tracker-head">
-        <span className="tracker-title">이번 챌린지</span>
+        <span className="tracker-title">{t("tracker.title")}</span>
         {streak >= 2 && (
           <span className={`streak-badge compact ${streak >= 5 ? "hot" : ""}`}>
-            {streak}연승
+            {t("tracker.streak", { count: streak })}
           </span>
         )}
         <span className="tracker-days" translate="no">
-          {cumulativeDays.toLocaleString("ko-KR")} / {targetDays.toLocaleString("ko-KR")}일
+          {t("tracker.days", { done: formatDays(cumulativeDays), total: formatDays(targetDays) })}
         </span>
       </div>
 
@@ -98,10 +93,10 @@ export function SessionTracker({
           height={68}
           color={curveColor}
           animateMode="append"
-          ariaLabel={`누적 수익률 ${signedPct(lastReturn)} 추이`}
+          ariaLabel={t("tracker.chartAria", { pct: signedPct(lastReturn) })}
         />
         <div className="tracker-chart-meta">
-          <span>자산 추이</span>
+          <span>{t("tracker.assetTrend")}</span>
           <strong className={lastReturn > 0 ? "up" : lastReturn < 0 ? "down" : ""} translate="no">
             {signedPct(lastReturn)}
           </strong>
@@ -110,20 +105,21 @@ export function SessionTracker({
 
       <div className="tracker-metrics">
         <span>
-          승률 <strong translate="no">{winRatePct}%</strong>
+          {t("tracker.winRate")} <strong translate="no">{winRatePct}%</strong>
         </span>
         <span>
-          거래 <strong translate="no">{tradesCount}회</strong>
+          {t("tracker.trades")}{" "}
+          <strong translate="no">{t("tracker.tradeCount", { count: tradesCount })}</strong>
         </span>
         <span>
-          라운드 <strong translate="no">{roundsPlayed ?? history.length}</strong>
+          {t("tracker.rounds")} <strong translate="no">{roundsPlayed ?? history.length}</strong>
         </span>
       </div>
 
       <div className="tracker-log">
-        <span className="tracker-log-title">최근 라운드</span>
+        <span className="tracker-log-title">{t("tracker.recent")}</span>
         {recent.length === 0 ? (
-          <p className="tracker-log-empty">아직 확정된 라운드가 없어요</p>
+          <p className="tracker-log-empty">{t("tracker.empty")}</p>
         ) : (
           <ul>
             {recent.map((row, index) => (
@@ -135,9 +131,9 @@ export function SessionTracker({
                     : ""
                 }
               >
-                <span className="tracker-log-action">{ACTION_LABEL[row.action]}</span>
+                <span className="tracker-log-action">{actionLabel(row.action)}</span>
                 <span className="tracker-log-day" translate="no">
-                  {row.gameDays.toLocaleString("ko-KR")}일
+                  {formatDays(row.gameDays)}
                 </span>
                 <strong
                   className={row.pnlPct > 0 ? "up" : row.pnlPct < 0 ? "down" : ""}
@@ -151,21 +147,21 @@ export function SessionTracker({
         )}
       </div>
 
-      <div className="tracker-hotkeys" aria-label="키보드 단축키">
+      <div className="tracker-hotkeys" aria-label={t("tracker.hotkeysAria")}>
         <span>
-          <kbd data-hotkey-hint="buy sell" translate="no">B</kbd> 매수·매도
+          <kbd data-hotkey-hint="buy sell" translate="no">B</kbd> {t("tracker.buySell")}
         </span>
         <span>
-          <kbd data-hotkey-hint="pass" translate="no">P</kbd> 패스
+          <kbd data-hotkey-hint="pass" translate="no">P</kbd> {t("tracker.pass")}
         </span>
         <span>
-          <kbd data-hotkey-hint="pause" translate="no">K</kbd> 일시정지
+          <kbd data-hotkey-hint="pause" translate="no">K</kbd> {t("tracker.pause")}
         </span>
         <span>
-          <kbd data-hotkey-hint="advance" translate="no">→</kbd> 다음 봉
+          <kbd data-hotkey-hint="advance" translate="no">→</kbd> {t("tracker.nextBar")}
         </span>
         <span>
-          <kbd data-hotkey-hint="next" translate="no">Enter</kbd> 다음 라운드
+          <kbd data-hotkey-hint="next" translate="no">Enter</kbd> {t("tracker.nextRound")}
         </span>
       </div>
     </section>

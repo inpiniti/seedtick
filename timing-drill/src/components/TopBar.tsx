@@ -1,11 +1,13 @@
 import { useEffect, useRef, type MouseEvent } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 import { krw, signedPct } from "../hooks/useDrillSession";
+import { formatDays, t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import { useOdometer } from "../motion/useOdometer";
 import type { ChallengeYears } from "../types";
+import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface TopBarProps {
@@ -43,6 +45,7 @@ export function TopBar({
   onOpenReplay,
   onOpenFeedback,
 }: TopBarProps) {
+  useLocale();
   const capitalValueRef = useOdometer(capitalKrw, krw);
   const returnValueRef = useOdometer(totalReturnPct, signedPct);
   const deltaRef = useRef<HTMLSpanElement | null>(null);
@@ -109,12 +112,12 @@ export function TopBar({
                 }
               }}
             >
-              <h1 translate="no">타이밍 드릴</h1>
+              <h1 translate="no">{t("app.brand")}</h1>
             </a>
           </div>
 
-          <section className="topbar-account" aria-label="누적 계좌">
-            <span className="account-label">시드</span>
+          <section className="topbar-account" aria-label={t("topbar.accountAria")}>
+            <span className="account-label">{t("topbar.seed")}</span>
             <span className="account-value-wrap">
               <strong className="account-value" translate="no" ref={capitalValueRef}>
                 {krw(capitalKrw)}
@@ -134,9 +137,9 @@ export function TopBar({
                 <span
                   ref={streakBadgeRef}
                   className={`streak-badge ${streakView.breaking ? "is-breaking" : ""} ${streakView.value >= 5 ? "hot" : ""}`.trim()}
-                  aria-label={`${streakView.value}연속 익절`}
+                  aria-label={t("topbar.streakAria", { count: streakView.value })}
                 >
-                  {streakView.value >= 5 ? `${streakView.value}연승` : `${streakView.value}연승`}
+                  {t("topbar.streak", { count: streakView.value })}
                 </span>
               )}
             </span>
@@ -144,16 +147,13 @@ export function TopBar({
               <span ref={returnValueRef}>{signedPct(totalReturnPct)}</span>
             </span>
             <span className="account-days" translate="no">
-              <strong>{cumulativeDays.toLocaleString("ko-KR")}일</strong>
-              <span className="account-days-total">
-                {" "}
-                / {totalTargetDays.toLocaleString("ko-KR")}일
-              </span>
+              <strong>{formatDays(cumulativeDays)}</strong>
+              <span className="account-days-total"> / {formatDays(totalTargetDays)}</span>
             </span>
           </section>
         </div>
 
-        <nav className="topbar-nav" aria-label="주요 메뉴">
+        <nav className="topbar-nav" aria-label={t("topbar.navAria")}>
           <a
             href="/leaderboard"
             className="nav-link"
@@ -162,7 +162,7 @@ export function TopBar({
             }
             onClick={onOpenLeaderboard}
           >
-            순위표
+            {t("topbar.leaderboard")}
           </a>
           <a
             href="/replay"
@@ -172,7 +172,7 @@ export function TopBar({
             }
             onClick={onOpenReplay}
           >
-            내 기록
+            {t("topbar.replay")}
           </a>
           <button
             type="button"
@@ -182,7 +182,7 @@ export function TopBar({
             }
             onClick={onOpenFeedback}
           >
-            피드백
+            {t("topbar.feedback")}
           </button>
           {showHome && (
             <button
@@ -193,9 +193,10 @@ export function TopBar({
               }
               onClick={onHome}
             >
-              처음으로
+              {t("topbar.home")}
             </button>
           )}
+          <LanguageToggle />
           <button
             type="button"
             className={`sound-toggle ${soundOn ? "on" : ""}`}
@@ -203,9 +204,9 @@ export function TopBar({
               onToggleSound();
               if (!soundOn) playSfx("click");
             }}
-            aria-label={soundOn ? "효과음 끄기" : "효과음 켜기"}
+            aria-label={soundOn ? t("topbar.soundOn") : t("topbar.soundOff")}
             aria-pressed={soundOn}
-            title={soundOn ? "효과음 끄기" : "효과음 켜기"}
+            title={soundOn ? t("topbar.soundOn") : t("topbar.soundOff")}
           >
             {soundOn ? (
               <Volume2 size={15} aria-hidden="true" />
@@ -220,7 +221,7 @@ export function TopBar({
       <div
         className="game-progress"
         role="progressbar"
-        aria-label={`${years}년 챌린지 진행률`}
+        aria-label={t("topbar.progressAria", { years })}
         aria-valuenow={cumulativeDays}
         aria-valuemin={0}
         aria-valuemax={totalTargetDays}

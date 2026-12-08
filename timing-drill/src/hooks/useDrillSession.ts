@@ -17,6 +17,7 @@ import {
 } from "../api";
 import { buildAnalytics } from "../analytics";
 import { getClientId } from "../clientId";
+import { formatKrw, formatSignedPct, localizeError, t, useLocale } from "../i18n";
 import type { CutinEvent } from "../components/KineticCutin";
 import type { ShutterOutcome } from "../components/MatchmakingShutter";
 import { useTheme } from "../components/ThemeProvider";
@@ -73,11 +74,11 @@ const FALLBACK_BENCHMARKS: Record<ChallengeYears, BenchmarkInfo> = {
 const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요.";
 
 export function signedPct(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+  return formatSignedPct(value);
 }
 
 export function krw(value: number): string {
-  return `${Math.round(value).toLocaleString("ko-KR")}원`;
+  return formatKrw(value);
 }
 
 function messageOf(error: unknown): string {
@@ -134,6 +135,7 @@ interface UseDrillSessionOptions {
  * 타이밍 드릴 게임 세션·라운드 폴링·복구·정산·리플레이·모션 이벤트를 통합 관리하는 딥 모듈 훅.
  */
 export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDrillSessionOptions) {
+  const locale = useLocale();
   const { palette } = useTheme();
   const [phase, setPhase] = useState<Phase>("idle");
   const [round, setRound] = useState<RoundCreated | null>(null);
@@ -230,16 +232,16 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       firedCutinKeysRef.current.add(key);
       setCutin({
         id: ++cutinIdRef.current,
-        label: `수익 실현 ${signedPct(result.pnl_pct)}`,
-        sub: result.action === "AUTO_SELL" ? "자동 익절" : "대박 익절",
+        label: `${t("cutin.profit", { pct: signedPct(result.pnl_pct) })}`,
+        sub: result.action === "AUTO_SELL" ? t("cutin.autoProfit") : t("cutin.bigProfit"),
         tone: "hot",
       });
     } else if (isPass && result.tone === "good" && result.worst_return_pct <= -10) {
       firedCutinKeysRef.current.add(key);
       setCutin({
         id: ++cutinIdRef.current,
-        label: "하락 방어",
-        sub: `최악 ${signedPct(result.worst_return_pct)} 회피`,
+        label: t("cutin.dropDefense"),
+        sub: t("cutin.worstAvoided", { pct: signedPct(result.worst_return_pct) }),
         tone: "cool",
       });
     }
@@ -248,8 +250,8 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const triggerChallengeCompleteCutin = useCallback(() => {
     setCutin({
       id: ++cutinIdRef.current,
-      label: "챌린지 완주",
-      sub: "완주 결과를 확인해 보세요",
+      label: t("cutin.challengeComplete"),
+      sub: t("cutin.challengeCompleteSub"),
       tone: "win",
     });
   }, []);
@@ -614,12 +616,12 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
             : null;
         const label =
           action === "BUY"
-            ? "매수"
+            ? t("action.BUY")
             : action === "PASS"
-              ? "패스"
+              ? t("action.PASS")
               : livePct !== null
-                ? `매도 ${signedPct(livePct)}`
-                : "매도";
+                ? `${t("action.SELL")} ${signedPct(livePct)}`
+                : t("action.SELL");
         const fxTone =
           action === "SELL" && livePct !== null
             ? livePct > 0
@@ -805,13 +807,13 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
           position: "belowBar",
           shape: "arrowUp",
           color: palette.markerBuy,
-          text: "매수",
+          text: t("action.BUY"),
           size: 2,
         },
       ];
     }
     return [];
-  }, [liveBuyTime, palette, result]);
+  }, [liveBuyTime, palette, result, locale]);
 
   const years = gameSession?.challenge_years ?? selectedYears;
   const totalTargetDays = gameSession?.target_days ?? targetDays(years);
@@ -936,7 +938,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     busy,
     pauseBusy,
     paused,
-    error,
+    error: localizeError(error),
     clearError: () => setError(null),
     retryError: () => retryRef.current(),
     recovery,
@@ -951,7 +953,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     replays,
     record,
     recordBusy,
-    recordError,
+    recordError: localizeError(recordError),
     rankProfile,
     refreshRankProfile,
     shutterOutcome,

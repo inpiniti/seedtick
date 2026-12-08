@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useLocale } from "../i18n";
 import { gsap, motionDuration } from "./gsapSetup";
 
 /**
@@ -10,6 +11,7 @@ export function useOdometer(
   format: (value: number) => string,
   initialValue?: number,
 ) {
+  const locale = useLocale();
   const ref = useRef<HTMLElement | null>(null);
   const formatRef = useRef(format);
   formatRef.current = format;
@@ -40,7 +42,7 @@ export function useOdometer(
       tween.kill();
       print(value);
     };
-  }, [value]);
+  }, [value, locale]);
 
   return ref;
 }

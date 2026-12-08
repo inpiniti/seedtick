@@ -17,6 +17,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Pause, Play } from "lucide-react";
+import { formatPrice, t, useLocale } from "../i18n";
 import { getMaLines } from "../ma";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
@@ -149,6 +150,7 @@ export function CandleChart({
     label: hoverBaseLabel,
   });
   const { palette } = useTheme();
+  const locale = useLocale();
   const [hover, setHover] = useState<HoverTooltipInfo | null>(null);
   // 차트 생성 이펙트는 한 번만 실행되므로 최신 테마·데이터는 ref로 참조한다.
   const paletteRef = useRef(palette);
@@ -520,7 +522,7 @@ export function CandleChart({
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
-        title: "매수가",
+        title: t("chart.buyPrice"),
       });
     }
     if (exitPrice !== null) {
@@ -534,7 +536,7 @@ export function CandleChart({
       });
     }
     emitGeometry();
-  }, [entryPrice, exitPrice, exitTitle, emitGeometry]);
+  }, [entryPrice, exitPrice, exitTitle, emitGeometry, locale]);
 
   return (
     <>
@@ -554,7 +556,7 @@ export function CandleChart({
               <span className="tool-icon" key={paused ? "play" : "pause"}>
                 {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
               </span>
-              {paused ? "이어서 보기" : "일시정지"}
+              {paused ? t("chart.resume") : t("chart.pause")}
               <kbd>K</kbd>
             </button>
           )}
@@ -562,7 +564,7 @@ export function CandleChart({
       </div>
 
       {revealed && (
-        <div className="view-toggle" ref={viewToggleRef} role="group" aria-label="차트 보기">
+        <div className="view-toggle" ref={viewToggleRef} role="group" aria-label={t("chart.viewAria")}>
           <span className="sliding-pill" ref={viewPillRef} aria-hidden="true" />
           <button
             type="button"
@@ -570,7 +572,7 @@ export function CandleChart({
             aria-pressed={revealView === "full"}
             onClick={() => onRevealView("full")}
           >
-            전체 흐름
+            {t("chart.full")}
           </button>
           <button
             type="button"
@@ -578,13 +580,13 @@ export function CandleChart({
             aria-pressed={revealView === "trade"}
             onClick={() => onRevealView("trade")}
           >
-            매수·매도 확대
+            {t("chart.trade")}
           </button>
         </div>
       )}
 
-      <div className="ma-legend" aria-label="이동평균선">
-        <span className="ma-legend-title">이평선</span>
+      <div className="ma-legend" aria-label={t("chart.maLegend")}>
+        <span className="ma-legend-title">{t("chart.maLabel")}</span>
         {getMaLines(palette).map((line) => (
           <span key={line.period} className="ma-legend-item">
             <i style={{ backgroundColor: line.color }} />
@@ -595,7 +597,7 @@ export function CandleChart({
 
       {paused && (
         <p className="pause-notice" role="status">
-          일시정지 중이에요. 매매는 이어서 본 뒤에 할 수 있어요.
+          {t("chart.pauseNotice")}
         </p>
       )}
 
@@ -603,19 +605,19 @@ export function CandleChart({
         <div ref={containerRef} className="candle-chart" />
         {paused && !revealed && (
           <div className="chart-pause-frost" aria-hidden="true">
-            <span className="frost-badge">일시정지</span>
-            <small>시간이 멈춰 있어요</small>
+            <span className="frost-badge">{t("chart.pauseBadge")}</span>
+            <small>{t("chart.pauseFrozen")}</small>
           </div>
         )}
         {hover && (
           <div className="chart-tooltip" style={{ left: hover.x, top: hover.y }} aria-hidden="true">
             <strong className="tooltip-date">{hover.label}</strong>
             <span className="tooltip-row">
-              <span>종가</span>
-              <b>{hover.close.toLocaleString("ko-KR")}</b>
+              <span>{t("chart.close")}</span>
+              <b>{formatPrice(hover.close)}</b>
             </span>
             <span className="tooltip-row">
-              <span>{hover.baseLabel} 대비</span>
+              <span>{t("chart.vsBase", { base: hover.baseLabel })}</span>
               <b className={hover.pct > 0 ? "up" : hover.pct < 0 ? "down" : ""}>
                 {`${hover.pct > 0 ? "+" : ""}${hover.pct.toFixed(2)}%`}
               </b>

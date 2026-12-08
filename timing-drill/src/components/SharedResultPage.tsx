@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DispositionInsight } from "../analytics";
+import {
+  displayNickname,
+  formatInteger,
+  formatKrw,
+  formatSignedPct,
+  formatYears,
+  t,
+  timingModeLabel,
+  useLocale,
+} from "../i18n";
 import { useFinishChoreography } from "../motion/useFinishChoreography";
-import { MODE_LABELS } from "../shareCard";
 import { decodeSharedResult } from "../sharePayload";
 import type { Tier } from "../types";
 import { FinishResultCard } from "./FinishResultCard";
+import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
 import { TierConfetti } from "./TierConfetti";
 
-function signed(value: number, suffix = "%"): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
-}
-
-function krw(value: number): string {
-  return `${Math.round(value).toLocaleString("ko-KR")}원`;
+function signed(value: number): string {
+  return formatSignedPct(value);
 }
 
 function readShareToken(): string | null {
@@ -25,12 +31,13 @@ function SharedHeader() {
   return (
     <header className="page-header">
       <div className="title-mask">
-        <h1>타이밍 드릴</h1>
+        <h1>{t("app.brand")}</h1>
       </div>
       <div className="header-actions">
+        <LanguageToggle />
         <ThemeToggle />
         <a className="action-button secondary" href="/">
-          나도 도전하기
+          {t("shared.headerCta")}
         </a>
       </div>
     </header>
@@ -38,19 +45,20 @@ function SharedHeader() {
 }
 
 function SharedError() {
+  useLocale();
   useEffect(() => {
-    document.title = "결과를 찾을 수 없어요 · 타이밍 드릴";
+    document.title = t("shared.errorDocTitle");
   }, []);
 
   return (
     <main className="app shared-result-page shared-error">
       <SharedHeader />
       <section className="recovery-card" role="alert">
-        <h2>공유된 결과를 찾을 수 없어요</h2>
-        <p>링크가 끊겼거나 일부만 복사된 것 같아요. 타이밍 드릴에서 새 챌린지를 시작해 보세요.</p>
+        <h2>{t("shared.errorTitle")}</h2>
+        <p>{t("shared.errorBody")}</p>
         <div className="recovery-actions">
           <a className="action-button primary" href="/">
-            타이밍 드릴 시작하기
+            {t("shared.errorCta")}
           </a>
         </div>
       </section>
@@ -60,6 +68,7 @@ function SharedError() {
 
 /** `/r?d=...` 공유 링크를 앱과 동일한 다크 아레나 화면으로 렌더링한다. */
 export function SharedResultPage() {
+  const locale = useLocale();
   const result = useMemo(() => decodeSharedResult(readShareToken()), []);
   const finaleRef = useRef<HTMLElement | null>(null);
   const percentileRef = useRef<HTMLSpanElement | null>(null);
@@ -103,9 +112,12 @@ export function SharedResultPage() {
 
   useEffect(() => {
     if (result) {
-      document.title = `${result.nickname}님의 ${result.years}년 완주 결과 · 타이밍 드릴`;
+      document.title = t("shared.title", {
+        name: displayNickname(result.nickname),
+        years: formatYears(result.years),
+      });
     }
-  }, [result]);
+  }, [result, locale]);
 
   if (!result) return <SharedError />;
 
@@ -115,20 +127,24 @@ export function SharedResultPage() {
   return (
     <main className="app is-finish-result shared-result-page">
       <SharedHeader />
-      <section className="account-bar" aria-label="공유된 최종 계좌">
-        <span className="account-label">{result.nickname}님의 최종 자산</span>
-        <span className="account-value-wrap">
-          <strong className="account-value">{krw(result.finalCapitalKrw)}</strong>
+      <section className="account-bar" aria-label={t("shared.finalAccountAria")}>
+        <span className="account-label">
+          {t("shared.finalCapital", { name: displayNickname(result.nickname) })}
         </span>
-        <span className={`account-return ${returnTone}`}>누적 {signed(result.totalReturnPct)}</span>
+        <span className="account-value-wrap">
+          <strong className="account-value">{formatKrw(result.finalCapitalKrw)}</strong>
+        </span>
+        <span className={`account-return ${returnTone}`}>
+          {t("shared.cumulativeReturn", { pct: signed(result.totalReturnPct) })}
+        </span>
         <span className="account-days">
-          누적 <strong>{result.cumulativeDays.toLocaleString("ko-KR")}일</strong>
+          {t("shared.cumulativeDays", { days: formatInteger(result.cumulativeDays) })}
         </span>
       </section>
       <div
         className="game-progress"
         role="progressbar"
-        aria-label={`${result.years}년 챌린지 완주`}
+        aria-label={t("shared.progressAria", { years: formatYears(result.years) })}
         aria-valuenow={targetDays}
         aria-valuemin={0}
         aria-valuemax={targetDays}
@@ -139,7 +155,7 @@ export function SharedResultPage() {
       <div className="action-slot is-finish-result" aria-live="polite">
         <section
           className={`finish-card ${result.isWin ? "win" : "lose"}`}
-          aria-label={`${result.nickname}님의 완주 결과`}
+          aria-label={t("shared.resultAria", { name: displayNickname(result.nickname) })}
           ref={finaleRef}
         >
           <TierConfetti tier={result.tier} isWin={result.isWin} trigger={confettiTrigger} />
@@ -160,12 +176,16 @@ export function SharedResultPage() {
             totalPlayers={result.totalPlayers}
             percentile={result.percentile}
             percentileRef={percentileRef}
-            heading={`${result.nickname}님의 ${result.years}년 완주 결과 · ${MODE_LABELS[result.mode]}`}
+            heading={t("shared.heading", {
+              name: displayNickname(result.nickname),
+              years: formatYears(result.years),
+              mode: timingModeLabel(result.mode),
+            })}
           />
         </section>
         <div className="shared-cta">
           <a className="action-button primary" href="/">
-            나도 도전해 보기
+            {t("shared.cta")}
           </a>
         </div>
       </div>

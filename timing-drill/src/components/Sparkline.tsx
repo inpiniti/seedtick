@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { t, useLocale } from "../i18n";
 import { gsap, motionDuration } from "../motion/gsapSetup";
 
 interface SparklineProps {
@@ -21,9 +22,10 @@ export function Sparkline({
   color = "var(--primary)",
   fill = true,
   className = "",
-  ariaLabel = "추이 곡선",
+  ariaLabel,
   animateMode = "none",
 }: SparklineProps) {
+  useLocale();
   const gradientId = useId().replace(/:/g, "");
   const clipId = `${gradientId}-clip`;
   const clipRef = useRef<SVGRectElement | null>(null);
@@ -60,7 +62,7 @@ export function Sparkline({
   }, [length, lastValue, width, animateMode]);
 
   if (length < 2) {
-    return <div className={`sparkline-empty ${className}`.trim()}>기록이 쌓이면 곡선이 그려져요</div>;
+    return <div className={`sparkline-empty ${className}`.trim()}>{t("sparkline.empty")}</div>;
   }
 
   const min = Math.min(...clean);
@@ -82,7 +84,7 @@ export function Sparkline({
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
       role="img"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? t("tracker.assetTrend")}
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">

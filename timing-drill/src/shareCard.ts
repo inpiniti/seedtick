@@ -28,13 +28,6 @@ export interface ShareCardData {
 /** 카드 하단·공유 링크에 쓰는 서비스 주소. 로컬에서는 접속 주소 대신 배포 주소를 쓴다. */
 export const SHARE_SITE_URL = "https://timing-drill.vercel.app";
 
-export const MODE_LABELS: Record<TimingMode, string> = {
-  "1s": "1초",
-  "3s": "3초",
-  "5s": "5초",
-  manual: "수동",
-};
-
 function roundTo(value: number, digits: number): number {
   if (!Number.isFinite(value)) return 0;
   const factor = 10 ** digits;

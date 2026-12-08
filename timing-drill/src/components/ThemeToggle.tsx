@@ -1,13 +1,15 @@
 import { Moon, Sun } from "lucide-react";
+import { t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { playSfx } from "../motion/sfx";
 import { useTheme } from "./ThemeProvider";
 
 /** 라이트·다크 테마 전환 버튼. 기존 사운드 토글과 같은 규격을 쓴다. */
 export function ThemeToggle() {
+  useLocale();
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === "dark";
-  const label = isDark ? "라이트 모드로 바꾸기" : "다크 모드로 바꾸기";
+  const label = isDark ? t("theme.toLight") : t("theme.toDark");
 
   return (
     <button

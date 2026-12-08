@@ -1,5 +1,5 @@
 import { MARKET_LABELS } from "./markets";
-import type { Bar, DecisionAction, DecisionResult, RoundIdentity } from "./types";
+import type { Bar, DecisionResult, RoundIdentity } from "./types";
 
 /**
  * 지난 플레이 기록은 서버에 저장하지 않는다. 라운드가 확정될 때 브라우저의
@@ -112,17 +112,6 @@ export function buildReplayRecord(roundId: string, result: DecisionResult): Repl
 export function appendReplay(current: ReplayRecord[], record: ReplayRecord | null): ReplayRecord[] {
   if (!record || current.some((item) => item.roundId === record.roundId)) return current;
   return [record, ...current].slice(0, MAX_REPLAYS);
-}
-
-export function signedPct(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-}
-
-export function actionLabel(action: DecisionAction): string {
-  if (action === "SELL") return "매도";
-  if (action === "PASS") return "패스";
-  if (action === "AUTO_SELL") return "자동 매도";
-  return "자동 패스";
 }
 
 /** 봉 시간에 해당하는 날짜·시각 라벨을 찾는다. */

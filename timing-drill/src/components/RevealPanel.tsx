@@ -1,4 +1,13 @@
 import { useRef } from "react";
+import {
+  formatPrice,
+  formatSignedKrw,
+  formatSignedPct,
+  formatTradingDays,
+  t,
+  useLocale,
+  verdictText,
+} from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { useOdometer } from "../motion/useOdometer";
@@ -13,16 +22,12 @@ interface RevealPanelProps {
   onRestart: () => void;
 }
 
-function signed(value: number, suffix = ""): string {
-  return `${value > 0 ? "+" : ""}${value.toLocaleString("ko-KR")}${suffix}`;
-}
-
 function signedPct(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+  return formatSignedPct(value);
 }
 
 function price(value: number | null): string {
-  return value === null ? "—" : value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+  return value === null ? "—" : formatPrice(value);
 }
 
 export function RevealPanel({
@@ -32,21 +37,22 @@ export function RevealPanel({
   onNext,
   onRestart,
 }: RevealPanelProps) {
+  useLocale();
   const scope = useRef<HTMLElement | null>(null);
   const isSell = result.action !== "PASS" && result.action !== "AUTO_PASS";
   const pnlTone = result.pnl_pct > 0 ? "up" : result.pnl_pct < 0 ? "down" : "";
   // 구버전 분석기는 game_days를 보내지 않는다. 누적 일수와 같은 최소 1일 기준을 쓴다.
   const usedDays = Math.max(1, result.game_days);
   const turnReturnText = result.instant
-    ? "반영 없음"
+    ? t("reveal.noEffect")
     : isSell
       ? signedPct(result.pnl_pct)
       : "0.00%";
   const turnMoneyText = result.instant
-    ? "기록에 반영하지 않아요"
+    ? t("reveal.notRecorded")
     : isSell
-      ? `${signed(result.pnl_krw)}원`
-      : "진입하지 않았어요";
+      ? formatSignedKrw(result.pnl_krw)
+      : t("reveal.notEntered");
 
   const showReturnOdometer = !result.instant && isSell;
   const returnOdoRef = useOdometer(result.pnl_pct, signedPct, 0);
@@ -72,26 +78,26 @@ export function RevealPanel({
   );
 
   return (
-    <section className="reveal" aria-label="해답" ref={scope}>
+    <section className="reveal" aria-label={t("reveal.aria")} ref={scope}>
       <div className="reveal-grid">
         <div className="reveal-item">
-          <span className="reveal-label">이번 턴 수익률</span>
+          <span className="reveal-label">{t("reveal.turnReturn")}</span>
           <strong className={`reveal-value ${pnlTone}`}>
             {showReturnOdometer ? <span ref={returnOdoRef}>{turnReturnText}</span> : turnReturnText}
           </strong>
           <span className="reveal-sub">{turnMoneyText}</span>
         </div>
         <div className="reveal-item">
-          <span className="reveal-label">소모한 기간</span>
+          <span className="reveal-label">{t("reveal.periodUsed")}</span>
           <strong className="reveal-value">
-            {result.instant ? "—" : `${usedDays.toLocaleString("ko-KR")}거래일`}
+            {result.instant ? "—" : formatTradingDays(usedDays)}
           </strong>
           <span className="reveal-sub">
             {result.instant
-              ? "기록에 반영하지 않아요"
+              ? t("reveal.notRecorded")
               : isSell
-                ? `그중 보유 ${result.holding_bars}거래일`
-                : "매수 없이 관망"}
+                ? t("reveal.heldOf", { count: formatTradingDays(result.holding_bars) })
+                : t("reveal.noBuy")}
           </span>
         </div>
       </div>
@@ -99,26 +105,30 @@ export function RevealPanel({
       {detailed && (
         <div className="reveal-extra">
           <div className="reveal-item compact">
-            <span className="reveal-label">판정</span>
-            <strong className="reveal-value small">{result.verdict || "—"}</strong>
+            <span className="reveal-label">{t("reveal.verdict")}</span>
+            <strong className="reveal-value small">{result.verdict ? verdictText(result) : "—"}</strong>
             <span className="reveal-sub">
-              {result.auto_closed ? "자동 청산" : result.instant ? "즉시 청산" : "직접 결정"}
+              {result.auto_closed
+                ? t("reveal.autoClosed")
+                : result.instant
+                  ? t("reveal.instant")
+                  : t("reveal.manual")}
             </span>
           </div>
           <div className="reveal-item compact">
-            <span className="reveal-label">체결가</span>
+            <span className="reveal-label">{t("reveal.fillPrice")}</span>
             <strong className="reveal-value small">
               {price(result.entry_fill_price)} → {price(result.exit_fill_price)}
             </strong>
-            <span className="reveal-sub">슬리피지 반영가</span>
+            <span className="reveal-sub">{t("reveal.slippageNote")}</span>
           </div>
           <div className="reveal-item compact">
-            <span className="reveal-label">미래 최고 도달</span>
+            <span className="reveal-label">{t("reveal.futureHigh")}</span>
             <strong className="reveal-value small up">{signedPct(result.best_return_pct)}</strong>
             <span className="reveal-sub">{price(result.best_price)}</span>
           </div>
           <div className="reveal-item compact">
-            <span className="reveal-label">미래 최저 도달</span>
+            <span className="reveal-label">{t("reveal.futureLow")}</span>
             <strong className="reveal-value small down">{signedPct(result.worst_return_pct)}</strong>
             <span className="reveal-sub">{price(result.worst_price)}</span>
           </div>
@@ -133,7 +143,7 @@ export function RevealPanel({
           onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
           onClick={onNext}
         >
-          {isGameOver ? "완주 결과 보기" : "다음 라운드"} <kbd>Enter</kbd>
+          {isGameOver ? t("reveal.finishResult") : t("reveal.nextRound")} <kbd>Enter</kbd>
         </button>
         <button
           type="button"
@@ -141,7 +151,7 @@ export function RevealPanel({
           onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
           onClick={onRestart}
         >
-          새 챌린지 시작하기
+          {t("reveal.restart")}
         </button>
       </div>
     </section>

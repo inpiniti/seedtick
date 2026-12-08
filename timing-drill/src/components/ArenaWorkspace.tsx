@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { EquityPoint } from "../analytics";
 import { MODE_BEAT_MS } from "../hooks/useDrillSession";
-import { MARKET_LABELS, marketBadgeClass } from "../markets";
+import { marketLabel as marketName, t, useLocale } from "../i18n";
+import { marketBadgeClass } from "../markets";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import type { ChartBridge, FxEvent } from "../motion/types";
@@ -94,6 +95,7 @@ export function ArenaWorkspace({
   onNextOrFinish,
   onRestart,
 }: ArenaWorkspaceProps) {
+  useLocale();
   const [streamCount, setStreamCount] = useState(0);
   const marketBadgeRef = useRef<HTMLSpanElement | null>(null);
   const stockNameRef = useRef<HTMLSpanElement | null>(null);
@@ -105,7 +107,8 @@ export function ArenaWorkspace({
   const result: DecisionResult | null = view?.result ?? null;
   const resultKey = result ? `${round.round_id}:${result.exit_time}:${result.action}` : null;
   const identity = revealed ? result?.identity ?? null : null;
-  const currentTime = view?.current_time ?? "지금";
+  const currentTime =
+    !view?.current_time || view.current_time === "지금" ? t("arena.now") : view.current_time;
 
   const symbolRef = useScrambleText(identity?.symbol ?? "???", revealed && !!identity);
   const decisionTimeRef = useScrambleText(
@@ -243,8 +246,8 @@ export function ArenaWorkspace({
     [displayBars],
   );
 
-  const shownName = identity?.name ?? "종목과 날짜는 결정 후 공개해요";
-  const marketLabel = identity ? MARKET_LABELS[identity.market] : "비공개";
+  const shownName = identity?.name ?? t("arena.undisclosedName");
+  const marketDisplay = identity ? marketName(identity.market) : t("arena.undisclosedMarket");
   const week52Low = view?.week52_low ?? round.week52_low ?? null;
   const week52High = view?.week52_high ?? round.week52_high ?? null;
   const week52Current = view?.current_price ?? round.decision_price ?? null;
@@ -287,7 +290,7 @@ export function ArenaWorkspace({
   return (
     <div className="arena-workspace">
       <div className="arena-main">
-        <section className="round-head" aria-label="종목 정보">
+        <section className="round-head" aria-label={t("arena.stockAria")}>
           <div className="round-title">
             <strong className="symbol" translate="no">
               {revealed && identity ? <span ref={symbolRef}>{identity.symbol}</span> : "???"}
@@ -299,12 +302,14 @@ export function ArenaWorkspace({
               className={`market-badge ${marketBadgeClass(identity?.market)}`}
               ref={marketBadgeRef}
             >
-              {marketLabel}
+              {marketDisplay}
             </span>
           </div>
           <div className="round-stats">
             <span className="stat">
-              <span className="stat-label">{revealed ? "선택 시점" : "경과 봉"}</span>
+              <span className="stat-label">
+                {revealed ? t("arena.decisionPoint") : t("arena.elapsedBars")}
+              </span>
               <strong translate="no">
                 {revealed && identity ? (
                   <span ref={decisionTimeRef}>{identity.decision_time}</span>
@@ -340,8 +345,8 @@ export function ArenaWorkspace({
             exitPrice={result?.exit_price ?? null}
             exitTitle={
               result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                ? "매도가"
-                : "패스가"
+                ? t("arena.exitSell")
+                : t("arena.exitPass")
             }
             revealed={revealed}
             revealView={revealView}
@@ -352,8 +357,8 @@ export function ArenaWorkspace({
             hoverBasePrice={result?.exit_price ?? null}
             hoverBaseLabel={
               result && result.action !== "PASS" && result.action !== "AUTO_PASS"
-                ? "매도가"
-                : "패스가"
+                ? t("arena.exitSell")
+                : t("arena.exitPass")
             }
             paused={paused}
             canPause={!revealed && round.mode !== "manual"}
@@ -376,7 +381,7 @@ export function ArenaWorkspace({
         </section>
       </div>
 
-      <aside className="arena-side" aria-label="트레이딩 패널">
+      <aside className="arena-side" aria-label={t("arena.tradingPanelAria")}>
         <LiveHud {...hudProps} active={holding} variant="panel" />
         {revealed && result ? (
           <RevealPanel

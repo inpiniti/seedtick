@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { EquityPoint } from "../analytics";
+import { formatBars, formatSignedPct, t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { useFinishChoreography } from "../motion/useFinishChoreography";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
@@ -40,8 +41,8 @@ interface FinishPanelProps {
   onRestart: () => void;
 }
 
-function signed(value: number, suffix = "%"): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+function signed(value: number): string {
+  return formatSignedPct(value);
 }
 
 function signedLp(value: number): string {
@@ -215,6 +216,7 @@ export function FinishPanel({
   onPlayerStats,
   onRestart,
 }: FinishPanelProps) {
+  useLocale();
   const [shareOpen, setShareOpen] = useState(false);
   const [chartTab, setChartTab] = useState<"equity" | "round">("equity");
   const [confettiTrigger, setConfettiTrigger] = useState(0);
@@ -256,13 +258,18 @@ export function FinishPanel({
     <>
       <section
         className={`finish-card ${isWin ? "win" : "lose"}`}
-        aria-label="완주 결과"
+        aria-label={t("finish.aria")}
         ref={finaleRef}
       >
         <TierConfetti tier={tier} isWin={isWin} trigger={confettiTrigger} />
         <div className="finish-main">
-          <aside className="finish-chart-pane" aria-label="완주 차트">
-            <div className="finish-chart-tabs" ref={chartTabsRef} role="group" aria-label="차트 보기">
+          <aside className="finish-chart-pane" aria-label={t("finish.chartPaneAria")}>
+            <div
+              className="finish-chart-tabs"
+              ref={chartTabsRef}
+              role="group"
+              aria-label={t("finish.chartTabsAria")}
+            >
               <span className="sliding-pill" ref={chartTabsPillRef} aria-hidden="true" />
               <button
                 type="button"
@@ -270,7 +277,7 @@ export function FinishPanel({
                 aria-pressed={chartTab === "equity"}
                 onClick={() => setChartTab("equity")}
               >
-                전체 자산 곡선
+                {t("finish.equityTab")}
               </button>
               <button
                 type="button"
@@ -278,7 +285,7 @@ export function FinishPanel({
                 aria-pressed={chartTab === "round"}
                 onClick={() => setChartTab("round")}
               >
-                마지막 라운드
+                {t("finish.roundTab")}
               </button>
             </div>
             <div className="finish-chart-stage">
@@ -290,7 +297,7 @@ export function FinishPanel({
                   height={210}
                   color={isWin ? "var(--up)" : "var(--down)"}
                   animateMode="sweep"
-                  ariaLabel="전체 자산 수익률 곡선"
+                  ariaLabel={t("finish.equityAria")}
                 />
               ) : (
                 <Sparkline
@@ -300,13 +307,19 @@ export function FinishPanel({
                   height={210}
                   color="var(--primary)"
                   animateMode="sweep"
-                  ariaLabel="마지막 라운드 종가 흐름"
+                  ariaLabel={t("finish.roundAria")}
                 />
               )}
             </div>
             <div className="finish-chart-caption">
-              <span>{chartTab === "equity" ? "누적 자산 수익률" : "마지막 라운드 종가"}</span>
-              <strong>{chartTab === "equity" ? signed(totalReturnPct) : `${lastRoundBars.length}봉`}</strong>
+              <span>
+                {chartTab === "equity" ? t("finish.equityCaption") : t("finish.roundCaption")}
+              </span>
+              <strong>
+                {chartTab === "equity"
+                  ? signed(totalReturnPct)
+                  : formatBars(lastRoundBars.length)}
+              </strong>
             </div>
           </aside>
           <div className="finish-info-pane">
@@ -344,7 +357,7 @@ export function FinishPanel({
               <div className="finish-error" role="alert">
                 <span>{error}</span>
                 <button type="button" className="text-button" onClick={onRetryRecord}>
-                  다시 기록하기
+                  {t("finish.retryRecord")}
                 </button>
               </div>
             )}
@@ -352,16 +365,18 @@ export function FinishPanel({
             {!error && record && !pendingPreview && (
               <div className="finish-nickname-link">
                 <span>
-                  닉네임 <strong>{record.record.nickname}</strong>
+                  {t("finish.nickname")} <strong>{record.record.nickname}</strong>
                 </span>
                 <button type="button" className="text-button" onClick={onOpenNicknamePrompt}>
-                  {isDefaultNickname(record.record.nickname) ? "닉네임 등록" : "닉네임 변경"}
+                  {isDefaultNickname(record.record.nickname)
+                    ? t("finish.registerNickname")
+                    : t("finish.changeNickname")}
                 </button>
               </div>
             )}
 
             {!record && !busy && !error && (
-              <p className="finish-rank">기록을 남기고 있어요…</p>
+              <p className="finish-rank">{t("finish.recording")}</p>
             )}
 
             <div className="finish-actions">
@@ -371,7 +386,7 @@ export function FinishPanel({
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={onLeaderboard}
               >
-                순위표 보기
+                {t("finish.leaderboard")}
               </button>
               <button
                 type="button"
@@ -379,7 +394,7 @@ export function FinishPanel({
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={onPlayerStats}
               >
-                내 누적 통계
+                {t("finish.myStats")}
               </button>
               <button
                 type="button"
@@ -387,7 +402,7 @@ export function FinishPanel({
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={() => setShareOpen(true)}
               >
-                결과 공유하기
+                {t("finish.share")}
               </button>
               <button
                 type="button"
@@ -395,7 +410,7 @@ export function FinishPanel({
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
                 onClick={onRestart}
               >
-                새 게임 시작하기
+                {t("finish.restart")}
               </button>
             </div>
           </div>

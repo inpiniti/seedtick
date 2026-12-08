@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type {
   BenchmarkInfo,
   BenchmarksResponse,
@@ -34,8 +35,9 @@ type RequestOptions = {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const BACKOFF_MS = [400, 900, 1_800];
-const NETWORK_ERROR = "서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.";
-const SERVER_ERROR = "잠시 연결이 어려워요. 조금 뒤에 다시 시도해 주세요.";
+// 오류 문구는 표시 시점의 언어로 만들되, API 계층 밖에서도 재번역할 수 있게 i18n을 거친다.
+const networkError = (): string => t("error.network");
+const serverError = (): string => t("error.server");
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -88,10 +90,10 @@ async function readError(response: Response): Promise<{ message: string; code: A
   try {
     const body = (await response.json()) as { detail?: string | { message?: string }; code?: string };
     const detail = typeof body.detail === "string" ? body.detail : body.detail?.message ?? "";
-    return { message: detail || SERVER_ERROR, code: codeOf(body.code, response.status) };
+    return { message: detail || serverError(), code: codeOf(body.code, response.status) };
   } catch {
     // 오류 응답에 본문이 없을 수도 있어요.
-    return { message: SERVER_ERROR, code: codeOf(undefined, response.status) };
+    return { message: serverError(), code: codeOf(undefined, response.status) };
   }
 }
 
@@ -100,7 +102,7 @@ async function request<T>(
   init?: RequestInit,
   { retries = 0, timeoutMs = DEFAULT_TIMEOUT_MS }: RequestOptions = {},
 ): Promise<T> {
-  let lastError = new Error(SERVER_ERROR);
+  let lastError = new Error(serverError());
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     const controller = new AbortController();
@@ -119,21 +121,21 @@ async function request<T>(
         try {
           return (await response.json()) as T;
         } catch {
-          failure = new Error("서버 응답을 읽지 못했어요. 잠시 뒤에 다시 시도해 주세요.");
+          failure = new Error(t("error.badResponse"));
         }
       } else {
         const { message, code } = await readError(response);
-        failure = new ApiError(message || SERVER_ERROR, response.status, code);
+        failure = new ApiError(message || serverError(), response.status, code);
         retryable = isRetryableStatus(response.status);
       }
     } catch {
       // 타임아웃(abort)과 네트워크 끊김 모두 잠시 뒤 다시 시도할 수 있는 실패다.
-      failure = new Error(NETWORK_ERROR);
+      failure = new Error(networkError());
     } finally {
       window.clearTimeout(timeoutId);
     }
 
-    lastError = failure ?? new Error(SERVER_ERROR);
+    lastError = failure ?? new Error(serverError());
     if (!retryable || attempt === retries) break;
     await sleep(BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]);
   }
