@@ -294,7 +294,7 @@ Railway Service (Dockerfile)
 | 항목 | 값 |
 | :--- | :--- |
 | Root Directory | `knowledge-drill` |
-| Volume mount | `/data` |
+| Volume mount | `/data` — **캔버스 우클릭 → Volume**에서 생성 |
 | `KD_DB_PATH` | `/data/drill.sqlite` |
 | `KD_DATA_DIR` | `/data` |
 | `KD_AUTH_USER` / `KD_AUTH_PASS` | 선택 — 공개 URL 보호용 Basic Auth |
