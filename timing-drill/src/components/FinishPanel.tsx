@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { EquityPoint } from "../analytics";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { useFinishChoreography } from "../motion/useFinishChoreography";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import type { ShareCardData } from "../shareCard";
-import { lpProgressPct, tierClass, tierOf } from "../tier";
+import { isDefaultNickname, lpProgressPct, tierClass, tierOf } from "../tier";
 import type {
   Bar,
   BenchmarkInfo,
@@ -21,7 +21,6 @@ import { TierConfetti } from "./TierConfetti";
 
 interface FinishPanelProps {
   years: ChallengeYears;
-  nickname: string;
   record: RecordResponse | null;
   rankProfile: RankProfile | null;
   busy: boolean;
@@ -34,7 +33,6 @@ interface FinishPanelProps {
   equityCurve: EquityPoint[];
   lastRoundBars: Bar[];
   shareData: ShareCardData;
-  onSaveNickname: (name: string) => void;
   onRetryRecord: () => void;
   onOpenNicknamePrompt: () => void;
   onLeaderboard: () => void;
@@ -199,7 +197,6 @@ function RankProfileBlock({ profile }: { profile: RankProfile }) {
 
 export function FinishPanel({
   years,
-  nickname,
   record,
   rankProfile,
   busy,
@@ -212,14 +209,12 @@ export function FinishPanel({
   equityCurve,
   lastRoundBars,
   shareData,
-  onSaveNickname,
   onRetryRecord,
   onOpenNicknamePrompt,
   onLeaderboard,
   onPlayerStats,
   onRestart,
 }: FinishPanelProps) {
-  const [name, setName] = useState(nickname);
   const [shareOpen, setShareOpen] = useState(false);
   const [chartTab, setChartTab] = useState<"equity" | "round">("equity");
   const [confettiTrigger, setConfettiTrigger] = useState(0);
@@ -234,13 +229,6 @@ export function FinishPanel({
   const isWin = record?.record.is_win ?? totalReturnPct > benchmark.return_pct;
   const alphaPct = record?.record.alpha_pct ?? totalReturnPct - benchmark.return_pct;
   const winRate = tradesCount > 0 ? Math.round((winTradesCount / tradesCount) * 100) : 0;
-  const savedName = record?.record.nickname;
-  const changed = savedName !== undefined && name.trim() !== savedName;
-
-  // 모달에서 닉네임을 등록하면 결과 화면의 입력값도 같은 이름으로 맞춘다.
-  useEffect(() => {
-    if (savedName !== undefined) setName(savedName);
-  }, [savedName]);
 
   const { disposition } = shareData;
   const maxHold = Math.max(disposition.avgWinHold, disposition.avgLossHold, 1);
@@ -352,74 +340,64 @@ export function FinishPanel({
               <RankProfileBlock profile={rankProfile} />
             ) : null}
 
-        {error ? (
-          <div className="finish-error" role="alert">
-            <span>{error}</span>
-            <button type="button" className="text-button" onClick={onRetryRecord}>
-              다시 기록하기
-            </button>
-          </div>
-        ) : (
-          <div className="nickname-row">
-            <label htmlFor="finish-nickname">닉네임</label>
-            <input
-              id="finish-nickname"
-              type="text"
-              maxLength={12}
-              value={name}
-              placeholder="비우면 아무개로 기록돼요"
-              onChange={(event) => setName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && changed && !busy) onSaveNickname(name);
-              }}
-            />
-            <button
-              type="button"
-              className="action-button secondary"
-              disabled={busy || !changed}
-              onClick={() => onSaveNickname(name)}
-            >
-              {busy ? "저장 중…" : "이름 저장하기"}
-            </button>
-          </div>
-        )}
+            {error && (
+              <div className="finish-error" role="alert">
+                <span>{error}</span>
+                <button type="button" className="text-button" onClick={onRetryRecord}>
+                  다시 기록하기
+                </button>
+              </div>
+            )}
 
-        {!record && !busy && !error && <p className="finish-rank">기록을 남기고 있어요…</p>}
+            {!error && record && !pendingPreview && (
+              <div className="finish-nickname-link">
+                <span>
+                  닉네임 <strong>{record.record.nickname}</strong>
+                </span>
+                <button type="button" className="text-button" onClick={onOpenNicknamePrompt}>
+                  {isDefaultNickname(record.record.nickname) ? "닉네임 등록" : "닉네임 변경"}
+                </button>
+              </div>
+            )}
 
-        <div className="finish-actions">
-          <button
-            type="button"
-            className="action-button secondary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={onLeaderboard}
-          >
-            순위표 보기
-          </button>
-          <button
-            type="button"
-            className="action-button secondary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={onPlayerStats}
-          >
-            내 누적 통계
-          </button>
-          <button
-            type="button"
-            className="action-button secondary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={() => setShareOpen(true)}
-          >
-            결과 공유하기
-          </button>
-          <button
-            type="button"
-            className="action-button primary"
-            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-            onClick={onRestart}
-          >
-            새 게임 시작하기
-          </button>
-        </div>
+            {!record && !busy && !error && (
+              <p className="finish-rank">기록을 남기고 있어요…</p>
+            )}
+
+            <div className="finish-actions">
+              <button
+                type="button"
+                className="action-button secondary"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={onLeaderboard}
+              >
+                순위표 보기
+              </button>
+              <button
+                type="button"
+                className="action-button secondary"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={onPlayerStats}
+              >
+                내 누적 통계
+              </button>
+              <button
+                type="button"
+                className="action-button secondary"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={() => setShareOpen(true)}
+              >
+                결과 공유하기
+              </button>
+              <button
+                type="button"
+                className="action-button primary"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={onRestart}
+              >
+                새 게임 시작하기
+              </button>
+            </div>
           </div>
         </div>
       </section>

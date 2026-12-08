@@ -367,41 +367,27 @@
   line-height: 1.5;
 }
 
-.nickname-row {
+.finish-nickname-link {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin-top: 10px;
-}
-
-.nickname-row label {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.nickname-row input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 38px;
-  padding: 0 10px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.finish-nickname-link strong {
   color: var(--text);
-  font-size: 13px;
 }
 
-.nickname-row input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-}
-
-.nickname-row .action-button {
+.finish-nickname-link .text-button {
   flex: 0 0 auto;
-  min-height: 38px;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .finish-rank {
@@ -2202,6 +2188,19 @@
   font-size: 11px;
   line-height: 1.5;
   text-align: center;
+}
+
+.rank-profile-sheet {
+  width: min(480px, 100%);
+}
+
+.rank-profile-sheet .rank-card {
+  gap: 12px;
+}
+
+.rank-profile-confirm {
+  width: 100%;
+  margin-top: 12px;
 }
 
 .nickname-success {

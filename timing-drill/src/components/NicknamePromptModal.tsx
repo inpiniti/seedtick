@@ -76,7 +76,7 @@ export function NicknamePromptModal({
 
   const trimmed = name.trim();
   const nameLength = [...trimmed].length;
-  const canRegister = !!pendingPreview;
+  const canRegister = mode === "register";
   const activeTab = canRegister ? tab : "recover";
 
   useEffect(() => {
@@ -182,7 +182,8 @@ export function NicknamePromptModal({
         kind: "registered",
         nickname: response.record.nickname,
         recoveryCode: response.recovery_code ?? null,
-        tierUpdate: response.tier_update ?? null,
+        // 이미 티어가 반영된 판에서 이름만 바꾼 경우 지난 변동을 다시 보여주지 않는다.
+        tierUpdate: pendingPreview ? (response.tier_update ?? null) : null,
         profile: null,
       });
       setView("success");
@@ -268,7 +269,7 @@ export function NicknamePromptModal({
               ✓
             </span>
             <h2 id="nickname-title">
-              {success.kind === "registered" ? "닉네임 등록 완료" : "티어 연결 완료"}
+              {success.kind === "registered" ? "닉네임 설정 완료" : "티어 연결 완료"}
             </h2>
             <p>
               <strong>{success.nickname}</strong> 님의 티어와 전적이 이 기기에 연결됐어요.
@@ -337,11 +338,17 @@ export function NicknamePromptModal({
               <div>
                 <span className="nickname-eyebrow">누적 티어</span>
                 <h2 id="nickname-title">
-                  {activeTab === "register" ? "닉네임을 등록할까요?" : "기존 닉네임 복구"}
+                  {activeTab === "register"
+                    ? pendingPreview
+                      ? "닉네임을 등록할까요?"
+                      : "닉네임 변경"
+                    : "기존 닉네임 복구"}
                 </h2>
                 <p>
                   {activeTab === "register"
-                    ? "닉네임을 정하면 이번 판부터 티어와 전적이 닉네임을 따라다녀요."
+                    ? pendingPreview
+                      ? "닉네임을 정하면 이번 판부터 티어와 전적이 닉네임을 따라다녀요."
+                      : "새 닉네임으로 바꾸면 이 기기의 티어와 전적도 함께 이동해요."
                     : "새 기기에서 복구 코드로 누적 티어를 이어갈 수 있어요."}
                 </p>
               </div>
@@ -460,7 +467,13 @@ export function NicknamePromptModal({
                   </button>
                 </div>
                 <p className="nickname-note">
-                  나중에를 누르면 이번 판은 <strong>아무개</strong>로 남고 티어에 반영되지 않아요.
+                  {pendingPreview ? (
+                    <>
+                      나중에를 누르면 이번 판은 <strong>아무개</strong>로 남고 티어에 반영되지 않아요.
+                    </>
+                  ) : (
+                    "변경한 닉네임은 이번 완주 기록과 누적 티어에 함께 반영돼요."
+                  )}
                 </p>
               </>
             ) : (

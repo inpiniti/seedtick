@@ -4,10 +4,9 @@ import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
-import { targetDays } from "../tier";
+import { targetDays, tierClass } from "../tier";
 import type { BenchmarkInfo, ChallengeYears, GameSession, RankProfile, TimingMode } from "../types";
 import { LobbyChartPreview } from "./LobbyChartPreview";
-import { RankProfileCard } from "./RankProfileCard";
 
 export const MODES: { value: TimingMode; label: string; caption: string }[] = [
   { value: "1s", label: "1초", caption: "1초마다 새 일봉이 열려요" },
@@ -35,7 +34,7 @@ interface LobbyViewProps {
   cumulativeDays: number;
   totalTargetDays: number;
   rankProfile: RankProfile | null;
-  onOpenRankRecovery: () => void;
+  onOpenRankProfile: () => void;
   onResume: () => void;
   onStartNew: () => void;
 }
@@ -56,7 +55,7 @@ export function LobbyView({
   cumulativeDays,
   totalTargetDays,
   rankProfile,
-  onOpenRankRecovery,
+  onOpenRankProfile,
   onResume,
   onStartNew,
 }: LobbyViewProps) {
@@ -141,12 +140,28 @@ export function LobbyView({
       </div>
 
       <div className="lobby-console lobby-anim">
-        <RankProfileCard
-          profile={rankProfile}
-          heading="내 누적 티어"
-          onRecover={onOpenRankRecovery}
-          className="lobby-rank"
-        />
+        <button
+          type="button"
+          className="lobby-rank-chip"
+          onClick={onOpenRankProfile}
+          aria-haspopup="dialog"
+        >
+          <span className="lobby-rank-chip-label">내 티어</span>
+          {rankProfile?.registered ? (
+            <span className="lobby-rank-chip-main">
+              <span className={`tier-badge ${tierClass(rankProfile.tier)}`}>{rankProfile.tier}</span>
+              <strong>{rankProfile.nickname ?? "내 닉네임"}</strong>
+              <span className="lobby-rank-chip-lp" translate="no">
+                {rankProfile.lp_in_tier} LP
+              </span>
+            </span>
+          ) : (
+            <span className="lobby-rank-chip-empty">완주 후 닉네임을 등록하면 쌓여요</span>
+          )}
+          <span className="lobby-rank-chip-more" aria-hidden="true">
+            ›
+          </span>
+        </button>
         <div className="lobby-options">
           <section className="lobby-group lobby-group-period">
             <div className="lobby-group-head">

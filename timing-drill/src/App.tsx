@@ -8,6 +8,7 @@ import { LobbyView } from "./components/LobbyView";
 import { MatchmakingShutter } from "./components/MatchmakingShutter";
 import { NicknamePromptModal } from "./components/NicknamePromptModal";
 import { PlayerStatsPage } from "./components/PlayerStatsPage";
+import { RankProfileModal } from "./components/RankProfileModal";
 import { ReplayPage } from "./components/ReplayPage";
 import { TopBar } from "./components/TopBar";
 import { useDrillHotkeys } from "./hooks/useDrillHotkeys";
@@ -25,6 +26,7 @@ export default function App() {
   const [soundOn, setSoundOn] = useState(readSoundPreference);
   const [nicknamePromptOpen, setNicknamePromptOpen] = useState(false);
   const [nicknamePromptMode, setNicknamePromptMode] = useState<"register" | "recover">("register");
+  const [rankProfileOpen, setRankProfileOpen] = useState(false);
   const dismissedNicknameGamesRef = useRef<Set<string>>(new Set());
 
   const rootRef = useRef<HTMLElement | null>(null);
@@ -157,6 +159,15 @@ export default function App() {
     setNicknamePromptMode("recover");
     setNicknamePromptOpen(true);
   }, []);
+
+  const openRankProfile = useCallback(() => setRankProfileOpen(true), []);
+
+  const closeRankProfile = useCallback(() => setRankProfileOpen(false), []);
+
+  const recoverFromRankProfile = useCallback(() => {
+    setRankProfileOpen(false);
+    openNicknameRecovery();
+  }, [openNicknameRecovery]);
 
   const finishStepPillRef = useSlidingIndicator(finishStepsRef, "button.active", [
     showFinishFlow,
@@ -409,7 +420,7 @@ export default function App() {
                       cumulativeDays={session.cumulativeDays}
                       totalTargetDays={session.totalTargetDays}
                       rankProfile={session.rankProfile}
-                      onOpenRankRecovery={openNicknameRecovery}
+                      onOpenRankProfile={openRankProfile}
                       onResume={() => void session.launchRound(session.gameSession, session.capitalKrw)}
                       onStartNew={() => void session.startNewGame()}
                     />
@@ -472,7 +483,6 @@ export default function App() {
                         <div className="action-slot is-finish-result" aria-live="polite">
                           <FinishPanel
                             years={session.years}
-                            nickname={session.nickname}
                             record={session.record}
                             rankProfile={session.rankProfile}
                             busy={session.recordBusy}
@@ -485,7 +495,6 @@ export default function App() {
                             equityCurve={session.analytics.equityCurve}
                             lastRoundBars={session.result.reveal_bars ?? session.bars}
                             shareData={session.shareData}
-                            onSaveNickname={(name) => void session.handlePatchNickname(name)}
                             onRetryRecord={session.retrySaveRecord}
                             onOpenNicknamePrompt={openNicknamePrompt}
                             onLeaderboard={() => nav.openLeaderboard()}
@@ -554,6 +563,13 @@ export default function App() {
           mode={session.round?.mode ?? session.selectedMode}
           outcome={session.shutterOutcome}
           onOpen={handleShutterOpen}
+        />
+
+        <RankProfileModal
+          open={rankProfileOpen}
+          profile={session.rankProfile}
+          onClose={closeRankProfile}
+          onRecover={recoverFromRankProfile}
         />
 
         <NicknamePromptModal
