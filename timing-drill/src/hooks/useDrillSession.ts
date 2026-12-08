@@ -107,6 +107,54 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/**
+ * 폴링 응답이 표시 상태를 실제로 바꾸지 않았다면 기존 view 객체를 유지한다.
+ * 봉이 없을 때 매 응답마다 화면 전체를 다시 렌더링하지 않도록 하기 위한 비교다.
+ */
+function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean {
+  if (!previous) return false;
+  return (
+    previous.status === next.status &&
+    previous.current_price === next.current_price &&
+    previous.current_time === next.current_time &&
+    previous.elapsed_bars === next.elapsed_bars &&
+    previous.remaining_bars === next.remaining_bars &&
+    previous.entry_price === next.entry_price &&
+    previous.paused === next.paused &&
+    previous.week52_low === next.week52_low &&
+    previous.week52_high === next.week52_high &&
+    previous.result === next.result &&
+    previous.game?.game_id === next.game?.game_id &&
+    previous.game?.capital_krw === next.game?.capital_krw &&
+    previous.game?.cumulative_days === next.game?.cumulative_days &&
+    previous.game?.rounds_played === next.game?.rounds_played &&
+    previous.game?.trades_count === next.game?.trades_count &&
+    previous.game?.win_trades_count === next.game?.win_trades_count
+  );
+}
+
+/**
+ * 폴링 응답의 게임 세션이 이전과 같다면 기존 객체를 유지한다.
+ * 서버가 매 응답마다 새 객체를 내려주므로, 이 비교가 없으면 250ms마다
+ * 앱 전체가 다시 렌더링되고 localStorage에도 다시 쓰게 된다.
+ */
+function isSameGameSession(previous: GameSession | null, next: GameSession): boolean {
+  if (!previous) return false;
+  return (
+    previous.game_id === next.game_id &&
+    previous.challenge_years === next.challenge_years &&
+    previous.mode === next.mode &&
+    previous.initial_capital_krw === next.initial_capital_krw &&
+    previous.capital_krw === next.capital_krw &&
+    previous.target_days === next.target_days &&
+    previous.cumulative_days === next.cumulative_days &&
+    previous.rounds_played === next.rounds_played &&
+    previous.trades_count === next.trades_count &&
+    previous.win_trades_count === next.win_trades_count &&
+    previous.game_token === next.game_token
+  );
+}
+
 function isRoundSummary(value: unknown): value is RoundSummary {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
@@ -274,9 +322,12 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         setBars((previous) => [...previous, ...res.new_bars]);
       }
       maybeFireResultCutin(res.result);
-      if (res.game) setGameSession(res.game);
+      const game = res.game;
+      if (game) {
+        setGameSession((previous) => (isSameGameSession(previous, game) ? previous : game));
+      }
       setPaused(res.paused);
-      setView(res);
+      setView((previous) => (isSameView(previous, res) ? previous : res));
       setPhase(res.status);
     },
     [maybeFireResultCutin, setGameSession],
@@ -425,6 +476,11 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     const roundId = round?.round_id;
     if (!roundId) return;
 
+    // 평소에는 기존 250ms 리듬을 유지하되, 회선이 느려 응답 주기가 봉 간격에
+    // 가까워지면 대기 시간을 줄여 한 응답에 봉이 두 개씩 묶이지 않게 한다.
+    const beatMs = round?.speed_ms || MODE_BEAT_MS[round?.mode ?? "1s"];
+    const maxCycleMs = beatMs * 0.8;
+
     let cancelled = false;
     let stopped = false;
     let inFlight = false;
@@ -442,10 +498,11 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         return;
       }
       if (inFlight) {
-        schedule(250);
+        schedule(120);
         return;
       }
       inFlight = true;
+      const startedAt = performance.now();
       const seq = decisionSeqRef.current;
       void viewRound(roundId)
         .then((res) => {
@@ -491,7 +548,12 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         })
         .finally(() => {
           inFlight = false;
-          schedule(Math.min(250 * 2 ** Math.min(failures, 4), 4000));
+          if (failures > 0) {
+            schedule(Math.min(250 * 2 ** Math.min(failures, 4), 4000));
+            return;
+          }
+          const elapsed = performance.now() - startedAt;
+          schedule(Math.max(0, Math.min(250, maxCycleMs - elapsed)));
         });
     };
 
@@ -500,7 +562,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [phase, recovery, paused, round?.round_id, round?.mode, activePage, applyView]);
+  }, [phase, recovery, paused, round?.round_id, round?.mode, round?.speed_ms, activePage, applyView]);
 
   const result = view?.result ?? null;
   const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;

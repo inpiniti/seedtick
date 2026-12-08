@@ -99,7 +99,23 @@ function movingAverage(bars: Bar[], period: number): { time: UTCTimestamp; value
   return points;
 }
 
+function movingAverageAt(bars: Bar[], index: number, period: number): number | null {
+  if (index < period - 1) return null;
+  let sum = 0;
+  for (let i = index - period + 1; i <= index; i += 1) sum += bars[i].close;
+  return sum / period;
+}
+
 const FOCUS_PAD_BARS = 30;
+// 네트워크가 멈춘 뒤 한 응답에 여러 봉이 오면 한 프레임에 우르르 그려지지 않도록
+// 짧은 간격으로 나눠 그린다. 1봉/초 리듬을 최대한 유지하면서 화면이 튀는 걸 줄인다.
+const BATCH_REVEAL_STAGGER_MS = 250;
+const MAX_PENDING_BARS = 6;
+
+interface PendingBar {
+  bar: Bar;
+  ma: Partial<Record<number, number>>;
+}
 
 function getTradeLogicalRange(
   bars: Bar[],
@@ -155,8 +171,6 @@ export function CandleChart({
   // 차트 생성 이펙트는 한 번만 실행되므로 최신 테마·데이터는 ref로 참조한다.
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
-  const barsRef = useRef(bars);
-  barsRef.current = bars;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -167,6 +181,12 @@ export function CandleChart({
   const exitPriceLineRef = useRef<IPriceLine | null>(null);
   const lastTimeRef = useRef(-1);
   const latestBarRef = useRef<Bar | null>(null);
+  // 실제로 차트에 그려진 봉. 테마 변경 시 거래량을 다시 칠할 때 사용한다.
+  const appliedBarsRef = useRef<Bar[]>([]);
+  const pendingBarsRef = useRef<PendingBar[]>([]);
+  const drainTimerRef = useRef<number | null>(null);
+  const revealedRef = useRef(revealed);
+  revealedRef.current = revealed;
   const cameraTweenRef = useRef<gsap.core.Tween | null>(null);
   const prevRevealViewRef = useRef<"full" | "trade">(revealView);
   const viewToggleRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +234,52 @@ export function CandleChart({
     const geometry = buildGeometry();
     if (geometry) geometryCallbackRef.current?.(geometry);
   }, [buildGeometry]);
+
+  const applyPendingBar = useCallback(
+    (item: PendingBar) => {
+      const series = seriesRef.current;
+      const volumeSeries = volumeSeriesRef.current;
+      const chart = chartRef.current;
+      if (!series || !volumeSeries || !chart) return;
+      appliedBarsRef.current.push(item.bar);
+      series.update(toCandle(item.bar));
+      volumeSeries.update(toVolume(item.bar, paletteRef.current));
+      for (const line of getMaLines(paletteRef.current)) {
+        const value = item.ma[line.period];
+        if (value !== undefined) {
+          maSeriesRef.current[line.period]?.update({
+            time: item.bar.time as UTCTimestamp,
+            value,
+          });
+        }
+      }
+      latestBarRef.current = item.bar;
+      if (!revealedRef.current) chart.timeScale().scrollToRealTime();
+      emitGeometry();
+    },
+    [emitGeometry],
+  );
+
+  const drainPendingBars = useCallback(() => {
+    drainTimerRef.current = null;
+    const next = pendingBarsRef.current.shift();
+    if (!next) return;
+    applyPendingBar(next);
+    if (pendingBarsRef.current.length > 0) {
+      drainTimerRef.current = window.setTimeout(drainPendingBars, BATCH_REVEAL_STAGGER_MS);
+    }
+  }, [applyPendingBar]);
+
+  const flushPendingBars = useCallback(() => {
+    if (drainTimerRef.current !== null) {
+      window.clearTimeout(drainTimerRef.current);
+      drainTimerRef.current = null;
+    }
+    const pending = pendingBarsRef.current;
+    if (pending.length === 0) return;
+    pendingBarsRef.current = [];
+    for (const item of pending) applyPendingBar(item);
+  }, [applyPendingBar]);
 
   useEffect(() => {
     hoverConfigRef.current = {
@@ -329,6 +395,11 @@ export function CandleChart({
     return () => {
       cameraTweenRef.current?.kill();
       cameraTweenRef.current = null;
+      if (drainTimerRef.current !== null) {
+        window.clearTimeout(drainTimerRef.current);
+        drainTimerRef.current = null;
+      }
+      pendingBarsRef.current = [];
       observer.disconnect();
       bridgeCallbackRef.current?.(null);
       chart.remove();
@@ -371,7 +442,7 @@ export function CandleChart({
       wickUpColor: palette.candleUp,
       wickDownColor: palette.candleDown,
     });
-    volumeSeries.setData(barsRef.current.map((bar) => toVolume(bar, palette)));
+    volumeSeries.setData(appliedBarsRef.current.map((bar) => toVolume(bar, palette)));
     for (const line of getMaLines(palette)) {
       maSeriesRef.current[line.period]?.applyOptions({ color: line.color });
     }
@@ -384,6 +455,12 @@ export function CandleChart({
     cameraTweenRef.current?.kill();
     cameraTweenRef.current = null;
     prevRevealViewRef.current = "full";
+    if (drainTimerRef.current !== null) {
+      window.clearTimeout(drainTimerRef.current);
+      drainTimerRef.current = null;
+    }
+    pendingBarsRef.current = [];
+    appliedBarsRef.current = [];
     const series = seriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     if (!series || !volumeSeries) return;
@@ -410,30 +487,73 @@ export function CandleChart({
     if (!series || !volumeSeries || !chart) return;
     const fresh = bars.filter((bar) => bar.time > lastTimeRef.current);
     if (fresh.length === 0) return;
-    latestBarRef.current = bars[bars.length - 1] ?? null;
+    lastTimeRef.current = fresh[fresh.length - 1].time;
 
     if (fresh.length > 50) {
       // 여러 봉이 한 번에 들어오면(해답 시간 감기 포함) 전체 데이터로 교체해야 한다.
       // 새 봉만 setData하면 이전 봉이 사라져 마커가 붙을 지점을 잃고 오른쪽 끝으로 밀린다.
+      flushPendingBars();
+      appliedBarsRef.current = bars.slice();
       series.setData(bars.map(toCandle));
       volumeSeries.setData(bars.map((bar) => toVolume(bar, paletteRef.current)));
-    } else {
-      for (const bar of fresh) {
-        series.update(toCandle(bar));
-        volumeSeries.update(toVolume(bar, paletteRef.current));
+      latestBarRef.current = bars[bars.length - 1] ?? null;
+      for (const line of getMaLines(paletteRef.current)) {
+        maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
       }
-    }
-    lastTimeRef.current = fresh[fresh.length - 1].time;
-
-    for (const line of getMaLines(paletteRef.current)) {
-      maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
+      emitGeometry();
+      if (!revealed) chart.timeScale().scrollToRealTime();
+      return;
     }
 
-    emitGeometry();
-    if (!revealed) {
-      chart.timeScale().scrollToRealTime();
+    // 새 봉의 이평선 값은 전체 배열을 다시 계산하지 않고 해당 구간만 계산해 둔다.
+    // 응답이 몰려 봉이 여러 개 와도 이평선 전체를 매번 업로드하지 않아도 된다.
+    const baseIndex = bars.length - fresh.length;
+    const items: PendingBar[] = fresh.map((bar, offset) => {
+      const index = baseIndex + offset;
+      const ma: Partial<Record<number, number>> = {};
+      for (const line of getMaLines(paletteRef.current)) {
+        const value = movingAverageAt(bars, index, line.period);
+        if (value !== null) ma[line.period] = value;
+      }
+      return { bar, ma };
+    });
+
+    if (revealed || streaming || paused) {
+      // 해답 공개·일시정지·타임랩스 중에는 리듬 연출이 우선이라 즉시 반영한다.
+      flushPendingBars();
+      for (const item of items) applyPendingBar(item);
+      return;
     }
-  }, [bars, revealed, emitGeometry]);
+
+    if (pendingBarsRef.current.length === 0) {
+      const first = items.shift();
+      if (first) applyPendingBar(first);
+    }
+    pendingBarsRef.current.push(...items);
+
+    if (pendingBarsRef.current.length > MAX_PENDING_BARS) {
+      // 오래 백그라운드에 있다 돌아온 경우처럼 밀린 봉이 너무 많으면 한 번에 따라잡는다.
+      flushPendingBars();
+      return;
+    }
+    if (pendingBarsRef.current.length > 0 && drainTimerRef.current === null) {
+      drainTimerRef.current = window.setTimeout(drainPendingBars, BATCH_REVEAL_STAGGER_MS);
+    }
+  }, [
+    bars,
+    revealed,
+    streaming,
+    paused,
+    applyPendingBar,
+    drainPendingBars,
+    flushPendingBars,
+    emitGeometry,
+  ]);
+
+  useEffect(() => {
+    if (!paused && !revealed && !streaming) return;
+    flushPendingBars();
+  }, [paused, revealed, streaming, flushPendingBars]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -496,13 +616,20 @@ export function CandleChart({
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
+    // 매수 화살표가 아직 그리지 않은 봉에 붙지 않도록, 마커 시점의 봉이 밀려 있을 때만
+    // 밀린 봉을 먼저 반영한다. (보유 중 매 봉마다 flush하면 2봉 묶임 완화가 무효가 된다.)
+    if (!revealed && markers.length > 0) {
+      const latest = latestBarRef.current;
+      const markerTime = Math.max(...markers.map((marker) => Number(marker.time)));
+      if (!latest || markerTime > latest.time) flushPendingBars();
+    }
     if (!markersRef.current) {
       markersRef.current = createSeriesMarkers<Time>(series, markers);
     } else {
       // 실제 봉으로 데이터를 교체한 뒤에도 마커를 다시 적용해 위치가 밀리지 않게 한다.
       markersRef.current.setMarkers(markers);
     }
-  }, [bars, markers, revealed]);
+  }, [bars, markers, revealed, flushPendingBars]);
 
   useEffect(() => {
     const series = seriesRef.current;
