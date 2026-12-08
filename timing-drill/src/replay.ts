@@ -21,16 +21,6 @@ export interface ReplayRecord {
   exitIndex: number;
 }
 
-export interface ReplayLesson {
-  title: string;
-  detail: string;
-  tone: "good" | "miss" | "neutral";
-  bestPct: number;
-  worstPct: number;
-  bestLabel: string;
-  worstLabel: string;
-}
-
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -141,55 +131,3 @@ export function labelAt(record: ReplayRecord, time: number | null): string {
   return record.result.reveal_bars.find((bar) => bar.time === time)?.label ?? "—";
 }
 
-/** 매도·패스 뒤의 흐름을 보고 "더 들고 있을까 / 일찍 팔았을까"를 정리한다. */
-export function lessonOf(record: ReplayRecord): ReplayLesson | null {
-  const bars = record.result.reveal_bars;
-  const base = record.result.exit_price;
-  if (bars.length === 0 || !(base > 0)) return null;
-  const exitIndex = Math.max(0, Math.min(bars.length - 1, record.exitIndex));
-  if (exitIndex >= bars.length - 1) return null;
-  const future = bars.slice(exitIndex + 1);
-
-  let best = future[0];
-  let worst = future[0];
-  for (const bar of future) {
-    if (bar.close > best.close) best = bar;
-    if (bar.close < worst.close) worst = bar;
-  }
-  const bestPct = ((best.close - base) / base) * 100;
-  const worstPct = ((worst.close - base) / base) * 100;
-  const isPass = record.result.action === "PASS" || record.result.action === "AUTO_PASS";
-  const threshold = 3;
-
-  if (bestPct >= threshold) {
-    return {
-      title: isPass ? "기다렸다면 더 큰 수익이었어요" : "조금 더 들고 있을 걸었어요",
-      detail: `결정 뒤 ${best.label}에 최고 ${signedPct(bestPct)}까지 올랐어요.`,
-      tone: "miss",
-      bestPct,
-      worstPct,
-      bestLabel: best.label,
-      worstLabel: worst.label,
-    };
-  }
-  if (worstPct <= -threshold) {
-    return {
-      title: isPass ? "안 산 선택이 잘 맞았어요" : "일찍 판 선택이 잘 맞았어요",
-      detail: `결정 뒤 ${worst.label}에 최저 ${signedPct(worstPct)}까지 떨어졌어요.`,
-      tone: "good",
-      bestPct,
-      worstPct,
-      bestLabel: best.label,
-      worstLabel: worst.label,
-    };
-  }
-  return {
-    title: isPass ? "관망 뒤 큰 흔들림은 없었어요" : "매도 뒤 큰 흔들림은 없었어요",
-    detail: `최고 ${signedPct(bestPct)}, 최저 ${signedPct(worstPct)} 범위에서 움직였어요.`,
-    tone: "neutral",
-    bestPct,
-    worstPct,
-    bestLabel: best.label,
-    worstLabel: worst.label,
-  };
-}

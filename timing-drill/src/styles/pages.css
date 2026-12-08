@@ -1075,14 +1075,12 @@
 }
 
 .replay-item-return.up,
-.replay-fact strong.up,
-.replay-lesson-range b.up {
+.replay-fact strong.up {
   color: var(--up-text);
 }
 
 .replay-item-return.down,
-.replay-fact strong.down,
-.replay-lesson-range b.down {
+.replay-fact strong.down {
   color: var(--down-text);
 }
 
@@ -1191,42 +1189,6 @@
 
 .replay-fact small { color: var(--muted); font-size: 11px; }
 .replay-fact strong { font-family: var(--font-mono); font-size: 13px; }
-
-.replay-lesson {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-}
-
-.replay-lesson.good { border-left-color: var(--primary); }
-.replay-lesson.miss { border-left-color: var(--up); }
-
-.replay-lesson-label {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.replay-lesson > strong { font-size: 15px; }
-.replay-lesson p { margin: 0; color: var(--sub); font-size: 13px; }
-
-.replay-lesson-range {
-  display: flex;
-  gap: 16px;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.replay-lesson-range b {
-  margin-left: 4px;
-  font-family: var(--font-mono);
-}
 
 /* ── 닉네임별 공개 통계 페이지 ── */
 .ps-years {

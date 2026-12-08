@@ -3,7 +3,7 @@ import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { MARKET_LABELS, marketBadgeClass } from "../markets";
 import { buildResultMarkers } from "../markers";
-import { actionLabel, labelAt, lessonOf, signedPct, type ReplayRecord } from "../replay";
+import { actionLabel, labelAt, signedPct, type ReplayRecord } from "../replay";
 import { CandleChart } from "./CandleChart";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -44,7 +44,6 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
   const bars = selected?.result.reveal_bars ?? [];
   const labelByTime = useMemo(() => new Map(bars.map((bar) => [bar.time, bar.label])), [bars]);
   const markers = useMemo(() => (selected ? buildResultMarkers(selected.result) : []), [selected]);
-  const lesson = useMemo(() => (selected ? lessonOf(selected) : null), [selected]);
 
   useGSAP(
     () => {
@@ -193,18 +192,6 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 <strong className={pnlClass(result.pnl_pct)}>{signedPct(result.pnl_pct)}</strong>
               </div>
             </div>
-
-            {lesson && (
-              <div className={`replay-lesson ${lesson.tone}`} aria-live="polite">
-                <span className="replay-lesson-label">돌아보기</span>
-                <strong>{lesson.title}</strong>
-                <p>{lesson.detail}</p>
-                <div className="replay-lesson-range">
-                  <span>이후 최고 <b className="up">{signedPct(lesson.bestPct)}</b></span>
-                  <span>이후 최저 <b className="down">{signedPct(lesson.worstPct)}</b></span>
-                </div>
-              </div>
-            )}
           </div>
         </>
       )}
