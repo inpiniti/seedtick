@@ -43,8 +43,6 @@ const en = {
   "topbar.replay": "My rounds",
   "topbar.feedback": "Feedback",
   "topbar.home": "Home",
-  "topbar.soundOn": "Mute sound effects",
-  "topbar.soundOff": "Enable sound effects",
   "topbar.progressAria": "{years}-year challenge progress",
 
   "lobby.eyebrow": "Blind training across 24 global markets",
@@ -640,8 +638,6 @@ const ko: Record<MessageKey, string> = {
   "topbar.replay": "내 기록",
   "topbar.feedback": "피드백",
   "topbar.home": "처음으로",
-  "topbar.soundOn": "효과음 끄기",
-  "topbar.soundOff": "효과음 켜기",
   "topbar.progressAria": "{years}년 챌린지 진행률",
 
   "lobby.eyebrow": "전 세계 24개 증시 블라인드 훈련",

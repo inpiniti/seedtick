@@ -1,10 +1,8 @@
 import { useEffect, useRef, type MouseEvent } from "react";
-import { Volume2, VolumeX } from "lucide-react";
 import { krw, signedPct } from "../hooks/useDrillSession";
 import { formatDays, t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
-import { playSfx } from "../motion/sfx";
 import { useOdometer } from "../motion/useOdometer";
 import type { ChallengeYears } from "../types";
 import { LanguageToggle } from "./LanguageToggle";
@@ -19,8 +17,6 @@ interface TopBarProps {
   capitalDelta: { id: number; amount: number } | null;
   onClearCapitalDelta: () => void;
   streakView: { value: number; breaking: boolean };
-  soundOn: boolean;
-  onToggleSound: () => void;
   showHome: boolean;
   onHome: () => void;
   onOpenLeaderboard: (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -37,8 +33,6 @@ export function TopBar({
   capitalDelta,
   onClearCapitalDelta,
   streakView,
-  soundOn,
-  onToggleSound,
   showHome,
   onHome,
   onOpenLeaderboard,
@@ -197,23 +191,6 @@ export function TopBar({
             </button>
           )}
           <LanguageToggle />
-          <button
-            type="button"
-            className={`sound-toggle ${soundOn ? "on" : ""}`}
-            onClick={() => {
-              onToggleSound();
-              if (!soundOn) playSfx("click");
-            }}
-            aria-label={soundOn ? t("topbar.soundOn") : t("topbar.soundOff")}
-            aria-pressed={soundOn}
-            title={soundOn ? t("topbar.soundOn") : t("topbar.soundOff")}
-          >
-            {soundOn ? (
-              <Volume2 size={15} aria-hidden="true" />
-            ) : (
-              <VolumeX size={15} aria-hidden="true" />
-            )}
-          </button>
           <ThemeToggle />
         </nav>
       </div>

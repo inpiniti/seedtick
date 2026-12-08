@@ -16,7 +16,6 @@ import { useDrillHotkeys } from "./hooks/useDrillHotkeys";
 import { useDrillNavigation } from "./hooks/useDrillNavigation";
 import { useDrillSession } from "./hooks/useDrillSession";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "./motion/gsapSetup";
-import { readSoundPreference, setSfxEnabled } from "./motion/sfx";
 import type { ChartBridge } from "./motion/types";
 import { useSlidingIndicator } from "./motion/useSlidingIndicator";
 import { useMediaQuery } from "./useMediaQuery";
@@ -25,7 +24,6 @@ export default function App() {
   const locale = useLocale();
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [soundOn, setSoundOn] = useState(readSoundPreference);
   const [nicknamePromptOpen, setNicknamePromptOpen] = useState(false);
   const [nicknamePromptMode, setNicknamePromptMode] = useState<"register" | "recover">("register");
   const [rankProfileOpen, setRankProfileOpen] = useState(false);
@@ -45,10 +43,6 @@ export default function App() {
     rootRef,
     chartBridgeRef,
   });
-
-  useEffect(() => {
-    setSfxEnabled(soundOn);
-  }, [soundOn]);
 
   // 언어 전환 시 브라우저 탭 제목도 현재 언어로 맞춘다.
   useEffect(() => {
@@ -351,8 +345,6 @@ export default function App() {
               capitalDelta={session.capitalDelta}
               onClearCapitalDelta={session.clearCapitalDelta}
               streakView={session.streakView}
-              soundOn={soundOn}
-              onToggleSound={() => setSoundOn((prev) => !prev)}
               showHome={
                 session.phase === "playing" ||
                 session.phase === "long" ||

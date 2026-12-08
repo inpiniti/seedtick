@@ -1,6 +1,7 @@
 /**
  * 0KB 절차적 효과음. 오디오 파일 없이 Web Audio 오실레이터만으로 타격음을 합성한다.
- * AudioContext는 첫 사용자 제스처에서 생성되고, 음소거 상태는 localStorage에 유지된다.
+ * 소리 토글 UI가 제거되어 현재 효과음은 항상 꺼진 상태(enabled=false)로 둔다.
+ * 재활성화하려면 enabled 초기값을 true로 바꾸면 된다.
  */
 
 export type SfxName =
@@ -17,33 +18,8 @@ export type SfxName =
   | "combo"
   | "critical";
 
-const SOUND_KEY = "timing-drill:v1:sound";
-
-let enabled = false;
+const enabled = false;
 let context: AudioContext | null = null;
-
-export function readSoundPreference(): boolean {
-  try {
-    const saved = window.localStorage.getItem(SOUND_KEY);
-    return saved === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function setSfxEnabled(next: boolean): void {
-  enabled = next;
-  try {
-    window.localStorage.setItem(SOUND_KEY, next ? "1" : "0");
-  } catch {
-    // 스토리지가 막힌 환경이라도 세션 중에는 소리 상태를 유지한다.
-  }
-  // AudioContext는 실제 소리를 낼 때(사용자 제스처) 만든다.
-}
-
-export function isSfxEnabled(): boolean {
-  return enabled;
-}
 
 function ensureContext(): AudioContext | null {
   if (!enabled || typeof window === "undefined") return null;
