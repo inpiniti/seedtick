@@ -1203,31 +1203,32 @@ export default function App() {
     }
   }, [view?.current_time, phase, paused, recovery]);
 
-  // 새 게임이 시작되면 완주 스텝·티어 효과음 플래그를 초기화하고,
-  // 완주에 최초 도달하면 컷인과 결과 탭 펄스로 챕터 전환을 알린다.
+  // 완주 결과가 실제로 공개된 순간에만 컷인과 결과 탭 펄스를 띄운다.
+  // 새로고침 후 누적 일수가 이미 목표에 도달해 있어도(대기 화면) 축하 연출은 나오지 않는다.
   useEffect(() => {
-    if (gameOver && !wasGameOverRef.current) {
-      wasGameOverRef.current = true;
-      setCutin({
-        id: ++cutinIdRef.current,
-        label: "CHALLENGE COMPLETE",
-        sub: "완주 결과를 확인해 보세요",
-        tone: "win",
-      });
-      const resultTab = finishStepsRef.current?.querySelector<HTMLElement>("button:last-child");
-      if (resultTab && !prefersReducedMotion()) {
-        gsap.fromTo(
-          resultTab,
-          { scale: 1 },
-          { scale: 1.14, duration: 0.2, yoyo: true, repeat: 2, ease: "power2.out", clearProps: "transform" },
-        );
-      }
-    } else if (!gameOver) {
+    if (!showFinishFlow) {
       wasGameOverRef.current = false;
       setFinishStep("chart");
       tierSfxPlayedRef.current = false;
+      return;
     }
-  }, [gameOver]);
+    if (wasGameOverRef.current) return;
+    wasGameOverRef.current = true;
+    setCutin({
+      id: ++cutinIdRef.current,
+      label: "CHALLENGE COMPLETE",
+      sub: "완주 결과를 확인해 보세요",
+      tone: "win",
+    });
+    const resultTab = finishStepsRef.current?.querySelector<HTMLElement>("button:last-child");
+    if (resultTab && !prefersReducedMotion()) {
+      gsap.fromTo(
+        resultTab,
+        { scale: 1 },
+        { scale: 1.14, duration: 0.2, yoyo: true, repeat: 2, ease: "power2.out", clearProps: "transform" },
+      );
+    }
+  }, [showFinishFlow]);
 
   // 완주 결과 스텝에 처음 진입할 때만 티어 승급 임팩트를 울린다.
   useEffect(() => {
