@@ -49,7 +49,7 @@
   /* ── Phase 1. 전체 뷰포트 셸 & 통합 탑바 ── */
   .app {
     max-width: none;
-    padding: 14px clamp(20px, 2.5vw, 44px) 12px;
+    padding: 14px clamp(12px, 1vw, 20px) 12px;
   }
 
   .app-shell {
@@ -57,9 +57,9 @@
     flex-direction: column;
     flex: 1 1 auto;
     width: 100%;
-    max-width: 1560px;
+    max-width: none;
     min-height: 0;
-    margin: 0 auto;
+    margin: 0;
   }
 
   .page-header {
@@ -813,7 +813,7 @@
   }
 
   .lb-page {
-    width: min(820px, 100%);
+    width: min(1280px, 100%);
     margin: 0 auto;
   }
 }
