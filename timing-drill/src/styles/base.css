@@ -400,6 +400,7 @@ kbd.is-key-lit {
 .view-toggle,
 .lb-tabs,
 .lb-filters,
+.lb-board-tabs,
 .finish-steps,
 .finish-chart-tabs {
   position: relative;
@@ -410,6 +411,7 @@ kbd.is-key-lit {
 .view-toggle > button,
 .lb-tabs > button,
 .lb-filters > button,
+.lb-board-tabs > button,
 .finish-steps > button,
 .finish-chart-tabs > button {
   position: relative;
