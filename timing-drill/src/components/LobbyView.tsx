@@ -14,7 +14,7 @@ import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
 import { targetDays, tierClass } from "../tier";
-import type { BenchmarkInfo, ChallengeYears, GameSession, RankProfile, TimingMode } from "../types";
+import type { BenchmarkInfo, ChallengeYears, RankProfile, TimingMode } from "../types";
 import { LobbyChartPreview } from "./LobbyChartPreview";
 
 interface LobbyViewProps {
@@ -25,7 +25,6 @@ interface LobbyViewProps {
   benchmark: BenchmarkInfo;
   inProgress: boolean;
   gameOver: boolean;
-  gameSession: GameSession | null;
   cumulativeDays: number;
   totalTargetDays: number;
   rankProfile: RankProfile | null;
@@ -42,7 +41,6 @@ export function LobbyView({
   benchmark,
   inProgress,
   gameOver,
-  gameSession,
   cumulativeDays,
   totalTargetDays,
   rankProfile,
@@ -111,9 +109,7 @@ export function LobbyView({
         </span>
         <div className="lobby-anim title-mask">
           <h2>
-            {t("lobby.headline1")}
-            <br />
-            {t("lobby.headline2")}
+            {t("lobby.headline1")} {t("lobby.headline2")}
           </h2>
         </div>
         <p className="lobby-desc lobby-anim">
@@ -250,7 +246,7 @@ export function LobbyView({
           </section>
         </div>
 
-        <div className="lobby-cta">
+        <div className={`lobby-cta${inProgress ? " lobby-cta--row" : ""}`}>
           {inProgress && (
             <button
               type="button"
@@ -261,7 +257,6 @@ export function LobbyView({
               onClick={onResume}
             >
               {t("lobby.resume", {
-                years: formatYears(gameSession?.challenge_years ?? selectedYears),
                 days: formatInteger(cumulativeDays),
                 target: formatInteger(totalTargetDays),
               })}
@@ -277,7 +272,6 @@ export function LobbyView({
           >
             {dynamicCtaLabel}
           </button>
-          <p className="lobby-meta-note">{t("lobby.meta")}</p>
         </div>
       </div>
     </section>

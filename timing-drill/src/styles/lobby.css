@@ -426,11 +426,23 @@
   font-size: 15px;
 }
 
-.lobby-meta-note {
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
-  text-align: center;
+/* 진행 중일 때는 이어하기 + 새 챌린지를 한 줄에 나란히 (라벨은 한 줄 유지) */
+.lobby-cta--row {
+  flex-direction: row;
+}
+
+.lobby-cta--row .start-button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding-inline: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lobby-cta--row .start-button.primary {
+  flex-grow: 1.15;
 }
 
 @media (max-width: 1023px) {
@@ -455,12 +467,14 @@
   }
 
   .lobby-brief h2 {
-    font-size: 20px;
+    font-size: min(20px, 4vw);
+    white-space: nowrap;
   }
 
   .lobby-desc {
-    font-size: 12px;
+    font-size: min(12px, 3.35vw);
     line-height: 1.5;
+    white-space: nowrap;
   }
 
   .lobby-preview {
@@ -498,6 +512,10 @@
     flex: 0 0 auto;
     margin-top: auto;
     padding-top: 4px;
+  }
+
+  .lobby-cta--row .start-button {
+    font-size: clamp(11.5px, 3.4vw, 13px);
   }
 }
 

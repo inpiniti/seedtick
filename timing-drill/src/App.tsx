@@ -415,7 +415,6 @@ export default function App() {
                       benchmark={session.benchmarkOf(session.selectedYears)}
                       inProgress={session.inProgress}
                       gameOver={session.gameOver}
-                      gameSession={session.gameSession}
                       cumulativeDays={session.cumulativeDays}
                       totalTargetDays={session.totalTargetDays}
                       rankProfile={session.rankProfile}
