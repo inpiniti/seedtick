@@ -155,6 +155,18 @@ function isSameGameSession(previous: GameSession | null, next: GameSession): boo
   );
 }
 
+/**
+ * 서버 응답 봉을 상태 뒤에 붙인다. 서버 커서는 응답마다 전진하므로 정상 흐름에서는
+ * 겹치지 않지만, 결정 응답과 폴링 응답이 경합하면 같은 봉이 두 번 들어올 수 있어
+ * 이미 있는 시각의 봉은 걸러 낸다.
+ */
+function mergeBars(previous: Bar[], incoming: Bar[]): Bar[] {
+  if (incoming.length === 0) return previous;
+  const lastTime = previous[previous.length - 1]?.time ?? Number.NEGATIVE_INFINITY;
+  const fresh = incoming.filter((bar) => bar.time > lastTime);
+  return fresh.length > 0 ? [...previous, ...fresh] : previous;
+}
+
 function isRoundSummary(value: unknown): value is RoundSummary {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
@@ -281,6 +293,10 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const cutinIdRef = useRef(0);
   const deltaIdRef = useRef(0);
   const lastBeatRef = useRef<string | null>(null);
+  // 결정 응답 처리 시점의 최신 봉 목록. 클로저의 bars는 클릭 시점 값이라 응답 대기 중
+  // 폴링으로 들어온 봉이 빠져 있어 진입 봉 폴백 계산에 최신 목록이 필요하다.
+  const barsRef = useRef(bars);
+  barsRef.current = bars;
 
   const maybeFireResultCutin = useCallback((result: DecisionResult | null) => {
     if (!result) return;
@@ -319,7 +335,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const applyView = useCallback(
     (res: ViewResponse) => {
       if (res.new_bars.length > 0) {
-        setBars((previous) => [...previous, ...res.new_bars]);
+        setBars((previous) => mergeBars(previous, res.new_bars));
       }
       maybeFireResultCutin(res.result);
       const game = res.game;
@@ -506,7 +522,15 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       const seq = decisionSeqRef.current;
       void viewRound(roundId)
         .then((res) => {
-          if (cancelled || stopped || decisionSeqRef.current !== seq) return;
+          if (cancelled || stopped) return;
+          if (decisionSeqRef.current !== seq) {
+            // 결정 처리 중 도착한 응답: 상태는 버려도 봉은 버리지 않는다.
+            // 서버 커서는 이미 전진했으므로 봉까지 버리면 그 봉이 영구히 유실된다.
+            if (res.new_bars.length > 0) {
+              setBars((previous) => mergeBars(previous, res.new_bars));
+            }
+            return;
+          }
           failures = 0;
           setError((current) => (current === POLL_ERROR ? null : current));
           applyView(res);
@@ -528,7 +552,14 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
           if (isRoundAlreadyEnded(err)) {
             void viewRound(roundId)
               .then((res) => {
-                if (!cancelled && !stopped) applyView(res);
+                if (cancelled || stopped) return;
+                if (decisionSeqRef.current !== seq) {
+                  if (res.new_bars.length > 0) {
+                    setBars((previous) => mergeBars(previous, res.new_bars));
+                  }
+                  return;
+                }
+                applyView(res);
               })
               .catch(() => {
                 failures += 1;
@@ -675,12 +706,19 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         );
       }
       const lastBar = bars[bars.length - 1];
-      const point = lastBar
-        ? chartBridgeRef.current?.getPoint(
-            lastBar.time,
-            action === "PASS" ? (view?.current_price ?? lastBar.close) : lastBar.close,
-          ) ?? null
-        : null;
+      const pointFor = (bar: Bar | undefined) =>
+        bar
+          ? (chartBridgeRef.current?.getPoint(
+              bar.time,
+              action === "PASS" ? (view?.current_price ?? bar.close) : bar.close,
+            ) ?? null)
+          : null;
+      // 마지막 봉이 아직 차트에 그려지지 않았을(스태거 대기 중) 수 있으므로 이전 봉으로 폴백한다.
+      const point = pointFor(lastBar) ?? pointFor(bars[bars.length - 2]);
+      if (action === "BUY" && lastBar) {
+        // 체결 마커를 응답 전에 먼저 그린다. 실제 진입 봉은 응답 도착 시 확정 봉으로 교체된다.
+        setLiveBuyTime(lastBar.time);
+      }
       if (point) {
         const liveEntry = view?.entry_price ?? round.decision_price;
         const liveCurrent = view?.current_price ?? lastBar?.close ?? null;
@@ -716,20 +754,29 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
 
       try {
         const res = await decide(round.round_id, action);
+        const superseded = decisionSeqRef.current !== seq;
+        if (!superseded) {
+          // 응답을 적용하기 전에 시작된 폴링을 무효화한다. 결정 전에 서버가 처리한 폴링
+          // 응답이 뒤늦게 도착해 long 상태를 playing으로 되돌리는 경합을 막는다.
+          decisionSeqRef.current += 1;
+        }
         if (res.new_bars.length > 0) {
-          setBars((previous) => [...previous, ...res.new_bars]);
+          setBars((previous) => mergeBars(previous, res.new_bars));
         }
         if (action === "BUY" && res.status === "long") {
-          const entryBar = res.new_bars[res.new_bars.length - 1] ?? bars[bars.length - 1];
+          const latestBars = barsRef.current;
+          const entryBar =
+            res.new_bars[res.new_bars.length - 1] ?? latestBars[latestBars.length - 1];
           if (entryBar) setLiveBuyTime(entryBar.time);
         }
-        if (decisionSeqRef.current !== seq) return;
+        if (superseded) return;
         maybeFireResultCutin(res.result);
         if (res.game) setGameSession(res.game);
         setPaused(res.paused);
         setView(res);
         setPhase(res.status);
       } catch (err) {
+        if (action === "BUY") setLiveBuyTime(null);
         if (isRoundLost(err)) {
           setRecovery("round-lost");
           setError(null);
@@ -763,7 +810,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       const res = await advanceRound(round.round_id);
       if (decisionSeqRef.current !== seq) return;
       if (res.new_bars.length > 0) {
-        setBars((previous) => [...previous, ...res.new_bars]);
+        setBars((previous) => mergeBars(previous, res.new_bars));
       }
       maybeFireResultCutin(res.result);
       if (res.game) setGameSession(res.game);
