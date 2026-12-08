@@ -199,7 +199,8 @@ export function MatchmakingShutter({
           <div className="ticker-track">
             {[...tickerTop, ...tickerTop].map((item, index) => (
               <span key={index}>
-                {item.market} · ??? <b className={item.up ? "t-up" : "t-down"}>{item.change}</b>
+                {item.market} · {t("shutter.prevDay")}{" "}
+                <b className={item.up ? "t-up" : "t-down"}>{item.change}</b>
               </span>
             ))}
           </div>

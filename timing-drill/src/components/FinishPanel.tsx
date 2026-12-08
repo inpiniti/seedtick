@@ -1,6 +1,16 @@
 import { useCallback, useRef, useState } from "react";
 import type { EquityPoint } from "../analytics";
-import { formatBars, formatSignedPct, t, useLocale } from "../i18n";
+import {
+  formatBars,
+  formatInteger,
+  formatSignedPct,
+  lpChipLabel,
+  matchGradeLabel,
+  t,
+  tierLabel,
+  tierPreviewMessage,
+  useLocale,
+} from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { useFinishChoreography } from "../motion/useFinishChoreography";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
@@ -52,37 +62,43 @@ function signedLp(value: number): string {
 function TierUpdateBlock({ update }: { update: TierUpdate }) {
   const progress = lpProgressPct(update.lp_in_tier, update.lp_to_next);
   return (
-    <section className="rank-update" aria-label="누적 티어 변동">
+    <section className="rank-update" aria-label={t("tier.updateAria")}>
       <div className="rank-update-head">
-        <span className="rank-update-eyebrow">누적 티어</span>
-        {update.promoted && <span className="rank-flag promote">승급</span>}
-        {update.demoted && <span className="rank-flag demote">강등</span>}
-        {update.at_risk && !update.demoted && <span className="rank-flag risk">강등 위기</span>}
+        <span className="rank-update-eyebrow">{t("tier.eyebrow")}</span>
+        {update.promoted && <span className="rank-flag promote">{t("tier.promoted")}</span>}
+        {update.demoted && <span className="rank-flag demote">{t("tier.demoted")}</span>}
+        {update.at_risk && !update.demoted && (
+          <span className="rank-flag risk">{t("tier.atRisk")}</span>
+        )}
       </div>
 
       <div className="rank-update-main">
         <div className="rank-update-tiers">
-          <span className={`tier-badge ${tierClass(update.tier_before)}`}>{update.tier_before}</span>
+          <span className={`tier-badge ${tierClass(update.tier_before)}`}>
+            {tierLabel(update.tier_before)}
+          </span>
           <span className="rank-arrow" aria-hidden="true">
             →
           </span>
-          <span className={`tier-badge ${tierClass(update.tier_after)}`}>{update.tier_after}</span>
+          <span className={`tier-badge ${tierClass(update.tier_after)}`}>
+            {tierLabel(update.tier_after)}
+          </span>
         </div>
         <strong className={`rank-lp-delta ${update.lp_delta >= 0 ? "up" : "down"}`}>
           {signedLp(update.lp_delta)}
         </strong>
-        <span className="rank-grade">{update.grade}</span>
+        <span className="rank-grade">{matchGradeLabel(update.grade)}</span>
       </div>
 
       <div className="rank-progress">
         <div className="rank-progress-head">
           <span>
-            <strong>{update.lp_in_tier}</strong> LP
+            <strong>{formatInteger(update.lp_in_tier)}</strong> LP
           </span>
           <span>
             {update.lp_to_next === null
-              ? "최고 티어"
-              : `다음 티어까지 ${update.lp_to_next} LP`}
+              ? t("tier.maxTier")
+              : t("tier.lpToNext", { lp: formatInteger(update.lp_to_next) })}
           </span>
         </div>
         <div
@@ -91,7 +107,7 @@ function TierUpdateBlock({ update }: { update: TierUpdate }) {
           aria-valuenow={Math.round(progress)}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${update.tier_after} 진행률`}
+          aria-label={t("tier.progressAria", { tier: tierLabel(update.tier_after) })}
         >
           <i style={{ width: `${progress}%` }} />
         </div>
@@ -100,21 +116,27 @@ function TierUpdateBlock({ update }: { update: TierUpdate }) {
       {update.lp_chips.length > 0 && (
         <div className="rank-chips">
           {update.lp_chips.map((chip) => (
-            <span key={chip}>{chip}</span>
+            <span key={chip}>{lpChipLabel(chip)}</span>
           ))}
         </div>
       )}
 
       <p className="rank-update-meta">
         {update.tier_rank !== null
-          ? `${update.total_players.toLocaleString("ko-KR")}명 중 ${update.tier_rank}위`
-          : "첫 랭크"}
+          ? t("tier.rankOf", {
+              rank: formatInteger(update.tier_rank),
+              total: formatInteger(update.total_players),
+            })
+          : t("tier.firstRank")}
         <span>·</span>
-        {update.games_played}판 {update.wins}승
+        {t("tier.recordMeta", {
+          games: formatInteger(update.games_played),
+          wins: formatInteger(update.wins),
+        })}
         {update.win_streak >= 2 && (
           <>
             <span>·</span>
-            {update.win_streak}연승 중
+            {t("tier.streakMeta", { count: formatInteger(update.win_streak) })}
           </>
         )}
       </p>
@@ -130,27 +152,33 @@ function PendingTierBlock({
   onOpenNicknamePrompt: () => void;
 }) {
   return (
-    <section className="rank-update pending" aria-label="보류된 누적 티어">
+    <section className="rank-update pending" aria-label={t("tier.pendingAria")}>
       <div className="rank-update-head">
-        <span className="rank-update-eyebrow">누적 티어</span>
-        <span className="rank-flag muted">보류</span>
+        <span className="rank-update-eyebrow">{t("tier.eyebrow")}</span>
+        <span className="rank-flag muted">{t("tier.pending")}</span>
       </div>
       <div className="rank-update-main">
         <div className="rank-update-tiers">
-          <span className={`tier-badge ${tierClass(preview.tier_before)}`}>{preview.tier_before}</span>
+          <span className={`tier-badge ${tierClass(preview.tier_before)}`}>
+            {tierLabel(preview.tier_before)}
+          </span>
           <span className="rank-arrow" aria-hidden="true">
             →
           </span>
-          <span className={`tier-badge ${tierClass(preview.tier_after)}`}>{preview.tier_after}</span>
+          <span className={`tier-badge ${tierClass(preview.tier_after)}`}>
+            {tierLabel(preview.tier_after)}
+          </span>
         </div>
         <strong className={`rank-lp-delta ${preview.lp_delta >= 0 ? "up" : "down"}`}>
           {signedLp(preview.lp_delta)}
         </strong>
-        <span className="rank-grade">{preview.grade}</span>
+        <span className="rank-grade">{matchGradeLabel(preview.grade)}</span>
       </div>
-      <p className="rank-pending-message">{preview.message}</p>
+      <p className="rank-pending-message">
+        {tierPreviewMessage(preview.message, preview.lp_delta)}
+      </p>
       <button type="button" className="rank-pending-cta" onClick={onOpenNicknamePrompt}>
-        닉네임 등록하고 티어 쌓기
+        {t("tier.pendingCta")}
       </button>
     </section>
   );
@@ -159,19 +187,21 @@ function PendingTierBlock({
 function RankProfileBlock({ profile }: { profile: RankProfile }) {
   const progress = lpProgressPct(profile.lp_in_tier, profile.lp_to_next);
   return (
-    <section className="rank-update" aria-label="내 누적 티어">
+    <section className="rank-update" aria-label={t("tier.myAria")}>
       <div className="rank-update-head">
-        <span className="rank-update-eyebrow">누적 티어</span>
-        <span className={`tier-badge ${tierClass(profile.tier)}`}>{profile.tier}</span>
-        {profile.at_risk && <span className="rank-flag risk">강등 위기</span>}
+        <span className="rank-update-eyebrow">{t("tier.eyebrow")}</span>
+        <span className={`tier-badge ${tierClass(profile.tier)}`}>{tierLabel(profile.tier)}</span>
+        {profile.at_risk && <span className="rank-flag risk">{t("tier.atRisk")}</span>}
       </div>
       <div className="rank-progress">
         <div className="rank-progress-head">
           <span>
-            <strong>{profile.lp_in_tier}</strong> LP
+            <strong>{formatInteger(profile.lp_in_tier)}</strong> LP
           </span>
           <span>
-            {profile.lp_to_next === null ? "최고 티어" : `다음 티어까지 ${profile.lp_to_next} LP`}
+            {profile.lp_to_next === null
+              ? t("tier.maxTier")
+              : t("tier.lpToNext", { lp: formatInteger(profile.lp_to_next) })}
           </span>
         </div>
         <div
@@ -180,17 +210,23 @@ function RankProfileBlock({ profile }: { profile: RankProfile }) {
           aria-valuenow={Math.round(progress)}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${profile.tier} 진행률`}
+          aria-label={t("tier.progressAria", { tier: tierLabel(profile.tier) })}
         >
           <i style={{ width: `${progress}%` }} />
         </div>
       </div>
       <p className="rank-update-meta">
         {profile.tier_rank !== null
-          ? `${profile.total_players.toLocaleString("ko-KR")}명 중 ${profile.tier_rank}위`
-          : "첫 랭크"}
+          ? t("tier.rankOf", {
+              rank: formatInteger(profile.tier_rank),
+              total: formatInteger(profile.total_players),
+            })
+          : t("tier.firstRank")}
         <span>·</span>
-        {profile.games_played}판 {profile.wins}승
+        {t("tier.recordMeta", {
+          games: formatInteger(profile.games_played),
+          wins: formatInteger(profile.wins),
+        })}
       </p>
     </section>
   );

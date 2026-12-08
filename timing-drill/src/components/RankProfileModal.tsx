@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { t, useLocale } from "../i18n";
 import type { RankProfile } from "../types";
 import { RankProfileCard } from "./RankProfileCard";
 
@@ -15,6 +16,7 @@ interface RankProfileModalProps {
  * 상세 카드가 로비 레이아웃을 밀어내지 않도록 이 팝업 안에서만 크게 보여준다.
  */
 export function RankProfileModal({ open, profile, onClose, onRecover }: RankProfileModalProps) {
+  useLocale();
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -45,12 +47,10 @@ export function RankProfileModal({ open, profile, onClose, onRecover }: RankProf
       >
         <header className="nickname-head">
           <div>
-            <span className="nickname-eyebrow">누적 티어</span>
-            <h2 id="rank-profile-title">내 티어</h2>
+            <span className="nickname-eyebrow">{t("tier.eyebrow")}</span>
+            <h2 id="rank-profile-title">{t("tier.modalTitle")}</h2>
             <p>
-              {registered
-                ? "티어와 전적은 이 기기에 연결된 닉네임을 따라가요."
-                : "완주 결과에서 닉네임을 등록하면 티어와 전적이 이 기기에 쌓여요."}
+              {registered ? t("tier.modalDescRegistered") : t("tier.modalDescUnregistered")}
             </p>
           </div>
           <button
@@ -58,16 +58,16 @@ export function RankProfileModal({ open, profile, onClose, onRecover }: RankProf
             ref={closeRef}
             className="nickname-close"
             onClick={onClose}
-            aria-label="내 티어 닫기"
+            aria-label={t("tier.modalCloseAria")}
           >
             ✕
           </button>
         </header>
 
-        <RankProfileCard profile={profile} heading="현재 랭크" onRecover={onRecover} />
+        <RankProfileCard profile={profile} heading={t("tier.modalHeading")} onRecover={onRecover} />
 
         <button type="button" className="nickname-primary rank-profile-confirm" onClick={onClose}>
-          확인
+          {t("nickname.confirm")}
         </button>
       </section>
     </div>

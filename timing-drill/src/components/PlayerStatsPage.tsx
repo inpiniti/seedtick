@@ -211,7 +211,11 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
           {summary.records > 0 && (
             <>
               {data.rank_profile?.registered && (
-                <RankProfileCard profile={data.rank_profile} heading="누적 티어" className="ps-rank" />
+                <RankProfileCard
+                  profile={data.rank_profile}
+                  heading={t("tier.headingStats")}
+                  className="ps-rank"
+                />
               )}
 
               <div className="ps-kpis">

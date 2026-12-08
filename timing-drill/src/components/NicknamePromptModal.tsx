@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { checkNickname, recoverNickname } from "../api";
 import { getClientId } from "../clientId";
+import {
+  displayNickname,
+  formatInteger,
+  localizeError,
+  matchGradeLabel,
+  t,
+  tierLabel,
+  tierPreviewMessage,
+  useLocale,
+} from "../i18n";
 import { isDefaultNickname, tierClass } from "../tier";
 import type {
   RankProfile,
@@ -62,6 +72,7 @@ export function NicknamePromptModal({
   onRegister,
   onProfileChanged,
 }: NicknamePromptModalProps) {
+  useLocale();
   const [view, setView] = useState<View>("form");
   const [tab, setTab] = useState<"register" | "recover">(mode);
   const [name, setName] = useState("");
@@ -115,7 +126,7 @@ export function NicknamePromptModal({
     if (isDefaultName(trimmed)) {
       setCheck({
         status: "unavailable",
-        message: "디폴트 닉네임으로는 티어가 쌓이지 않아요. 다른 이름을 입력해 주세요.",
+        message: t("nickname.defaultUnavailable"),
       });
       return;
     }
@@ -129,7 +140,7 @@ export function NicknamePromptModal({
           if (cancelled) return;
           setCheck({
             status: res.available ? "available" : "unavailable",
-            message: res.reason,
+            message: localizeError(res.reason),
           });
         })
         .catch((err: unknown) => {
@@ -137,7 +148,7 @@ export function NicknamePromptModal({
           setCheck({
             status: "error",
             message:
-              err instanceof Error ? err.message : "닉네임을 확인하지 못했어요. 다시 시도해 주세요.",
+              localizeError(err instanceof Error ? err.message : null) ?? t("nickname.checkError"),
           });
         });
     }, 380);
@@ -164,18 +175,18 @@ export function NicknamePromptModal({
     if (submitting || busy) return;
     setLocalError(null);
     if (nameLength < 2) {
-      setLocalError("닉네임은 2자 이상 입력해 주세요.");
+      setLocalError(t("nickname.tooShort"));
       return;
     }
     if (isDefaultName(trimmed)) {
-      setLocalError("디폴트 닉네임은 사용할 수 없어요. 다른 이름을 입력해 주세요.");
+      setLocalError(t("nickname.defaultNotAllowed"));
       return;
     }
     setSubmitting(true);
     try {
       const response = await onRegister(trimmed);
       if (!response) {
-        setLocalError("닉네임을 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+        setLocalError(t("nickname.saveError"));
         return;
       }
       setSuccess({
@@ -197,11 +208,11 @@ export function NicknamePromptModal({
     if (submitting || busy) return;
     setLocalError(null);
     if (nameLength < 2) {
-      setLocalError("복구할 닉네임을 2자 이상 입력해 주세요.");
+      setLocalError(t("nickname.recoverNameShort"));
       return;
     }
     if (code.trim().length < 8) {
-      setLocalError("복구 코드를 입력해 주세요. 예: TD-123456-K");
+      setLocalError(t("nickname.recoverCodeRequired"));
       return;
     }
     setSubmitting(true);
@@ -209,7 +220,7 @@ export function NicknamePromptModal({
       const clientId = await getClientId();
       const recovered = await recoverNickname(trimmed, code.trim().toUpperCase(), clientId);
       if (!recovered.ok || !recovered.profile) {
-        setLocalError(recovered.message || "닉네임 또는 복구 코드가 맞지 않아요.");
+        setLocalError(localizeError(recovered.message) ?? t("nickname.recoverMismatch"));
         return;
       }
 
@@ -229,7 +240,7 @@ export function NicknamePromptModal({
       await onProfileChanged();
     } catch (err) {
       setLocalError(
-        err instanceof Error ? err.message : "복구하지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+        localizeError(err instanceof Error ? err.message : null) ?? t("nickname.recoverError"),
       );
     } finally {
       setSubmitting(false);
@@ -242,12 +253,12 @@ export function NicknamePromptModal({
       await navigator.clipboard.writeText(success.recoveryCode);
       setCopied(true);
     } catch {
-      setLocalError("복사하지 못했어요. 코드를 직접 적어 주세요.");
+      setLocalError(t("nickname.copyError"));
     }
   };
 
   const pendingLp = pendingPreview?.lp_delta ?? 0;
-  const shownError = localError ?? error;
+  const shownError = localizeError(localError ?? error);
 
   return (
     <div
@@ -269,29 +280,32 @@ export function NicknamePromptModal({
               ✓
             </span>
             <h2 id="nickname-title">
-              {success.kind === "registered" ? "닉네임 설정 완료" : "티어 연결 완료"}
+              {success.kind === "registered"
+                ? t("nickname.registeredTitle")
+                : t("nickname.recoveredTitle")}
             </h2>
-            <p>
-              <strong>{success.nickname}</strong> 님의 티어와 전적이 이 기기에 연결됐어요.
-            </p>
+            <p>{t("nickname.successBody", { name: displayNickname(success.nickname) })}</p>
 
             {success.tierUpdate && (
               <div className="nickname-tier-summary">
                 <div className="nickname-tier-row">
                   <span className={`tier-badge ${tierClass(success.tierUpdate.tier_before)}`}>
-                    {success.tierUpdate.tier_before}
+                    {tierLabel(success.tierUpdate.tier_before)}
                   </span>
                   <span aria-hidden="true">→</span>
                   <span className={`tier-badge ${tierClass(success.tierUpdate.tier_after)}`}>
-                    {success.tierUpdate.tier_after}
+                    {tierLabel(success.tierUpdate.tier_after)}
                   </span>
                   <strong className={success.tierUpdate.lp_delta >= 0 ? "up" : "down"}>
                     {signedLp(success.tierUpdate.lp_delta)}
                   </strong>
                 </div>
                 <small>
-                  {success.tierUpdate.grade} · 누적 {success.tierUpdate.rating_after} LP
-                  {success.tierUpdate.promoted ? " · 승급!" : ""}
+                  {t("nickname.tierSummary", {
+                    grade: matchGradeLabel(success.tierUpdate.grade),
+                    rating: formatInteger(success.tierUpdate.rating_after),
+                  })}
+                  {success.tierUpdate.promoted ? t("nickname.promotedSuffix") : ""}
                 </small>
               </div>
             )}
@@ -300,24 +314,27 @@ export function NicknamePromptModal({
               <div className="nickname-tier-summary">
                 <div className="nickname-tier-row">
                   <span className={`tier-badge ${tierClass(success.profile.tier)}`}>
-                    {success.profile.tier}
+                    {tierLabel(success.profile.tier)}
                   </span>
-                  <strong>{success.profile.rating} LP</strong>
+                  <strong>{t("lb.lp", { value: formatInteger(success.profile.rating) })}</strong>
                 </div>
                 <small>
                   {success.profile.tier_rank !== null
-                    ? `${success.profile.total_players.toLocaleString("ko-KR")}명 중 ${success.profile.tier_rank}위`
-                    : "첫 랭크"}
+                    ? t("nickname.profileRank", {
+                        rank: formatInteger(success.profile.tier_rank),
+                        total: formatInteger(success.profile.total_players),
+                      })
+                    : t("nickname.firstRank")}
                 </small>
               </div>
             )}
 
             {success.recoveryCode && (
               <div className="nickname-recovery-code">
-                <span>복구 코드 · 새 기기에서 필요해요</span>
+                <span>{t("nickname.recoveryCodeLabel")}</span>
                 <strong translate="no">{success.recoveryCode}</strong>
                 <button type="button" className="nickname-copy" onClick={() => void copyCode()}>
-                  {copied ? "복사됨" : "복사하기"}
+                  {copied ? t("nickname.copied") : t("nickname.copy")}
                 </button>
               </div>
             )}
@@ -329,34 +346,34 @@ export function NicknamePromptModal({
             )}
 
             <button type="button" className="nickname-primary" onClick={onClose}>
-              확인
+              {t("nickname.confirm")}
             </button>
           </div>
         ) : (
           <>
             <header className="nickname-head">
               <div>
-                <span className="nickname-eyebrow">누적 티어</span>
+                <span className="nickname-eyebrow">{t("tier.eyebrow")}</span>
                 <h2 id="nickname-title">
                   {activeTab === "register"
                     ? pendingPreview
-                      ? "닉네임을 등록할까요?"
-                      : "닉네임 변경"
-                    : "기존 닉네임 복구"}
+                      ? t("nickname.registerTitle")
+                      : t("nickname.changeTitle")
+                    : t("nickname.recoverTitle")}
                 </h2>
                 <p>
                   {activeTab === "register"
                     ? pendingPreview
-                      ? "닉네임을 정하면 이번 판부터 티어와 전적이 닉네임을 따라다녀요."
-                      : "새 닉네임으로 바꾸면 이 기기의 티어와 전적도 함께 이동해요."
-                    : "새 기기에서 복구 코드로 누적 티어를 이어갈 수 있어요."}
+                      ? t("nickname.registerDesc")
+                      : t("nickname.changeDesc")
+                    : t("nickname.recoverDesc")}
                 </p>
               </div>
               <button
                 type="button"
                 className="nickname-close"
                 onClick={onClose}
-                aria-label="닉네임 등록 닫기"
+                aria-label={t("nickname.closeAria")}
                 disabled={submitting}
               >
                 ✕
@@ -364,7 +381,7 @@ export function NicknamePromptModal({
             </header>
 
             {canRegister && (
-              <div className="nickname-tabs" role="tablist" aria-label="닉네임 설정 방식">
+              <div className="nickname-tabs" role="tablist" aria-label={t("nickname.tabsAria")}>
                 <button
                   type="button"
                   role="tab"
@@ -372,7 +389,7 @@ export function NicknamePromptModal({
                   className={activeTab === "register" ? "active" : ""}
                   onClick={() => switchTab("register")}
                 >
-                  새 닉네임
+                  {t("nickname.newTab")}
                 </button>
                 <button
                   type="button"
@@ -381,7 +398,7 @@ export function NicknamePromptModal({
                   className={activeTab === "recover" ? "active" : ""}
                   onClick={() => switchTab("recover")}
                 >
-                  복구 코드
+                  {t("nickname.recoverTab")}
                 </button>
               </div>
             )}
@@ -391,24 +408,26 @@ export function NicknamePromptModal({
                 {pendingPreview && (
                   <div className="nickname-preview">
                     <div className="nickname-preview-top">
-                      <span className="nickname-preview-grade">{pendingPreview.grade}</span>
+                      <span className="nickname-preview-grade">
+                        {matchGradeLabel(pendingPreview.grade)}
+                      </span>
                       <strong className={pendingLp >= 0 ? "up" : "down"}>{signedLp(pendingLp)}</strong>
                     </div>
                     <div className="nickname-preview-tiers">
                       <span className={`tier-badge ${tierClass(pendingPreview.tier_before)}`}>
-                        {pendingPreview.tier_before}
+                        {tierLabel(pendingPreview.tier_before)}
                       </span>
                       <span aria-hidden="true">→</span>
                       <span className={`tier-badge ${tierClass(pendingPreview.tier_after)}`}>
-                        {pendingPreview.tier_after}
+                        {tierLabel(pendingPreview.tier_after)}
                       </span>
                     </div>
-                    <p>{pendingPreview.message}</p>
+                    <p>{tierPreviewMessage(pendingPreview.message, pendingLp)}</p>
                   </div>
                 )}
 
                 <label className="nickname-field" htmlFor="nickname-input">
-                  <span>닉네임</span>
+                  <span>{t("nickname.nameLabel")}</span>
                   <input
                     id="nickname-input"
                     ref={nameRef}
@@ -419,7 +438,7 @@ export function NicknamePromptModal({
                       if (event.key === "Enter") void handleRegister();
                     }}
                     maxLength={12}
-                    placeholder="2~12자, 예: 차트장인"
+                    placeholder={t("nickname.namePlaceholder")}
                     autoComplete="nickname"
                     aria-describedby="nickname-check"
                   />
@@ -429,9 +448,9 @@ export function NicknamePromptModal({
                     aria-live="polite"
                   >
                     {check.status === "checking"
-                      ? "사용 가능한지 확인하고 있어요…"
+                      ? t("nickname.checking")
                       : check.message ??
-                        (nameLength > 0 && nameLength < 2 ? "2자 이상 입력해 주세요." : " ")}
+                        (nameLength > 0 && nameLength < 2 ? t("nickname.tooShort") : " ")}
                   </small>
                 </label>
 
@@ -448,7 +467,7 @@ export function NicknamePromptModal({
                     onClick={onClose}
                     disabled={submitting}
                   >
-                    나중에
+                    {t("nickname.later")}
                   </button>
                   <button
                     type="button"
@@ -463,23 +482,17 @@ export function NicknamePromptModal({
                       check.status === "unavailable"
                     }
                   >
-                    {submitting ? "등록 중…" : "닉네임 등록"}
+                    {submitting ? t("nickname.registering") : t("nickname.register")}
                   </button>
                 </div>
                 <p className="nickname-note">
-                  {pendingPreview ? (
-                    <>
-                      나중에를 누르면 이번 판은 <strong>아무개</strong>로 남고 티어에 반영되지 않아요.
-                    </>
-                  ) : (
-                    "변경한 닉네임은 이번 완주 기록과 누적 티어에 함께 반영돼요."
-                  )}
+                  {pendingPreview ? t("nickname.laterNote") : t("nickname.changeNote")}
                 </p>
               </>
             ) : (
               <>
                 <label className="nickname-field" htmlFor="nickname-recover-name">
-                  <span>닉네임</span>
+                  <span>{t("nickname.nameLabel")}</span>
                   <input
                     id="nickname-recover-name"
                     ref={nameRef}
@@ -487,13 +500,13 @@ export function NicknamePromptModal({
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                     maxLength={12}
-                    placeholder="복구할 닉네임"
+                    placeholder={t("nickname.recoverNamePlaceholder")}
                     autoComplete="nickname"
                   />
                 </label>
 
                 <label className="nickname-field" htmlFor="nickname-recover-code">
-                  <span>복구 코드</span>
+                  <span>{t("nickname.recoveryCodeField")}</span>
                   <input
                     id="nickname-recover-code"
                     ref={codeRef}
@@ -509,9 +522,7 @@ export function NicknamePromptModal({
                     spellCheck={false}
                     translate="no"
                   />
-                  <small className="nickname-check">
-                    닉네임을 처음 등록할 때 한 번만 보여주는 코드예요.
-                  </small>
+                  <small className="nickname-check">{t("nickname.codeHint")}</small>
                 </label>
 
                 {shownError && (
@@ -527,7 +538,7 @@ export function NicknamePromptModal({
                     onClick={onClose}
                     disabled={submitting}
                   >
-                    취소
+                    {t("nickname.cancel")}
                   </button>
                   <button
                     type="button"
@@ -535,12 +546,10 @@ export function NicknamePromptModal({
                     onClick={() => void handleRecover()}
                     disabled={submitting || nameLength < 2 || code.trim().length < 8}
                   >
-                    {submitting ? "확인 중…" : "티어 연결"}
+                    {submitting ? t("nickname.recovering") : t("nickname.recoverCta")}
                   </button>
                 </div>
-                <p className="nickname-note">
-                  복구 코드를 잃어버렸다면 이 기기에서는 새 닉네임으로 다시 시작해야 해요.
-                </p>
+                <p className="nickname-note">{t("nickname.recoverNote")}</p>
               </>
             )}
           </>

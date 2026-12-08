@@ -1,6 +1,14 @@
 import { useRef, type CSSProperties } from "react";
 import { MODE_BEAT_MS } from "../hooks/useDrillSession";
-import { formatInteger, formatSignedPct, formatYears, t, useLocale } from "../i18n";
+import {
+  displayNickname,
+  formatInteger,
+  formatSignedPct,
+  formatYears,
+  t,
+  tierLabel,
+  useLocale,
+} from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
@@ -143,17 +151,19 @@ export function LobbyView({
           onClick={onOpenRankProfile}
           aria-haspopup="dialog"
         >
-          <span className="lobby-rank-chip-label">내 티어</span>
+          <span className="lobby-rank-chip-label">{t("tier.chipLabel")}</span>
           {rankProfile?.registered ? (
             <span className="lobby-rank-chip-main">
-              <span className={`tier-badge ${tierClass(rankProfile.tier)}`}>{rankProfile.tier}</span>
-              <strong>{rankProfile.nickname ?? "내 닉네임"}</strong>
+              <span className={`tier-badge ${tierClass(rankProfile.tier)}`}>
+                {tierLabel(rankProfile.tier)}
+              </span>
+              <strong>{displayNickname(rankProfile.nickname ?? "")}</strong>
               <span className="lobby-rank-chip-lp" translate="no">
-                {rankProfile.lp_in_tier} LP
+                {formatInteger(rankProfile.lp_in_tier)} LP
               </span>
             </span>
           ) : (
-            <span className="lobby-rank-chip-empty">완주 후 닉네임을 등록하면 쌓여요</span>
+            <span className="lobby-rank-chip-empty">{t("tier.chipEmpty")}</span>
           )}
           <span className="lobby-rank-chip-more" aria-hidden="true">
             ›

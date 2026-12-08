@@ -1,3 +1,4 @@
+import { displayNickname, formatInteger, t, tierLabel, useLocale } from "../i18n";
 import { lpProgressPct, tierClass } from "../tier";
 import type { RankProfile } from "../types";
 
@@ -15,24 +16,27 @@ interface RankProfileCardProps {
  */
 export function RankProfileCard({
   profile,
-  heading = "내 누적 티어",
+  heading,
   onRecover,
   className = "",
 }: RankProfileCardProps) {
+  useLocale();
+  const title = heading ?? t("tier.heading");
+
   if (!profile || !profile.registered) {
     return (
-      <section className={`rank-card unregistered ${className}`.trim()} aria-label="누적 티어 안내">
+      <section
+        className={`rank-card unregistered ${className}`.trim()}
+        aria-label={t("tier.unregisteredAria")}
+      >
         <div className="rank-card-head">
-          <span className="rank-card-eyebrow">{heading}</span>
-          <span className="rank-card-badge muted">미등록</span>
+          <span className="rank-card-eyebrow">{title}</span>
+          <span className="rank-card-badge muted">{t("tier.unregistered")}</span>
         </div>
-        <p className="rank-card-empty">
-          아직 이 기기에 연결된 닉네임이 없어요. 챌린지를 완주하고 닉네임을 등록하면 티어와
-          전적이 계속 쌓여요.
-        </p>
+        <p className="rank-card-empty">{t("tier.emptyBody")}</p>
         {onRecover && (
           <button type="button" className="rank-card-recover" onClick={onRecover}>
-            기존 닉네임 복구하기
+            {t("tier.recoverCta")}
           </button>
         )}
       </section>
@@ -42,30 +46,40 @@ export function RankProfileCard({
   const progress = lpProgressPct(profile.lp_in_tier, profile.lp_to_next);
   const toNext =
     profile.lp_to_next === null
-      ? "최고 티어"
-      : `다음 티어까지 ${profile.lp_to_next} LP`;
+      ? t("tier.maxTier")
+      : t("tier.lpToNext", { lp: formatInteger(profile.lp_to_next) });
+  const name = displayNickname(profile.nickname ?? "");
 
   return (
-    <section className={`rank-card ${className}`.trim()} aria-label={`${profile.nickname} 누적 티어`}>
+    <section
+      className={`rank-card ${className}`.trim()}
+      aria-label={t("tier.cardAria", { name })}
+    >
       <div className="rank-card-head">
-        <span className="rank-card-eyebrow">{heading}</span>
-        <span className={`tier-badge ${tierClass(profile.tier)}`}>{profile.tier}</span>
-        {profile.at_risk && <span className="rank-card-flag risk">강등 위기</span>}
+        <span className="rank-card-eyebrow">{title}</span>
+        <span className={`tier-badge ${tierClass(profile.tier)}`}>{tierLabel(profile.tier)}</span>
+        {profile.at_risk && <span className="rank-card-flag risk">{t("tier.atRisk")}</span>}
       </div>
 
       <div className="rank-card-name">
-        <strong>{profile.nickname}</strong>
+        <strong>{name}</strong>
         <span>
           {profile.tier_rank !== null
-            ? `${profile.total_players.toLocaleString("ko-KR")}명 중 ${profile.tier_rank}위`
-            : "첫 랭크"}
+            ? t("tier.rankOf", {
+                rank: formatInteger(profile.tier_rank),
+                total: formatInteger(profile.total_players),
+              })
+            : t("tier.firstRank")}
         </span>
       </div>
 
-      <div className="rank-card-progress" aria-label={`${profile.tier} ${profile.lp_in_tier} LP`}>
+      <div
+        className="rank-card-progress"
+        aria-label={`${tierLabel(profile.tier)} ${formatInteger(profile.lp_in_tier)} LP`}
+      >
         <div className="rank-card-progress-head">
           <span>
-            <strong>{profile.lp_in_tier}</strong> LP
+            <strong>{formatInteger(profile.lp_in_tier)}</strong> LP
           </span>
           <span>{toNext}</span>
         </div>
@@ -75,7 +89,7 @@ export function RankProfileCard({
           aria-valuenow={Math.round(progress)}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${profile.tier} 진행률`}
+          aria-label={t("tier.progressAria", { tier: tierLabel(profile.tier) })}
         >
           <i style={{ width: `${progress}%` }} />
         </div>
@@ -83,16 +97,24 @@ export function RankProfileCard({
 
       <div className="rank-card-stats">
         <span>
-          완주 <strong>{profile.games_played}판</strong>
+          {t("tier.played")} <strong>{t("tier.playedValue", { count: formatInteger(profile.games_played) })}</strong>
         </span>
         <span>
-          승리 <strong>{profile.wins}승</strong>
+          {t("tier.wins")} <strong>{t("tier.winsValue", { count: formatInteger(profile.wins) })}</strong>
         </span>
         <span>
-          연승 <strong>{profile.win_streak > 0 ? `${profile.win_streak}연승` : "—"}</strong>
+          {t("tier.streak")}{" "}
+          <strong>
+            {profile.win_streak > 0
+              ? t("tier.streakValue", { count: formatInteger(profile.win_streak) })
+              : "—"}
+          </strong>
         </span>
         <span>
-          최고 <strong className={`tier-badge ${tierClass(profile.peak_tier)}`}>{profile.peak_tier}</strong>
+          {t("tier.peak")}{" "}
+          <strong className={`tier-badge ${tierClass(profile.peak_tier)}`}>
+            {tierLabel(profile.peak_tier)}
+          </strong>
         </span>
       </div>
     </section>

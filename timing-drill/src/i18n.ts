@@ -197,6 +197,111 @@ const en = {
   "finish.share": "Share result",
   "finish.restart": "Start a new game",
 
+  "tier.eyebrow": "Cumulative tier",
+  "tier.promoted": "Promoted",
+  "tier.demoted": "Demoted",
+  "tier.atRisk": "Demotion risk",
+  "tier.updateAria": "Cumulative tier change",
+  "tier.pendingAria": "Pending cumulative tier",
+  "tier.pending": "Pending",
+  "tier.pendingCta": "Register a nickname to build your tier",
+  "tier.myAria": "My cumulative tier",
+  "tier.unregisteredAria": "Cumulative tier guide",
+  "tier.unregistered": "Not registered",
+  "tier.emptyBody":
+    "No nickname is linked to this device yet. Finish a challenge and register a nickname to keep building your tier and record.",
+  "tier.recoverCta": "Recover an existing nickname",
+  "tier.cardAria": "{name}'s cumulative tier",
+  "tier.heading": "My cumulative tier",
+  "tier.headingStats": "Cumulative tier",
+  "tier.chipLabel": "My tier",
+  "tier.chipEmpty": "Register a nickname after a run to start building it",
+  "tier.modalTitle": "My tier",
+  "tier.modalDescRegistered": "Your tier and record follow the nickname linked to this device.",
+  "tier.modalDescUnregistered":
+    "Register a nickname on the finish screen and your tier and record will build up on this device.",
+  "tier.modalCloseAria": "Close my tier",
+  "tier.modalHeading": "Current rank",
+  "tier.rankOf": "#{rank} of {total} players",
+  "tier.firstRank": "First rank",
+  "tier.played": "Runs",
+  "tier.wins": "Wins",
+  "tier.streak": "Streak",
+  "tier.peak": "Peak",
+  "tier.playedValue": "{count} runs",
+  "tier.winsValue": "{count} wins",
+  "tier.streakValue": "{count} in a row",
+  "tier.maxTier": "Top tier",
+  "tier.lpToNext": "{lp} LP to next tier",
+  "tier.progressAria": "{tier} progress",
+  "tier.recordMeta": "{games} runs · {wins} wins",
+  "tier.streakMeta": "{count} in a row",
+
+  "nickname.defaultUnavailable":
+    "The default nickname doesn't earn tier points. Please enter another name.",
+  "nickname.taken": "That nickname is already taken. Please choose another one.",
+  "nickname.checkError": "Couldn't check that nickname. Please try again.",
+  "nickname.tooShort": "Please enter at least 2 characters.",
+  "nickname.defaultNotAllowed": "The default nickname can't be used. Please enter another name.",
+  "nickname.saveError": "Couldn't save your nickname. Please try again in a moment.",
+  "nickname.recoverNameShort": "Please enter the nickname to recover (at least 2 characters).",
+  "nickname.recoverCodeRequired": "Please enter your recovery code. Example: TD-123456-K",
+  "nickname.recoverMismatch": "That nickname and recovery code don't match.",
+  "nickname.recoverError": "Couldn't recover your tier. Please try again in a moment.",
+  "nickname.copyError": "Couldn't copy. Please write the code down manually.",
+  "nickname.deviceLinked":
+    "This device is already linked to another nickname. Please clear that nickname first.",
+  "nickname.registeredTitle": "Nickname registered",
+  "nickname.recoveredTitle": "Tier linked",
+  "nickname.successBody": "{name}'s tier and record are now linked to this device.",
+  "nickname.tierSummary": "{grade} · {rating} LP total",
+  "nickname.promotedSuffix": " · Promoted!",
+  "nickname.profileRank": "#{rank} of {total} players",
+  "nickname.firstRank": "First rank",
+  "nickname.recoveryCodeLabel": "Recovery code · needed on a new device",
+  "nickname.copied": "Copied",
+  "nickname.copy": "Copy",
+  "nickname.confirm": "OK",
+  "nickname.registerTitle": "Register a nickname?",
+  "nickname.changeTitle": "Change nickname",
+  "nickname.recoverTitle": "Recover an existing nickname",
+  "nickname.registerDesc":
+    "Once you pick a nickname, your tier and record will follow it starting with this run.",
+  "nickname.changeDesc":
+    "Changing your nickname moves this device's tier and record with it.",
+  "nickname.recoverDesc":
+    "On a new device, use your recovery code to continue your cumulative tier.",
+  "nickname.closeAria": "Close nickname registration",
+  "nickname.tabsAria": "Nickname setup method",
+  "nickname.newTab": "New nickname",
+  "nickname.recoverTab": "Recovery code",
+  "nickname.nameLabel": "Nickname",
+  "nickname.namePlaceholder": "2–12 characters, e.g. ChartMaster",
+  "nickname.checking": "Checking availability…",
+  "nickname.later": "Later",
+  "nickname.registering": "Registering…",
+  "nickname.register": "Register nickname",
+  "nickname.laterNote":
+    "If you tap Later, this run stays Anonymous and won't count toward your tier.",
+  "nickname.changeNote":
+    "Your new nickname will apply to this completed run and your cumulative tier.",
+  "nickname.recoverNamePlaceholder": "Nickname to recover",
+  "nickname.recoveryCodeField": "Recovery code",
+  "nickname.codeHint": "This code is shown only once, when you first register a nickname.",
+  "nickname.cancel": "Cancel",
+  "nickname.recovering": "Checking…",
+  "nickname.recoverCta": "Link tier",
+  "nickname.recoverNote":
+    "If you lost your recovery code, you'll need to start over with a new nickname on this device.",
+  "nickname.previewConflict":
+    "That nickname is already taken. Pick another name to apply your tier.",
+  "nickname.previewWin":
+    "Tiers don't accrue as Anonymous. Register a nickname and this run (+{lp} LP) will start your tier.",
+  "nickname.previewGeneric":
+    "Tiers don't accrue as Anonymous. Register a nickname and your tier and record will follow you from now on.",
+
+  "shutter.prevDay": "Prev close",
+
   "cutin.profit": "Profit taken {pct}",
   "cutin.autoProfit": "Auto take-profit",
   "cutin.bigProfit": "Big win",
@@ -689,6 +794,108 @@ const ko: Record<MessageKey, string> = {
   "finish.share": "결과 공유하기",
   "finish.restart": "새 게임 시작하기",
 
+  "tier.eyebrow": "누적 티어",
+  "tier.promoted": "승급",
+  "tier.demoted": "강등",
+  "tier.atRisk": "강등 위기",
+  "tier.updateAria": "누적 티어 변동",
+  "tier.pendingAria": "보류된 누적 티어",
+  "tier.pending": "보류",
+  "tier.pendingCta": "닉네임 등록하고 티어 쌓기",
+  "tier.myAria": "내 누적 티어",
+  "tier.unregisteredAria": "누적 티어 안내",
+  "tier.unregistered": "미등록",
+  "tier.emptyBody":
+    "아직 이 기기에 연결된 닉네임이 없어요. 챌린지를 완주하고 닉네임을 등록하면 티어와 전적이 계속 쌓여요.",
+  "tier.recoverCta": "기존 닉네임 복구하기",
+  "tier.cardAria": "{name} 누적 티어",
+  "tier.heading": "내 누적 티어",
+  "tier.headingStats": "누적 티어",
+  "tier.chipLabel": "내 티어",
+  "tier.chipEmpty": "완주 후 닉네임을 등록하면 쌓여요",
+  "tier.modalTitle": "내 티어",
+  "tier.modalDescRegistered": "티어와 전적은 이 기기에 연결된 닉네임을 따라가요.",
+  "tier.modalDescUnregistered":
+    "완주 결과에서 닉네임을 등록하면 티어와 전적이 이 기기에 쌓여요.",
+  "tier.modalCloseAria": "내 티어 닫기",
+  "tier.modalHeading": "현재 랭크",
+  "tier.rankOf": "{total}명 중 {rank}위",
+  "tier.firstRank": "첫 랭크",
+  "tier.played": "완주",
+  "tier.wins": "승리",
+  "tier.streak": "연승",
+  "tier.peak": "최고",
+  "tier.playedValue": "{count}판",
+  "tier.winsValue": "{count}승",
+  "tier.streakValue": "{count}연승",
+  "tier.maxTier": "최고 티어",
+  "tier.lpToNext": "다음 티어까지 {lp} LP",
+  "tier.progressAria": "{tier} 진행률",
+  "tier.recordMeta": "{games}판 {wins}승",
+  "tier.streakMeta": "{count}연승 중",
+
+  "nickname.defaultUnavailable":
+    "디폴트 닉네임으로는 티어가 쌓이지 않아요. 다른 이름을 입력해 주세요.",
+  "nickname.taken": "이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.",
+  "nickname.checkError": "닉네임을 확인하지 못했어요. 다시 시도해 주세요.",
+  "nickname.tooShort": "2자 이상 입력해 주세요.",
+  "nickname.defaultNotAllowed": "디폴트 닉네임은 사용할 수 없어요. 다른 이름을 입력해 주세요.",
+  "nickname.saveError": "닉네임을 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+  "nickname.recoverNameShort": "복구할 닉네임을 2자 이상 입력해 주세요.",
+  "nickname.recoverCodeRequired": "복구 코드를 입력해 주세요. 예: TD-123456-K",
+  "nickname.recoverMismatch": "닉네임 또는 복구 코드가 맞지 않아요.",
+  "nickname.recoverError": "복구하지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+  "nickname.copyError": "복사하지 못했어요. 코드를 직접 적어 주세요.",
+  "nickname.deviceLinked":
+    "이 기기에는 이미 다른 닉네임이 연결돼 있어요. 먼저 그 닉네임을 정리해 주세요.",
+  "nickname.registeredTitle": "닉네임 등록 완료",
+  "nickname.recoveredTitle": "티어 연결 완료",
+  "nickname.successBody": "{name} 님의 티어와 전적이 이 기기에 연결됐어요.",
+  "nickname.tierSummary": "{grade} · 누적 {rating} LP",
+  "nickname.promotedSuffix": " · 승급!",
+  "nickname.profileRank": "{total}명 중 {rank}위",
+  "nickname.firstRank": "첫 랭크",
+  "nickname.recoveryCodeLabel": "복구 코드 · 새 기기에서 필요해요",
+  "nickname.copied": "복사됨",
+  "nickname.copy": "복사하기",
+  "nickname.confirm": "확인",
+  "nickname.registerTitle": "닉네임을 등록할까요?",
+  "nickname.changeTitle": "닉네임 변경",
+  "nickname.recoverTitle": "기존 닉네임 복구",
+  "nickname.registerDesc":
+    "닉네임을 정하면 이번 판부터 티어와 전적이 닉네임을 따라다녀요.",
+  "nickname.changeDesc": "새 닉네임으로 바꾸면 이 기기의 티어와 전적도 함께 이동해요.",
+  "nickname.recoverDesc": "새 기기에서 복구 코드로 누적 티어를 이어갈 수 있어요.",
+  "nickname.closeAria": "닉네임 등록 닫기",
+  "nickname.tabsAria": "닉네임 설정 방식",
+  "nickname.newTab": "새 닉네임",
+  "nickname.recoverTab": "복구 코드",
+  "nickname.nameLabel": "닉네임",
+  "nickname.namePlaceholder": "2~12자, 예: 차트장인",
+  "nickname.checking": "사용 가능한지 확인하고 있어요…",
+  "nickname.later": "나중에",
+  "nickname.registering": "등록 중…",
+  "nickname.register": "닉네임 등록",
+  "nickname.laterNote":
+    "나중에를 누르면 이번 판은 아무개로 남고 티어에 반영되지 않아요.",
+  "nickname.changeNote": "변경한 닉네임은 이번 완주 기록과 누적 티어에 함께 반영돼요.",
+  "nickname.recoverNamePlaceholder": "복구할 닉네임",
+  "nickname.recoveryCodeField": "복구 코드",
+  "nickname.codeHint": "닉네임을 처음 등록할 때 한 번만 보여주는 코드예요.",
+  "nickname.cancel": "취소",
+  "nickname.recovering": "확인 중…",
+  "nickname.recoverCta": "티어 연결",
+  "nickname.recoverNote":
+    "복구 코드를 잃어버렸다면 이 기기에서는 새 닉네임으로 다시 시작해야 해요.",
+  "nickname.previewConflict":
+    "이미 사용 중인 닉네임이에요. 다른 이름을 정하면 티어를 반영할 수 있어요.",
+  "nickname.previewWin":
+    "아무개 상태에서는 티어가 쌓이지 않아요. 닉네임을 정하면 이번 판(+{lp} LP)부터 티어가 이어져요.",
+  "nickname.previewGeneric":
+    "아무개 상태에서는 티어가 쌓이지 않아요. 닉네임을 정하면 지금부터 티어와 전적이 계속 따라다녀요.",
+
+  "shutter.prevDay": "전일",
+
   "cutin.profit": "수익 실현 {pct}",
   "cutin.autoProfit": "자동 익절",
   "cutin.bigProfit": "대박 익절",
@@ -921,7 +1128,7 @@ const ko: Record<MessageKey, string> = {
   "shared.finalCapital": "{name}님의 최종 자산",
   "shared.cumulativeReturn": "누적 {pct}",
   "shared.cumulativeDays": "누적 {days}",
-  "shared.progressAria": "{years}년 챌린지 완주",
+  "shared.progressAria": "{years} 챌린지 완주",
   "shared.resultAria": "{name}님의 완주 결과",
   "shared.heading": "{name}님의 {years} 완주 결과 · {mode}",
   "shared.cta": "나도 도전해 보기",
@@ -1203,6 +1410,47 @@ export function tierLabel(tier: Tier): string {
   return current === "ko" ? tier : TIER_LABELS[tier]?.en ?? tier;
 }
 
+const MATCH_GRADE_EN: Record<string, string> = {
+  압승: "Dominant win",
+  대승: "Big win",
+  우수: "Strong win",
+  승리: "Win",
+  석패: "Narrow loss",
+  패배: "Loss",
+  완패: "Heavy loss",
+};
+
+/** 서버가 한국어로 내려주는 단판 성과 등급. */
+export function matchGradeLabel(grade: string): string {
+  return current === "ko" ? grade : MATCH_GRADE_EN[grade] ?? grade;
+}
+
+/** 서버 LP 내역 칩(한국어)을 화면 언어에 맞게 바꾼다. */
+export function lpChipLabel(chip: string): string {
+  if (current === "ko") return chip;
+  let match = chip.match(/^기본 (.+)$/);
+  if (match) return `Base ${match[1]}`;
+  match = chip.match(/^초과수익 (.+)$/);
+  if (match) return `Excess ${match[1]}`;
+  match = chip.match(/^(\d+)연승 (.+)$/);
+  if (match) return `${match[1]}-win streak ${match[2]}`;
+  match = chip.match(/^손실 보정 (.+)$/);
+  if (match) return `Loss adjustment ${match[1]}`;
+  match = chip.match(/^배치 ×(.+)$/);
+  if (match) return `Placement ×${match[1]}`;
+  return chip;
+}
+
+/** 디폴트 닉네임 상태의 서버 티어 미리보기 문구를 화면 언어에 맞게 바꾼다. */
+export function tierPreviewMessage(message: string, lpDelta: number): string {
+  if (!HANGUL.test(message)) return message;
+  if (message.startsWith("이미 사용 중인 닉네임")) return t("nickname.previewConflict");
+  if (message.includes("이번 판 승리")) {
+    return t("nickname.previewWin", { lp: Math.abs(lpDelta) });
+  }
+  return current === "ko" ? message : t("nickname.previewGeneric");
+}
+
 const MARKET_EN: Record<Market, string> = {
   US: "United States",
   KR: "Korea",
@@ -1410,6 +1658,13 @@ const KNOWN_ERRORS: Record<string, MessageKey> = {
   "Couldn't send your feedback. Please try again in a moment.": "error.feedbackFailed",
   "Couldn't load the leaderboard.": "error.leaderboard",
   "Couldn't load these stats.": "error.player",
+  "디폴트 닉네임으로는 티어가 쌓이지 않아요. 다른 이름을 입력해 주세요.": "nickname.defaultUnavailable",
+  "닉네임은 2자 이상 입력해 주세요.": "nickname.tooShort",
+  "이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.": "nickname.taken",
+  "이미 사용 중인 닉네임이에요. 다른 이름을 정하면 티어를 반영할 수 있어요.": "nickname.taken",
+  "닉네임 또는 복구 코드가 맞지 않아요.": "nickname.recoverMismatch",
+  "이 기기에는 이미 다른 닉네임이 연결돼 있어요. 먼저 그 닉네임을 정리해 주세요.": "nickname.deviceLinked",
+  "디폴트 닉네임은 사용할 수 없어요. 다른 이름을 입력해 주세요.": "nickname.defaultNotAllowed",
 };
 
 /**
