@@ -107,6 +107,7 @@ GITHUB_TOKEN=ghp_...
 
 `PORT`는 Railway가 자동 주입한다. **직접 설정하지 않는다.**
 앱은 `KD_PORT` → `PORT` → `4100` 순서로 포트를 결정하고, `0.0.0.0`에 바인딩한다.
+Generate Domain 창의 target port는 기본값 **8080**을 그대로 두면 된다.
 
 ---
 
@@ -122,8 +123,11 @@ GITHUB_TOKEN=ghp_...
 Knowledge Drill API  → http://localhost:PORT (0.0.0.0 바인딩)
 ```
 
-3. **Settings → Networking → Generate Domain**으로 `*.up.railway.app` 주소를 만든다.
-4. 접속해서 확인한다.
+3. **Settings → Networking → Generate Domain**을 누른다.
+   - 포트 입력창은 기본값 **8080**을 그대로 두고 **Generate Domain**을 누른다.
+   - Railway가 `PORT=8080`을 주입하고, 앱은 그 포트로 LISTEN한다.
+   - `PORT`를 Variables에서 직접 바꿨다면 이 입력창도 같은 값으로 맞춘다.
+4. 생성된 `*.up.railway.app` 주소로 접속해서 확인한다.
 
 ```text
 GET https://<도메인>/api/health
