@@ -1,0 +1,47 @@
+{
+  "name": "knowledge-drill",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "CS·개발 지식 완전 정리 + FSRS 능동 인출 + 이해할 때까지 AI 튜터 (local-first)",
+  "scripts": {
+    "dev": "bun scripts/dev.ts",
+    "server": "bun --watch server/src/index.ts",
+    "server:start": "bun server/src/index.ts",
+    "web": "vite --config web/vite.config.ts",
+    "build": "bun run build:server && bun run build:web",
+    "build:server": "bun build server/src/index.ts --target bun --outdir dist/server",
+    "build:web": "vite build --config web/vite.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "lint": "biome check server pipeline web/src scripts",
+    "lint:fix": "biome check --write server pipeline web/src scripts",
+    "ingest": "bun pipeline/src/cli.ts ingest",
+    "ingest:all": "bun pipeline/src/cli.ts ingest --all",
+    "ingest:force": "bun pipeline/src/cli.ts ingest --all --force",
+    "seed": "bun pipeline/src/cli.ts seed",
+    "audit": "bun pipeline/src/cli.ts audit",
+    "export": "bun pipeline/src/cli.ts export",
+    "smoke": "bun scripts/smoke.ts"
+  },
+  "dependencies": {
+    "elysia": "^1.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "ts-fsrs": "^5.2.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/bun": "^1.4.2",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "bun-types": "^1.1.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.4"
+  }
+}

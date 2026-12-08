@@ -1,0 +1,13 @@
+node_modules/
+dist/
+web/dist/
+data/
+.env
+.env.local
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+kb/imported/
+.kd-cache/

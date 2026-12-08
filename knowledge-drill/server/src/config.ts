@@ -1,0 +1,36 @@
+import { join } from 'node:path';
+
+const root = join(import.meta.dir, '..', '..');
+
+function envString(...keys: string[]): string {
+  for (const key of keys) {
+    const value = process.env[key];
+    if (value?.trim()) return value.trim();
+  }
+  return '';
+}
+
+export const config = {
+  root,
+  port: Number.parseInt(process.env.KD_PORT ?? '4100', 10),
+  dbPath: process.env.KD_DB_PATH ?? join(root, 'data', 'drill.sqlite'),
+  webDist: join(root, 'web', 'dist'),
+  kbDir: join(root, 'kb'),
+  seedFile: join(root, 'kb', 'atoms.jsonl.gz'),
+  dataDir: join(root, 'data'),
+  reposDir: join(root, 'data', 'repos'),
+  env: {
+    llmProvider: envString('KD_LLM_PROVIDER', 'LLM_PROVIDER') || 'seedtick-gateway',
+    llmBaseUrl: envString('KD_LLM_BASE_URL', 'LLM_BASE_URL'),
+    llmApiKey: envString('KD_LLM_API_KEY', 'LLM_API_KEY', 'GATEWAY_SECRET', 'AI_GATEWAY_SECRET'),
+    llmFastModel: envString('KD_LLM_FAST_MODEL', 'LLM_FAST_MODEL'),
+    llmSmartModel: envString('KD_LLM_SMART_MODEL', 'LLM_SMART_MODEL'),
+    llmEnabled: process.env.KD_LLM_ENABLED !== 'false',
+    gatewaySecret: envString('GATEWAY_SECRET', 'AI_GATEWAY_SECRET'),
+    ingestMaxDocs: Number.parseInt(process.env.KD_INGEST_MAX_DOCS ?? '700', 10),
+    ingestMaxAtoms: Number.parseInt(process.env.KD_INGEST_MAX_ATOMS ?? '1200', 10),
+    ingestUseLlm: process.env.KD_INGEST_USE_LLM === 'true',
+  },
+};
+
+export type AppConfig = typeof config;
