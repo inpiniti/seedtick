@@ -795,6 +795,10 @@
   margin-top: 10px;
 }
 
+.reveal-actions.is-single {
+  grid-template-columns: 1fr;
+}
+
 .next-button,
 .finish-restart {
   width: 100%;

@@ -135,7 +135,7 @@ export function RevealPanel({
         </div>
       )}
 
-      <div className="reveal-actions">
+      <div className={`reveal-actions${isGameOver ? " is-single" : ""}`}>
         <button
           type="button"
           className="action-button primary next-button"
@@ -145,14 +145,16 @@ export function RevealPanel({
         >
           {isGameOver ? t("reveal.finishResult") : t("reveal.nextRound")} <kbd>Enter</kbd>
         </button>
-        <button
-          type="button"
-          className="action-button ghost finish-restart"
-          onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-          onClick={onRestart}
-        >
-          {t("reveal.restart")}
-        </button>
+        {!isGameOver && (
+          <button
+            type="button"
+            className="action-button ghost finish-restart"
+            onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+            onClick={onRestart}
+          >
+            {t("reveal.restart")}
+          </button>
+        )}
       </div>
     </section>
   );
