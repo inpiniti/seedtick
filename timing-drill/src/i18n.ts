@@ -191,7 +191,7 @@ const en = {
   "finish.leaderboard": "View leaderboard",
   "finish.myStats": "My stats",
   "finish.share": "Share result",
-  "finish.restart": "Start a new game",
+  "finish.done": "Done",
 
   "tier.eyebrow": "Cumulative tier",
   "tier.promoted": "Promoted",
@@ -785,7 +785,7 @@ const ko: Record<MessageKey, string> = {
   "finish.leaderboard": "순위표 보기",
   "finish.myStats": "내 누적 통계",
   "finish.share": "결과 공유하기",
-  "finish.restart": "새 게임 시작하기",
+  "finish.done": "완료",
 
   "tier.eyebrow": "누적 티어",
   "tier.promoted": "승급",

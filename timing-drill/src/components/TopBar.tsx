@@ -5,6 +5,7 @@ import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { useOdometer } from "../motion/useOdometer";
 import type { ChallengeYears } from "../types";
+import { BackButton } from "./BackButton";
 import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -96,25 +97,28 @@ export function TopBar({
     <header className="topbar">
       <div className="topbar-inner">
         <div className="topbar-brand-group">
-          <div className="title-mask">
-            <a
-              href="/"
-              className="brand-link"
-              onClick={(event) => {
-                if (
-                  event.button === 0 &&
-                  !event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  event.preventDefault();
-                  if (showHome) onHome();
-                }
-              }}
-            >
-              <h1 translate="no">{t("app.brand")}</h1>
-            </a>
+          <div className="topbar-title-group">
+            {showHome && <BackButton label={t("topbar.home")} onClick={onHome} />}
+            <div className="title-mask">
+              <a
+                href="/"
+                className="brand-link"
+                onClick={(event) => {
+                  if (
+                    event.button === 0 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    if (showHome) onHome();
+                  }
+                }}
+              >
+                <h1 translate="no">{t("app.brand")}</h1>
+              </a>
+            </div>
           </div>
 
           <section className="topbar-account" aria-label={t("topbar.accountAria")}>
@@ -191,18 +195,6 @@ export function TopBar({
           >
             {t("topbar.feedback")}
           </button>
-          {showHome && (
-            <button
-              type="button"
-              className="nav-link subtle"
-              onPointerDown={(event) =>
-                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
-              }
-              onClick={onHome}
-            >
-              {t("topbar.home")}
-            </button>
-          )}
           <LanguageToggle />
           <ThemeToggle />
         </nav>

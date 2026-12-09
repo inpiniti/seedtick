@@ -49,7 +49,7 @@ interface FinishPanelProps {
   onOpenNicknamePrompt: () => void;
   onLeaderboard: () => void;
   onPlayerStats: () => void;
-  onRestart: () => void;
+  onDone: () => void;
 }
 
 function signed(value: number): string {
@@ -251,7 +251,7 @@ export function FinishPanel({
   onOpenNicknamePrompt,
   onLeaderboard,
   onPlayerStats,
-  onRestart,
+  onDone,
 }: FinishPanelProps) {
   useLocale();
   const [shareOpen, setShareOpen] = useState(false);
@@ -445,9 +445,9 @@ export function FinishPanel({
                 type="button"
                 className="action-button primary"
                 onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-                onClick={onRestart}
+                onClick={onDone}
               >
-                {t("finish.restart")}
+                {t("finish.done")}
               </button>
             </div>
           </div>

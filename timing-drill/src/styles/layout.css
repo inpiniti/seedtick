@@ -155,6 +155,14 @@
   min-width: 0;
 }
 
+.topbar-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
 .title-mask {
   overflow: hidden;
   flex: 0 0 auto;
@@ -302,18 +310,6 @@
 .nav-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.nav-link.subtle {
-  border-color: var(--line);
-  background: var(--surface-2);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.nav-link.subtle:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-hover-strong);
 }
 
 /* 챌린지 진행률: 탑바 하단 경계선과 통합된 2px 라인 */

@@ -529,10 +529,6 @@
   .game-over-verdict {
     font-size: 24px;
   }
-
-  .finish-actions .action-button.primary {
-    grid-column: 1 / -1;
-  }
 }
 
 /* ── 공유 결과 페이지 (/r) ──

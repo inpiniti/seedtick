@@ -631,7 +631,7 @@ export default function App() {
                             onOpenNicknamePrompt={openNicknamePrompt}
                             onLeaderboard={() => nav.openLeaderboard()}
                             onPlayerStats={() => nav.openPlayerStats(session.nickname)}
-                            onRestart={() => void session.startNewGame()}
+                            onDone={session.goHome}
                               />
                             </Suspense>
                           </LazyChunkBoundary>
