@@ -559,8 +559,9 @@
     min-height: 0;
   }
 
+  /* 카드는 내용 높이에 딱 맞게 두고, 화면이 짧을 때만 줄며 내부 스크롤로 넘긴다 */
   .lobby-console {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     gap: 10px;
     min-height: 0;
     padding: 14px;
@@ -598,6 +599,7 @@
 
   .lobby-cta {
     flex: 0 0 auto;
+    margin-top: auto;
   }
 
   .lobby-cta--row .start-button {
