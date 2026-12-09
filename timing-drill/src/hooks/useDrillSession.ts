@@ -22,6 +22,7 @@ import type { CutinEvent } from "../components/KineticCutin";
 import type { ShutterOutcome } from "../components/MatchmakingShutter";
 import { useTheme } from "../components/ThemeProvider";
 import { buildResultMarkers } from "../markers";
+import { bumpStatsVersion } from "../playerStatsCache";
 import { gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import type { ChartBridge, FxEvent } from "../motion/types";
@@ -643,6 +644,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         const saved = await saveRecord(token, name);
         setRecord(saved);
         setNickname(saved.record.nickname);
+        bumpStatsVersion();
       } catch (err) {
         setRecordError(messageOf(err));
       } finally {
@@ -887,6 +889,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         const updated = await updateNickname(record.record.game_id, gameSession.game_token, name);
         setRecord(updated);
         setNickname(updated.record.nickname);
+        bumpStatsVersion();
         return updated;
       } catch (err) {
         setRecordError(messageOf(err));

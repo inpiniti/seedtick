@@ -428,6 +428,7 @@ const en = {
 
   "ps.aria": "{name}'s stats",
   "ps.title": "{name}'s stats",
+  "ps.mine": "My stats",
   "ps.subtitle":
     "Public profile, no login needed · records under the same nickname are combined.",
   "ps.searchPlaceholder": "View another nickname's stats",
@@ -1014,6 +1015,7 @@ const ko: Record<MessageKey, string> = {
 
   "ps.aria": "{name}의 통계",
   "ps.title": "{name}의 통계",
+  "ps.mine": "내 통계",
   "ps.subtitle": "로그인 없는 공개 프로필 · 같은 닉네임의 기록이 함께 집계돼요.",
   "ps.searchPlaceholder": "다른 닉네임 통계 보기",
   "ps.searchAria": "닉네임 검색",

@@ -18,6 +18,7 @@ import {
   useLocale,
 } from "../i18n";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
+import { getStatsVersion, readPlayerStatsCache, writePlayerStatsCache } from "../playerStatsCache";
 import { tierClass } from "../tier";
 import type { ChallengeYears, PlayerStatsResponse } from "../types";
 import { BackButton } from "./BackButton";
@@ -76,10 +77,14 @@ function frequencyMessage(data: PlayerStatsResponse): string {
 export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPageProps) {
   const [years, setYears] = useState<ChallengeYears | null>(null);
   const [search, setSearch] = useState("");
-  const [data, setData] = useState<PlayerStatsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  // 이전 조회를 로컬에 캐시해 뒀으면 스켈레톤 없이 바로 보여준다.
+  const [data, setData] = useState<PlayerStatsResponse | null>(
+    () => readPlayerStatsCache(nickname, null)?.data ?? null,
+  );
+  const [loading, setLoading] = useState(() => readPlayerStatsCache(nickname, null) === null);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const handledRetryRef = useRef(retryKey);
   const [yearsOpen, setYearsOpen] = useState(false);
   const pageRef = useRef<HTMLElement | null>(null);
   const periodTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -118,13 +123,38 @@ export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPag
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yearsOpen]);
 
+  // 첫 조회만 서버에서 가져와 로컬에 캐시한다. 이후 진입은 캐시를 바로 보여주고,
+  // 내 게임 완료로 버전이 올라간 경우에만 백그라운드로 다시 조회해 조용히 최신화한다.
   useEffect(() => {
     let cancelled = false;
+    const forced = handledRetryRef.current !== retryKey;
+    handledRetryRef.current = retryKey;
+    const cached = forced ? null : readPlayerStatsCache(nickname, years);
+    if (cached) {
+      setData(cached.data);
+      setError(null);
+      setLoading(false);
+      if (cached.version >= getStatsVersion()) return;
+      void fetchPlayerStats(nickname, years)
+        .then((res) => {
+          if (cancelled) return;
+          writePlayerStatsCache(nickname, years, res);
+          setData(res);
+        })
+        .catch(() => {
+          // 백그라운드 갱신에 실패하면 캐시 데이터를 그대로 보여준다.
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     setLoading(true);
     setError(null);
     void fetchPlayerStats(nickname, years)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (cancelled) return;
+        writePlayerStatsCache(nickname, years, res);
+        setData(res);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
