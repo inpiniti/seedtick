@@ -39,28 +39,109 @@ const ReplayPage = lazy(() =>
   import("./components/ReplayPage").then((module) => ({ default: module.ReplayPage })),
 );
 
+// 프리로드 실패(배포 직후 해시 불일치 등)는 조용히 흘려보낸다. 실제 전환 시
+// lazy가 다시 받아오므로 여기서 잡지 않으면 미처리 거부로 남는다.
 const preloadArenaWorkspace = () => {
-  void import("./components/ArenaWorkspace");
+  void import("./components/ArenaWorkspace").catch(() => undefined);
 };
 const preloadFeedbackModal = () => {
-  void import("./components/FeedbackModal");
+  void import("./components/FeedbackModal").catch(() => undefined);
 };
 const preloadLeaderboardPage = () => {
-  void import("./components/LeaderboardPage");
+  void import("./components/LeaderboardPage").catch(() => undefined);
 };
 const preloadNicknamePromptModal = () => {
-  void import("./components/NicknamePromptModal");
+  void import("./components/NicknamePromptModal").catch(() => undefined);
 };
 const preloadPlayerStatsPage = () => {
-  void import("./components/PlayerStatsPage");
+  void import("./components/PlayerStatsPage").catch(() => undefined);
 };
 const preloadReplayPage = () => {
-  void import("./components/ReplayPage");
+  void import("./components/ReplayPage").catch(() => undefined);
 };
 
-/** 청크 로드 실패(stale 인덱스 캐시 등) 시 백지가 되지 않도록 한 번만 새로고침한다. */
+const CHUNK_RELOAD_KEY = "timing-drill:chunk-reload-at";
+const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
+/** 이 시간 안에 청크가 도착하지 않으면 느린 연결로 보고 복구 수단을 드러낸다. */
+const SLOW_CHUNK_MS = 8_000;
+
+/** 새 해시의 index.html을 다시 받아오도록 강제 새로고침한다. */
+function reloadForFreshChunk() {
+  try {
+    window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+    // 이전 버전의 일회성 가드 키도 함께 지운다.
+    window.sessionStorage.removeItem("timing-drill:chunk-reload");
+  } catch {
+    // storage를 쓸 수 없는 환경에서는 그냥 새로고침한다.
+  }
+  window.location.reload();
+}
+
+/** 청크·렌더 오류 시 로딩 스켈레톤이 아니라 복구 수단을 보여준다. */
+function ChunkErrorFallback({ onEscape }: { onEscape?: () => void }) {
+  useLocale();
+  return (
+    <section className="recovery-card" role="alert">
+      <h2>{t("common.loadFailedTitle")}</h2>
+      <p>{t("common.loadFailedBody")}</p>
+      <div className="recovery-actions">
+        <button type="button" className="action-button primary" onClick={reloadForFreshChunk}>
+          {t("common.reload")}
+        </button>
+        {onEscape && (
+          <button type="button" className="action-button secondary" onClick={onEscape}>
+            {t("app.recovery.home")}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 지연 로딩 폴백. 네트워크가 멈춰 일정 시간 지나도 청크가 도착하지 않으면
+ * 무한 스켈레톤 대신 새로고침·돌아가기 수단을 드러낸다.
+ */
+function PageLoadingFallback({ onEscape }: { onEscape?: () => void }) {
+  useLocale();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SLOW_CHUNK_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <section className="skeleton-card" aria-label={t("common.loading")}>
+      <div className="skeleton-line short" />
+      <div className="skeleton-chart" />
+      {slow ? (
+        <>
+          <p className="loading-note">{t("common.slowLoading")}</p>
+          <div className="recovery-actions">
+            <button type="button" className="action-button secondary" onClick={reloadForFreshChunk}>
+              {t("common.reload")}
+            </button>
+            {onEscape && (
+              <button type="button" className="action-button secondary" onClick={onEscape}>
+                {t("app.recovery.home")}
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="loading-note">{t("common.loading")}</p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 청크 로드 실패(stale 인덱스 캐시 등) 시 백지가 되지 않도록 새 배포본을 받아
+ * 새로고침한다. 가드는 탭 수명이 아닌 시간 기준이라, 긴 플레이 세션 중 배포가
+ * 여러 번 겹쳐도 다시 시도할 수 있고 쿨다운 안에서는 무한 새로고침 대신
+ * 오류 화면(새로고침·처음으로)을 보여준다.
+ */
 class LazyChunkBoundary extends Component<
-  { children: ReactNode; fallback: ReactNode },
+  { children: ReactNode; fallback: ReactNode; onEscape?: () => void },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -69,22 +150,26 @@ class LazyChunkBoundary extends Component<
     return { failed: true };
   }
 
-  componentDidCatch(error: unknown) {
-    const message = error instanceof Error ? error.message : "";
-    if (!/chunk|dynamically imported|module/i.test(message)) return;
+  componentDidCatch() {
     try {
-      const key = "timing-drill:chunk-reload";
-      if (!window.sessionStorage.getItem(key)) {
-        window.sessionStorage.setItem(key, "1");
-        window.location.reload();
-      }
+      const now = Date.now();
+      const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0);
+      if (now - last < CHUNK_RELOAD_COOLDOWN_MS) return;
+      window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+      window.location.reload();
     } catch {
       // storage를 쓸 수 없는 환경에서는 폴백 표시만 유지한다.
     }
   }
 
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
+    if (!this.state.failed) return this.props.children;
+    // 모달(onEscape 없음)은 기존처럼 조용히 접고, 독립 화면은 복구 화면을 띄운다.
+    return this.props.onEscape ? (
+      <ChunkErrorFallback onEscape={this.props.onEscape} />
+    ) : (
+      this.props.fallback
+    );
   }
 }
 
@@ -289,9 +374,21 @@ export default function App() {
 
   // 완주 흐름이 시작되면 닉네임 모달 청크를 결과 탭을 누르기 전에 받아 둔다.
   // 결과 패널 자체는 정적 임포트라 탭을 누르는 즉시 클라이언트 상태로 렌더링된다.
+  // 결과 화면의 리더보드·내 통계 버튼도 lazy 페이지라, 탭 시점에 처음 받으면
+  // 느린 연결에서 스켈레톤이 오래 드러나므로 유휴 시간에 함께 미리 받아 둔다.
   useEffect(() => {
     if (!showFinishFlow) return;
     preloadNicknamePromptModal();
+    const preloadPages = () => {
+      preloadLeaderboardPage();
+      preloadPlayerStatsPage();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(preloadPages, { timeout: 5000 });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timer = window.setTimeout(preloadPages, 2500);
+    return () => window.clearTimeout(timer);
   }, [showFinishFlow]);
 
   useEffect(() => {
@@ -381,12 +478,9 @@ export default function App() {
 
   // 지연 로딩 페이지들의 폴백. 라운드 로딩 문구(app.loadingNote)를 여기 재사용하면
   // 결과·통계 같은 무관한 화면에서 "랜덤 종목과 시점을 고르고 있어요"로 잘못 보인다.
-  const pageFallback = (
-    <section className="skeleton-card" aria-label={t("common.loading")}>
-      <div className="skeleton-line short" />
-      <div className="skeleton-chart" />
-      <p className="loading-note">{t("common.loading")}</p>
-    </section>
+  // 화면마다 탈출 경로가 달라 onEscape를 넘겨, 오래 걸릴 때의 복구 버튼에 쓴다.
+  const renderPageFallback = (onEscape?: () => void) => (
+    <PageLoadingFallback onEscape={onEscape} />
   );
 
   return (
@@ -404,16 +498,19 @@ export default function App() {
       <div className="app-shell">
         {nav.activePage === "replay" ? (
           <div id="main-content" className="workspace-body">
-            <LazyChunkBoundary fallback={pageFallback}>
-              <Suspense fallback={pageFallback}>
+            <LazyChunkBoundary fallback={renderPageFallback(nav.closeReplay)} onEscape={nav.closeReplay}>
+              <Suspense fallback={renderPageFallback(nav.closeReplay)}>
                 <ReplayPage records={session.replays} onBack={nav.closeReplay} />
               </Suspense>
             </LazyChunkBoundary>
           </div>
         ) : nav.activePage === "leaderboard" ? (
           <div id="main-content" className="workspace-body">
-            <LazyChunkBoundary fallback={pageFallback}>
-              <Suspense fallback={pageFallback}>
+            <LazyChunkBoundary
+              fallback={renderPageFallback(nav.closeLeaderboard)}
+              onEscape={nav.closeLeaderboard}
+            >
+              <Suspense fallback={renderPageFallback(nav.closeLeaderboard)}>
                 <LeaderboardPage
                   initialYears={session.years}
                   gameId={session.leaderboardGameId}
@@ -426,8 +523,11 @@ export default function App() {
           </div>
         ) : nav.activePage === "player" ? (
           <div id="main-content" className="workspace-body">
-            <LazyChunkBoundary fallback={pageFallback}>
-              <Suspense fallback={pageFallback}>
+            <LazyChunkBoundary
+              fallback={renderPageFallback(nav.closePlayerStats)}
+              onEscape={nav.closePlayerStats}
+            >
+              <Suspense fallback={renderPageFallback(nav.closePlayerStats)}>
                 <PlayerStatsPage
                   nickname={nav.playerNickname}
                   onBack={nav.closePlayerStats}
@@ -606,13 +706,18 @@ export default function App() {
                             onRetryRecord={session.retrySaveRecord}
                             onOpenNicknamePrompt={openNicknamePrompt}
                             onLeaderboard={() => nav.openLeaderboard()}
+                            onLeaderboardIntent={preloadLeaderboardPage}
                             onPlayerStats={() => nav.openPlayerStats(session.nickname)}
+                            onPlayerStatsIntent={preloadPlayerStatsPage}
                             onDone={session.goHome}
                           />
                         </div>
                       ) : (
-                        <LazyChunkBoundary fallback={pageFallback}>
-                          <Suspense fallback={pageFallback}>
+                        <LazyChunkBoundary
+                          fallback={renderPageFallback(session.goHome)}
+                          onEscape={session.goHome}
+                        >
+                          <Suspense fallback={renderPageFallback(session.goHome)}>
                             <ArenaWorkspace
                           round={session.round}
                           view={session.view}

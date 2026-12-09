@@ -48,7 +48,10 @@ interface FinishPanelProps {
   onRetryRecord: () => void;
   onOpenNicknamePrompt: () => void;
   onLeaderboard: () => void;
+  /** 버튼 의도를 감지하면 해당 페이지 청크를 미리 불러온다(톱바와 동일 패턴). */
+  onLeaderboardIntent?: () => void;
   onPlayerStats: () => void;
+  onPlayerStatsIntent?: () => void;
   onDone: () => void;
 }
 
@@ -250,7 +253,9 @@ export function FinishPanel({
   onRetryRecord,
   onOpenNicknamePrompt,
   onLeaderboard,
+  onLeaderboardIntent,
   onPlayerStats,
+  onPlayerStatsIntent,
   onDone,
 }: FinishPanelProps) {
   useLocale();
@@ -420,7 +425,12 @@ export function FinishPanel({
               <button
                 type="button"
                 className="action-button secondary"
-                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onPointerDown={(event) => {
+                  spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
+                  onLeaderboardIntent?.();
+                }}
+                onMouseEnter={onLeaderboardIntent}
+                onFocus={onLeaderboardIntent}
                 onClick={onLeaderboard}
               >
                 {t("finish.leaderboard")}
@@ -428,7 +438,12 @@ export function FinishPanel({
               <button
                 type="button"
                 className="action-button secondary"
-                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onPointerDown={(event) => {
+                  spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
+                  onPlayerStatsIntent?.();
+                }}
+                onMouseEnter={onPlayerStatsIntent}
+                onFocus={onPlayerStatsIntent}
                 onClick={onPlayerStats}
               >
                 {t("finish.myStats")}

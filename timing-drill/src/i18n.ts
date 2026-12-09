@@ -583,6 +583,10 @@ const en = {
   "common.challenge": "{years} challenge",
   "common.fullMarkets": "24 global markets",
   "common.anonymous": "Anonymous",
+  "common.loadFailedTitle": "Couldn't load this screen",
+  "common.loadFailedBody": "Your connection may be unstable. Reload to get the latest version and try again.",
+  "common.reload": "Reload",
+  "common.slowLoading": "Still loading — check your connection speed.",
 
   "error.network": "Couldn't reach the server. Please try again in a moment.",
   "error.server": "We're having trouble connecting. Please try again shortly.",
@@ -1166,6 +1170,10 @@ const ko: Record<MessageKey, string> = {
   "common.challenge": "{years} 챌린지",
   "common.fullMarkets": "전 세계 24개 증시",
   "common.anonymous": "아무개",
+  "common.loadFailedTitle": "화면을 불러오지 못했어요",
+  "common.loadFailedBody": "네트워크 연결이 불안정할 수 있어요. 새로고침하면 최신 버전을 받아 다시 시도할 수 있어요.",
+  "common.reload": "새로고침",
+  "common.slowLoading": "로딩이 오래 걸리고 있어요. 연결 속도를 확인해 주세요.",
 
   "error.network": "서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.",
   "error.server": "잠시 연결이 어려워요. 조금 뒤에 다시 시도해 주세요.",
