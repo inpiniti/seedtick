@@ -14,6 +14,9 @@
   --radius-lg: 12px;
   --radius-pill: 9999px;
 
+  /* 홈 상단바 높이: 독립 화면 헤더도 이 값(+하단 1px 보더)에 맞춰 같은 두께로 쓴다 */
+  --topbar-height: 48px;
+
   /* 라이트 테마 (기본값 · Geist Paper) */
   --bg: #fafafa;
   --surface: #ffffff;
