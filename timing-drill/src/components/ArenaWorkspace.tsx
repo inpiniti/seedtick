@@ -295,8 +295,9 @@ export function ArenaWorkspace({
     () => <ChartFxOverlay bridgeRef={chartBridgeRef} fx={fx} active={fxActive} tone={hudTone} />,
     [chartBridgeRef, fx, fxActive, hudTone],
   );
+  // 보유 중이 아닐 때 LiveHud(strip)는 null을 그려 빈 툴바 행이 남으므로 아예 넘기지 않는다.
   const toolbarHud = useMemo(
-    () => (isDesktop ? null : <LiveHud {...hudProps} active={holding} />),
+    () => (isDesktop || !holding ? null : <LiveHud {...hudProps} active={holding} />),
     [isDesktop, hudProps, holding],
   );
 

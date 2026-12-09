@@ -670,8 +670,8 @@ export function CandleChart({
       {(toolbarStatus != null || canPause) && (
         <div className="chart-toolbar">
           {toolbarStatus}
-          <div className="chart-tools">
-            {canPause && (
+          {canPause && (
+            <div className="chart-tools">
               <button
                 type="button"
                 className={`tool-button ${paused ? "paused" : ""}`}
@@ -687,8 +687,8 @@ export function CandleChart({
                 {paused ? t("chart.resume") : t("chart.pause")}
                 <kbd>K</kbd>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
