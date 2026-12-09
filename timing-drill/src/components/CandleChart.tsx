@@ -57,6 +57,8 @@ interface CandleChartProps {
   onGeometry?: (geometry: ChartGeometry | null) => void;
   /** 미래 봉 고속 재생 중에는 자동 확대/축소 연출을 잠시 멈춘다. */
   streaming?: boolean;
+  /** 봉 간격(ms). 플레이 중 도착한 봉을 이 간격 그리드에 맞춰 재생한다. 0이면 즉시 표시. */
+  beatMs?: number;
 }
 
 interface HoverTooltipInfo {
@@ -107,9 +109,8 @@ function movingAverageAt(bars: Bar[], index: number, period: number): number | n
 }
 
 const FOCUS_PAD_BARS = 30;
-// 네트워크가 멈춘 뒤 한 응답에 여러 봉이 오면 한 프레임에 우르르 그려지지 않도록
-// 짧은 간격으로 나눠 그린다. 1봉/초 리듬을 최대한 유지하면서 화면이 튀는 걸 줄인다.
-const BATCH_REVEAL_STAGGER_MS = 250;
+// 도착이 몰린 봉은 박자(beatMs) 그리드에 맞춰 한 봉씩 재생해 도착 지터가
+// 화면상 불규칙한 간격으로 보이지 않게 한다. 오래 밀린 봉은 한 번에 따라잡는다.
 const MAX_PENDING_BARS = 6;
 
 interface PendingBar {
@@ -156,6 +157,7 @@ export function CandleChart({
   onBridge,
   onGeometry,
   streaming = false,
+  beatMs = 0,
 }: CandleChartProps) {
   const labelsRef = useRef(labelByTime);
   const bridgeCallbackRef = useRef(onBridge);
@@ -187,6 +189,10 @@ export function CandleChart({
   const drainTimerRef = useRef<number | null>(null);
   const revealedRef = useRef(revealed);
   revealedRef.current = revealed;
+  const beatMsRef = useRef(beatMs);
+  beatMsRef.current = beatMs;
+  // 다음 봉을 재생할 목표 시각(performance.now 기준). 0이면 그리드 미설정이라 즉시 재생한다.
+  const nextReleaseAtRef = useRef(0);
   const cameraTweenRef = useRef<gsap.core.Tween | null>(null);
   const prevRevealViewRef = useRef<"full" | "trade">(revealView);
   const viewToggleRef = useRef<HTMLDivElement | null>(null);
@@ -265,9 +271,19 @@ export function CandleChart({
     const next = pendingBarsRef.current.shift();
     if (!next) return;
     applyPendingBar(next);
-    if (pendingBarsRef.current.length > 0) {
-      drainTimerRef.current = window.setTimeout(drainPendingBars, BATCH_REVEAL_STAGGER_MS);
+    if (pendingBarsRef.current.length === 0) return;
+    const beat = beatMsRef.current;
+    const now = performance.now();
+    // 목표 시각을 박자만큼만 전진시켜 타이머가 늦게 실행돼도 그리드 위상을 유지한다.
+    nextReleaseAtRef.current += beat;
+    if (nextReleaseAtRef.current < now - beat) {
+      // 깊은 지체(탭 복귀 등) 뒤에는 그리드를 현재로 되돌려 한꺼번에 쏟아지지 않게 한다.
+      nextReleaseAtRef.current = now + beat;
     }
+    drainTimerRef.current = window.setTimeout(
+      drainPendingBars,
+      Math.max(0, nextReleaseAtRef.current - now),
+    );
   }, [applyPendingBar]);
 
   const flushPendingBars = useCallback(() => {
@@ -279,6 +295,7 @@ export function CandleChart({
     if (pending.length === 0) return;
     pendingBarsRef.current = [];
     for (const item of pending) applyPendingBar(item);
+    nextReleaseAtRef.current = performance.now() + beatMsRef.current;
   }, [applyPendingBar]);
 
   useEffect(() => {
@@ -460,6 +477,7 @@ export function CandleChart({
       drainTimerRef.current = null;
     }
     pendingBarsRef.current = [];
+    nextReleaseAtRef.current = 0;
     appliedBarsRef.current = [];
     const series = seriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
@@ -497,6 +515,7 @@ export function CandleChart({
       series.setData(bars.map(toCandle));
       volumeSeries.setData(bars.map((bar) => toVolume(bar, paletteRef.current)));
       latestBarRef.current = bars[bars.length - 1] ?? null;
+      nextReleaseAtRef.current = 0;
       for (const line of getMaLines(paletteRef.current)) {
         maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
       }
@@ -525,9 +544,19 @@ export function CandleChart({
       return;
     }
 
-    if (pendingBarsRef.current.length === 0) {
+    const beat = beatMsRef.current;
+    if (beat <= 0) {
+      // 수동 모드 등 박자가 없으면 도착 즉시 그린다.
+      for (const item of items) applyPendingBar(item);
+      return;
+    }
+    const now = performance.now();
+    if (pendingBarsRef.current.length === 0 && now >= nextReleaseAtRef.current) {
       const first = items.shift();
-      if (first) applyPendingBar(first);
+      if (first) {
+        applyPendingBar(first);
+        nextReleaseAtRef.current = now + beat;
+      }
     }
     pendingBarsRef.current.push(...items);
 
@@ -537,7 +566,10 @@ export function CandleChart({
       return;
     }
     if (pendingBarsRef.current.length > 0 && drainTimerRef.current === null) {
-      drainTimerRef.current = window.setTimeout(drainPendingBars, BATCH_REVEAL_STAGGER_MS);
+      drainTimerRef.current = window.setTimeout(
+        drainPendingBars,
+        Math.max(0, nextReleaseAtRef.current - now),
+      );
     }
   }, [
     bars,

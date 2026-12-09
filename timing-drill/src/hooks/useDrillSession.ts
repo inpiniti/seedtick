@@ -288,6 +288,10 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   // 폴링으로 들어온 봉이 빠져 있어 진입 봉 폴백 계산에 최신 목록이 필요하다.
   const barsRef = useRef(bars);
   barsRef.current = bars;
+  // 폴링 응답이 소속 라운드를 식별하기 위한 최신 라운드 id. 이펙트 정리 후 도착한
+  // 이전 라운드 응답의 봉을 새 라운드 목록에 섞지 않기 위해 쓴다.
+  const roundIdRef = useRef<string | null>(null);
+  roundIdRef.current = round?.round_id ?? null;
 
   const maybeFireResultCutin = useCallback((result: DecisionResult | null) => {
     if (!result) return;
@@ -483,19 +487,31 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     const roundId = round?.round_id;
     if (!roundId) return;
 
-    // 평소에는 기존 250ms 리듬을 유지하되, 회선이 느려 응답 주기가 봉 간격에
-    // 가까워지면 대기 시간을 줄여 한 응답에 봉이 두 개씩 묶이지 않게 한다.
+    // 고정 주기로 보내고 응답을 기다리지 않는다(파이프라이닝). 응답을 기다렸다 보내면
+    // 주기가 응답시간 이하로 못 내려가, 느린 회선에서는 봉이 두 개씩 묶여 도착한다.
+    // 겹쳐 보낸 응답은 elapsed_bars 단조성으로 순서가 어긋난 상태를 걸러 낸다.
     const beatMs = round?.speed_ms || MODE_BEAT_MS[round?.mode ?? "1s"];
-    const maxCycleMs = beatMs * 0.8;
+    const intervalMs = Math.min(250, Math.max(100, beatMs / 4));
+    const MAX_IN_FLIGHT = 4;
 
     let cancelled = false;
     let stopped = false;
-    let inFlight = false;
+    let inFlight = 0;
     let failures = 0;
+    let appliedElapsed = -1;
     let timer = 0;
 
     const schedule = (delay: number) => {
       if (!cancelled && !stopped) timer = window.setTimeout(tick, delay);
+    };
+
+    const currentDelay = () => intervalMs * 2 ** Math.min(failures, 3);
+
+    const mergeOnly = (res: ViewResponse) => {
+      if (roundIdRef.current !== roundId) return;
+      if (res.new_bars.length > 0) {
+        setBars((previous) => mergeBars(previous, res.new_bars));
+      }
     };
 
     const tick = () => {
@@ -504,27 +520,30 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         schedule(1000);
         return;
       }
-      if (inFlight) {
-        schedule(120);
-        return;
-      }
-      inFlight = true;
-      const startedAt = performance.now();
+      // 다음 전송을 먼저 예약해 응답 속도와 무관하게 주기를 고정한다.
+      schedule(currentDelay());
+      if (inFlight >= MAX_IN_FLIGHT) return;
+      inFlight += 1;
       const seq = decisionSeqRef.current;
       void viewRound(roundId)
         .then((res) => {
-          if (cancelled || stopped) return;
-          if (decisionSeqRef.current !== seq) {
-            // 결정 처리 중 도착한 응답: 상태는 버려도 봉은 버리지 않는다.
+          if (stopped) return;
+          if (cancelled || decisionSeqRef.current !== seq) {
+            // 결정 처리 중이거나 이펙트가 교체된 응답: 상태는 버려도 봉은 버리지 않는다.
             // 서버 커서는 이미 전진했으므로 봉까지 버리면 그 봉이 영구히 유실된다.
-            if (res.new_bars.length > 0) {
-              setBars((previous) => mergeBars(previous, res.new_bars));
-            }
+            mergeOnly(res);
+            return;
+          }
+          if (res.elapsed_bars < appliedElapsed) {
+            // 겹쳐 보낸 요청이 서버에서 순서가 바뀐 응답. 봉만 취하고 상태는 버린다.
+            mergeOnly(res);
             return;
           }
           failures = 0;
+          appliedElapsed = res.elapsed_bars;
           setError((current) => (current === POLL_ERROR ? null : current));
           applyView(res);
+          if (res.status === "revealed") stopped = true;
         })
         .catch((err: unknown) => {
           if (cancelled || stopped || decisionSeqRef.current !== seq) return;
@@ -543,14 +562,14 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
           if (isRoundAlreadyEnded(err)) {
             void viewRound(roundId)
               .then((res) => {
-                if (cancelled || stopped) return;
-                if (decisionSeqRef.current !== seq) {
-                  if (res.new_bars.length > 0) {
-                    setBars((previous) => mergeBars(previous, res.new_bars));
-                  }
+                if (stopped) return;
+                if (cancelled || decisionSeqRef.current !== seq) {
+                  mergeOnly(res);
                   return;
                 }
+                appliedElapsed = Math.max(appliedElapsed, res.elapsed_bars);
                 applyView(res);
+                if (res.status === "revealed") stopped = true;
               })
               .catch(() => {
                 failures += 1;
@@ -569,13 +588,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
           }
         })
         .finally(() => {
-          inFlight = false;
-          if (failures > 0) {
-            schedule(Math.min(250 * 2 ** Math.min(failures, 4), 4000));
-            return;
-          }
-          const elapsed = performance.now() - startedAt;
-          schedule(Math.max(0, Math.min(250, maxCycleMs - elapsed)));
+          inFlight = Math.max(0, inFlight - 1);
         });
     };
 

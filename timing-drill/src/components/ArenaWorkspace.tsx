@@ -396,6 +396,7 @@ export function ArenaWorkspace({
             pauseBusy={pauseBusy}
             onTogglePause={onTogglePause}
             streaming={isStreaming}
+            beatMs={round.speed_ms || MODE_BEAT_MS[round.mode]}
             onBridge={handleBridge}
             toolbarStatus={toolbarHud}
             overlay={chartOverlay}
