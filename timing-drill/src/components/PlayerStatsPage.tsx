@@ -163,6 +163,9 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
     <section className="ps-page" ref={pageRef} aria-label={t("ps.aria", { name: displayName })}>
       <header className="lb-page-head">
         <BackButton label={t("lb.backAria")} onClick={onBack} />
+        <div className="lb-page-title">
+          <h1>{t("ps.title", { name: displayName })}</h1>
+        </div>
         <div className="lb-page-actions">
           <LanguageToggle />
           <ThemeToggle />
