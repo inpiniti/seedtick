@@ -1,4 +1,4 @@
-import { ChevronDown, MessageSquare, Moon, Settings, Sun } from "lucide-react";
+import { MessageSquare, Moon, Settings, Sun } from "lucide-react";
 import { setLocale, t, useLocale, type Locale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { playSfx } from "../motion/sfx";
@@ -44,10 +44,9 @@ export function SettingsMenu({ onOpenFeedback, onFeedbackIntent }: SettingsMenuP
           spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
         }
         aria-label={t("settings.title")}
+        title={t("settings.title")}
       >
         <Settings size={16} aria-hidden="true" />
-        <span>{t("settings.title")}</span>
-        <ChevronDown size={14} className="settings-trigger-chevron" aria-hidden="true" />
       </DropdownMenuTrigger>
 
       <DropdownMenuContent>

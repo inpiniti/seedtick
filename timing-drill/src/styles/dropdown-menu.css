@@ -9,9 +9,9 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  width: 32px;
   height: 32px;
-  padding: 0 10px;
+  padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -48,16 +48,6 @@
   border-color: var(--line-strong);
   background: var(--surface-2);
   color: var(--text);
-}
-
-.settings-trigger-chevron {
-  flex: 0 0 auto;
-  color: var(--muted);
-  transition: transform 0.15s ease;
-}
-
-.settings-trigger[data-popup-open] .settings-trigger-chevron {
-  transform: rotate(180deg);
 }
 
 /* Base UI Positioner/Popup: 팝업 본체는 Portal로 body에 렌더링되므로 z-index를 여기에 둔다. */
@@ -163,7 +153,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .settings-trigger,
-  .settings-trigger-chevron,
   .dropdown-menu-content {
     transition: none !important;
   }
