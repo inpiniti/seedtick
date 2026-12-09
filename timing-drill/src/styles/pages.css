@@ -675,6 +675,15 @@
   border-bottom: 1px solid var(--line);
 }
 
+.lb-page-title {
+  min-width: 0;
+}
+
+.lb-page-title h1 {
+  font-size: 20px;
+  font-weight: 700;
+}
+
 .lb-page-actions {
   display: flex;
   flex: 0 0 auto;
