@@ -1807,8 +1807,80 @@
 
 .ps-bars { display: flex; flex-direction: column; gap: 10px; }
 
-/* 같은 카드의 두 번째 막대 그룹(예: 국가 → 상황)은 한 덩어리로 붙지 않게 띄운다. */
-.ps-bars + .ps-bars { margin-top: 14px; }
+/* 라운드 DNA: 수익률/승률 기준 전환과 국가별·시장 상황별 구획.
+   카드 속 카드를 만들지 않고 구분선으로 나눠, 성질이 다른 두 축이 한 목록처럼 섞이지 않게 한다. */
+.ps-levelb-metric-toggle {
+  display: flex;
+  gap: 2px;
+  margin-top: 12px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.ps-levelb-metric-toggle > button {
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.ps-levelb-metric-toggle > button:hover {
+  color: var(--text);
+}
+
+.ps-levelb-metric-toggle > button:active {
+  transform: scale(0.98);
+}
+
+.ps-levelb-metric-toggle > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ps-levelb-metric-toggle > button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.ps-levelb-group {
+  margin-top: 16px;
+}
+
+.ps-levelb-group + .ps-levelb-group {
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ps-levelb-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ps-levelb-group-head h3 {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ps-levelb-group-head span {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
 
 .ps-bar-row {
   display: grid;

@@ -20,7 +20,7 @@ import {
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { getStatsVersion, readPlayerStatsCache, writePlayerStatsCache } from "../playerStatsCache";
 import { tierClass } from "../tier";
-import type { ChallengeYears, PlayerStatsResponse } from "../types";
+import type { ChallengeYears, PlayerGroupStat, PlayerStatsResponse } from "../types";
 import { BackButton } from "./BackButton";
 import { RankProfileCard } from "./RankProfileCard";
 import { SettingsMenu } from "./SettingsMenu";
@@ -33,6 +33,23 @@ interface PlayerStatsPageProps {
 }
 
 const YEAR_VALUES: (ChallengeYears | null)[] = [null, 1, 3, 5, 10];
+
+/** 라운드 DNA 막대를 그리는 기준. 수익률과 승률은 성질이 달라 한 막대에 섞지 않고 전환해서 본다. */
+type LevelBMetric = "return" | "winRate";
+
+function levelBMetricValue(group: PlayerGroupStat, metric: LevelBMetric): number {
+  return metric === "return" ? group.avg_pnl_pct : group.win_rate_pct;
+}
+
+/** 선택한 지표 내림차순으로 정렬한다. 동률이면 표본이 많은 쪽을 먼저 둔다. */
+function sortLevelBGroups(groups: PlayerGroupStat[], metric: LevelBMetric): PlayerGroupStat[] {
+  return [...groups].sort(
+    (a, b) =>
+      levelBMetricValue(b, metric) - levelBMetricValue(a, metric) ||
+      b.rounds - a.rounds ||
+      a.label.localeCompare(b.label),
+  );
+}
 
 function signedPoints(value: number, digits = 1): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
@@ -85,6 +102,7 @@ export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPag
   const [retryKey, setRetryKey] = useState(0);
   const handledRetryRef = useRef(retryKey);
   const [yearsOpen, setYearsOpen] = useState(false);
+  const [levelBMetric, setLevelBMetric] = useState<LevelBMetric>("return");
   const pageRef = useRef<HTMLElement | null>(null);
   const periodTriggerRef = useRef<HTMLButtonElement | null>(null);
   const periodSheetRef = useRef<HTMLElement | null>(null);
@@ -184,6 +202,33 @@ export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPag
   );
 
   const summary = data?.summary;
+
+  // 국가별과 시장 상황별은 후보축이 달라 따로 묶되, 막대 눈금은 두 그룹이 같은 스케일을 쓴다.
+  const levelBMarkets = data ? sortLevelBGroups(data.level_b.markets, levelBMetric) : [];
+  const levelBContexts = data ? sortLevelBGroups(data.level_b.contexts, levelBMetric) : [];
+  const levelBScaleMax = Math.max(
+    1,
+    ...[...levelBMarkets, ...levelBContexts].map((group) =>
+      Math.abs(levelBMetricValue(group, levelBMetric)),
+    ),
+  );
+  const levelBItems = (groups: PlayerGroupStat[]) =>
+    groups.map((group) => ({
+      label: playerGroupLabel(group.label),
+      value: levelBMetricValue(group, levelBMetric),
+      caption:
+        levelBMetric === "return"
+          ? t("ps.captionRounds", {
+              rounds: formatInteger(group.rounds),
+              pct: group.win_rate_pct.toFixed(0),
+            })
+          : t("ps.levelbCaptionWinRate", {
+              rounds: formatInteger(group.rounds),
+              ret: formatSignedPct(group.avg_pnl_pct, 1),
+            }),
+      negative: levelBMetric === "return" && group.avg_pnl_pct < 0,
+      unsigned: levelBMetric === "winRate",
+    }));
 
   const displayName = displayNickname(nickname);
 
@@ -473,28 +518,50 @@ export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPag
                       </strong>
                     </div>
                   </div>
-                  <BarCompareChart
-                    items={data.level_b.markets.slice(0, 6).map((group) => ({
-                      label: playerGroupLabel(group.label),
-                      value: group.avg_pnl_pct,
-                      caption: t("ps.captionRounds", {
-                        rounds: formatInteger(group.rounds),
-                        pct: group.win_rate_pct.toFixed(0),
-                      }),
-                      negative: group.avg_pnl_pct < 0,
-                    }))}
-                  />
-                  <BarCompareChart
-                    items={data.level_b.contexts.map((group) => ({
-                      label: playerGroupLabel(group.label),
-                      value: group.avg_pnl_pct,
-                      caption: t("ps.captionRounds", {
-                        rounds: formatInteger(group.rounds),
-                        pct: group.win_rate_pct.toFixed(0),
-                      }),
-                      negative: group.avg_pnl_pct < 0,
-                    }))}
-                  />
+                  <div
+                    className="ps-levelb-metric-toggle"
+                    role="group"
+                    aria-label={t("ps.levelbMetricAria")}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={levelBMetric === "return"}
+                      className={levelBMetric === "return" ? "active" : ""}
+                      onClick={() => setLevelBMetric("return")}
+                    >
+                      {t("ps.levelbMetricReturn")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={levelBMetric === "winRate"}
+                      className={levelBMetric === "winRate" ? "active" : ""}
+                      onClick={() => setLevelBMetric("winRate")}
+                    >
+                      {t("ps.levelbMetricWinRate")}
+                    </button>
+                  </div>
+                  {levelBMarkets.length > 0 && (
+                    <section className="ps-levelb-group" aria-label={t("ps.levelbMarketsTitle")}>
+                      <div className="ps-levelb-group-head">
+                        <h3>{t("ps.levelbMarketsTitle")}</h3>
+                        <span>
+                          {t("ps.levelbMarketsCount", {
+                            count: formatInteger(levelBMarkets.length),
+                          })}
+                        </span>
+                      </div>
+                      <BarCompareChart items={levelBItems(levelBMarkets)} scaleMax={levelBScaleMax} />
+                    </section>
+                  )}
+                  {levelBContexts.length > 0 && (
+                    <section className="ps-levelb-group" aria-label={t("ps.levelbContextsTitle")}>
+                      <div className="ps-levelb-group-head">
+                        <h3>{t("ps.levelbContextsTitle")}</h3>
+                        <span>{t("ps.levelbContextHint")}</span>
+                      </div>
+                      <BarCompareChart items={levelBItems(levelBContexts)} scaleMax={levelBScaleMax} />
+                    </section>
+                  )}
                 </div>
               )}
 

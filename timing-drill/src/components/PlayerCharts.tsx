@@ -66,14 +66,25 @@ export interface BarItem {
   value: number;
   caption?: string;
   negative?: boolean;
+  /** 부호 없이 표시한다 (승률처럼 항상 0 이상인 값). */
+  unsigned?: boolean;
 }
 
-export function BarCompareChart({ items, suffix = "%" }: { items: BarItem[]; suffix?: string }) {
+export function BarCompareChart({
+  items,
+  suffix = "%",
+  scaleMax,
+}: {
+  items: BarItem[];
+  suffix?: string;
+  /** 여러 차트가 같은 눈금을 쓰게 할 때 넣는다. */
+  scaleMax?: number;
+}) {
   useLocale();
   if (items.length === 0) {
     return <p className="ps-chart-empty">{t("charts.barsEmpty")}</p>;
   }
-  const max = Math.max(1, ...items.map((item) => Math.abs(nice(item.value))));
+  const max = Math.max(1, scaleMax ?? 0, ...items.map((item) => Math.abs(nice(item.value))));
   return (
     <div className="ps-bars" role="list">
       {items.map((item) => (
@@ -88,7 +99,9 @@ export function BarCompareChart({ items, suffix = "%" }: { items: BarItem[]; suf
             />
           </span>
           <span className="ps-bar-value">
-            {formatSignedPct(item.value, 1).replace("%", suffix)}
+            {item.unsigned
+              ? `${nice(item.value).toFixed(1)}${suffix}`
+              : formatSignedPct(item.value, 1).replace("%", suffix)}
             {item.caption && <small>{item.caption}</small>}
           </span>
         </div>
