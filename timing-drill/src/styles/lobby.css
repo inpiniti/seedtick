@@ -276,54 +276,115 @@
   border-top: 1px solid var(--line-soft);
 }
 
-/* 기간 2x2 선택 */
+/* 챌린지 기간 선택 — 설문형 라디오 카드 목록 */
 .years-select {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-}
-
-.years-select .sliding-pill {
-  border-radius: var(--radius-sm);
-  border-color: var(--line-strong);
-  background: var(--surface);
 }
 
 .year-option {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   color: var(--sub);
   text-align: left;
   cursor: pointer;
-  transition: color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .year-option:hover {
+  border-color: var(--line-strong);
   color: var(--text);
 }
 
 .year-option.selected {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--text);
 }
 
-.year-option strong {
-  font-size: 15px;
-  font-weight: 700;
+.year-radio {
+  position: relative;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  transition: border-color 0.15s ease;
 }
 
-.year-option span {
+.year-radio::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--text);
+  transform: scale(0);
+  transition: transform 0.15s ease;
+}
+
+.year-option.selected .year-radio {
+  border-color: var(--text);
+}
+
+.year-option.selected .year-radio::after {
+  transform: scale(1);
+}
+
+.year-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.year-option-text strong {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.year-option-text span {
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.year-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.year-option.selected .year-badge {
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
 .year-option:focus-visible {
@@ -504,8 +565,23 @@
     padding-top: 12px;
   }
 
+  /* 모바일에서는 설문 카드를 2열로 접어 높이 부담을 줄인다 */
+  .years-select {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .year-option {
+    gap: 8px;
     padding: 8px 10px;
+  }
+
+  .year-option-text strong {
+    font-size: 13px;
+  }
+
+  .year-badge {
+    display: none;
   }
 
   .lobby-cta {
@@ -528,5 +604,10 @@
 @media (prefers-reduced-motion: reduce) {
   .beat-preview i {
     animation: none !important;
+  }
+
+  .year-radio,
+  .year-radio::after {
+    transition: none;
   }
 }

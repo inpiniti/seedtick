@@ -50,9 +50,7 @@ export function LobbyView({
 }: LobbyViewProps) {
   useLocale();
   const lobbyRef = useRef<HTMLElement | null>(null);
-  const yearsSelectRef = useRef<HTMLDivElement | null>(null);
   const modeSelectRef = useRef<HTMLDivElement | null>(null);
-  const yearsPillRef = useSlidingIndicator(yearsSelectRef, ".year-option.selected", [selectedYears]);
   const modePillRef = useSlidingIndicator(modeSelectRef, ".mode-option.selected", [selectedMode]);
 
   useGSAP(
@@ -176,14 +174,8 @@ export function LobbyView({
                 })}
               </span>
             </div>
-            <div
-              className="years-select"
-              ref={yearsSelectRef}
-              role="radiogroup"
-              aria-label={t("lobby.periodAria")}
-            >
-              <span className="sliding-pill" ref={yearsPillRef} aria-hidden="true" />
-              {CHALLENGES.map((option) => (
+            <div className="years-select" role="radiogroup" aria-label={t("lobby.periodAria")}>
+              {CHALLENGES.map((option, index) => (
                 <button
                   key={option.value}
                   type="button"
@@ -195,8 +187,14 @@ export function LobbyView({
                     playSfx("tick");
                   }}
                 >
-                  <strong>{option.label}</strong>
-                  <span>{option.caption}</span>
+                  <span className="year-radio" aria-hidden="true" />
+                  <span className="year-option-text">
+                    <strong>{option.label}</strong>
+                    <span>{option.caption}</span>
+                  </span>
+                  <span className="year-badge" aria-hidden="true" translate="no">
+                    {String.fromCharCode(65 + index)}
+                  </span>
                 </button>
               ))}
             </div>
