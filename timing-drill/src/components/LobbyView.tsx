@@ -1,20 +1,12 @@
 import { useRef, type CSSProperties } from "react";
 import { MODE_BEAT_MS } from "../hooks/useDrillSession";
-import {
-  displayNickname,
-  formatInteger,
-  formatSignedPct,
-  formatYears,
-  t,
-  tierLabel,
-  useLocale,
-} from "../i18n";
+import { formatInteger, formatSignedPct, formatYears, t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
 import { useSlidingIndicator } from "../motion/useSlidingIndicator";
-import { targetDays, tierClass } from "../tier";
-import type { BenchmarkInfo, ChallengeYears, RankProfile, TimingMode } from "../types";
+import { targetDays } from "../tier";
+import type { BenchmarkInfo, ChallengeYears, TimingMode } from "../types";
 import { LobbyChartPreview } from "./LobbyChartPreview";
 
 interface LobbyViewProps {
@@ -27,14 +19,10 @@ interface LobbyViewProps {
   gameOver: boolean;
   cumulativeDays: number;
   totalTargetDays: number;
-  rankProfile: RankProfile | null;
-  onOpenRankProfile: () => void;
   onResume: () => void;
   onStartNew: () => void;
   /** 시작 버튼에 의도가 감지되면 아레나 청크를 미리 불러온다. */
   onStartIntent?: () => void;
-  /** 랭크 칩에 의도가 감지되면 랭크 모달 청크를 미리 불러온다. */
-  onRankProfileIntent?: () => void;
 }
 
 export function LobbyView({
@@ -47,12 +35,9 @@ export function LobbyView({
   gameOver,
   cumulativeDays,
   totalTargetDays,
-  rankProfile,
-  onOpenRankProfile,
   onResume,
   onStartNew,
   onStartIntent,
-  onRankProfileIntent,
 }: LobbyViewProps) {
   useLocale();
   const lobbyRef = useRef<HTMLElement | null>(null);
@@ -146,32 +131,6 @@ export function LobbyView({
 
       <div className="lobby-side">
       <div className="lobby-console lobby-anim">
-        <button
-          type="button"
-          className="lobby-rank-chip"
-          onClick={onOpenRankProfile}
-          onMouseEnter={onRankProfileIntent}
-          onFocus={onRankProfileIntent}
-          aria-haspopup="dialog"
-        >
-          <span className="lobby-rank-chip-label">{t("tier.chipLabel")}</span>
-          {rankProfile?.registered ? (
-            <span className="lobby-rank-chip-main">
-              <span className={`tier-badge ${tierClass(rankProfile.tier)}`}>
-                {tierLabel(rankProfile.tier)}
-              </span>
-              <strong>{displayNickname(rankProfile.nickname ?? "")}</strong>
-              <span className="lobby-rank-chip-lp" translate="no">
-                {formatInteger(rankProfile.lp_in_tier)} LP
-              </span>
-            </span>
-          ) : (
-            <span className="lobby-rank-chip-empty">{t("tier.chipEmpty")}</span>
-          )}
-          <span className="lobby-rank-chip-more" aria-hidden="true">
-            ›
-          </span>
-        </button>
         <div className="lobby-options">
           <section className="lobby-group lobby-group-period">
             <div className="lobby-group-head">

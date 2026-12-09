@@ -312,6 +312,41 @@
   outline-offset: 2px;
 }
 
+/* 내 티어 뱃지: 내비 바 맨 왼쪽에 뱃지만 두고, 클릭하면 랭크 상세를 연다.
+   모바일 풀폭 내비에서는 auto margin으로 왼쪽 끝에 붙고, 나머지 링크는 오른쪽 줄에 남는다. */
+.topbar-tier {
+  margin-right: auto;
+}
+
+.topbar-tier-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  min-height: 32px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.topbar-tier-badge:hover .tier-badge {
+  filter: brightness(1.07);
+}
+
+.topbar-tier-badge:active {
+  transform: scale(0.96);
+}
+
+.topbar-tier-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* 챌린지 진행률: 탑바 하단 경계선과 통합된 2px 라인 */
 .game-progress {
   position: absolute;
@@ -403,6 +438,10 @@
     min-height: 30px;
     padding: 0 8px;
     font-size: 12px;
+  }
+
+  .topbar-tier-badge {
+    min-height: 30px;
   }
 
   .workspace-body {

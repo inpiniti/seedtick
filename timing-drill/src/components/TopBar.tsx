@@ -1,10 +1,11 @@
 import { useEffect, useRef, type MouseEvent } from "react";
 import { krw, signedPct } from "../hooks/useDrillSession";
-import { formatDays, t, useLocale } from "../i18n";
+import { formatDays, t, tierLabel, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import { useOdometer } from "../motion/useOdometer";
-import type { ChallengeYears } from "../types";
+import { tierClass } from "../tier";
+import type { ChallengeYears, RankProfile } from "../types";
 import { BackButton } from "./BackButton";
 import { LanguageToggle } from "./LanguageToggle";
 import { ThemeToggle } from "./ThemeToggle";
@@ -23,10 +24,13 @@ interface TopBarProps {
   onOpenLeaderboard: (event: MouseEvent<HTMLAnchorElement>) => void;
   onOpenReplay: (event: MouseEvent<HTMLAnchorElement>) => void;
   onOpenFeedback: () => void;
+  onOpenRankProfile: () => void;
+  rankProfile: RankProfile | null;
   /** 네비 의도를 감지하면 해당 페이지·모달 청크를 미리 불러온다. */
   onLeaderboardIntent?: () => void;
   onReplayIntent?: () => void;
   onFeedbackIntent?: () => void;
+  onRankProfileIntent?: () => void;
 }
 
 export function TopBar({
@@ -43,9 +47,12 @@ export function TopBar({
   onOpenLeaderboard,
   onOpenReplay,
   onOpenFeedback,
+  onOpenRankProfile,
+  rankProfile,
   onLeaderboardIntent,
   onReplayIntent,
   onFeedbackIntent,
+  onRankProfileIntent,
 }: TopBarProps) {
   useLocale();
   const capitalValueRef = useOdometer(capitalKrw, krw);
@@ -159,6 +166,38 @@ export function TopBar({
         </div>
 
         <nav className="topbar-nav" aria-label={t("topbar.navAria")}>
+          {rankProfile?.registered ? (
+            <button
+              type="button"
+              className="topbar-tier topbar-tier-badge"
+              onPointerDown={(event) =>
+                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
+              }
+              onMouseEnter={onRankProfileIntent}
+              onFocus={onRankProfileIntent}
+              onClick={onOpenRankProfile}
+              aria-haspopup="dialog"
+              aria-label={t("tier.chipLabel")}
+            >
+              <span className={`tier-badge ${tierClass(rankProfile.tier)}`}>
+                {tierLabel(rankProfile.tier)}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nav-link topbar-tier"
+              onPointerDown={(event) =>
+                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
+              }
+              onMouseEnter={onRankProfileIntent}
+              onFocus={onRankProfileIntent}
+              onClick={onOpenRankProfile}
+              aria-haspopup="dialog"
+            >
+              {t("tier.chipLabel")}
+            </button>
+          )}
           <a
             href="/leaderboard"
             className="nav-link"

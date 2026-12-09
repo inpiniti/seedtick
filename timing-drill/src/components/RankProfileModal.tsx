@@ -12,7 +12,7 @@ interface RankProfileModalProps {
 }
 
 /**
- * 로비의 티어 칩에서 여는 랭크 상세 팝업.
+ * 상단바의 티어 뱃지에서 여는 랭크 상세 팝업.
  * 상세 카드가 로비 레이아웃을 밀어내지 않도록 이 팝업 안에서만 크게 보여준다.
  */
 export function RankProfileModal({ open, profile, onClose, onRecover }: RankProfileModalProps) {

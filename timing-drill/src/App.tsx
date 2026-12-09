@@ -479,9 +479,12 @@ export default function App() {
               onOpenLeaderboard={nav.openLeaderboard}
               onOpenReplay={nav.openReplay}
               onOpenFeedback={openFeedback}
+              onOpenRankProfile={openRankProfile}
+              rankProfile={session.rankProfile}
               onLeaderboardIntent={preloadLeaderboardPage}
               onReplayIntent={preloadReplayPage}
               onFeedbackIntent={preloadFeedbackModal}
+              onRankProfileIntent={preloadRankProfileModal}
             />
 
             <div id="main-content" className="workspace-body">
@@ -544,12 +547,9 @@ export default function App() {
                       gameOver={session.gameOver}
                       cumulativeDays={session.cumulativeDays}
                       totalTargetDays={session.totalTargetDays}
-                      rankProfile={session.rankProfile}
-                      onOpenRankProfile={openRankProfile}
                       onResume={() => void session.launchRound(session.gameSession, session.capitalKrw)}
                       onStartNew={() => void session.startNewGame()}
                       onStartIntent={preloadArenaWorkspace}
-                      onRankProfileIntent={preloadRankProfileModal}
                     />
                   )}
 

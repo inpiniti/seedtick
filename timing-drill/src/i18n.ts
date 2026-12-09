@@ -211,7 +211,6 @@ const en = {
   "tier.heading": "My cumulative tier",
   "tier.headingStats": "Cumulative tier",
   "tier.chipLabel": "My tier",
-  "tier.chipEmpty": "Register a nickname after a run to start building it",
   "tier.modalTitle": "My tier",
   "tier.modalDescRegistered": "Your tier and record follow the nickname linked to this device.",
   "tier.modalDescUnregistered":
@@ -809,7 +808,6 @@ const ko: Record<MessageKey, string> = {
   "tier.heading": "내 누적 티어",
   "tier.headingStats": "누적 티어",
   "tier.chipLabel": "내 티어",
-  "tier.chipEmpty": "완주 후 닉네임을 등록하면 쌓여요",
   "tier.modalTitle": "내 티어",
   "tier.modalDescRegistered": "티어와 전적은 이 기기에 연결된 닉네임을 따라가요.",
   "tier.modalDescUnregistered":
