@@ -198,6 +198,9 @@ export function LeaderboardPage({
     <section className="lb-page" ref={pageRef} aria-label={t("lb.aria")}>
       <header className="lb-page-head">
         <BackButton label={t("lb.backAria")} onClick={onBack} />
+        <div className="lb-page-title">
+          <h1>{t("lb.title")}</h1>
+        </div>
         <div className="lb-page-actions">
           <LanguageToggle />
           <ThemeToggle />

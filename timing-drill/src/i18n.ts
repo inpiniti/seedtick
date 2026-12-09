@@ -386,6 +386,7 @@ const en = {
 
   "lb.aria": "Timing Drill leaderboard",
   "lb.backAria": "Back to previous screen",
+  "lb.title": "Leaderboard",
   "lb.searchPlaceholder": "View stats by nickname",
   "lb.searchAria": "Search nickname",
   "lb.viewStats": "View stats",
@@ -980,6 +981,7 @@ const ko: Record<MessageKey, string> = {
 
   "lb.aria": "타이밍 드릴 순위표",
   "lb.backAria": "이전 화면으로 돌아가기",
+  "lb.title": "순위표",
   "lb.searchPlaceholder": "닉네임으로 통계 보기",
   "lb.searchAria": "닉네임 검색",
   "lb.viewStats": "통계 보기",
