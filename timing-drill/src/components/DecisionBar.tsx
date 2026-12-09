@@ -1,4 +1,4 @@
-import { useEffect, useRef, type PointerEvent } from "react";
+import { memo, useEffect, useRef, type PointerEvent } from "react";
 import { t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
@@ -16,7 +16,7 @@ interface DecisionBarProps {
   onAdvance: () => void;
 }
 
-export function DecisionBar({
+export const DecisionBar = memo(function DecisionBar({
   status,
   busy,
   disabled = false,
@@ -121,4 +121,4 @@ export function DecisionBar({
       </div>
     </section>
   );
-}
+});

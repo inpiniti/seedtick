@@ -31,6 +31,10 @@ interface LobbyViewProps {
   onOpenRankProfile: () => void;
   onResume: () => void;
   onStartNew: () => void;
+  /** 시작 버튼에 의도가 감지되면 아레나 청크를 미리 불러온다. */
+  onStartIntent?: () => void;
+  /** 랭크 칩에 의도가 감지되면 랭크 모달 청크를 미리 불러온다. */
+  onRankProfileIntent?: () => void;
 }
 
 export function LobbyView({
@@ -47,6 +51,8 @@ export function LobbyView({
   onOpenRankProfile,
   onResume,
   onStartNew,
+  onStartIntent,
+  onRankProfileIntent,
 }: LobbyViewProps) {
   useLocale();
   const lobbyRef = useRef<HTMLElement | null>(null);
@@ -144,6 +150,8 @@ export function LobbyView({
           type="button"
           className="lobby-rank-chip"
           onClick={onOpenRankProfile}
+          onMouseEnter={onRankProfileIntent}
+          onFocus={onRankProfileIntent}
           aria-haspopup="dialog"
         >
           <span className="lobby-rank-chip-label">{t("tier.chipLabel")}</span>
@@ -251,9 +259,12 @@ export function LobbyView({
             <button
               type="button"
               className="action-button primary start-button"
-              onPointerDown={(event) =>
-                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
-              }
+              onPointerDown={(event) => {
+                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
+                onStartIntent?.();
+              }}
+              onMouseEnter={onStartIntent}
+              onFocus={onStartIntent}
               onClick={onResume}
             >
               {t("lobby.resume", {
@@ -265,9 +276,12 @@ export function LobbyView({
           <button
             type="button"
             className={`action-button ${inProgress ? "secondary" : "primary"} start-button`}
-            onPointerDown={(event) =>
-              spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
-            }
+            onPointerDown={(event) => {
+              spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
+              onStartIntent?.();
+            }}
+            onMouseEnter={onStartIntent}
+            onFocus={onStartIntent}
             onClick={onStartNew}
           >
             {dynamicCtaLabel}

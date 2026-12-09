@@ -1,8 +1,13 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import { SharedResultPage } from "./components/SharedResultPage";
 import { ThemeProvider } from "./components/ThemeProvider";
+
+// 공유 결과 화면은 일반 방문자에게 필요 없으므로 해당 경로일 때만 불러온다.
+// 앱 본체는 정적 import로 유지해 첫 화면 청크 워터폴을 만들지 않는다.
+const SharedResultPage = lazy(() =>
+  import("./components/SharedResultPage").then((module) => ({ default: module.SharedResultPage })),
+);
 import { preventMobileZoom } from "./preventZoom";
 import "./styles/tokens.css";
 import "./styles/base.css";
@@ -21,7 +26,11 @@ if (rootElement) {
   const isSharedResult = path === "/r";
   createRoot(rootElement).render(
     <StrictMode>
-      <ThemeProvider>{isSharedResult ? <SharedResultPage /> : <App />}</ThemeProvider>
+      <ThemeProvider>
+        <Suspense fallback={null}>
+          {isSharedResult ? <SharedResultPage /> : <App />}
+        </Suspense>
+      </ThemeProvider>
     </StrictMode>,
   );
 }

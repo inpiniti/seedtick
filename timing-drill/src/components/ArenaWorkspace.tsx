@@ -101,6 +101,23 @@ export function ArenaWorkspace({
   const stockNameRef = useRef<HTMLSpanElement | null>(null);
   const glitchTimerRef = useRef<number | null>(null);
   const sheenTimerRef = useRef<number | null>(null);
+  // 부모 콜백 참조는 봉 틱마다 바뀌므로 ref 경유 안정 콜백으로 넘겨 DecisionBar memo를 살린다.
+  const decideRef = useRef(onDecide);
+  decideRef.current = onDecide;
+  const advanceRef = useRef(onAdvance);
+  advanceRef.current = onAdvance;
+  const stableDecide = useCallback((action: UserAction) => {
+    decideRef.current(action);
+  }, []);
+  const stableAdvance = useCallback(() => {
+    advanceRef.current();
+  }, []);
+  const handleBridge = useCallback(
+    (bridge: ChartBridge | null) => {
+      chartBridgeRef.current = bridge;
+    },
+    [chartBridgeRef],
+  );
 
   const holding = phase === "long";
   const revealed = phase === "revealed";
@@ -261,14 +278,27 @@ export function ArenaWorkspace({
       : 0;
   const holdingKrw = holding ? (capitalKrw * holdingPct) / 100 : 0;
   const hudTone = holdingPct > 0 ? "up" : holdingPct < 0 ? "down" : "";
-  const hudProps = {
-    pnlPct: holdingPct,
-    pnlKrw: holdingKrw,
-    holdingBars: view?.elapsed_bars ?? 0,
-    remainingBars: view?.remaining_bars ?? null,
-    beatMs: MODE_BEAT_MS[round.mode ?? selectedMode],
-    paused,
-  };
+  const beatMs = MODE_BEAT_MS[round.mode ?? selectedMode];
+  const hudProps = useMemo(
+    () => ({
+      pnlPct: holdingPct,
+      pnlKrw: holdingKrw,
+      holdingBars: view?.elapsed_bars ?? 0,
+      remainingBars: view?.remaining_bars ?? null,
+      beatMs,
+      paused,
+    }),
+    [holdingPct, holdingKrw, view?.elapsed_bars, view?.remaining_bars, beatMs, paused],
+  );
+  const fxActive = phase === "playing" || phase === "long";
+  const chartOverlay = useMemo(
+    () => <ChartFxOverlay bridgeRef={chartBridgeRef} fx={fx} active={fxActive} tone={hudTone} />,
+    [chartBridgeRef, fx, fxActive, hudTone],
+  );
+  const toolbarHud = useMemo(
+    () => (isDesktop ? null : <LiveHud {...hudProps} active={holding} />),
+    [isDesktop, hudProps, holding],
+  );
 
   const activeMode = round.mode ?? selectedMode;
   const showBeatCharge =
@@ -365,18 +395,9 @@ export function ArenaWorkspace({
             pauseBusy={pauseBusy}
             onTogglePause={onTogglePause}
             streaming={isStreaming}
-            onBridge={(bridge) => {
-              chartBridgeRef.current = bridge;
-            }}
-            toolbarStatus={isDesktop ? null : <LiveHud {...hudProps} active={holding} />}
-            overlay={
-              <ChartFxOverlay
-                bridgeRef={chartBridgeRef}
-                fx={fx}
-                active={phase === "playing" || phase === "long"}
-                tone={hudTone}
-              />
-            }
+            onBridge={handleBridge}
+            toolbarStatus={toolbarHud}
+            overlay={chartOverlay}
           />
         </section>
       </div>
@@ -401,8 +422,8 @@ export function ArenaWorkspace({
               paused={paused}
               slippagePct={slippagePct}
               mode={round.mode}
-              onDecide={onDecide}
-              onAdvance={onAdvance}
+              onDecide={stableDecide}
+              onAdvance={stableAdvance}
             />
           </>
         )}

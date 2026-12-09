@@ -1,15 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArenaWorkspace } from "./components/ArenaWorkspace";
-import { FeedbackModal } from "./components/FeedbackModal";
-import { FinishPanel } from "./components/FinishPanel";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { KineticCutin } from "./components/KineticCutin";
-import { LeaderboardPage } from "./components/LeaderboardPage";
 import { LobbyView } from "./components/LobbyView";
 import { MatchmakingShutter } from "./components/MatchmakingShutter";
-import { NicknamePromptModal } from "./components/NicknamePromptModal";
-import { PlayerStatsPage } from "./components/PlayerStatsPage";
-import { RankProfileModal } from "./components/RankProfileModal";
-import { ReplayPage } from "./components/ReplayPage";
 import { TopBar } from "./components/TopBar";
 import { t, useLocale } from "./i18n";
 import { useDrillHotkeys } from "./hooks/useDrillHotkeys";
@@ -20,10 +12,93 @@ import type { ChartBridge } from "./motion/types";
 import { useSlidingIndicator } from "./motion/useSlidingIndicator";
 import { useMediaQuery } from "./useMediaQuery";
 
+// 첫 화면(로비)에서 필요 없는 화면은 필요해질 때만 불러온다. 차트 라이브러리가 포함된
+// 아레나는 시작 의도·유휴 시간에 미리 불러와 클릭 후 로딩이 드러나지 않게 한다.
+const ArenaWorkspace = lazy(() =>
+  import("./components/ArenaWorkspace").then((module) => ({ default: module.ArenaWorkspace })),
+);
+const FeedbackModal = lazy(() =>
+  import("./components/FeedbackModal").then((module) => ({ default: module.FeedbackModal })),
+);
+const FinishPanel = lazy(() =>
+  import("./components/FinishPanel").then((module) => ({ default: module.FinishPanel })),
+);
+const LeaderboardPage = lazy(() =>
+  import("./components/LeaderboardPage").then((module) => ({ default: module.LeaderboardPage })),
+);
+const NicknamePromptModal = lazy(() =>
+  import("./components/NicknamePromptModal").then((module) => ({
+    default: module.NicknamePromptModal,
+  })),
+);
+const PlayerStatsPage = lazy(() =>
+  import("./components/PlayerStatsPage").then((module) => ({ default: module.PlayerStatsPage })),
+);
+const RankProfileModal = lazy(() =>
+  import("./components/RankProfileModal").then((module) => ({ default: module.RankProfileModal })),
+);
+const ReplayPage = lazy(() =>
+  import("./components/ReplayPage").then((module) => ({ default: module.ReplayPage })),
+);
+
+const preloadArenaWorkspace = () => {
+  void import("./components/ArenaWorkspace");
+};
+const preloadFeedbackModal = () => {
+  void import("./components/FeedbackModal");
+};
+const preloadFinishPanel = () => {
+  void import("./components/FinishPanel");
+};
+const preloadLeaderboardPage = () => {
+  void import("./components/LeaderboardPage");
+};
+const preloadNicknamePromptModal = () => {
+  void import("./components/NicknamePromptModal");
+};
+const preloadRankProfileModal = () => {
+  void import("./components/RankProfileModal");
+};
+const preloadReplayPage = () => {
+  void import("./components/ReplayPage");
+};
+
+/** 청크 로드 실패(stale 인덱스 캐시 등) 시 백지가 되지 않도록 한 번만 새로고침한다. */
+class LazyChunkBoundary extends Component<
+  { children: ReactNode; fallback: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    if (!/chunk|dynamically imported|module/i.test(message)) return;
+    try {
+      const key = "timing-drill:chunk-reload";
+      if (!window.sessionStorage.getItem(key)) {
+        window.sessionStorage.setItem(key, "1");
+        window.location.reload();
+      }
+    } catch {
+      // storage를 쓸 수 없는 환경에서는 폴백 표시만 유지한다.
+    }
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
 export default function App() {
   const locale = useLocale();
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  // 종료 애니메이션을 위해 피드백 모달은 한 번 열린 뒤로는 마운트를 유지한다.
+  const [feedbackMounted, setFeedbackMounted] = useState(false);
   const [nicknamePromptOpen, setNicknamePromptOpen] = useState(false);
   const [nicknamePromptMode, setNicknamePromptMode] = useState<"register" | "recover">("register");
   const [rankProfileOpen, setRankProfileOpen] = useState(false);
@@ -31,6 +106,7 @@ export default function App() {
 
   const rootRef = useRef<HTMLElement | null>(null);
   const spotlightRef = useRef<HTMLDivElement | null>(null);
+  const spotlightCoreRef = useRef<HTMLDivElement | null>(null);
   const chartCardRef = useRef<HTMLElement | null>(null);
   const finishStepsRef = useRef<HTMLDivElement | null>(null);
   const chartBridgeRef = useRef<ChartBridge | null>(null);
@@ -54,7 +130,8 @@ export default function App() {
     if (typeof window === "undefined" || prefersReducedMotion()) return;
     if (!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) return;
     const spot = spotlightRef.current;
-    if (!spot) return;
+    const core = spotlightCoreRef.current;
+    if (!spot || !core) return;
 
     let targetX = window.innerWidth * 0.5;
     let targetY = window.innerHeight * 0.35;
@@ -62,13 +139,15 @@ export default function App() {
     let curY = targetY;
     let raf = 0;
 
+    // 배경 변수 갱신은 매 프레임 전체 화면 리페인트를 유발하므로 그라데이션 레이어를 transform으로 옮긴다.
+    core.style.transform = `translate3d(${(curX - 460).toFixed(1)}px, ${(curY - 460).toFixed(1)}px, 0)`;
+
     const step = () => {
       const dx = targetX - curX;
       const dy = targetY - curY;
       curX += dx * 0.14;
       curY += dy * 0.14;
-      spot.style.setProperty("--mx", `${curX.toFixed(1)}px`);
-      spot.style.setProperty("--my", `${curY.toFixed(1)}px`);
+      core.style.transform = `translate3d(${(curX - 460).toFixed(1)}px, ${(curY - 460).toFixed(1)}px, 0)`;
       if (Math.abs(dx) > 0.4 || Math.abs(dy) > 0.4) {
         raf = window.requestAnimationFrame(step);
       } else {
@@ -93,6 +172,17 @@ export default function App() {
       document.removeEventListener("mouseleave", onLeave);
       if (raf) window.cancelAnimationFrame(raf);
     };
+  }, []);
+
+  // 로비에서 유휴 시간이 생기면 아레나 청크를 먼저 받아 둔다. 시작 클릭 시점의 로딩을 줄인다.
+  useEffect(() => {
+    const preload = () => preloadArenaWorkspace();
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(preload, { timeout: 4000 });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timer = window.setTimeout(preload, 2500);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 최초 마운트 시 헤더 타이틀 마스크 리빌
@@ -165,6 +255,11 @@ export default function App() {
 
   const closeRankProfile = useCallback(() => setRankProfileOpen(false), []);
 
+  const openFeedback = useCallback(() => {
+    setFeedbackMounted(true);
+    setFeedbackOpen(true);
+  }, []);
+
   const recoverFromRankProfile = useCallback(() => {
     setRankProfileOpen(false);
     openNicknameRecovery();
@@ -214,6 +309,13 @@ export default function App() {
       );
     }
   }, [showFinishFlow, setFinishStep, triggerChallengeCompleteCutin]);
+
+  // 완주 흐름이 시작되면 결과 패널과 닉네임 모달 청크를 결과 탭을 누르기 전에 받아 둔다.
+  useEffect(() => {
+    if (!showFinishFlow) return;
+    preloadFinishPanel();
+    preloadNicknamePromptModal();
+  }, [showFinishFlow]);
 
   useEffect(() => {
     if (isFinishResultStep && !tierSfxPlayedRef.current) {
@@ -300,39 +402,61 @@ export default function App() {
     .filter(Boolean)
     .join(" ");
 
+  const pageFallback = (
+    <section className="skeleton-card" aria-label={t("app.loadingAria")}>
+      <div className="skeleton-line short" />
+      <div className="skeleton-chart" />
+      <p className="loading-note">{t("app.loadingNote")}</p>
+    </section>
+  );
+
   return (
     <main className={appClasses} ref={rootRef}>
       <a className="skip-link" href="#main-content">
         {t("app.skip")}
       </a>
       <div className="cockpit-ambient" aria-hidden="true">
-        <div className="cockpit-spotlight" ref={spotlightRef} />
+        <div className="cockpit-spotlight" ref={spotlightRef}>
+          <div className="cockpit-spotlight-core" ref={spotlightCoreRef} />
+        </div>
         <div className="cockpit-scanline" />
       </div>
 
       <div className="app-shell">
         {nav.activePage === "replay" ? (
           <div id="main-content" className="workspace-body">
-            <ReplayPage records={session.replays} onBack={nav.closeReplay} />
+            <LazyChunkBoundary fallback={pageFallback}>
+              <Suspense fallback={pageFallback}>
+                <ReplayPage records={session.replays} onBack={nav.closeReplay} />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         ) : nav.activePage === "leaderboard" ? (
           <div id="main-content" className="workspace-body">
-            <LeaderboardPage
-              initialYears={session.years}
-              gameId={session.leaderboardGameId}
-              myNickname={session.nickname}
-              onBack={nav.closeLeaderboard}
-              onPlayerStats={nav.openPlayerStats}
-            />
+            <LazyChunkBoundary fallback={pageFallback}>
+              <Suspense fallback={pageFallback}>
+                <LeaderboardPage
+                  initialYears={session.years}
+                  gameId={session.leaderboardGameId}
+                  myNickname={session.nickname}
+                  onBack={nav.closeLeaderboard}
+                  onPlayerStats={nav.openPlayerStats}
+                />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         ) : nav.activePage === "player" ? (
           <div id="main-content" className="workspace-body">
-            <PlayerStatsPage
-              nickname={nav.playerNickname}
-              myNickname={session.nickname}
-              onBack={nav.closePlayerStats}
-              onNavigate={nav.openPlayerStats}
-            />
+            <LazyChunkBoundary fallback={pageFallback}>
+              <Suspense fallback={pageFallback}>
+                <PlayerStatsPage
+                  nickname={nav.playerNickname}
+                  myNickname={session.nickname}
+                  onBack={nav.closePlayerStats}
+                  onNavigate={nav.openPlayerStats}
+                />
+              </Suspense>
+            </LazyChunkBoundary>
           </div>
         ) : (
           <>
@@ -354,7 +478,10 @@ export default function App() {
               onHome={session.goHome}
               onOpenLeaderboard={nav.openLeaderboard}
               onOpenReplay={nav.openReplay}
-              onOpenFeedback={() => setFeedbackOpen(true)}
+              onOpenFeedback={openFeedback}
+              onLeaderboardIntent={preloadLeaderboardPage}
+              onReplayIntent={preloadReplayPage}
+              onFeedbackIntent={preloadFeedbackModal}
             />
 
             <div id="main-content" className="workspace-body">
@@ -421,6 +548,8 @@ export default function App() {
                       onOpenRankProfile={openRankProfile}
                       onResume={() => void session.launchRound(session.gameSession, session.capitalKrw)}
                       onStartNew={() => void session.startNewGame()}
+                      onStartIntent={preloadArenaWorkspace}
+                      onRankProfileIntent={preloadRankProfileModal}
                     />
                   )}
 
@@ -482,7 +611,9 @@ export default function App() {
 
                       {isFinishResultStep && session.result ? (
                         <div className="action-slot is-finish-result" aria-live="polite">
-                          <FinishPanel
+                          <LazyChunkBoundary fallback={pageFallback}>
+                            <Suspense fallback={pageFallback}>
+                              <FinishPanel
                             years={session.years}
                             record={session.record}
                             rankProfile={session.rankProfile}
@@ -501,10 +632,14 @@ export default function App() {
                             onLeaderboard={() => nav.openLeaderboard()}
                             onPlayerStats={() => nav.openPlayerStats(session.nickname)}
                             onRestart={() => void session.startNewGame()}
-                          />
+                              />
+                            </Suspense>
+                          </LazyChunkBoundary>
                         </div>
                       ) : (
-                        <ArenaWorkspace
+                        <LazyChunkBoundary fallback={pageFallback}>
+                          <Suspense fallback={pageFallback}>
+                            <ArenaWorkspace
                           round={session.round}
                           view={session.view}
                           bars={session.bars}
@@ -540,7 +675,9 @@ export default function App() {
                             else void session.startRound();
                           }}
                           onRestart={() => void session.startNewGame()}
-                        />
+                            />
+                          </Suspense>
+                        </LazyChunkBoundary>
                       )}
                     </>
                   )}
@@ -566,33 +703,51 @@ export default function App() {
           onOpen={handleShutterOpen}
         />
 
-        <RankProfileModal
-          open={rankProfileOpen}
-          profile={session.rankProfile}
-          onClose={closeRankProfile}
-          onRecover={recoverFromRankProfile}
-        />
+        {rankProfileOpen && (
+          <LazyChunkBoundary fallback={null}>
+            <Suspense fallback={null}>
+              <RankProfileModal
+                open={rankProfileOpen}
+                profile={session.rankProfile}
+                onClose={closeRankProfile}
+                onRecover={recoverFromRankProfile}
+              />
+            </Suspense>
+          </LazyChunkBoundary>
+        )}
 
-        <NicknamePromptModal
-          open={nicknamePromptOpen}
-          mode={nicknamePromptMode}
-          pendingPreview={pendingTierPreview}
-          busy={session.recordBusy}
-          error={session.recordError}
-          onClose={closeNicknamePrompt}
-          onRegister={session.handlePatchNickname}
-          onProfileChanged={session.refreshRankProfile}
-        />
+        {nicknamePromptOpen && (
+          <LazyChunkBoundary fallback={null}>
+            <Suspense fallback={null}>
+              <NicknamePromptModal
+                open={nicknamePromptOpen}
+                mode={nicknamePromptMode}
+                pendingPreview={pendingTierPreview}
+                busy={session.recordBusy}
+                error={session.recordError}
+                onClose={closeNicknamePrompt}
+                onRegister={session.handlePatchNickname}
+                onProfileChanged={session.refreshRankProfile}
+              />
+            </Suspense>
+          </LazyChunkBoundary>
+        )}
 
-        <FeedbackModal
-          open={feedbackOpen}
-          onClose={() => setFeedbackOpen(false)}
-          phase={session.phase}
-          years={session.selectedYears}
-          mode={session.selectedMode}
-          roundId={session.round?.round_id ?? null}
-          nickname={session.nickname}
-        />
+        {feedbackMounted && (
+          <LazyChunkBoundary fallback={null}>
+            <Suspense fallback={null}>
+              <FeedbackModal
+                open={feedbackOpen}
+                onClose={() => setFeedbackOpen(false)}
+                phase={session.phase}
+                years={session.selectedYears}
+                mode={session.selectedMode}
+                roundId={session.round?.round_id ?? null}
+                nickname={session.nickname}
+              />
+            </Suspense>
+          </LazyChunkBoundary>
+        )}
       </div>
     </main>
   );

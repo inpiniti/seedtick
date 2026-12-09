@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import type { EquityPoint } from "../analytics";
 import { actionLabel, formatDays, formatSignedPct, t, useLocale } from "../i18n";
 import { gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
@@ -20,7 +20,7 @@ function signedPct(value: number): string {
   return formatSignedPct(value);
 }
 
-export function SessionTracker({
+export const SessionTracker = memo(function SessionTracker({
   equityCurve,
   history,
   winRatePct,
@@ -166,4 +166,4 @@ export function SessionTracker({
       </div>
     </section>
   );
-}
+});

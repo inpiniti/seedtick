@@ -22,6 +22,10 @@ interface TopBarProps {
   onOpenLeaderboard: (event: MouseEvent<HTMLAnchorElement>) => void;
   onOpenReplay: (event: MouseEvent<HTMLAnchorElement>) => void;
   onOpenFeedback: () => void;
+  /** 네비 의도를 감지하면 해당 페이지·모달 청크를 미리 불러온다. */
+  onLeaderboardIntent?: () => void;
+  onReplayIntent?: () => void;
+  onFeedbackIntent?: () => void;
 }
 
 export function TopBar({
@@ -38,6 +42,9 @@ export function TopBar({
   onOpenLeaderboard,
   onOpenReplay,
   onOpenFeedback,
+  onLeaderboardIntent,
+  onReplayIntent,
+  onFeedbackIntent,
 }: TopBarProps) {
   useLocale();
   const capitalValueRef = useOdometer(capitalKrw, krw);
@@ -154,6 +161,8 @@ export function TopBar({
             onPointerDown={(event) =>
               spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
             }
+            onMouseEnter={onLeaderboardIntent}
+            onFocus={onLeaderboardIntent}
             onClick={onOpenLeaderboard}
           >
             {t("topbar.leaderboard")}
@@ -164,6 +173,8 @@ export function TopBar({
             onPointerDown={(event) =>
               spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
             }
+            onMouseEnter={onReplayIntent}
+            onFocus={onReplayIntent}
             onClick={onOpenReplay}
           >
             {t("topbar.replay")}
@@ -174,6 +185,8 @@ export function TopBar({
             onPointerDown={(event) =>
               spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
             }
+            onMouseEnter={onFeedbackIntent}
+            onFocus={onFeedbackIntent}
             onClick={onOpenFeedback}
           >
             {t("topbar.feedback")}

@@ -27,6 +27,8 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
   const beaconRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    // 비활성 상태에서는 비콘 자체가 렌더링되지 않으므로 rAF 루프도 돌리지 않는다.
+    if (!active) return;
     let frame = 0;
     let raf = 0;
     const tick = () => {
@@ -48,7 +50,7 @@ export function ChartFxOverlay({ bridgeRef, fx, active, tone }: ChartFxOverlayPr
     };
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
-  }, [bridgeRef]);
+  }, [bridgeRef, active]);
 
   useEffect(() => {
     const root = rootRef.current;
