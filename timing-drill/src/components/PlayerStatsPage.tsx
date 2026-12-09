@@ -28,7 +28,6 @@ import { BarCompareChart, ScatterChart, TierDistribution, TrendChart } from "./P
 
 interface PlayerStatsPageProps {
   nickname: string;
-  myNickname: string;
   onBack: () => void;
   onNavigate: (nickname: string) => void;
 }
@@ -74,7 +73,7 @@ function frequencyMessage(data: PlayerStatsResponse): string {
 }
 
 /** 닉네임별 공개 통계. 로그인 없이 누구나 열람할 수 있다. */
-export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: PlayerStatsPageProps) {
+export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPageProps) {
   const [years, setYears] = useState<ChallengeYears | null>(null);
   const [search, setSearch] = useState("");
   const [data, setData] = useState<PlayerStatsResponse | null>(null);
@@ -172,44 +171,43 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
         </div>
       </header>
 
-      <form
-        className="lb-search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const name = search.trim();
-          if (name) onNavigate(name);
-        }}
-      >
-        <input
-          type="search"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={t("ps.searchPlaceholder")}
-          aria-label={t("ps.searchAria")}
-          maxLength={12}
-        />
-        <button type="submit" disabled={!search.trim()}>
-          {t("ps.viewStats")}
-        </button>
-        <button type="button" className="lb-search-mine" onClick={() => onNavigate(myNickname)}>
-          {t("ps.mine")}
-        </button>
-      </form>
+      <div className="ps-search-row">
+        <form
+          className="lb-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = search.trim();
+            if (name) onNavigate(name);
+          }}
+        >
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={t("ps.searchPlaceholder")}
+            aria-label={t("ps.searchAria")}
+            maxLength={12}
+          />
+          <button type="submit" disabled={!search.trim()}>
+            {t("ps.viewStats")}
+          </button>
+        </form>
 
-      {/* 기간은 선택 박스 하나로 두고, 누르면 하단 시트에서 고른다. */}
-      <button
-        type="button"
-        className="ps-period-select"
-        ref={periodTriggerRef}
-        aria-haspopup="dialog"
-        aria-expanded={yearsOpen}
-        aria-label={t("ps.yearsAria")}
-        onClick={() => setYearsOpen(true)}
-      >
-        <span className="ps-period-label">{t("ps.yearsLabel")}</span>
-        <span className="ps-period-value">{currentYearLabel}</span>
-        <ChevronDown size={16} aria-hidden="true" />
-      </button>
+        {/* 기간은 선택 박스 하나로 두고, 누르면 하단 시트에서 고른다. */}
+        <button
+          type="button"
+          className="ps-period-select"
+          ref={periodTriggerRef}
+          aria-haspopup="dialog"
+          aria-expanded={yearsOpen}
+          aria-label={t("ps.yearsAria")}
+          onClick={() => setYearsOpen(true)}
+        >
+          <span className="ps-period-label">{t("ps.yearsLabel")}</span>
+          <span className="ps-period-value">{currentYearLabel}</span>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      </div>
 
       {yearsOpen && (
         <div className="ps-period-overlay" onMouseDown={closePeriodPicker}>

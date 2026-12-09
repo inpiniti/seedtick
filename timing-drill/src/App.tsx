@@ -430,7 +430,6 @@ export default function App() {
               <Suspense fallback={pageFallback}>
                 <PlayerStatsPage
                   nickname={nav.playerNickname}
-                  myNickname={session.nickname}
                   onBack={nav.closePlayerStats}
                   onNavigate={nav.openPlayerStats}
                 />
