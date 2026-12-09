@@ -138,6 +138,7 @@ export function LobbyView({
         </div>
       </div>
 
+      <div className="lobby-side">
       <div className="lobby-console lobby-anim">
         <button
           type="button"
@@ -243,8 +244,9 @@ export function LobbyView({
             </div>
           </section>
         </div>
+      </div>
 
-        <div className={`lobby-cta${inProgress ? " lobby-cta--row" : ""}`}>
+      <div className={`lobby-cta lobby-anim${inProgress ? " lobby-cta--row" : ""}`}>
           {inProgress && (
             <button
               type="button"
@@ -270,7 +272,7 @@ export function LobbyView({
           >
             {dynamicCtaLabel}
           </button>
-        </div>
+      </div>
       </div>
     </section>
   );

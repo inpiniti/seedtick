@@ -144,6 +144,14 @@
 }
 
 /* ── 우측 설정 콘솔 (중첩 카드 없이 1px 헤어라인 프레임) ── */
+/* CTA 버튼은 카드 밖에 두고 이 래퍼가 카드+버튼 열을 묶는다 */
+.lobby-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .lobby-console {
   display: flex;
   flex-direction: column;
@@ -273,7 +281,6 @@
 
 .lobby-group + .lobby-group {
   padding-top: 16px;
-  border-top: 1px solid var(--line-soft);
 }
 
 /* 챌린지 기간 선택 — 설문형 라디오 카드 목록 */
@@ -547,6 +554,11 @@
     height: 76px;
   }
 
+  .lobby-side {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
   .lobby-console {
     flex: 1 1 auto;
     gap: 10px;
@@ -586,8 +598,6 @@
 
   .lobby-cta {
     flex: 0 0 auto;
-    margin-top: auto;
-    padding-top: 4px;
   }
 
   .lobby-cta--row .start-button {
