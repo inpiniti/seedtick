@@ -751,7 +751,9 @@
 .lb-search input:focus-visible,
 .lb-search button:focus-visible,
 .lb-nickname-link:focus-visible,
-.ps-years button:focus-visible,
+.ps-period-select:focus-visible,
+.ps-period-options button:focus-visible,
+.ps-period-close:focus-visible,
 .lb-tabs > button:focus-visible,
 .lb-filters > button:focus-visible {
   outline: 2px solid var(--accent);
@@ -1336,31 +1338,184 @@
 }
 
 /* ── 닉네임별 공개 통계 페이지 ── */
-.ps-years {
+/* 기간 선택: 읽기 전용 박스 → 누르면 하단 시트에서 한 가지를 고른다. */
+.ps-period-select {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
   margin-bottom: 10px;
-}
-
-.ps-years button {
-  min-height: 32px;
-  padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  color: var(--sub);
-  font-size: 12px;
-  font-weight: 600;
+  color: var(--text);
+  font-size: 13px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
 }
 
-.ps-years button.active {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--on-primary);
+.ps-period-select:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.ps-period-select:active {
+  transform: scale(0.99);
+}
+
+.ps-period-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ps-period-value {
+  font-weight: 600;
+}
+
+.ps-period-select svg {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.ps-period-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
+  animation: nickname-fade 0.18s ease-out;
+}
+
+.ps-period-sheet {
+  width: min(480px, 100%);
+  max-height: 92dvh;
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--surface-sheet);
+  box-shadow: var(--sheet-shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: ps-period-up 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ps-period-up {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+
+.ps-period-grab {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 2px auto 10px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+}
+
+.ps-period-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.ps-period-head h2 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ps-period-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--sub);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.ps-period-close:hover {
+  background: var(--surface-hover-strong);
+  color: var(--text);
+}
+
+.ps-period-close:active {
+  transform: scale(0.95);
+}
+
+.ps-period-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ps-period-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.ps-period-options button:hover {
+  background: var(--surface-hover);
+}
+
+.ps-period-options button:active {
+  transform: scale(0.99);
+}
+
+.ps-period-options button.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ps-period-options button.active svg {
+  color: var(--primary);
+}
+
+@media (min-width: 721px) {
+  .ps-period-overlay {
+    align-items: center;
+    padding: 16px;
+  }
+
+  .ps-period-sheet {
+    border-bottom: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-period-overlay,
+  .ps-period-sheet {
+    animation: none;
+  }
 }
 
 .ps-loading {
@@ -1533,6 +1688,87 @@
 .ps-scatter-win { fill: var(--up); opacity: 0.85; }
 .ps-scatter-loss { fill: var(--down); opacity: 0.7; }
 
+/* 산점도 축: 세로 거터 눈금 + 가로 눈금/축 이름 + 색상 범례 */
+.ps-scatter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ps-scatter-legend {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 10px;
+}
+
+.ps-scatter-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ps-scatter-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ps-scatter-dot.win { background: var(--up); }
+.ps-scatter-dot.loss { background: var(--down); }
+
+.ps-scatter-plot {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.ps-scatter-gutter {
+  position: relative;
+  flex: 0 0 42px;
+  height: 150px;
+}
+
+.ps-scatter-gutter > span {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ps-scatter-svg {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.ps-scatter-x {
+  margin: 4px 0 0 44px;
+}
+
+.ps-scatter-x-ticks {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 14px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.ps-scatter-axis-title {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
 .ps-chart-empty {
   margin: 14px 0;
   color: var(--muted);
@@ -1540,17 +1776,27 @@
   text-align: center;
 }
 
-.ps-bars { display: flex; flex-direction: column; gap: 8px; }
+.ps-bars { display: flex; flex-direction: column; gap: 10px; }
+
+/* 같은 카드의 두 번째 막대 그룹(예: 국가 → 상황)은 한 덩어리로 붙지 않게 띄운다. */
+.ps-bars + .ps-bars { margin-top: 14px; }
 
 .ps-bar-row {
   display: grid;
-  grid-template-columns: 48px 1fr 84px;
+  grid-template-columns: 76px minmax(0, 1fr) 112px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 12px;
 }
 
-.ps-bar-label { color: var(--sub); font-weight: 600; }
+.ps-bar-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .ps-bar-track {
   height: 7px;
@@ -1574,12 +1820,16 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  min-width: 0;
   font-family: var(--font-mono);
+  line-height: 1.35;
+  text-align: right;
 }
 
 .ps-bar-value small {
   color: var(--muted);
   font-size: 10px;
+  white-space: nowrap;
 }
 
 .ps-recents {

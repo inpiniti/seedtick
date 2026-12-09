@@ -78,7 +78,9 @@ export function BarCompareChart({ items, suffix = "%" }: { items: BarItem[]; suf
     <div className="ps-bars" role="list">
       {items.map((item) => (
         <div className="ps-bar-row" role="listitem" key={item.label}>
-          <span className="ps-bar-label">{item.label}</span>
+          <span className="ps-bar-label" title={item.label}>
+            {item.label}
+          </span>
           <span className="ps-bar-track">
             <span
               className={`ps-bar-fill ${item.negative ? "negative" : ""}`}
@@ -111,33 +113,77 @@ export function ScatterChart({ points }: { points: PlayerRecordPoint[] }) {
   const ySpan = yMax - yMin || 1;
   const xOf = (value: number) => pad + (nice(value) / xMax) * (width - pad * 2);
   const yOf = (value: number) => pad + (1 - (nice(value) - yMin) / ySpan) * (height - pad * 2);
+  // 세로축 눈금은 SVG를 늘리는 preserveAspectRatio="none" 때문에 텍스트가 왜곡되므로
+  // 플롯 바깥 HTML 거터에 값을 같은 비율 위치로 찍는다.
+  const yTicks = [yMax, 0, yMin]
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .map((value) => ({
+      value,
+      top: `${(yOf(value) / height) * 100}%`,
+      label: value === 0 ? "0" : `${formatSignedPct(value, 1)}p`,
+    }));
   return (
-    <svg
-      className="ps-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={t("charts.scatterAria")}
-      preserveAspectRatio="none"
-    >
-      <line x1={pad} x2={width - pad} y1={yOf(0)} y2={yOf(0)} className="ps-axis" />
-      {points.map((point) => (
-        <circle
-          key={point.game_id}
-          cx={xOf(point.participation_pct)}
-          cy={yOf(point.excess_cagr_pct)}
-          r={point.is_win ? 4 : 3}
-          className={point.is_win ? "ps-scatter-win" : "ps-scatter-loss"}
+    <div className="ps-scatter">
+      <div className="ps-scatter-head">
+        <span>
+          <span aria-hidden="true">↑</span> {t("charts.scatterY")}
+        </span>
+        <span className="ps-scatter-legend">
+          <span>
+            <i className="ps-scatter-dot win" aria-hidden="true" />
+            {t("charts.scatterWin")}
+          </span>
+          <span>
+            <i className="ps-scatter-dot loss" aria-hidden="true" />
+            {t("charts.scatterLoss")}
+          </span>
+        </span>
+      </div>
+      <div className="ps-scatter-plot">
+        <div className="ps-scatter-gutter" aria-hidden="true">
+          {yTicks.map((tick) => (
+            <span key={tick.value} style={{ top: tick.top }}>
+              {tick.label}
+            </span>
+          ))}
+        </div>
+        <svg
+          className="ps-svg ps-scatter-svg"
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label={t("charts.scatterAria")}
+          preserveAspectRatio="none"
         >
-          <title>
-            {t("charts.scatterPoint", {
-              pct: formatInteger(point.participation_pct),
-              ret: formatSignedPct(point.excess_cagr_pct, 1),
-              years: formatYears(point.years),
-            })}
-          </title>
-        </circle>
-      ))}
-    </svg>
+          <line x1={pad} x2={width - pad} y1={yOf(0)} y2={yOf(0)} className="ps-axis" />
+          {points.map((point) => (
+            <circle
+              key={point.game_id}
+              cx={xOf(point.participation_pct)}
+              cy={yOf(point.excess_cagr_pct)}
+              r={point.is_win ? 4 : 3}
+              className={point.is_win ? "ps-scatter-win" : "ps-scatter-loss"}
+            >
+              <title>
+                {t("charts.scatterPoint", {
+                  pct: formatInteger(point.participation_pct),
+                  ret: formatSignedPct(point.excess_cagr_pct, 1),
+                  years: formatYears(point.years),
+                })}
+              </title>
+            </circle>
+          ))}
+        </svg>
+      </div>
+      <div className="ps-scatter-x">
+        <div className="ps-scatter-x-ticks" aria-hidden="true">
+          <span>0%</span>
+          <span>{formatInteger(xMax)}%</span>
+        </div>
+        <span className="ps-scatter-axis-title">
+          {t("charts.scatterX")} <span aria-hidden="true">→</span>
+        </span>
+      </div>
+    </div>
   );
 }
 

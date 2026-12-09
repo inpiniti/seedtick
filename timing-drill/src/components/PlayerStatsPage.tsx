@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
 import { fetchPlayerStats } from "../api";
 import {
   displayNickname,
@@ -80,13 +81,43 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [yearsOpen, setYearsOpen] = useState(false);
   const pageRef = useRef<HTMLElement | null>(null);
+  const periodTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const periodSheetRef = useRef<HTMLElement | null>(null);
   useLocale();
 
   const yearTabs = YEAR_VALUES.map((value) => ({
     value,
-    label: value === null ? t("lb.periodAll") : formatYears(value),
+    label: value === null ? t("ps.yearsAll") : formatYears(value),
   }));
+  const currentYearLabel =
+    yearTabs.find((tab) => tab.value === years)?.label ?? formatYears(1);
+
+  const closePeriodPicker = () => {
+    setYearsOpen(false);
+    periodTriggerRef.current?.focus();
+  };
+
+  // 기간 하단 시트: 열리면 현재 선택에 포커스를 옮기고, Escape로 닫는다.
+  useEffect(() => {
+    if (!yearsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closePeriodPicker();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const timer = window.setTimeout(() => {
+      const sheet = periodSheetRef.current;
+      sheet
+        ?.querySelector<HTMLElement>('[aria-checked="true"]')
+        ?.focus();
+    }, 0);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yearsOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,10 +163,6 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
     <section className="ps-page" ref={pageRef} aria-label={t("ps.aria", { name: displayName })}>
       <header className="lb-page-head">
         <BackButton label={t("lb.backAria")} onClick={onBack} />
-        <div className="lb-page-title">
-          <h1>{t("ps.title", { name: displayName })}</h1>
-          <p>{t("ps.subtitle")}</p>
-        </div>
         <div className="lb-page-actions">
           <LanguageToggle />
           <ThemeToggle />
@@ -166,19 +193,64 @@ export function PlayerStatsPage({ nickname, myNickname, onBack, onNavigate }: Pl
         </button>
       </form>
 
-      <div className="ps-years" role="group" aria-label={t("ps.yearsAria")}>
-        {yearTabs.map((tab) => (
-          <button
-            key={tab.value ?? "all"}
-            type="button"
-            className={years === tab.value ? "active" : ""}
-            aria-pressed={years === tab.value}
-            onClick={() => setYears(tab.value)}
+      {/* 기간은 선택 박스 하나로 두고, 누르면 하단 시트에서 고른다. */}
+      <button
+        type="button"
+        className="ps-period-select"
+        ref={periodTriggerRef}
+        aria-haspopup="dialog"
+        aria-expanded={yearsOpen}
+        aria-label={t("ps.yearsAria")}
+        onClick={() => setYearsOpen(true)}
+      >
+        <span className="ps-period-label">{t("ps.yearsLabel")}</span>
+        <span className="ps-period-value">{currentYearLabel}</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+
+      {yearsOpen && (
+        <div className="ps-period-overlay" onMouseDown={closePeriodPicker}>
+          <section
+            className="ps-period-sheet"
+            ref={periodSheetRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("ps.yearsSheetTitle")}
+            onMouseDown={(event) => event.stopPropagation()}
           >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+            <span className="ps-period-grab" aria-hidden="true" />
+            <div className="ps-period-head">
+              <h2>{t("ps.yearsSheetTitle")}</h2>
+              <button
+                type="button"
+                className="ps-period-close"
+                onClick={closePeriodPicker}
+                aria-label={t("ps.yearsClose")}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="ps-period-options" role="radiogroup" aria-label={t("ps.yearsAria")}>
+              {yearTabs.map((tab) => (
+                <button
+                  key={tab.value ?? "all"}
+                  type="button"
+                  role="radio"
+                  aria-checked={years === tab.value}
+                  className={years === tab.value ? "active" : ""}
+                  onClick={() => {
+                    setYears(tab.value);
+                    closePeriodPicker();
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {years === tab.value && <Check size={18} aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
 
       {loading && (
         <div className="ps-loading" aria-label={t("ps.loadingAria")}>
