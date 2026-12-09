@@ -667,28 +667,30 @@ export function CandleChart({
 
   return (
     <>
-      <div className="chart-toolbar">
-        {toolbarStatus}
-        <div className="chart-tools">
-          {canPause && (
-            <button
-              type="button"
-              className={`tool-button ${paused ? "paused" : ""}`}
-              data-hotkey="pause"
-              onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
-              onClick={onTogglePause}
-              disabled={pauseBusy}
-              aria-pressed={paused}
-            >
-              <span className="tool-icon" key={paused ? "play" : "pause"}>
-                {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-              </span>
-              {paused ? t("chart.resume") : t("chart.pause")}
-              <kbd>K</kbd>
-            </button>
-          )}
+      {(toolbarStatus != null || canPause) && (
+        <div className="chart-toolbar">
+          {toolbarStatus}
+          <div className="chart-tools">
+            {canPause && (
+              <button
+                type="button"
+                className={`tool-button ${paused ? "paused" : ""}`}
+                data-hotkey="pause"
+                onPointerDown={(event) => spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)}
+                onClick={onTogglePause}
+                disabled={pauseBusy}
+                aria-pressed={paused}
+              >
+                <span className="tool-icon" key={paused ? "play" : "pause"}>
+                  {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+                </span>
+                {paused ? t("chart.resume") : t("chart.pause")}
+                <kbd>K</kbd>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {revealed && (
         <div className="view-toggle" ref={viewToggleRef} role="group" aria-label={t("chart.viewAria")}>

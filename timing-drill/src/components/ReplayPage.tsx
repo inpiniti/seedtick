@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   actionLabel,
   formatSignedPct,
@@ -47,10 +46,6 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
   const selected = useMemo(
     () => records.find((record) => record.roundId === selectedId) ?? null,
     [records, selectedId],
-  );
-  const selectedIndex = Math.max(
-    0,
-    records.findIndex((record) => record.roundId === selectedId),
   );
 
   // 새 기록이 추가되거나 저장소가 바뀌어도 선택이 유효한 라운드를 가리키게 한다.
@@ -144,15 +139,14 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
     <section className="replay-page" ref={pageRef} aria-label={t("replay.aria")}>
       <header className="replay-head">
         <div className="replay-head-top">
-          <BackButton label={t("replay.back")} onClick={onBack} />
+          <div className="replay-head-left">
+            <BackButton label={t("replay.back")} onClick={onBack} />
+            <h1>{t("replay.title")}</h1>
+          </div>
           <div className="replay-head-actions">
             <LanguageToggle />
             <ThemeToggle />
           </div>
-        </div>
-        <div className="replay-head-copy">
-          <h1>{t("replay.title")}</h1>
-          <p>{t("replay.desc")}</p>
         </div>
       </header>
 
@@ -206,42 +200,6 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 </button>
               );
             })}
-          </div>
-
-          <div className="replay-controls">
-            <button
-              type="button"
-              className="replay-nav-btn"
-              aria-label={t("replay.prevRecord")}
-              disabled={selectedIndex <= 0}
-              onPointerDown={(event) =>
-                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
-              }
-              onClick={() => {
-                const prev = records[selectedIndex - 1];
-                if (prev) selectRecord(prev.roundId);
-              }}
-            >
-              <ChevronLeft size={20} aria-hidden="true" />
-            </button>
-            <span className="replay-counter" aria-live="polite">
-              {selectedIndex + 1} / {records.length}
-            </span>
-            <button
-              type="button"
-              className="replay-nav-btn"
-              aria-label={t("replay.nextRecord")}
-              disabled={selectedIndex >= records.length - 1}
-              onPointerDown={(event) =>
-                spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
-              }
-              onClick={() => {
-                const next = records[selectedIndex + 1];
-                if (next) selectRecord(next.roundId);
-              }}
-            >
-              <ChevronRight size={20} aria-hidden="true" />
-            </button>
           </div>
 
           <div className="replay-detail">

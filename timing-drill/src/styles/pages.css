@@ -1081,17 +1081,24 @@
   padding-bottom: 20px;
 }
 
-.replay-head {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .replay-head-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.replay-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.replay-head-left h1 {
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .replay-head-actions {
@@ -1116,56 +1123,6 @@
 
 .replay-list::-webkit-scrollbar {
   display: none;
-}
-
-/* 밀어 넘기기 말고 버튼으로도 넘길 수 있게 둔다. */
-.replay-controls {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-}
-
-.replay-nav-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.08s ease;
-}
-
-.replay-nav-btn:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  background: var(--surface-hover);
-}
-
-.replay-nav-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.replay-nav-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.replay-nav-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.replay-counter {
-  min-width: 52px;
-  color: var(--sub);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  text-align: center;
 }
 
 .replay-item {
@@ -2417,7 +2374,6 @@
   .finish-steps > button,
   .finish-steps .step-num,
   .replay-item,
-  .replay-nav-btn,
   .back-button {
     transition: none !important;
   }
