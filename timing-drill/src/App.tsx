@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { FinishPanel } from "./components/FinishPanel";
 import { KineticCutin } from "./components/KineticCutin";
 import { LobbyView } from "./components/LobbyView";
 import { MatchmakingShutter } from "./components/MatchmakingShutter";
@@ -14,14 +15,14 @@ import { useMediaQuery } from "./useMediaQuery";
 
 // 첫 화면(로비)에서 필요 없는 화면은 필요해질 때만 불러온다. 차트 라이브러리가 포함된
 // 아레나는 시작 의도·유휴 시간에 미리 불러와 클릭 후 로딩이 드러나지 않게 한다.
+// 완주 결과(FinishPanel)는 지연 로딩하지 않는다. 결과 데이터는 이미 클라이언트 상태에
+// 있고 서버 결과가 없어도 렌더링되는데, 게임 종료 시점에 처음 청크를 받으면 LTE·배포
+// 직후 해시가 어긋난 환경에서 청크 로딩 실패가 무한 스켈레톤으로 드러난다.
 const ArenaWorkspace = lazy(() =>
   import("./components/ArenaWorkspace").then((module) => ({ default: module.ArenaWorkspace })),
 );
 const FeedbackModal = lazy(() =>
   import("./components/FeedbackModal").then((module) => ({ default: module.FeedbackModal })),
-);
-const FinishPanel = lazy(() =>
-  import("./components/FinishPanel").then((module) => ({ default: module.FinishPanel })),
 );
 const LeaderboardPage = lazy(() =>
   import("./components/LeaderboardPage").then((module) => ({ default: module.LeaderboardPage })),
@@ -43,9 +44,6 @@ const preloadArenaWorkspace = () => {
 };
 const preloadFeedbackModal = () => {
   void import("./components/FeedbackModal");
-};
-const preloadFinishPanel = () => {
-  void import("./components/FinishPanel");
 };
 const preloadLeaderboardPage = () => {
   void import("./components/LeaderboardPage");
@@ -289,10 +287,10 @@ export default function App() {
     }
   }, [showFinishFlow, setFinishStep, triggerChallengeCompleteCutin]);
 
-  // 완주 흐름이 시작되면 결과 패널과 닉네임 모달 청크를 결과 탭을 누르기 전에 받아 둔다.
+  // 완주 흐름이 시작되면 닉네임 모달 청크를 결과 탭을 누르기 전에 받아 둔다.
+  // 결과 패널 자체는 정적 임포트라 탭을 누르는 즉시 클라이언트 상태로 렌더링된다.
   useEffect(() => {
     if (!showFinishFlow) return;
-    preloadFinishPanel();
     preloadNicknamePromptModal();
   }, [showFinishFlow]);
 
@@ -381,11 +379,13 @@ export default function App() {
     .filter(Boolean)
     .join(" ");
 
+  // 지연 로딩 페이지들의 폴백. 라운드 로딩 문구(app.loadingNote)를 여기 재사용하면
+  // 결과·통계 같은 무관한 화면에서 "랜덤 종목과 시점을 고르고 있어요"로 잘못 보인다.
   const pageFallback = (
-    <section className="skeleton-card" aria-label={t("app.loadingAria")}>
+    <section className="skeleton-card" aria-label={t("common.loading")}>
       <div className="skeleton-line short" />
       <div className="skeleton-chart" />
-      <p className="loading-note">{t("app.loadingNote")}</p>
+      <p className="loading-note">{t("common.loading")}</p>
     </section>
   );
 
@@ -589,9 +589,7 @@ export default function App() {
 
                       {isFinishResultStep && session.result ? (
                         <div className="action-slot is-finish-result" aria-live="polite">
-                          <LazyChunkBoundary fallback={pageFallback}>
-                            <Suspense fallback={pageFallback}>
-                              <FinishPanel
+                          <FinishPanel
                             years={session.years}
                             record={session.record}
                             rankProfile={session.rankProfile}
@@ -610,9 +608,7 @@ export default function App() {
                             onLeaderboard={() => nav.openLeaderboard()}
                             onPlayerStats={() => nav.openPlayerStats(session.nickname)}
                             onDone={session.goHome}
-                              />
-                            </Suspense>
-                          </LazyChunkBoundary>
+                          />
                         </div>
                       ) : (
                         <LazyChunkBoundary fallback={pageFallback}>
