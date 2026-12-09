@@ -69,7 +69,8 @@ kbd,
 .lb-return,
 .ps-kpi > strong,
 .replay-clock,
-.replay-fact strong {
+.replay-item-period,
+.replay-item-return {
   font-variant-numeric: tabular-nums;
 }
 

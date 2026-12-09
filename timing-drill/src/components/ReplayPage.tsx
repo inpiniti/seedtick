@@ -189,13 +189,20 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                     <span className={`market-badge ${marketBadgeClass(item.market)}`}>
                       {marketLabel(item.market)}
                     </span>
+                    <span className={`replay-item-return ${pnlClass(record.result.pnl_pct)}`}>
+                      {formatSignedPct(record.result.pnl_pct)}
+                    </span>
                   </span>
                   <span className="replay-item-name">{item.name}</span>
-                  <span className="replay-item-meta">
-                    {item.decision_time} · {actionLabel(record.result.action)}
+                  <span className="replay-item-period">
+                    {record.result.entry_time !== null
+                      ? labelAt(record, record.result.entry_time)
+                      : t("replay.noBuy")}{" "}
+                    ~ {labelAt(record, record.result.exit_time)}
                   </span>
-                  <span className={`replay-item-return ${pnlClass(record.result.pnl_pct)}`}>
-                    {formatSignedPct(record.result.pnl_pct)}
+                  <span className="replay-item-meta">
+                    {item.decision_time} · {actionLabel(record.result.action)} ·{" "}
+                    {formatTradingDays(record.result.holding_bars)}
                   </span>
                 </button>
               );
@@ -236,29 +243,6 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
                 pauseBusy={false}
                 onTogglePause={() => {}}
               />
-            </div>
-
-            <div className="replay-facts">
-              <div className="replay-fact">
-                <small>{t("replay.buyDate")}</small>
-                <strong>
-                  {result.entry_time !== null
-                    ? labelAt(selected, result.entry_time)
-                    : t("replay.noBuy")}
-                </strong>
-              </div>
-              <div className="replay-fact">
-                <small>{isSell ? t("replay.sellDate") : t("replay.passDate")}</small>
-                <strong>{labelAt(selected, result.exit_time)}</strong>
-              </div>
-              <div className="replay-fact">
-                <small>{t("replay.holding")}</small>
-                <strong>{formatTradingDays(result.holding_bars)}</strong>
-              </div>
-              <div className="replay-fact">
-                <small>{t("replay.turnReturn")}</small>
-                <strong className={pnlClass(result.pnl_pct)}>{formatSignedPct(result.pnl_pct)}</strong>
-              </div>
             </div>
           </div>
         </>

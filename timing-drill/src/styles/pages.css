@@ -1130,9 +1130,8 @@
   flex: 0 0 min(82%, 300px);
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
+  gap: 4px;
   scroll-snap-align: center;
-  min-height: 102px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -1184,25 +1183,41 @@
   white-space: nowrap;
 }
 
+.replay-item-period {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .replay-item-meta {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .replay-item-return {
-  margin-top: auto;
+  margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
 }
 
-.replay-item-return.up,
-.replay-fact strong.up {
+.replay-item-return.up {
   color: var(--up-text);
 }
 
-.replay-item-return.down,
-.replay-fact strong.down {
+.replay-item-return.down {
   color: var(--down-text);
 }
 
@@ -1245,7 +1260,9 @@
 
 .replay-detail {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  min-height: 0;
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--line);
@@ -1289,34 +1306,38 @@
 
 .replay-chart-card {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  height: 440px;
+  min-height: 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
 }
 
-.replay-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--line);
-}
+@media (max-width: 720px) {
+  .replay-page {
+    gap: 10px;
+    padding-bottom: 8px;
+  }
 
-.replay-fact {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  background: var(--surface);
-}
+  .replay-list {
+    padding: 2px max(12px, 9%) 8px;
+  }
 
-.replay-fact small { color: var(--muted); font-size: 11px; }
-.replay-fact strong { font-family: var(--font-mono); font-size: 13px; }
+  .replay-item {
+    padding: 10px 12px;
+  }
+
+  .replay-detail {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .replay-chart-card {
+    padding: 8px 10px;
+  }
+}
 
 /* ── 닉네임별 공개 통계 페이지 ── */
 .ps-years {
