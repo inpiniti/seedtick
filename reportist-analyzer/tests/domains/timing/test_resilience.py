@@ -1,4 +1,5 @@
 """타이밍 라운드 소실 방어: 유휴 TTL·LRU 축출·스냅샷 복원·구조화 오류."""
+import asyncio
 import random
 import time
 from datetime import datetime, timedelta
@@ -7,8 +8,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.domains.timing.errors import RoundCreationError
 from app.domains.timing.service import RoundState, TimingService
-from app.infrastructure.supabase_repo import supabase_repo
+from app.domains.timing.universe import FALLBACK_SYMBOLS
+from app.infrastructure.supabase_repo import SupabaseRepo, supabase_repo
 from app.main import app
 
 ET = ZoneInfo("America/New_York")
@@ -202,3 +205,112 @@ async def test_snapshot_hydrates_long_round_after_restart(svc, monkeypatch):
     await svc.decide(rid, "SELL")
     assert rid not in fake.rows
     assert rid in fake.round_logs  # 해답 공개 시 라운드 로그(Level B)도 남는다.
+
+
+@pytest.mark.asyncio
+async def test_create_round_skips_failed_candidates_in_batch(svc, monkeypatch):
+    """앞선 후보들의 차트 조회가 실패해도 같은 배치의 정상 후보로 라운드를 만든다."""
+    raw_5m = make_raw(600, 300, 78)
+    raw_1d = make_raw(90, 86_400)
+    picks = iter(["BAD1", "BAD2", "BAD3", "GOOD"])
+
+    async def fake_pick(market="ANY", rng=None):
+        try:
+            symbol = next(picks)
+        except StopIteration:
+            symbol = "GOOD"
+        return (symbol, symbol, "US")
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        if symbol.startswith("BAD"):
+            raise RuntimeError("yahoo timeout")
+        return raw_1d if interval == "1d" else raw_5m
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+
+    created = await svc.create_round(market="US", rng=random.Random(7))
+    assert svc._rounds[created.round_id].symbol == "GOOD"
+
+
+@pytest.mark.asyncio
+async def test_create_round_falls_back_to_fixed_pool(svc, monkeypatch):
+    """스크리너 후보가 모두 실패하면 고정 폴백 풀에서 라운드를 만든다."""
+    raw_5m = make_raw(600, 300, 78)
+    raw_1d = make_raw(90, 86_400)
+
+    async def fake_pick(market="ANY", rng=None):
+        return ("BADXXX", "Bad", "US")
+
+    async def fake_fetch(self, symbol, range_period, interval):
+        if symbol.startswith("BAD"):
+            raise RuntimeError("yahoo timeout")
+        return raw_1d if interval == "1d" else raw_5m
+
+    monkeypatch.setattr("app.domains.timing.service.pick_symbol", fake_pick)
+    monkeypatch.setattr(TimingService, "_fetch_raw", fake_fetch)
+
+    created = await svc.create_round(market="US", rng=random.Random(7))
+    fallback_symbols = {symbol for symbol, _ in FALLBACK_SYMBOLS["US"]}
+    assert svc._rounds[created.round_id].symbol in fallback_symbols
+
+
+@pytest.mark.asyncio
+async def test_create_round_deadline_instead_of_hanging(svc, monkeypatch):
+    """모든 후보가 멈춰 있어도 데드라인 안에 구조화 오류로 끝난다(프론트 타임아웃 방지)."""
+    async def slow_fetch(self, symbol, range_period, interval):
+        await asyncio.sleep(60)
+        raise AssertionError("데드라인 전에 끝나야 한다")
+
+    monkeypatch.setattr(TimingService, "_fetch_raw", slow_fetch)
+    monkeypatch.setattr("app.domains.timing.service.ROUND_CREATE_TIMEOUT_SECONDS", 0.5)
+
+    started = time.monotonic()
+    with pytest.raises(RoundCreationError):
+        await svc.create_round(market="US", rng=random.Random(7))
+    assert time.monotonic() - started < 5
+
+
+def test_timing_active_rounds_missing_table_trips_breaker():
+    """PGRST205가 한 번 확인되면 이후 스냅샷 쿼리를 다시 보내지 않는다."""
+    class FakeTable:
+        def select(self, *args, **kwargs):
+            return self
+
+        def eq(self, *args, **kwargs):
+            return self
+
+        def limit(self, *args, **kwargs):
+            return self
+
+        def upsert(self, *args, **kwargs):
+            return self
+
+        def delete(self, *args, **kwargs):
+            return self
+
+        def execute(self):
+            raise RuntimeError(
+                "{'message': \"Could not find the table "
+                "'public.timing_active_rounds' in the schema cache\", 'code': 'PGRST205'}"
+            )
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def table(self, name):
+            self.calls += 1
+            return FakeTable()
+
+    repo = SupabaseRepo.__new__(SupabaseRepo)
+    repo._timing_active_rounds_missing = False
+    repo._client = FakeClient()
+
+    assert repo.get_timing_active_round("rid-1") is None
+    assert repo._timing_active_rounds_missing is True
+
+    calls_after_first = repo._client.calls
+    assert repo.upsert_timing_active_round({"round_id": "rid-1"}) is False
+    assert repo.delete_timing_active_round("rid-1") is False
+    assert repo._client.calls == calls_after_first

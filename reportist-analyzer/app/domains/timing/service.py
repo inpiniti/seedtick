@@ -21,6 +21,7 @@ from app.domains.screener.chart_service import ChartService
 from app.domains.timing.errors import (
     GameSessionExpiredError,
     RoundAlreadyEndedError,
+    RoundCreationError,
     RoundNotFoundError,
     RoundStateError,
 )
@@ -103,7 +104,7 @@ from app.domains.timing.token import (
     issue_game_token,
     verify_game_token,
 )
-from app.domains.timing.universe import pick_symbol
+from app.domains.timing.universe import FALLBACK_SYMBOLS, MARKETS, pick_symbol
 from app.domains.timing.verdict import build_result
 from app.infrastructure.supabase_repo import supabase_repo
 
@@ -147,6 +148,14 @@ ROUND_TTL_SECONDS = ACTIVE_ROUND_IDLE_TTL_SECONDS
 ROUND_SNAPSHOT_TTL_SECONDS = TOKEN_TTL_SECONDS
 # 전 세계 유니버스에서는 상장 역사가 짧은 종목도 섞이므로 후보를 더 많이 본다.
 MAX_ROUND_CANDIDATES = 12
+# 후보를 직렬로 확인하면 Yahoo 타임아웃만으로 프론트 요청 타임아웃(15초)을 넘겨
+# 시작 화면에 갇힌다. 후보를 병렬 배치로 펴고 전체 데드라인 안에서만 시도한다.
+ROUND_CANDIDATE_BATCH_SIZE = 4
+ROUND_CREATE_TIMEOUT_SECONDS = 12.0
+# 스크리너 후보가 모두 실패하면 유동성 좋은 고정 풀에서 몇 개까지 더 시도한다.
+MAX_FALLBACK_CANDIDATES = 3
+# 전체 차트 조회 호스트당 타임아웃. 호스트 2개를 순차로 보므로 후보당 최대 2배.
+CHART_TIMEOUT_SECONDS = 3.0
 MAX_ROUNDS = 500
 # 초과 시 한 번에 정리하는 여유분.
 ROUND_EVICTION_MARGIN = 20
@@ -244,7 +253,7 @@ class TimingService:
         self._local_round_logs: list[dict] = []
         # Supabase 미설정 환경에서도 누적 티어 흐름을 시험할 수 있는 인메모리 폴백.
         self._local_players: list[dict] = []
-        self._chart = ChartService()
+        self._chart = ChartService(timeout=CHART_TIMEOUT_SECONDS)
 
     # ── 데이터 수집 ──────────────────────────────────────────────────
     async def _fetch_raw(self, symbol: str, range_period: str, interval: str) -> dict:
@@ -256,13 +265,137 @@ class TimingService:
         try:
             raw = await self._chart.fetch_raw_yahoo_chart(symbol, range_period, interval)
         except Exception as exc:
-            logger.warning(f"[timing] 차트 조회 실패({symbol}, {interval}): {exc}")
+            # httpx 타임아웃류는 str(exc)가 비어 로그가 빈 줄로 남는다. repr로 타입을 남긴다.
+            logger.warning(f"[timing] 차트 조회 실패({symbol}, {interval}): {exc!r}")
             raise
         self._raw_cache[key] = (now, raw)
         if len(self._raw_cache) > RAW_CACHE_MAX:
             for old_key in sorted(self._raw_cache, key=lambda k: self._raw_cache[k][0])[:40]:
                 self._raw_cache.pop(old_key, None)
         return raw
+
+    async def _prepare_candidate(
+        self,
+        symbol: str,
+        name: str,
+        selected_market: Market,
+        interval: Interval,
+        cfg: dict,
+        rng: random.Random | None,
+    ) -> tuple[str, str, Market, list[TimingBar], list[TimingBar], int, str]:
+        """후보 종목 하나의 차트를 받아 라운드 재료(봉·시작 위치)를 만든다."""
+        context_bars = cfg["context"]
+        replay_bars = cfg["replay"]
+        bars: list[TimingBar] = []
+        range_period = cfg["ranges"][0]
+        for range_period in cfg["ranges"]:
+            raw = await self._fetch_raw(symbol, range_period, interval)
+            bars = (
+                parse_daily_bars(raw, selected_market)
+                if interval == "1d"
+                else parse_bars(raw, selected_market)
+            )
+            if len(bars) >= context_bars + replay_bars + 10:
+                break
+        if len(bars) < context_bars + replay_bars + 10:
+            raise ValueError(f"유효한 {cfg['label']} 봉이 부족해요.")
+
+        if cfg["daily_range"]:
+            raw_daily = await self._fetch_raw(symbol, cfg["daily_range"], "1d")
+            daily_bars = parse_daily_bars(raw_daily, selected_market)
+        else:
+            daily_bars = []
+
+        # 전체 구간에서 골고루 뽑되, 플레이할 미래 봉은 충분히 남긴다.
+        # 특히 일봉은 데이터 끝에 너무 가까운 시점을 제외해, 사용자가
+        # 매수·매도할 틈 없이 자동 청산되는 라운드가 생기지 않게 한다.
+        min_future_bars = (
+            MIN_DAILY_FUTURE_BARS if interval == "1d" else replay_bars * 3
+        )
+        # 일봉은 결정 시점 앞에 52주 데이터가 온전히 있어야 게이지를 만들 수 있다.
+        # 과거가 부족한 종목은 아래 랜덤 선택에서 걸러져 다음 후보로 넘어간다.
+        min_start = context_bars
+        if interval == "1d":
+            first_52w = first_52w_index(bars)
+            if first_52w is not None:
+                min_start = max(context_bars, first_52w)
+        latest_start = max(min_start, len(bars) - min_future_bars - 1)
+        start_idx = pick_start_index(
+            len(bars), min_start, replay_bars, rng=rng, latest_start=latest_start
+        )
+        return symbol, name, selected_market, bars, daily_bars, start_idx, range_period
+
+    async def _attempt_pick(
+        self,
+        market: Market | Literal["ANY"],
+        interval: Interval,
+        cfg: dict,
+        rng: random.Random | None,
+    ) -> tuple[str, str, Market, list[TimingBar], list[TimingBar], int, str]:
+        symbol, name, selected_market = await pick_symbol(market=market, rng=rng)
+        try:
+            return await self._prepare_candidate(
+                symbol, name, selected_market, interval, cfg, rng
+            )
+        except Exception as exc:
+            logger.warning(f"[timing] 라운드 후보 실패({symbol}): {exc!r}")
+            raise
+
+    async def _attempt_spec(
+        self,
+        spec: tuple[str, str, Market],
+        interval: Interval,
+        cfg: dict,
+        rng: random.Random | None,
+    ) -> tuple[str, str, Market, list[TimingBar], list[TimingBar], int, str]:
+        symbol, name, selected_market = spec
+        try:
+            return await self._prepare_candidate(
+                symbol, name, selected_market, interval, cfg, rng
+            )
+        except Exception as exc:
+            logger.warning(f"[timing] 라운드 후보 실패({symbol}): {exc!r}")
+            raise
+
+    async def _first_successful_candidate(
+        self, attempts: list, deadline: float
+    ):
+        """후보 코루틴들을 병렬로 돌려 첫 성공을 반환한다.
+
+        전부 실패하면 마지막 예외를 다시 던지고, 데드라인을 넘기면 TimeoutError를
+        던진다. 성공·타임아웃 어느 쪽이든 남은 작업은 취소해 뒤에 남기지 않는다.
+        """
+        loop = asyncio.get_running_loop()
+        tasks = [asyncio.ensure_future(attempt()) for attempt in attempts]
+        pending: set[asyncio.Task] = set(tasks)
+        last_error: Exception | None = None
+        try:
+            while pending:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise TimeoutError("라운드 생성 시간 초과")
+                done, pending = await asyncio.wait(
+                    pending,
+                    return_when=asyncio.FIRST_COMPLETED,
+                    timeout=remaining,
+                )
+                if not done:
+                    raise TimeoutError("라운드 생성 시간 초과")
+                for task in done:
+                    if task.cancelled():
+                        continue
+                    exc = task.exception()
+                    if exc is None:
+                        return task.result()
+                    last_error = exc
+            if last_error is not None:
+                raise last_error
+            raise ValueError("후보가 없어요.")
+        finally:
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
     async def create_round(
         self,
@@ -288,53 +421,59 @@ class TimingService:
         cfg = INTERVALS[interval]
         context_bars = cfg["context"]
         replay_bars = cfg["replay"]
+        # 후보를 병렬 배치로 확인한다. 직렬로 12개까지 기다리면 후보 실패가
+        # 쌓여 프론트 타임아웃을 넘기므로, 전체 데드라인 안에서만 시도한다.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + ROUND_CREATE_TIMEOUT_SECONDS
         last_error: Exception | None = None
+        prepared = None
 
-        for _ in range(MAX_ROUND_CANDIDATES):
-            symbol, name, selected_market = await pick_symbol(market=market, rng=rng)
+        attempted = 0
+        while prepared is None and attempted < MAX_ROUND_CANDIDATES:
+            if loop.time() >= deadline:
+                break
+            batch_size = min(ROUND_CANDIDATE_BATCH_SIZE, MAX_ROUND_CANDIDATES - attempted)
+            attempts = [
+                (lambda: self._attempt_pick(market, interval, cfg, rng))
+                for _ in range(batch_size)
+            ]
             try:
-                bars: list[TimingBar] = []
-                for range_period in cfg["ranges"]:
-                    raw = await self._fetch_raw(symbol, range_period, interval)
-                    bars = (
-                        parse_daily_bars(raw, selected_market)
-                        if interval == "1d"
-                        else parse_bars(raw, selected_market)
-                    )
-                    if len(bars) >= context_bars + replay_bars + 10:
-                        break
-                if len(bars) < context_bars + replay_bars + 10:
-                    raise ValueError(f"유효한 {cfg['label']} 봉이 부족해요.")
-
-                if cfg["daily_range"]:
-                    raw_daily = await self._fetch_raw(symbol, cfg["daily_range"], "1d")
-                    daily_bars = parse_daily_bars(raw_daily, selected_market)
-                else:
-                    daily_bars = []
-
-                # 전체 구간에서 골고루 뽑되, 플레이할 미래 봉은 충분히 남긴다.
-                # 특히 일봉은 데이터 끝에 너무 가까운 시점을 제외해, 사용자가
-                # 매수·매도할 틈 없이 자동 청산되는 라운드가 생기지 않게 한다.
-                min_future_bars = (
-                    MIN_DAILY_FUTURE_BARS if interval == "1d" else replay_bars * 3
-                )
-                # 일봉은 결정 시점 앞에 52주 데이터가 온전히 있어야 게이지를 만들 수 있다.
-                # 과거가 부족한 종목은 아래 랜덤 선택에서 걸러져 다음 후보로 넘어간다.
-                min_start = context_bars
-                if interval == "1d":
-                    first_52w = first_52w_index(bars)
-                    if first_52w is not None:
-                        min_start = max(context_bars, first_52w)
-                latest_start = max(min_start, len(bars) - min_future_bars - 1)
-                start_idx = pick_start_index(
-                    len(bars), min_start, replay_bars, rng=rng, latest_start=latest_start
-                )
+                prepared = await self._first_successful_candidate(attempts, deadline)
+            except TimeoutError as exc:
+                last_error = exc
                 break
             except Exception as exc:
                 last_error = exc
-                logger.warning(f"[timing] 라운드 후보 실패({symbol}): {exc}")
-        else:
-            raise ValueError(f"라운드를 만들 종목을 찾지 못했어요: {last_error}")
+            attempted += batch_size
+
+        if prepared is None and loop.time() < deadline:
+            # 스크리너 후보가 모두 실패하면 유동성 좋은 고정 풀에서 마저 시도한다.
+            chooser = rng or random
+            for _ in range(MAX_FALLBACK_CANDIDATES):
+                if loop.time() >= deadline:
+                    break
+                fallback_market: Market = (
+                    chooser.choice(MARKETS) if market == "ANY" else market  # type: ignore[assignment]
+                )
+                fb_symbol, fb_name = chooser.choice(FALLBACK_SYMBOLS[fallback_market])
+                spec = (fb_symbol, fb_name, fallback_market)
+                try:
+                    prepared = await self._first_successful_candidate(
+                        [(lambda spec=spec: self._attempt_spec(spec, interval, cfg, rng))],
+                        deadline,
+                    )
+                    break
+                except TimeoutError as exc:
+                    last_error = exc
+                    break
+                except Exception as exc:
+                    last_error = exc
+
+        if prepared is None:
+            raise RoundCreationError(
+                f"라운드를 만들 종목을 찾지 못했어요: {last_error!r}"
+            )
+        symbol, name, selected_market, bars, daily_bars, start_idx, range_period = prepared
 
         round_id = uuid.uuid4().hex[:12]
         now = time.monotonic()
@@ -1069,7 +1208,7 @@ class TimingService:
                 else parse_bars(raw, market)
             )
         except Exception as exc:
-            logger.warning(f"[timing] 스냅샷 복원용 차트 조회 실패({round_id}, {symbol}): {exc}")
+            logger.warning(f"[timing] 스냅샷 복원용 차트 조회 실패({round_id}, {symbol}): {exc!r}")
             return None
 
         index_of = {bar.time: i for i, bar in enumerate(bars)}

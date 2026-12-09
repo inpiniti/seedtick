@@ -17,6 +17,8 @@ class SupabaseRepo:
         # korean_name 컬럼 미적용 DB(구 스키마) 감지 시 반복 쿼리/로그 폭주를 막는 서킷브레이커.
         # 최초 1회 42703(korean_name does not exist) 오류를 확인하면 True로 잠근다.
         self._korean_name_column_missing = False
+        # timing_active_rounds 테이블 미생성(PGRST205) 감지 시 반복 쿼리/로그 폭주 방지.
+        self._timing_active_rounds_missing = False
         if settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
             try:
                 self._client = create_client(
@@ -1027,8 +1029,29 @@ class SupabaseRepo:
     # ── 타이밍 드릴 진행 중 라운드 스냅샷 ──────────────────────────
     # 캔들 전체가 아니라 재생성에 필요한 메타데이터만 저장한다. 쓰기는 라운드
     # 생성·매수·종료 시점에만 일어난다 (250ms view 폴링마다 쓰지 않는다).
+    def _mark_timing_active_rounds_missing(self, err: Exception) -> bool:
+        """오류가 'timing_active_rounds 테이블 없음(PGRST205)'이면 서킷브레이커를 올린다.
+
+        마이그레이션을 적용하기 전까지 스냅샷 저·조회·삭제는 인메모리 라운드로
+        폴백한다(재배포 후 복원은 불가). 최초 1회만 ERROR로 남긴다.
+        """
+        text = str(err)
+        if "timing_active_rounds" in text and (
+            "PGRST205" in text or "Could not find the table" in text
+        ):
+            if not self._timing_active_rounds_missing:
+                self._timing_active_rounds_missing = True
+                logger.error(
+                    "[Supabase] public.timing_active_rounds 테이블이 없습니다(PGRST205). "
+                    "scripts/migration_timing_active_rounds.sql 을 Supabase SQL Editor에서 "
+                    "실행한 뒤 서버를 재시작해야 스냅샷 복원이 켜집니다. "
+                    "그때까지 라운드 스냅샷을 건너뜁니다(게임 진행은 인메모리로 정상)."
+                )
+            return True
+        return False
+
     def get_timing_active_round(self, round_id: str) -> dict | None:
-        if not self._client:
+        if not self._client or self._timing_active_rounds_missing:
             return None
         try:
             res = (
@@ -1040,11 +1063,13 @@ class SupabaseRepo:
             )
             return res.data[0] if res.data else None
         except Exception as e:
+            if self._mark_timing_active_rounds_missing(e):
+                return None
             logger.warning(f"[Supabase] timing_active_rounds 조회 실패 ({round_id}): {e}")
             return None
 
     def upsert_timing_active_round(self, row: dict) -> bool:
-        if not self._client:
+        if not self._client or self._timing_active_rounds_missing:
             return False
         try:
             self._client.table("timing_active_rounds").upsert(
@@ -1052,11 +1077,13 @@ class SupabaseRepo:
             ).execute()
             return True
         except Exception as e:
+            if self._mark_timing_active_rounds_missing(e):
+                return False
             logger.warning(f"[Supabase] timing_active_rounds 저장 실패 ({row.get('round_id')}): {e}")
             return False
 
     def delete_timing_active_round(self, round_id: str) -> bool:
-        if not self._client:
+        if not self._client or self._timing_active_rounds_missing:
             return False
         try:
             res = (
@@ -1067,6 +1094,8 @@ class SupabaseRepo:
             )
             return bool(res.data)
         except Exception as e:
+            if self._mark_timing_active_rounds_missing(e):
+                return False
             logger.warning(f"[Supabase] timing_active_rounds 삭제 실패 ({round_id}): {e}")
             return False
 

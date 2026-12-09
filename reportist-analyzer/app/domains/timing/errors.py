@@ -37,6 +37,14 @@ class RoundStateError(TimingError):
     default_message = "지금은 그 요청을 할 수 없어요."
 
 
+class RoundCreationError(TimingError):
+    """후보 종목·차트를 모두 찾지 못해 라운드를 만들지 못했다 (일시적 장애)."""
+
+    status_code = 502
+    code = "ROUND_CREATION_FAILED"
+    default_message = "라운드를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요."
+
+
 class GameSessionExpiredError(TimingError):
     status_code = 400
     code = "SESSION_EXPIRED"
