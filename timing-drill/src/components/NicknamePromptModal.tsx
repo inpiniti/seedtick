@@ -21,7 +21,7 @@ import type {
 
 interface NicknamePromptModalProps {
   open: boolean;
-  /** 결과 화면에서 열면 register, 로비·통계에서 복구만 할 때는 recover. */
+  /** register로 열고, 복구는 모달 안의 탭으로 이어간다. */
   mode: "register" | "recover";
   pendingPreview: TierPreview | null;
   busy: boolean;

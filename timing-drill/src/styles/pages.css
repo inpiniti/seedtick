@@ -1990,26 +1990,6 @@
   line-height: 1.55;
 }
 
-.rank-card-recover {
-  align-self: flex-start;
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.rank-card-recover:hover {
-  border-color: var(--primary);
-  background: var(--surface-hover);
-}
-
-.rank-card-recover:focus-visible,
 .rank-pending-cta:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -2492,19 +2472,6 @@
   font-size: 11px;
   line-height: 1.5;
   text-align: center;
-}
-
-.rank-profile-sheet {
-  width: min(480px, 100%);
-}
-
-.rank-profile-sheet .rank-card {
-  gap: 12px;
-}
-
-.rank-profile-confirm {
-  width: 100%;
-  margin-top: 12px;
 }
 
 .nickname-success {

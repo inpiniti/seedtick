@@ -5,21 +5,14 @@ import type { RankProfile } from "../types";
 interface RankProfileCardProps {
   profile: RankProfile | null;
   heading?: string;
-  /** 미등록 상태에서 복구 코드 입력을 열 수 있는 버튼. */
-  onRecover?: () => void;
   className?: string;
 }
 
 /**
- * 이 기기에 연결된 누적 티어 카드. 로비와 공개 통계에서 같은 표기를 쓴다.
+ * 이 기기에 연결된 누적 티어 카드. 공개 통계에서 같은 표기를 쓴다.
  * 랭크는 닉네임을 등록한 뒤부터 쌓이며, 미등록 기기는 안내 문구를 보여준다.
  */
-export function RankProfileCard({
-  profile,
-  heading,
-  onRecover,
-  className = "",
-}: RankProfileCardProps) {
+export function RankProfileCard({ profile, heading, className = "" }: RankProfileCardProps) {
   useLocale();
   const title = heading ?? t("tier.heading");
 
@@ -34,11 +27,6 @@ export function RankProfileCard({
           <span className="rank-card-badge muted">{t("tier.unregistered")}</span>
         </div>
         <p className="rank-card-empty">{t("tier.emptyBody")}</p>
-        {onRecover && (
-          <button type="button" className="rank-card-recover" onClick={onRecover}>
-            {t("tier.recoverCta")}
-          </button>
-        )}
       </section>
     );
   }

@@ -34,9 +34,6 @@ const NicknamePromptModal = lazy(() =>
 const PlayerStatsPage = lazy(() =>
   import("./components/PlayerStatsPage").then((module) => ({ default: module.PlayerStatsPage })),
 );
-const RankProfileModal = lazy(() =>
-  import("./components/RankProfileModal").then((module) => ({ default: module.RankProfileModal })),
-);
 const ReplayPage = lazy(() =>
   import("./components/ReplayPage").then((module) => ({ default: module.ReplayPage })),
 );
@@ -56,8 +53,8 @@ const preloadLeaderboardPage = () => {
 const preloadNicknamePromptModal = () => {
   void import("./components/NicknamePromptModal");
 };
-const preloadRankProfileModal = () => {
-  void import("./components/RankProfileModal");
+const preloadPlayerStatsPage = () => {
+  void import("./components/PlayerStatsPage");
 };
 const preloadReplayPage = () => {
   void import("./components/ReplayPage");
@@ -100,8 +97,6 @@ export default function App() {
   // 종료 애니메이션을 위해 피드백 모달은 한 번 열린 뒤로는 마운트를 유지한다.
   const [feedbackMounted, setFeedbackMounted] = useState(false);
   const [nicknamePromptOpen, setNicknamePromptOpen] = useState(false);
-  const [nicknamePromptMode, setNicknamePromptMode] = useState<"register" | "recover">("register");
-  const [rankProfileOpen, setRankProfileOpen] = useState(false);
   const dismissedNicknameGamesRef = useRef<Set<string>>(new Set());
 
   const rootRef = useRef<HTMLElement | null>(null);
@@ -230,7 +225,6 @@ export default function App() {
     if (nav.activePage !== "game" || !isFinishResultStep) return;
     if (!pendingTierPreview || !finishGameId) return;
     if (dismissedNicknameGamesRef.current.has(finishGameId)) return;
-    setNicknamePromptMode("register");
     setNicknamePromptOpen(true);
   }, [nav.activePage, isFinishResultStep, pendingTierPreview, finishGameId]);
 
@@ -242,28 +236,13 @@ export default function App() {
   }, [finishGameId, pendingTierPreview]);
 
   const openNicknamePrompt = useCallback(() => {
-    setNicknamePromptMode("register");
     setNicknamePromptOpen(true);
   }, []);
-
-  const openNicknameRecovery = useCallback(() => {
-    setNicknamePromptMode("recover");
-    setNicknamePromptOpen(true);
-  }, []);
-
-  const openRankProfile = useCallback(() => setRankProfileOpen(true), []);
-
-  const closeRankProfile = useCallback(() => setRankProfileOpen(false), []);
 
   const openFeedback = useCallback(() => {
     setFeedbackMounted(true);
     setFeedbackOpen(true);
   }, []);
-
-  const recoverFromRankProfile = useCallback(() => {
-    setRankProfileOpen(false);
-    openNicknameRecovery();
-  }, [openNicknameRecovery]);
 
   const finishStepPillRef = useSlidingIndicator(finishStepsRef, "button.active", [
     showFinishFlow,
@@ -479,12 +458,12 @@ export default function App() {
               onOpenLeaderboard={nav.openLeaderboard}
               onOpenReplay={nav.openReplay}
               onOpenFeedback={openFeedback}
-              onOpenRankProfile={openRankProfile}
+              onOpenMyStats={() => nav.openPlayerStats(session.nickname)}
               rankProfile={session.rankProfile}
               onLeaderboardIntent={preloadLeaderboardPage}
               onReplayIntent={preloadReplayPage}
               onFeedbackIntent={preloadFeedbackModal}
-              onRankProfileIntent={preloadRankProfileModal}
+              onMyStatsIntent={preloadPlayerStatsPage}
             />
 
             <div id="main-content" className="workspace-body">
@@ -703,25 +682,12 @@ export default function App() {
           onOpen={handleShutterOpen}
         />
 
-        {rankProfileOpen && (
-          <LazyChunkBoundary fallback={null}>
-            <Suspense fallback={null}>
-              <RankProfileModal
-                open={rankProfileOpen}
-                profile={session.rankProfile}
-                onClose={closeRankProfile}
-                onRecover={recoverFromRankProfile}
-              />
-            </Suspense>
-          </LazyChunkBoundary>
-        )}
-
         {nicknamePromptOpen && (
           <LazyChunkBoundary fallback={null}>
             <Suspense fallback={null}>
               <NicknamePromptModal
                 open={nicknamePromptOpen}
-                mode={nicknamePromptMode}
+                mode="register"
                 pendingPreview={pendingTierPreview}
                 busy={session.recordBusy}
                 error={session.recordError}

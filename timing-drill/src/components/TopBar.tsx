@@ -24,13 +24,13 @@ interface TopBarProps {
   onOpenLeaderboard: (event: MouseEvent<HTMLAnchorElement>) => void;
   onOpenReplay: (event: MouseEvent<HTMLAnchorElement>) => void;
   onOpenFeedback: () => void;
-  onOpenRankProfile: () => void;
+  onOpenMyStats: () => void;
   rankProfile: RankProfile | null;
   /** 네비 의도를 감지하면 해당 페이지·모달 청크를 미리 불러온다. */
   onLeaderboardIntent?: () => void;
   onReplayIntent?: () => void;
   onFeedbackIntent?: () => void;
-  onRankProfileIntent?: () => void;
+  onMyStatsIntent?: () => void;
 }
 
 export function TopBar({
@@ -47,12 +47,12 @@ export function TopBar({
   onOpenLeaderboard,
   onOpenReplay,
   onOpenFeedback,
-  onOpenRankProfile,
+  onOpenMyStats,
   rankProfile,
   onLeaderboardIntent,
   onReplayIntent,
   onFeedbackIntent,
-  onRankProfileIntent,
+  onMyStatsIntent,
 }: TopBarProps) {
   useLocale();
   const capitalValueRef = useOdometer(capitalKrw, krw);
@@ -173,11 +173,10 @@ export function TopBar({
               onPointerDown={(event) =>
                 spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
               }
-              onMouseEnter={onRankProfileIntent}
-              onFocus={onRankProfileIntent}
-              onClick={onOpenRankProfile}
-              aria-haspopup="dialog"
-              aria-label={t("tier.chipLabel")}
+              onMouseEnter={onMyStatsIntent}
+              onFocus={onMyStatsIntent}
+              onClick={onOpenMyStats}
+              aria-label={t("ps.mine")}
             >
               <span className={`tier-badge ${tierClass(rankProfile.tier)}`}>
                 {tierLabel(rankProfile.tier)}
@@ -190,12 +189,11 @@ export function TopBar({
               onPointerDown={(event) =>
                 spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
               }
-              onMouseEnter={onRankProfileIntent}
-              onFocus={onRankProfileIntent}
-              onClick={onOpenRankProfile}
-              aria-haspopup="dialog"
+              onMouseEnter={onMyStatsIntent}
+              onFocus={onMyStatsIntent}
+              onClick={onOpenMyStats}
             >
-              {t("tier.chipLabel")}
+              {t("ps.mine")}
             </button>
           )}
           <a
