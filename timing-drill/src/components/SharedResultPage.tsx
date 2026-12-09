@@ -14,8 +14,7 @@ import { useFinishChoreography } from "../motion/useFinishChoreography";
 import { decodeSharedResult } from "../sharePayload";
 import type { Tier } from "../types";
 import { FinishResultCard } from "./FinishResultCard";
-import { LanguageToggle } from "./LanguageToggle";
-import { ThemeToggle } from "./ThemeToggle";
+import { SettingsMenu } from "./SettingsMenu";
 import { TierConfetti } from "./TierConfetti";
 
 function signed(value: number): string {
@@ -34,8 +33,7 @@ function SharedHeader() {
         <h1>{t("app.brand")}</h1>
       </div>
       <div className="header-actions">
-        <LanguageToggle />
-        <ThemeToggle />
+        <SettingsMenu />
         <a className="action-button secondary" href="/">
           {t("shared.headerCta")}
         </a>

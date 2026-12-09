@@ -22,9 +22,8 @@ import { getStatsVersion, readPlayerStatsCache, writePlayerStatsCache } from "..
 import { tierClass } from "../tier";
 import type { ChallengeYears, PlayerStatsResponse } from "../types";
 import { BackButton } from "./BackButton";
-import { LanguageToggle } from "./LanguageToggle";
 import { RankProfileCard } from "./RankProfileCard";
-import { ThemeToggle } from "./ThemeToggle";
+import { SettingsMenu } from "./SettingsMenu";
 import { BarCompareChart, ScatterChart, TierDistribution, TrendChart } from "./PlayerCharts";
 
 interface PlayerStatsPageProps {
@@ -196,8 +195,7 @@ export function PlayerStatsPage({ nickname, onBack, onNavigate }: PlayerStatsPag
           <h1>{t("ps.title", { name: displayName })}</h1>
         </div>
         <div className="lb-page-actions">
-          <LanguageToggle />
-          <ThemeToggle />
+          <SettingsMenu />
         </div>
       </header>
 

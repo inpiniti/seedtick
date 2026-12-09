@@ -7,8 +7,7 @@ import { useOdometer } from "../motion/useOdometer";
 import { tierClass } from "../tier";
 import type { ChallengeYears, RankProfile } from "../types";
 import { BackButton } from "./BackButton";
-import { LanguageToggle } from "./LanguageToggle";
-import { ThemeToggle } from "./ThemeToggle";
+import { SettingsMenu } from "./SettingsMenu";
 
 interface TopBarProps {
   capitalKrw: number;
@@ -220,20 +219,7 @@ export function TopBar({
           >
             {t("topbar.replay")}
           </a>
-          <button
-            type="button"
-            className="nav-link"
-            onPointerDown={(event) =>
-              spawnButtonRipple(event.currentTarget, event.clientX, event.clientY)
-            }
-            onMouseEnter={onFeedbackIntent}
-            onFocus={onFeedbackIntent}
-            onClick={onOpenFeedback}
-          >
-            {t("topbar.feedback")}
-          </button>
-          <LanguageToggle />
-          <ThemeToggle />
+          <SettingsMenu onOpenFeedback={onOpenFeedback} onFeedbackIntent={onFeedbackIntent} />
         </nav>
       </div>
 

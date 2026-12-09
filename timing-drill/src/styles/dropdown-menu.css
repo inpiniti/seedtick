@@ -1,0 +1,170 @@
+/* ────────────────────────────────────────────────────────────────
+   설정 드롭다운 메뉴 (shadcn/ui Base Dropdown Menu 스타일 · 프로젝트 토큰)
+   ──────────────────────────────────────────────────────────────── */
+
+/* 설정 트리거: 기존 언어·테마 토글과 같은 32px 보더 박스 규격 */
+.settings-trigger {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--sub);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.12s ease;
+}
+
+.settings-trigger:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.settings-trigger:active {
+  transform: scale(0.96);
+}
+
+.settings-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-trigger[data-popup-open] {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.settings-trigger-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.settings-trigger[data-popup-open] .settings-trigger-chevron {
+  transform: rotate(180deg);
+}
+
+/* Base UI Positioner/Popup: 팝업 본체는 Portal로 body에 렌더링되므로 z-index를 여기에 둔다. */
+.dropdown-menu-positioner {
+  z-index: 55;
+}
+
+.dropdown-menu-content {
+  min-width: 224px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--sheet-shadow);
+  outline: none;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+  transform-origin: var(--transform-origin);
+}
+
+.dropdown-menu-content[data-starting-style],
+.dropdown-menu-content[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.dropdown-menu-label {
+  padding: 6px 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  user-select: none;
+}
+
+.dropdown-menu-separator {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--line);
+}
+
+.dropdown-menu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: calc(var(--radius-md) - 4px);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+/* 라디오·체크 항목은 왼쪽 인디케이터 슬롯(16px + gap)을 비워 둔다. */
+.dropdown-menu-radio-item,
+.dropdown-menu-checkbox-item {
+  padding-left: 32px;
+}
+
+.dropdown-menu-item[data-highlighted] {
+  background: var(--surface-hover);
+}
+
+.dropdown-menu-item[data-disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.dropdown-menu-item > svg {
+  flex: 0 0 auto;
+}
+
+.dropdown-menu-item-indicator {
+  position: absolute;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+}
+
+.dropdown-menu-shortcut {
+  margin-left: auto;
+  padding-left: 24px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.dropdown-menu-sub-chevron {
+  margin-left: auto;
+  padding-left: 24px;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-trigger,
+  .settings-trigger-chevron,
+  .dropdown-menu-content {
+    transition: none !important;
+  }
+}

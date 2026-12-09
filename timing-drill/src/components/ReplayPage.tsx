@@ -14,8 +14,7 @@ import { buildResultMarkers } from "../markers";
 import { decodeReplayBars, labelAt, type ReplayRecord } from "../replay";
 import { BackButton } from "./BackButton";
 import { CandleChart } from "./CandleChart";
-import { LanguageToggle } from "./LanguageToggle";
-import { ThemeToggle } from "./ThemeToggle";
+import { SettingsMenu } from "./SettingsMenu";
 
 interface ReplayPageProps {
   records: ReplayRecord[];
@@ -144,8 +143,7 @@ export function ReplayPage({ records, onBack }: ReplayPageProps) {
             <h1>{t("replay.title")}</h1>
           </div>
           <div className="replay-head-actions">
-            <LanguageToggle />
-            <ThemeToggle />
+            <SettingsMenu />
           </div>
         </div>
       </header>

@@ -16,6 +16,7 @@ import "./styles/lobby.css";
 import "./styles/arena.css";
 import "./styles/motion.css";
 import "./styles/pages.css";
+import "./styles/dropdown-menu.css";
 
 preventMobileZoom();
 

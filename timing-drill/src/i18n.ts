@@ -572,9 +572,11 @@ const en = {
   "share.imageFoot":
     "Trading style {tag} · {trades} trades ({pct}% win rate) · MDD -{mdd}%",
 
-  "lang.aria": "Language",
-  "theme.toLight": "Switch to light mode",
-  "theme.toDark": "Switch to dark mode",
+  "settings.title": "Settings",
+  "settings.language": "Language",
+  "settings.appearance": "Appearance",
+  "settings.themeLight": "Light mode",
+  "settings.themeDark": "Dark mode",
   "sparkline.empty": "Finish a round and the curve will appear here",
 
   "common.loading": "Loading",
@@ -1153,9 +1155,11 @@ const ko: Record<MessageKey, string> = {
   "share.imageMeta": "{tier} · S&P 500 대비 {alpha}",
   "share.imageFoot": "매매 성향 {tag} · 거래 {trades}회(승률 {pct}%) · MDD -{mdd}%",
 
-  "lang.aria": "언어",
-  "theme.toLight": "라이트 모드로 전환",
-  "theme.toDark": "다크 모드로 전환",
+  "settings.title": "설정",
+  "settings.language": "언어",
+  "settings.appearance": "화면 모드",
+  "settings.themeLight": "라이트 모드",
+  "settings.themeDark": "다크 모드",
   "sparkline.empty": "기록이 쌓이면 곡선이 그려져요",
 
   "common.loading": "불러오는 중",

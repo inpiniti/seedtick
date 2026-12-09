@@ -26,8 +26,7 @@ import type {
   TierLeaderboardResponse,
 } from "../types";
 import { BackButton } from "./BackButton";
-import { LanguageToggle } from "./LanguageToggle";
-import { ThemeToggle } from "./ThemeToggle";
+import { SettingsMenu } from "./SettingsMenu";
 
 interface LeaderboardPageProps {
   initialYears: ChallengeYears;
@@ -202,8 +201,7 @@ export function LeaderboardPage({
           <h1>{t("lb.title")}</h1>
         </div>
         <div className="lb-page-actions">
-          <LanguageToggle />
-          <ThemeToggle />
+          <SettingsMenu />
         </div>
       </header>
 
