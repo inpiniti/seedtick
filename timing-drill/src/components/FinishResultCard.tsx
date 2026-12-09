@@ -72,6 +72,7 @@ export function FinishResultCard({
   const lossWidth = (disposition.avgLossHold / maxHold) * 100;
   const mineRace = Math.max(0, Math.min(100, totalReturnPct));
   const benchRace = Math.max(0, Math.min(100, benchmarkReturnPct));
+  const mineTone = totalReturnPct > 0 ? "up" : totalReturnPct < 0 ? "down" : "neutral";
   const showRank = rank !== null || percentile !== null;
 
   return (
@@ -106,7 +107,7 @@ export function FinishResultCard({
         <div className="race-row">
           <span className="race-name">{t("result.me")}</span>
           <div className="race-track">
-            <i className="race-fill mine" style={{ width: `${mineRace}%` }} />
+            <i className={`race-fill mine ${mineTone}`} style={{ width: `${mineRace}%` }} />
           </div>
           <strong>{signed(totalReturnPct)}</strong>
         </div>

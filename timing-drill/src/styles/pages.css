@@ -207,6 +207,7 @@
   border-radius: 3px;
 }
 
+.race-fill.mine { background: var(--up); }
 .race-fill.mine.up { background: var(--up); }
 .race-fill.mine.down { background: var(--down); }
 .race-fill.mine.neutral { background: var(--sub); }
