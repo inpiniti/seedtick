@@ -782,7 +782,7 @@ class TimingService:
 
         raw = await self._fetch_raw(BENCHMARK_SYMBOL, BENCHMARK_RANGE, "1d")
         bars = parse_daily_bars(raw, "US")
-        items = [self._build_benchmark(bars, year) for year in CHALLENGE_YEARS]
+        items = self._build_benchmarks(bars)
         self._benchmarks_cache = (now, BenchmarksResponse(items=items))
         result = items[CHALLENGE_YEARS.index(years)]
         if years == 10:
@@ -790,28 +790,40 @@ class TimingService:
         return result
 
     @staticmethod
-    def _build_benchmark(bars: list[TimingBar], years: ChallengeYears) -> BenchmarkResponse:
-        """10년 일봉을 잘라 1/3/5/10년 benchmark을 만든다."""
+    def _build_benchmarks(bars: list[TimingBar]) -> list[BenchmarkResponse]:
+        """10년 SPY 상승률을 기간마다 같은 연환산(CAGR)으로 나눠 기준을 만든다.
+
+        구간별 실제 수익률을 그대로 쓰면 시작 시점에 따라 5년이 3년보다
+        낮게 나오는 등 기간이 길수록 기준이 커진다는 직관과 어긋난다.
+        그래서 10년 전체 상승률을 앵커로 삼고, 각 기간의 기준은
+        (10년 배수)^(연수/10) - 1 로 통일한다. 10년 기준 자체는
+        기존 전체 구간 계산과 동일하다.
+        """
         if len(bars) < 2:
             raise ValueError("S&P 500 기준을 만들 일봉이 부족해요.")
-        if years == 10:
-            # 전체 구간 사용 (기존 10년 기준과 하위 호환).
-            first = bars[0]
-        else:
-            cutoff = bars[-1].time - years * 365 * 24 * 60 * 60
-            index = next((i for i, bar in enumerate(bars) if bar.time >= cutoff), 0)
-            first = bars[min(index, len(bars) - 2)]
-        last = bars[-1]
-        if first.close <= 0:
+        first, last = bars[0], bars[-1]
+        if first.close <= 0 or last.close <= 0:
             raise ValueError("S&P 500 기준 시작 가격이 올바르지 않아요.")
-        return BenchmarkResponse(
-            symbol=BENCHMARK_SYMBOL,
-            name="S&P 500",
-            years=years,
-            return_pct=round((last.close / first.close - 1) * 100, 2),
-            start_date=first.label,
-            end_date=last.label,
-        )
+        total_multiple = last.close / first.close
+        items: list[BenchmarkResponse] = []
+        for years in CHALLENGE_YEARS:
+            if years == 10:
+                start = first
+            else:
+                cutoff = last.time - years * 365 * 24 * 60 * 60
+                index = next((i for i, bar in enumerate(bars) if bar.time >= cutoff), 0)
+                start = bars[min(index, len(bars) - 2)]
+            items.append(
+                BenchmarkResponse(
+                    symbol=BENCHMARK_SYMBOL,
+                    name="S&P 500",
+                    years=years,
+                    return_pct=round((total_multiple ** (years / 10) - 1) * 100, 2),
+                    start_date=start.label,
+                    end_date=last.label,
+                )
+            )
+        return items
 
     async def benchmarks(self) -> BenchmarksResponse:
         """1/3/5/10년 벤치마크를 한 번의 조회로 모두 만든다."""
@@ -821,9 +833,7 @@ class TimingService:
             return cached[1]
         raw = await self._fetch_raw(BENCHMARK_SYMBOL, BENCHMARK_RANGE, "1d")
         bars = parse_daily_bars(raw, "US")
-        result = BenchmarksResponse(
-            items=[self._build_benchmark(bars, years) for years in CHALLENGE_YEARS]
-        )
+        result = BenchmarksResponse(items=self._build_benchmarks(bars))
         self._benchmarks_cache = (now, result)
         return result
 

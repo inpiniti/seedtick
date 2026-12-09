@@ -462,6 +462,11 @@ async def test_benchmarks_for_all_challenge_years(monkeypatch):
     assert [item.years for item in all_years.items] == [1, 3, 5, 10]
     assert [item.symbol for item in all_years.items] == ["SPY"] * 4
     assert len({item.return_pct for item in all_years.items}) > 1
+    # 기간이 길수록 기준이 커지고, 기간마다 함축된 연환산(CAGR)은 같다.
+    returns = [item.return_pct for item in all_years.items]
+    assert returns == sorted(returns)
+    implied = [(1 + r / 100) ** (1 / y) - 1 for r, y in zip(returns, [1, 3, 5, 10], strict=True)]
+    assert max(implied) - min(implied) < 0.001
     # 10년 기준은 기존 하위 호환(전체 구간)을 유지한다.
     single = await svc.benchmark()
     assert single.years == 10

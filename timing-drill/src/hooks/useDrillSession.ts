@@ -65,10 +65,11 @@ export const MODE_BEAT_MS: Record<TimingMode, number> = {
 };
 
 const FALLBACK_BENCHMARKS: Record<ChallengeYears, BenchmarkInfo> = {
+  // 서버가 내려주는 값과 같은 방식: 10년 상승률에서 기간마다 같은 연환산으로 나눈 추정값.
   1: { symbol: "SPY", name: "S&P 500 (추정)", years: 1, return_pct: 12, start_date: "", end_date: "" },
   3: { symbol: "SPY", name: "S&P 500 (추정)", years: 3, return_pct: 40, start_date: "", end_date: "" },
-  5: { symbol: "SPY", name: "S&P 500 (추정)", years: 5, return_pct: 80, start_date: "", end_date: "" },
-  10: { symbol: "SPY", name: "S&P 500 (추정)", years: 10, return_pct: 200, start_date: "", end_date: "" },
+  5: { symbol: "SPY", name: "S&P 500 (추정)", years: 5, return_pct: 76, start_date: "", end_date: "" },
+  10: { symbol: "SPY", name: "S&P 500 (추정)", years: 10, return_pct: 210, start_date: "", end_date: "" },
 };
 
 const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요.";
