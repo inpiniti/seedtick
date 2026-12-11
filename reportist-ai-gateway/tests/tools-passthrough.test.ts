@@ -1,0 +1,268 @@
+// tools-passthrough.test.ts - OpenAI 호환 도구 호출 왕복(test → upstream → client) 검증
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { app } from '../src/app.ts';
+import { env } from '../src/config/env.ts';
+import { modelService } from '../src/domain/models/ModelService.ts';
+import { OpenAICompatAdapter } from '../src/domain/proxy/adapters/OpenAICompatAdapter.ts';
+import type { ChatRequest, FreeModelMeta } from '../src/domain/types.ts';
+
+const TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_weather',
+      description: '도시의 날씨를 조회한다',
+      parameters: {
+        type: 'object',
+        properties: { city: { type: 'string' } },
+        required: ['city'],
+      },
+    },
+  },
+];
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const toolCallResponse = {
+  id: 'chatcmpl-tool-1',
+  object: 'chat.completion',
+  model: 'test-tool-model',
+  choices: [
+    {
+      index: 0,
+      message: {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          {
+            id: 'call_weather_1',
+            type: 'function',
+            function: { name: 'get_weather', arguments: '{"city":"Seoul"}' },
+          },
+        ],
+      },
+      finish_reason: 'tool_calls',
+    },
+  ],
+  usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+};
+
+const toolRequest: ChatRequest = {
+  model: 'test-tool-model',
+  messages: [
+    { role: 'system', content: '도구를 사용해서 답하세요.' },
+    { role: 'user', content: '서울 날씨 알려줘' },
+  ],
+  tools: TOOLS,
+  tool_choice: 'auto',
+};
+
+describe('OpenAICompatAdapter 도구 호출 패스스루', () => {
+  test('tools와 tool_choice를 upstream 요청 본문에 그대로 전달한다', async () => {
+    let sentBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return jsonResponse(toolCallResponse);
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(toolRequest, 'test-tool-model', 'test-key');
+
+      expect(result.ok).toBe(true);
+      expect(sentBody.tools).toEqual(TOOLS);
+      expect(sentBody.tool_choice).toBe('auto');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test('content가 비어 있는 tool_calls 응답을 성공으로 유지하고 tool_calls를 보존한다', async () => {
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () =>
+      jsonResponse(toolCallResponse)) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(toolRequest, 'test-tool-model', 'test-key');
+
+      expect(result.ok).toBe(true);
+      const choice = result.response?.choices[0];
+      expect(choice?.finish_reason).toBe('tool_calls');
+      expect(choice?.message.tool_calls?.[0]?.function.name).toBe('get_weather');
+      expect(choice?.message.tool_calls?.[0]?.function.arguments).toBe('{"city":"Seoul"}');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test('스트리밍 요청도 tools를 전달하고 SSE의 tool_calls 델타를 그대로 넘긴다', async () => {
+    const encoder = new TextEncoder();
+    const sse = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_weather_1","type":"function","function":{"name":"get_weather","arguments":"{\\"city\\":\\"Seoul\\"}"}}]}}]}\n\n'
+          )
+        );
+        controller.enqueue(
+          encoder.encode('data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n')
+        );
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    let sentBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.callStream(
+        { ...toolRequest, stream: true },
+        'test-tool-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(sentBody.tools).toEqual(TOOLS);
+      expect(sentBody.tool_choice).toBe('auto');
+      const text = await new Response(result.stream).text();
+      expect(text).toContain('"tool_calls"');
+      expect(text).toContain('get_weather');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe('POST /v1/chat/completions 도구 호출 계약', () => {
+  const originalSecret = env.gatewaySecret;
+
+  beforeAll(() => {
+    env.gatewaySecret = 'tools-test-secret';
+  });
+
+  afterAll(() => {
+    env.gatewaySecret = originalSecret;
+  });
+
+  test('tool 결과 메시지와 tools를 받아 tool_calls 응답을 반환한다', async () => {
+    let sentBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return jsonResponse(toolCallResponse);
+    }) as unknown as typeof fetch);
+
+    try {
+      const response = await app.handle(
+        new Request('http://localhost/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${env.gatewaySecret}`,
+            'x-user-api-key': 'user-test-key',
+            'x-user-provider': 'openai',
+          },
+          body: JSON.stringify({
+            model: 'test-tool-model',
+            messages: [
+              ...toolRequest.messages,
+              {
+                role: 'assistant',
+                content: '',
+                tool_calls: toolCallResponse.choices[0].message.tool_calls,
+              },
+              {
+                role: 'tool',
+                tool_call_id: 'call_weather_1',
+                content: '{"temperature":18,"condition":"sunny"}',
+              },
+            ],
+            tools: TOOLS,
+            tool_choice: 'auto',
+          }),
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        choices: Array<{
+          message: { tool_calls?: Array<{ function: { name: string } }> };
+          finish_reason: string;
+        }>;
+      };
+      expect(body.choices[0]?.finish_reason).toBe('tool_calls');
+      expect(body.choices[0]?.message.tool_calls?.[0]?.function.name).toBe('get_weather');
+      expect(sentBody.tools).toEqual(TOOLS);
+      expect(sentBody.tool_choice).toBe('auto');
+      const upstreamMessages = sentBody.messages as Array<Record<string, unknown>>;
+      expect(upstreamMessages.at(-1)?.tool_call_id).toBe('call_weather_1');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe('도구 호출 자동 모델 선택', () => {
+  test('tools가 있으면 도구 미지원 모델보다 도구 지원 모델을 우선한다', async () => {
+    const base = {
+      id: '',
+      name: 'test',
+      providerName: 'test',
+      created: 0,
+      createdDate: '2026-01-01',
+      daysAgo: 0,
+      contextLength: 1000,
+      contextLengthFormatted: '1K',
+      description: '',
+      modality: 'text->text',
+      inputModalities: ['text'],
+      outputModalities: ['text'],
+      intelligenceTier: 'free',
+      parametersSummary: '',
+      supportedParameters: ['tools'],
+    } as FreeModelMeta;
+    const getSpy = spyOn(modelService, 'getFreeModels').mockResolvedValue([
+      { ...base, id: 'provider/no-tools:free', supportsTools: false, created: 2 },
+      { ...base, id: 'provider/with-tools:free', supportsTools: true, created: 1 },
+    ]);
+
+    try {
+      const selected = await modelService.selectBestModel({
+        outputModality: 'text',
+        requireTools: true,
+      });
+      expect(selected?.id).toBe('provider/with-tools:free');
+    } finally {
+      getSpy.mockRestore();
+    }
+  });
+});

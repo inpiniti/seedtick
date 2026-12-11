@@ -56,6 +56,9 @@ bun run typecheck
 ## API 엔드포인트
 
 - `POST /v1/chat/completions`: OpenAI 규격 챗 완성 엔드포인트
+  - `tools` / `tool_choice`를 upstream으로 그대로 전달하고, 응답의 `tool_calls`와 `finish_reason: "tool_calls"`를 보존합니다. VS Code Copilot·OpenCode 같은 OpenAI 호환 에이전트 클라이언트를 Custom Endpoint로 붙일 수 있습니다.
+  - `messages`의 `tool_call_id` / `tool_calls`도 유지되어 tool 결과를 포함한 멀티턴 루프가 동작합니다.
+  - 도구가 포함된 요청은 자동 모델 선택 시 도구 지원 모델을 우선합니다. (직접 지정한 모델은 그대로 사용)
 - `GET /health`: 헬스체크
 - `GET /v1/models/status`: 실시간 모델 정책/모달리티/성능 집계(JSON, `?scope=all`로 speech/audio/video 포함 전체 출력)
 - `GET /v1/models/key-matrix`: 키별 모델 사용 가능 여부 매트릭스(JSON, y/n)

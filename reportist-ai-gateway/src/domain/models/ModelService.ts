@@ -30,6 +30,8 @@ interface SelectModelOptions {
   preferFastNonReasoning?: boolean;
   /** 쿨다운·일일 소진 등 런타임 상태로 모든 키가 막힌 모델을 후보에서 제외한다. */
   isModelBlocked?: (modelId: string) => boolean;
+  /** 도구 호출 요청: 도구를 지원하지 않는 모델을 뒤로 밀고 지원 모델을 우선한다. */
+  requireTools?: boolean;
 }
 
 // OpenRouter API 일시 장애 시 사용하는 기본 폴백 모델 목록.
@@ -820,7 +822,15 @@ export class ModelService {
         return !options.excludeProviderPrefixes.some((prefix) => model.id.startsWith(prefix));
       })
       .filter((model) => !options.excludeIds?.includes(model.id))
-      .sort((a, b) => this.compareForAutoSelection(a, b, options.preferFastNonReasoning === true));
+      .filter((model) => !options.requireTools || model.supportsTools !== false)
+      .sort((a, b) =>
+        this.compareForAutoSelection(
+          a,
+          b,
+          options.preferFastNonReasoning === true,
+          options.requireTools === true
+        )
+      );
 
     return filtered[0] ?? null;
   }
@@ -868,8 +878,15 @@ export class ModelService {
   private compareForAutoSelection(
     a: FreeModelMeta,
     b: FreeModelMeta,
-    preferFastNonReasoning = false
+    preferFastNonReasoning = false,
+    requireTools = false
   ): number {
+    if (requireTools) {
+      const toolsA = a.supportsTools === true ? 0 : 1;
+      const toolsB = b.supportsTools === true ? 0 : 1;
+      if (toolsA !== toolsB) return toolsA - toolsB;
+    }
+
     if (preferFastNonReasoning) {
       const noReasonA = this.canDisableReasoning(a) ? 0 : 1;
       const noReasonB = this.canDisableReasoning(b) ? 0 : 1;

@@ -104,6 +104,10 @@ export const chatRoute = new Elysia().post(
         t.Object({
           role: t.String(),
           content: t.Any(),
+          // 에이전트 루프의 tool 결과 메시지와 이전 턴의 tool_calls를 보존한다.
+          tool_call_id: t.Optional(t.String()),
+          tool_calls: t.Optional(t.Array(t.Any())),
+          name: t.Optional(t.String()),
         })
       ),
       temperature: t.Optional(t.Number({ minimum: 0, maximum: 2 })),
@@ -112,6 +116,9 @@ export const chatRoute = new Elysia().post(
       reasoning_effort: t.Optional(t.String()),
       data_collection: t.Optional(t.String()),
       zdr: t.Optional(t.Boolean()),
+      // OpenAI 호환 도구 호출: 스키마에 명시하지 않으면 Elysia가 검증에서 제거한다.
+      tools: t.Optional(t.Array(t.Any())),
+      tool_choice: t.Optional(t.Any()),
     }),
     response: t.Union([
       t.Object({
@@ -124,6 +131,9 @@ export const chatRoute = new Elysia().post(
             message: t.Object({
               role: t.String(),
               content: t.String(),
+              tool_calls: t.Optional(t.Array(t.Any())),
+              tool_call_id: t.Optional(t.String()),
+              refusal: t.Optional(t.Nullable(t.String())),
             }),
             finish_reason: t.Optional(t.Nullable(t.String())),
           })

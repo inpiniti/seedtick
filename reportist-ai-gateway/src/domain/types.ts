@@ -113,10 +113,32 @@ export type MessageContentPart =
   | { type: 'video_url'; video_url: { url: string } }
   | { type: string; [key: string]: unknown };
 
-export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant' | (string & {});
-  content: string | MessageContentPart[] | unknown;
+export interface ChatFunctionCall {
+  name: string;
+  arguments: string;
+  [key: string]: unknown;
 }
+
+export interface ChatToolCall {
+  id: string;
+  type: 'function' | (string & {});
+  function: ChatFunctionCall;
+  [key: string]: unknown;
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool' | (string & {});
+  content: string | MessageContentPart[] | unknown;
+  /** 도구 호출 결과 메시지가 어떤 tool_calls에 대한 응답인지 연결하는 ID. */
+  tool_call_id?: string;
+  /** 어시스턴트 메시지가 요청한 도구 호출 목록. */
+  tool_calls?: ChatToolCall[];
+  name?: string;
+  refusal?: string | null;
+}
+
+/** OpenAI 호환 tools 배열. 제공사별 확장 필드를 허용하기 위해 느슨하게 유지한다. */
+export type ChatToolDefinition = Record<string, unknown>;
 
 export type ReasoningEffortLevel =
   | 'none'
@@ -140,6 +162,10 @@ export interface ChatRequest {
   reasoning_effort?: ReasoningEffortLevel | string;
   data_collection?: 'allow' | 'deny';
   zdr?: boolean;
+  /** OpenAI 호환 tool 정의 목록. 있으면 upstream으로 그대로 전달한다. */
+  tools?: ChatToolDefinition[];
+  /** 'auto' | 'none' | 'required' 또는 제공사별 객체 형태. */
+  tool_choice?: string | Record<string, unknown>;
 }
 
 // ─────────────────────────────────────────────
@@ -221,7 +247,7 @@ export interface ModelDataPolicy {
 export interface ChatChoice {
   index: number;
   message: ChatMessage;
-  finish_reason: 'stop' | 'length' | 'content_filter' | 'error';
+  finish_reason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'function_call' | 'error';
 }
 
 export interface ChatResponse {

@@ -1,7 +1,7 @@
 // OpenAICompatAdapter.ts - OpenAI 호환 제공사 어댑터 (Cline, Kilo, OpenRouter)
 
 import { readResetAtHeader } from '../../key-rotator/ResetAtParser.ts';
-import type { ChatRequest, ChatResponse, ProviderConfig } from '../../types.ts';
+import type { ChatRequest, ChatResponse, ChatToolCall, ProviderConfig } from '../../types.ts';
 import type { ILLMAdapter } from './ILLMAdapter.ts';
 
 function normalizeReasoningEffort(effort?: string): string | null {
@@ -47,6 +47,15 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     }
     if (request.zdr !== undefined) {
       body.zdr = request.zdr;
+    }
+
+    // 도구 호출(에이전트 모드) 요청은 정규화하지 않고 그대로 전달한다.
+    // 제공사별 확장 필드가 있어도 그대로 보내야 tool call이 깨지지 않는다.
+    if (request.tools?.length) {
+      body.tools = request.tools;
+    }
+    if (request.tool_choice !== undefined) {
+      body.tool_choice = request.tool_choice;
     }
 
     return body;
@@ -146,15 +155,26 @@ export class OpenAICompatAdapter implements ILLMAdapter {
         // 영어 reasoning 사고 과정을 content로 덮어쓰면 200 Success로 위장된 오염 응답이 된다.
         // 빈 content는 아래 검증에서 실패로 처리해 다음 키/모델로 폴백한다.
         const content = typeof msg.content === 'string' ? msg.content : '';
+        // tool_calls만 있고 content가 빈 응답은 정상적인 tool call이다.
+        // 기존 정규화는 이를 버려 422로 오분류했으므로 그대로 보존한다.
+        const toolCalls = Array.isArray(msg.tool_calls)
+          ? (msg.tool_calls as ChatToolCall[])
+          : undefined;
+        const refusal = typeof msg.refusal === 'string' ? msg.refusal : undefined;
         return {
           index: typeof c?.index === 'number' ? c.index : i,
           message: {
-            role: (msg.role as 'system' | 'user' | 'assistant') || 'assistant',
+            role: (msg.role as 'system' | 'user' | 'assistant' | 'tool') || 'assistant',
             content,
+            ...(toolCalls?.length ? { tool_calls: toolCalls } : {}),
+            ...(typeof msg.tool_call_id === 'string' ? { tool_call_id: msg.tool_call_id } : {}),
+            ...(refusal !== undefined ? { refusal } : {}),
           },
           finish_reason: (typeof c?.finish_reason === 'string' && c.finish_reason
             ? c.finish_reason
-            : 'stop') as 'stop' | 'length' | 'content_filter' | 'error',
+            : toolCalls?.length
+              ? 'tool_calls'
+              : 'stop') as ChatResponse['choices'][number]['finish_reason'],
         };
       });
 
@@ -170,8 +190,10 @@ export class OpenAICompatAdapter implements ILLMAdapter {
           typeof usageRaw.total_tokens === 'number' ? Math.round(usageRaw.total_tokens) : 0,
       };
 
-      // choices가 비어있거나 모든 choices의 content가 비어있으면 모델 오류로 처리 → 다음 키/모델로 폴백
-      const hasValidContent = choices.some((c) => c.message.content.trim().length > 0);
+      // choices가 비어있거나 content도 tool_calls도 없으면 모델 오류로 처리 → 다음 키/모델로 폴백
+      const hasValidContent = choices.some(
+        (c) => c.message.content.trim().length > 0 || (c.message.tool_calls?.length ?? 0) > 0
+      );
       if (choices.length === 0 || !hasValidContent) {
         // 추론이 출력 예산을 소진한 경우는 서버 장애가 아니라 모델 스펙/토큰 예산 문제다.
         // 422로 별도 분류해 남은 키를 낭비하지 않고 즉시 다음 모델로 전환한다.

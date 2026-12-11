@@ -330,7 +330,8 @@ export class ProxyService {
     requiredInputs: Array<'text' | 'image' | 'audio' | 'video'>,
     outputModality: 'text' | 'image' | 'audio' | 'video',
     textOnlyModels = false,
-    preferFastNonReasoning = false
+    preferFastNonReasoning = false,
+    requireTools = false
   ): Promise<string[]> {
     const direct = requestedModel?.trim();
     const forced: string[] = [];
@@ -375,6 +376,7 @@ export class ProxyService {
         excludeIds,
         textOnly: textOnlyModels,
         preferFastNonReasoning,
+        requireTools,
         isModelBlocked: (id) => this.isModelFullyBlocked(id),
       });
       if (!selected?.id) break;
@@ -717,7 +719,8 @@ export class ProxyService {
       requiredInputs,
       'text',
       options?.textOnlyModels === true,
-      preferFastNonReasoning
+      preferFastNonReasoning,
+      Boolean(request.tools?.length)
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
 
@@ -985,7 +988,14 @@ export class ProxyService {
       return this.chatStreamOpenCode(request, directModel, opencodeKeyOverride);
     }
     const requiredInputs = this.inferRequiredInputs(request);
-    const targetModels = await this.resolveTargetModels(request.model, requiredInputs, 'text');
+    const targetModels = await this.resolveTargetModels(
+      request.model,
+      requiredInputs,
+      'text',
+      false,
+      false,
+      Boolean(request.tools?.length)
+    );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
 
     for (const targetModel of targetModels) {
