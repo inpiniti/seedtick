@@ -6,6 +6,7 @@ import {
   type DiscussionPrepPayload,
   buildNewsSearchQuery,
 } from '../src/domain/discussions/DiscussionPrepService.ts';
+import { authHeader } from './test-auth.ts';
 describe('buildNewsSearchQuery', () => {
   it('prefers keyword and context tokens instead of conversational sentences', () => {
     const query = buildNewsSearchQuery(
@@ -45,7 +46,7 @@ describe('POST /v1/discussions/prepare', () => {
       const response = await app.handle(
         new Request('http://localhost/v1/discussions/prepare', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...authHeader() },
           body: JSON.stringify({
             topic: '요즘 폰 가격이 예상보다 훨씬 비싸졌대. 다음엔 어떤 폰을 고를래?',
             context: '메모리 가격 상승과 공시지원금 축소',
@@ -69,7 +70,7 @@ describe('POST /v1/discussions/prepare', () => {
     const response = await app.handle(
       new Request('http://localhost/v1/discussions/prepare', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...authHeader() },
         body: JSON.stringify({
           topic: '오늘의 주요 소식 어떻게 생각해?',
           keyword: '음주운전',

@@ -1,0 +1,160 @@
+// tests/auth-vscode-config.test.ts - 전역 인증 및 VS Code 설정 생성 엔드포인트
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { app } from '../src/app.ts';
+import { env } from '../src/config/env.ts';
+import { modelService } from '../src/domain/models/ModelService.ts';
+import { authHeader } from './test-auth.ts';
+
+const FIXTURE = [
+  {
+    id: 'nvidia/nemotron-3.5-super-vl:free',
+    name: 'NVIDIA: Nemotron 3.5 Super VL (free)',
+    created: 1792076662,
+    context_length: 1_000_000,
+    description: 'vision-language model with tool support',
+    architecture: {
+      modality: 'text+image+video->text',
+      input_modalities: ['text', 'image', 'video'],
+      output_modalities: ['text'],
+    },
+    supported_parameters: ['tools'],
+    benchmarks: {},
+    reasoning: {},
+  },
+  {
+    id: 'recraft/recraft-v4.1-flash-v2:free',
+    name: 'Recraft: Recraft V4.1 Flash V2 (free)',
+    created: 1794608385,
+    context_length: 65536,
+    description: 'text to image',
+    architecture: {
+      modality: 'text->image',
+      input_modalities: ['text'],
+      output_modalities: ['image'],
+    },
+    supported_parameters: [],
+    benchmarks: {},
+    reasoning: {},
+  },
+];
+
+let fetchSpy: ReturnType<typeof spyOn> | null = null;
+
+type CacheState = { cache: unknown; lastFetchTime: number };
+const resetModelCache = () => {
+  const state = modelService as unknown as CacheState;
+  state.cache = null;
+  state.lastFetchTime = 0;
+};
+
+describe('전역 인증 미들웨어', () => {
+  it('공개 모델 엔드포인트는 인증 없이 접근할 수 있다', async () => {
+    const response = await app.handle(new Request('http://localhost/v1/models'));
+    expect(response.status).toBe(200);
+  });
+
+  it('보호된 엔드포인트는 토큰 없이 401을 반환한다', async () => {
+    const response = await app.handle(new Request('http://localhost/debug/keys'));
+    expect(response.status).toBe(401);
+    const json = (await response.json()) as { error: { code: string } };
+    expect(json.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('잘못된 토큰은 401을 반환한다', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/debug/keys', {
+        headers: { authorization: 'Bearer definitely-wrong' },
+      })
+    );
+    expect(response.status).toBe(401);
+    const json = (await response.json()) as { error: { code: string } };
+    expect(json.error.code).toBe('INVALID_TOKEN');
+  });
+
+  it('올바른 게이트웨이 시크릿은 통과한다', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/debug/keys', { headers: authHeader() })
+    );
+    expect(response.status).toBe(200);
+  });
+});
+
+describe('GET /v1/models/vscode-config', () => {
+  const originalKeys = env.opencodeKeys;
+
+  beforeEach(() => {
+    env.opencodeKeys = ['oc_sk_vscode_test'];
+    resetModelCache();
+    const mockFetch = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/frontend/v1/models/find')) {
+        return new Response(JSON.stringify({ data: { endpoint_perf: {}, models: [] } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ data: FIXTURE }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(mockFetch);
+  });
+
+  afterAll(() => {
+    fetchSpy?.mockRestore();
+    env.opencodeKeys = originalKeys;
+    // 이 파일의 픽스처 캐시가 다른 테스트 파일에 새지 않도록 초기화한다.
+    resetModelCache();
+  });
+
+  it('VS Code Custom Endpoint 배열을 올바른 모델 ID로 생성한다', async () => {
+    const response = await app.handle(
+      new Request('http://gateway.test/v1/models/vscode-config?refresh=1')
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Array<{
+      name: string;
+      vendor: string;
+      apiType: string;
+      apiKey: string;
+      models: Array<{
+        id: string;
+        name: string;
+        url: string;
+        toolCalling: boolean;
+        vision: boolean;
+        maxInputTokens: number;
+        maxOutputTokens: number;
+      }>;
+    }>;
+
+    expect(json).toHaveLength(1);
+    const group = json[0];
+    expect(group?.vendor).toBe('customendpoint');
+    expect(group?.apiType).toBe('chat-completions');
+    expect(group?.apiKey).toBe('REPLACE_WITH_GATEWAY_SECRET');
+
+    const byId = new Map((group?.models ?? []).map((model) => [model.id, model]));
+    const nemotron = byId.get('nvidia/nemotron-3.5-super-vl:free');
+    expect(nemotron?.name).toBe('openrouter/nvidia/nemotron-3.5-super-vl:free');
+    expect(nemotron?.url).toBe('http://gateway.test/v1/chat/completions');
+    expect(nemotron?.vision).toBe(true);
+    expect(nemotron?.maxInputTokens).toBe(128000);
+
+    const hy4 = byId.get('opencode/hy4-flash-free');
+    expect(hy4?.name).toBe('opencode/hy4-flash-free');
+
+    // 이미지 생성 모델은 채팅 설정에서 제외한다.
+    expect(byId.has('recraft/recraft-v4.1-flash-v2:free')).toBe(false);
+  });
+
+  it('apiKeyInput 쿼리로 VS Code 시크릿 참조를 넣을 수 있다', async () => {
+    const response = await app.handle(
+      new Request('http://gateway.test/v1/models/vscode-config?apiKeyInput=chat.lm.secret.abc')
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Array<{ apiKey: string }>;
+    expect(json[0]?.apiKey).toBe('${input:chat.lm.secret.abc}');
+  });
+});

@@ -3,6 +3,7 @@
 import { Elysia } from 'elysia';
 import { modelService } from '../domain/models/ModelService.ts';
 import { buildOpenCodeConfig, normalizeGatewayBaseUrl } from '../domain/models/OpenCodeConfig.ts';
+import { buildVsCodeConfig } from '../domain/models/VsCodeConfig.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { FreeModelMeta, LLMProvider } from '../domain/types.ts';
 
@@ -121,6 +122,25 @@ export const modelsRoute = new Elysia()
         summary: 'OpenCode Config Snippet',
         description:
           '무료 모델로 opencode.json의 providers 블록을 생성합니다. opencode/openrouter 프리픽스로 모델 목록이 표시됩니다.',
+        tags: ['Models'],
+      },
+    }
+  )
+  .get(
+    '/v1/models/vscode-config',
+    async ({ query, request }) => {
+      const forceRefresh = isTrue(query.refresh);
+      const baseUrlOverride = typeof query.baseUrl === 'string' ? query.baseUrl : undefined;
+      const apiKeyInput = typeof query.apiKeyInput === 'string' ? query.apiKeyInput : undefined;
+      const models = await modelService.getFreeModels({ forceRefresh });
+      const baseURL = normalizeGatewayBaseUrl(baseUrlOverride, new URL(request.url).origin);
+      return buildVsCodeConfig(models, baseURL, apiKeyInput);
+    },
+    {
+      detail: {
+        summary: 'VS Code Language Models Config',
+        description:
+          'VS Code chatLanguageModels.json에 붙여넣을 Custom Endpoint 프로바이더 배열을 생성합니다.',
         tags: ['Models'],
       },
     }

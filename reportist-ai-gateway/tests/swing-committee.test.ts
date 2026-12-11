@@ -21,6 +21,7 @@ import type {
   SwingStepEvent,
 } from '../src/domain/stock-stage/swingTypes.ts';
 import type { LlmClient } from '../src/domain/stock-stage/types.ts';
+import { authHeader } from './test-auth.ts';
 
 function makeMockAnalyzerFetch(
   options: { seasonMode?: 'BOOM' | 'ICE_AGE'; blackout?: boolean } = {}
@@ -575,7 +576,9 @@ describe('SwingCommitteeService 오케스트레이션 및 페일오버', () => {
 
 describe('HTTP /v1/swing 라우트 계약', () => {
   it('GET /v1/swing/specialists 와 /v1/swing/plans/latest 가 정상 응답한다', async () => {
-    const specRes = await app.handle(new Request('http://localhost/v1/swing/specialists'));
+    const specRes = await app.handle(
+      new Request('http://localhost/v1/swing/specialists', { headers: authHeader() })
+    );
     expect(specRes.status).toBe(200);
     const specBody = (await specRes.json()) as {
       specialists: Array<{ id: string }>;
@@ -586,7 +589,9 @@ describe('HTTP /v1/swing 라우트 계약', () => {
     expect(specBody.desks).toHaveLength(5);
     expect(specBody.seasons).toHaveLength(4);
 
-    const latestRes = await app.handle(new Request('http://localhost/v1/swing/plans/latest'));
+    const latestRes = await app.handle(
+      new Request('http://localhost/v1/swing/plans/latest', { headers: authHeader() })
+    );
     expect(latestRes.status).toBe(200);
   });
 });

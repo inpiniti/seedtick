@@ -69,6 +69,9 @@ bun run typecheck
 - `GET /v1/models/opencode-config`: 현재 무료 모델로 만든 OpenCode V2 설정 조각(JSON)
   - `?baseUrl=https://게이트웨이/v1`로 게이트웨이 주소를 지정할 수 있다(생략하면 요청 origin 사용)
   - `?refresh=1`로 모델 카탈로그 캐시를 강제 갱신한다
+- `GET /v1/models/vscode-config`: VS Code `chatLanguageModels.json`용 Custom Endpoint 배열(JSON)
+  - `?apiKeyInput=<VS Code 시크릿 입력 ID>`로 `${input:...}` 참조를 넣을 수 있다
+  - `?baseUrl=`, `?refresh=1` 동일하게 지원
 
 ## T3 Code · OpenCode · IDE에서 사용하기
 
@@ -139,5 +142,32 @@ curl -s 'https://<게이트웨이>/v1/models/opencode-config' > gateway-provider
 
 게이트웨이는 `tools` / `tool_choice`와 `tool_calls`를 그대로 전달하므로 에이전트 루프도 동작한다.
 단, 게이트웨이가 기대하는 모델 ID는 업스트림 원본 ID(`opencode/hy4-flash-free`,
-`inclusionai/ling-3.0-flash-fin:free` 등)이므로 클라이언트가 `openrouter/...` 같은 접두를 붙여
+`nvidia/nemotron-3.5-super-vl:free` 등)이므로 클라이언트가 `openrouter/...` 같은 접두를 붙여
 보내면 자동 모델로 대체된다. OpenCode 설정의 `modelID` 매핑이 이 문제를 해결한다.
+
+#### VS Code `chatLanguageModels.json` 자동 생성
+
+VS Code Copilot의 Language Models 편집기는 `chatLanguageModels.json`을 사용하며,
+`models[].id`를 그대로 요청 본문에 보낸다. 수동으로 쓰지 말고 아래 엔드포인트로
+설정을 생성하자.
+
+```bash
+curl -s 'https://<게이트웨이>/v1/models/vscode-config?apiKeyInput=chat.lm.secret.기존ID' \
+  > chatLanguageModels.json
+```
+
+반환되는 배열에는 다음이 들어 있다.
+
+- `id`: 게이트웨이가 기대하는 원본 모델 ID (`opencode/...` 또는 `nvidia/...:free`)
+- `name`: 모델 선택기에 보이는 `opencode/...`, `openrouter/...` 표시 이름
+- `url`: `<게이트웨이>/v1/chat/completions`
+- `toolCalling` / `vision`: 카탈로그 메타데이터 기준 실제 지원 여부
+- `maxInputTokens`: 128,000 상한 (Copilot이 너무 큰 컨텍스트를 보내 끊기는 문제 방지)
+
+`apiKeyInput`을 생략하면 `apiKey`가 `REPLACE_WITH_GATEWAY_SECRET`로 나온다.
+VS Code UI에서 저장한 `${input:chat.lm.secret...}` 참조로 바꾸거나, 로컬 파일에
+실제 시크릿을 넣어 사용한다. 시크릿을 저장소에 커밋하지 않는다.
+
+한글이 포함된 요청을 Windows curl로 테스트할 때는 `-d`에 한글을 직접 넣지 말고
+UTF-8(JSON, BOM 없음) 파일을 만들어 `--data-binary @body.json`으로 보내야 한다.
+게이트웨이는 UTF-8을 그대로 전달하며, 터미널 코드페이지 때문에 깨지는 것은 클라이언트 문제다.

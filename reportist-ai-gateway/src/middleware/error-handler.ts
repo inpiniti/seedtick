@@ -3,7 +3,8 @@
 import { Elysia } from 'elysia';
 import { errorLogService } from '../domain/error-log/ErrorLogService.ts';
 
-export const errorHandler = new Elysia().onError(({ code, error, set }) => {
+// authMiddleware와 마찬가지로 앱 전체에 적용하려면 'global' 스코프가 필요하다.
+export const errorHandler = new Elysia().onError({ as: 'global' }, ({ code, error, set }) => {
   console.error(`[Gateway] Error [${code}]:`, error);
 
   if (code === 'VALIDATION') {

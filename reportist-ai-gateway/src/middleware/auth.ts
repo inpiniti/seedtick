@@ -3,42 +3,47 @@
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
 
-export const authMiddleware = new Elysia().onBeforeHandle(({ request, headers, set }) => {
-  if (request.method === 'OPTIONS') {
-    return;
-  }
+// Elysia 1.4의 훅은 기본값이 'local'이라 플러그인 내부 라우트에만 적용된다.
+// 앱 전체 라우트에 적용하려면 'global' 스코프를 명시해야 한다.
+export const authMiddleware = new Elysia().onBeforeHandle(
+  { as: 'global' },
+  ({ request, headers, set }) => {
+    if (request.method === 'OPTIONS') {
+      return;
+    }
 
-  const url = new URL(request.url);
-  if (
-    url.pathname === '/health' ||
-    url.pathname.startsWith('/v1/models') ||
-    url.pathname.startsWith('/v1/yahoo') ||
-    url.pathname.startsWith('/v1/trends')
-  ) {
-    return;
-  }
+    const url = new URL(request.url);
+    if (
+      url.pathname === '/health' ||
+      url.pathname.startsWith('/v1/models') ||
+      url.pathname.startsWith('/v1/yahoo') ||
+      url.pathname.startsWith('/v1/trends')
+    ) {
+      return;
+    }
 
-  const authHeader = headers.authorization;
-  if (!authHeader?.startsWith('Bearer ')) {
-    set.status = 401;
-    return {
-      error: {
-        code: 'UNAUTHORIZED',
-        message: 'Authorization header missing or invalid',
-        type: 'auth_error',
-      },
-    };
-  }
+    const authHeader = headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      set.status = 401;
+      return {
+        error: {
+          code: 'UNAUTHORIZED',
+          message: 'Authorization header missing or invalid',
+          type: 'auth_error',
+        },
+      };
+    }
 
-  const token = authHeader.slice(7);
-  if (token !== env.gatewaySecret) {
-    set.status = 401;
-    return {
-      error: {
-        code: 'INVALID_TOKEN',
-        message: 'Invalid gateway secret',
-        type: 'auth_error',
-      },
-    };
+    const token = authHeader.slice(7);
+    if (token !== env.gatewaySecret) {
+      set.status = 401;
+      return {
+        error: {
+          code: 'INVALID_TOKEN',
+          message: 'Invalid gateway secret',
+          type: 'auth_error',
+        },
+      };
+    }
   }
-});
+);
