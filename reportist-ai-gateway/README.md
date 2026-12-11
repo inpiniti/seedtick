@@ -66,3 +66,78 @@ bun run typecheck
 - `GET /debug/keys`: 각 OpenRouter 키의 실시간 인플라이트(active) 요청 현황 조회
 - `GET /debug/cooldown`: 현재 쿨다운 중인 키 목록 조회
 - `GET /debug/quota`: 일일 소진된 키 목록 조회
+- `GET /v1/models/opencode-config`: 현재 무료 모델로 만든 OpenCode V2 설정 조각(JSON)
+  - `?baseUrl=https://게이트웨이/v1`로 게이트웨이 주소를 지정할 수 있다(생략하면 요청 origin 사용)
+  - `?refresh=1`로 모델 카탈로그 캐시를 강제 갱신한다
+
+## T3 Code · OpenCode · IDE에서 사용하기
+
+게이트웨이는 OpenAI 호환 `/v1/chat/completions`를 제공하므로 에이전트/IDE의 Custom Endpoint로 붙일 수 있다.
+모델 목록도 `GET /v1/models`(object: `list`, 각 항목에 `object: "model"`, `owned_by`)로 제공한다.
+
+### OpenCode / T3 Code
+
+OpenCode는 범용 OpenAI 호환 서버의 `/v1/models`를 자동으로 읽지 않고 `opencode.json(c)`의
+`providers.<id>.models` 맵을 요구한다. 게이트웨이가 그 맵을 만들어 주므로 모델이 바뀔 때마다
+직접 수정할 필요가 없다.
+
+```bash
+# 인증 없이 호출 가능. 아래 출력에서 providers 블록을 opencode.jsonc에 병합한다.
+curl -s 'https://<게이트웨이>/v1/models/opencode-config' > gateway-providers.json
+```
+
+생성되는 설정의 형태:
+
+```jsonc title="opencode.jsonc"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "opencode": {
+      "name": "OpenCode (Reportist Gateway)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://<게이트웨이>/v1",
+        "apiKey": "{env:GATEWAY_SECRET}"
+      },
+      "models": {
+        "hy4-flash-free": {
+          "name": "OpenCode: Hy4 flash Free",
+          "modelID": "opencode/hy4-flash-free",
+          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] }
+        }
+      }
+    },
+    "openrouter": {
+      "name": "OpenRouter (Reportist Gateway)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://<게이트웨이>/v1",
+        "apiKey": "{env:GATEWAY_SECRET}"
+      },
+      "models": {
+        "inclusionai/ling-3.0-flash-fin:free": {
+          "name": "InclusionAI: Ling 3.0 Flash Fin (free)"
+        }
+      }
+    }
+  }
+}
+```
+
+- `GATEWAY_SECRET` 환경 변수를 OpenCode 서버 프로세스에 설정한다. 시크릿을 설정 파일에 쓰지 않는다.
+- 저장 후 `/models`에서 `opencode/...`, `openrouter/...` 목록을 선택할 수 있다.
+- `opencode`, `openrouter`는 OpenCode 내장 provider ID이므로 위 설정이 해당 provider를 덮어쓴다.
+  무료 모델은 게이트웨이로 라우팅되고, 카탈로그의 유료 모델까지 함께 보일 수 있다.
+  유료 모델을 그대로 쓰려면 다른 provider ID(예: `reportist`)를 사용하자.
+- OpenCode는 설정 변경을 자동 감지한다. 반영이 안 될 때만 `/reload`를 실행한다.
+
+### 범용 OpenAI 호환 IDE (VS Code Copilot 등)
+
+- Custom Endpoint / Base URL: `https://<게이트웨이>/v1`
+- API Key: `GATEWAY_SECRET` 값 (`Authorization: Bearer <secret>`)
+- 모델 목록: `GET https://<게이트웨이>/v1/models` — 자동 discovery를 지원하는 클라이언트에서 사용한다.
+
+게이트웨이는 `tools` / `tool_choice`와 `tool_calls`를 그대로 전달하므로 에이전트 루프도 동작한다.
+단, 게이트웨이가 기대하는 모델 ID는 업스트림 원본 ID(`opencode/hy4-flash-free`,
+`inclusionai/ling-3.0-flash-fin:free` 등)이므로 클라이언트가 `openrouter/...` 같은 접두를 붙여
+보내면 자동 모델로 대체된다. OpenCode 설정의 `modelID` 매핑이 이 문제를 해결한다.

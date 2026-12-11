@@ -6,6 +6,7 @@
 
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { app } from '../src/app.ts';
+import { env } from '../src/config/env.ts';
 import { modelService } from '../src/domain/models/ModelService.ts';
 import { proxyService } from '../src/domain/proxy/ProxyService.ts';
 
@@ -378,5 +379,72 @@ describe('ModelService & Models Route', () => {
       preferFastNonReasoning: true,
     });
     expect(fastPick?.id).toBe('test/fast-none-model:free');
+  });
+
+  it('GET /v1/models should include OpenAI-compatible model fields', async () => {
+    const response = await app.handle(new Request('http://localhost/v1/models?refresh=1'));
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      data: Array<{ id: string; object?: string; owned_by?: string }>;
+    };
+    const model = json.data[0];
+    expect(model?.object).toBe('model');
+    expect(model?.owned_by).toBeDefined();
+  });
+
+  it('GET /v1/models/opencode-config should map opencode/openrouter provider IDs to gateway model IDs', async () => {
+    const originalKeys = env.opencodeKeys;
+    env.opencodeKeys = ['oc_sk_config_test'];
+    resetModelCache();
+    try {
+      const response = await app.handle(
+        new Request('http://gateway.test/v1/models/opencode-config?refresh=1')
+      );
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as {
+        $schema: string;
+        model: string;
+        providers: Record<
+          string,
+          {
+            package: string;
+            settings: { baseURL: string; apiKey: string };
+            models: Record<string, { modelID?: string; capabilities?: { tools: boolean } }>;
+          }
+        >;
+      };
+
+      expect(json.$schema).toBe('https://opencode.ai/config.json');
+      expect(json.providers.opencode.package).toBe('@opencode/ai/providers/openai-compatible');
+      expect(json.providers.opencode.settings.baseURL).toBe('http://gateway.test/v1');
+      expect(json.providers.opencode.settings.apiKey).toBe('{env:GATEWAY_SECRET}');
+      expect(json.model).toBe('opencode/hy4-flash-free');
+
+      const hy4 = json.providers.opencode.models['hy4-flash-free'];
+      expect(hy4?.modelID).toBe('opencode/hy4-flash-free');
+      expect(hy4?.capabilities?.tools).toBe(true);
+
+      // OpenRouter 모델은 업스트림 ID가 곧 게이트웨이가 받는 ID이므로 modelID를 생략한다.
+      const fixture = json.providers.openrouter.models['test/fixture-model-0:free'];
+      expect(fixture).toBeDefined();
+      expect(fixture?.modelID).toBeUndefined();
+    } finally {
+      env.opencodeKeys = originalKeys;
+    }
+  });
+
+  it('GET /v1/models/opencode-config should exclude non-chat models and honor baseUrl override', async () => {
+    const response = await app.handle(
+      new Request(
+        'http://gateway.test/v1/models/opencode-config?refresh=1&baseUrl=https%3A%2F%2Fcustom.example%2Fv1'
+      )
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      providers: Record<string, { settings: { baseURL: string }; models: Record<string, unknown> }>;
+    };
+    expect(json.providers.openrouter.settings.baseURL).toBe('https://custom.example/v1');
+    expect(json.providers.openrouter.models['recraft/recraft-v4.1-flash-v2:free']).toBeUndefined();
+    expect(json.providers.openrouter.models['test/fixture-speech-model:free']).toBeUndefined();
   });
 });

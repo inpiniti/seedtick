@@ -2,6 +2,7 @@
 
 import { Elysia } from 'elysia';
 import { modelService } from '../domain/models/ModelService.ts';
+import { buildOpenCodeConfig, normalizeGatewayBaseUrl } from '../domain/models/OpenCodeConfig.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { FreeModelMeta, LLMProvider } from '../domain/types.ts';
 
@@ -84,16 +85,42 @@ export const modelsRoute = new Elysia()
     async ({ query }) => {
       const forceRefresh = isTrue(query.refresh);
       const models = await modelService.getFreeModels({ forceRefresh });
+      // OpenAI 호환 클라이언트(VS Code Copilot 등)가 기대하는 최소 필드를 유지한다.
+      const data = models.map((model) => ({
+        ...model,
+        object: 'model',
+        owned_by: model.id.startsWith('opencode/')
+          ? 'opencode'
+          : model.id.split('/')[0] || 'openrouter',
+      }));
       return {
         object: 'list',
-        data: models,
-        total: models.length,
+        data,
+        total: data.length,
       };
     },
     {
       detail: {
         summary: 'List Free Models',
         description: 'OpenRouter/OpenCode 무료 모델 목록과 모달리티/정책 메타데이터를 반환합니다.',
+        tags: ['Models'],
+      },
+    }
+  )
+  .get(
+    '/v1/models/opencode-config',
+    async ({ query, request }) => {
+      const forceRefresh = isTrue(query.refresh);
+      const baseUrlOverride = typeof query.baseUrl === 'string' ? query.baseUrl : undefined;
+      const models = await modelService.getFreeModels({ forceRefresh });
+      const baseURL = normalizeGatewayBaseUrl(baseUrlOverride, new URL(request.url).origin);
+      return buildOpenCodeConfig(models, baseURL);
+    },
+    {
+      detail: {
+        summary: 'OpenCode Config Snippet',
+        description:
+          '무료 모델로 opencode.json의 providers 블록을 생성합니다. opencode/openrouter 프리픽스로 모델 목록이 표시됩니다.',
         tags: ['Models'],
       },
     }
