@@ -222,6 +222,11 @@ export function CandleChart({
     };
   }, []);
 
+  const getLatestBarTime = useCallback(
+    (): number | null => latestBarRef.current?.time ?? null,
+    [],
+  );
+
   const buildGeometry = useCallback((): ChartGeometry | null => {
     const chart = chartRef.current;
     const container = containerRef.current;
@@ -374,7 +379,7 @@ export function CandleChart({
     chartRef.current = chart;
     seriesRef.current = series;
     volumeSeriesRef.current = volumeSeries;
-    bridgeCallbackRef.current?.({ getPoint, getGeometry: buildGeometry });
+    bridgeCallbackRef.current?.({ getPoint, getGeometry: buildGeometry, getLatestBarTime });
 
     chart.subscribeCrosshairMove((param) => {
       const config = hoverConfigRef.current;

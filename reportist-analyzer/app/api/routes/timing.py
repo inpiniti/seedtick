@@ -149,7 +149,9 @@ async def view_round(round_id: str) -> ViewResponse:
 )
 async def decide_round(round_id: str, request: DecisionRequest) -> ViewResponse:
     try:
-        return await timing_service.decide(round_id, request.action)
+        return await timing_service.decide(
+            round_id, request.action, elapsed_bars=request.elapsed_bars
+        )
     except TimingError as exc:
         return _timing_error(exc)
     except ValueError as exc:

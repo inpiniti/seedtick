@@ -108,6 +108,9 @@ class ViewResponse(BaseModel):
     elapsed_bars: int
     remaining_bars: int
     entry_price: float | None = None
+    # 플레이 중 가린 시간(PLAY_TIME_BASE+idx) 기준 진입 봉. 보유 중 라이브 마커용이며,
+    # 해답 공개 후 마커는 result.entry_time(실제 시간)을 쓴다. 구 서버는 내려주지 않는다.
+    entry_time: int | None = None
     # 현재 커서 기준 52주 범위. 봉이 흐를 때마다 갱신된다(일봉만 해당).
     week52_low: float | None = None
     week52_high: float | None = None
@@ -147,6 +150,10 @@ class RoundRequest(BaseModel):
 
 class DecisionRequest(BaseModel):
     action: Literal["BUY", "SELL", "PASS"]
+    # 클릭 시점에 클라이언트 차트에 그려져 있던 봉의 경과 개수(결정 시점=0).
+    # 요청 비행 시간·차트 스태거로 서버 도착 시점의 허용 봉이 앞설 수 있어
+    # 서버가 최대 DECISION_REWIND_BARS봉까지 되감아 체결한다. 구 클라이언트는 생략한다.
+    elapsed_bars: int | None = Field(default=None, ge=0)
 
 
 # ── 다기간 챌린지 · 무로그인 기록 · 리더보드 ────────────────────────

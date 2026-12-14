@@ -284,10 +284,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const cutinIdRef = useRef(0);
   const deltaIdRef = useRef(0);
   const lastBeatRef = useRef<string | null>(null);
-  // 결정 응답 처리 시점의 최신 봉 목록. 클로저의 bars는 클릭 시점 값이라 응답 대기 중
-  // 폴링으로 들어온 봉이 빠져 있어 진입 봉 폴백 계산에 최신 목록이 필요하다.
-  const barsRef = useRef(bars);
-  barsRef.current = bars;
   // 폴링 응답이 소속 라운드를 식별하기 위한 최신 라운드 id. 이펙트 정리 후 도착한
   // 이전 라운드 응답의 봉을 새 라운드 목록에 섞지 않기 위해 쓴다.
   const roundIdRef = useRef<string | null>(null);
@@ -710,23 +706,41 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
           { scale: 1, duration: 0.26, ease: "power2.out", clearProps: "transform" },
         );
       }
-      const lastBar = bars[bars.length - 1];
+      // 클릭 시점에 실제로 차트에 그려져 있던 봉을 체결 기준으로 삼는다. 도착한 봉은
+      // 스태거로 한 박자 늦게 그려질 수 있고, 서버 허용 봉은 요청 비행 시간 동안
+      // 더 앞으로 넘어갈 수 있어, 그려진 봉의 경과 개수를 서버에 함께 보낸다.
+      const decisionBarTime = round.context_bars[round.context_bars.length - 1]?.time;
+      const decisionIndex =
+        decisionBarTime !== undefined
+          ? bars.findIndex((bar) => bar.time === decisionBarTime)
+          : -1;
+      const drawnTime = chartBridgeRef.current?.getLatestBarTime?.() ?? null;
+      const drawnIndex =
+        drawnTime !== null ? bars.findIndex((bar) => bar.time === drawnTime) : -1;
+      const intendedIndex = drawnIndex >= 0 ? drawnIndex : bars.length - 1;
+      const intendedBar = bars[intendedIndex];
+      const intendedElapsed =
+        decisionIndex >= 0 && intendedIndex >= 0
+          ? Math.max(0, intendedIndex - decisionIndex)
+          : undefined;
       const pointFor = (bar: Bar | undefined) =>
         bar
           ? (chartBridgeRef.current?.getPoint(
               bar.time,
-              action === "PASS" ? (view?.current_price ?? bar.close) : bar.close,
+              action === "PASS" ? (intendedBar?.close ?? bar.close) : bar.close,
             ) ?? null)
           : null;
-      // 마지막 봉이 아직 차트에 그려지지 않았을(스태거 대기 중) 수 있으므로 이전 봉으로 폴백한다.
-      const point = pointFor(lastBar) ?? pointFor(bars[bars.length - 2]);
-      if (action === "BUY" && lastBar) {
+      const point =
+        pointFor(intendedBar) ??
+        pointFor(bars[bars.length - 2]) ??
+        pointFor(bars[bars.length - 1]);
+      if (action === "BUY" && intendedBar) {
         // 체결 마커를 응답 전에 먼저 그린다. 실제 진입 봉은 응답 도착 시 확정 봉으로 교체된다.
-        setLiveBuyTime(lastBar.time);
+        setLiveBuyTime(intendedBar.time);
       }
       if (point) {
         const liveEntry = view?.entry_price ?? round.decision_price;
-        const liveCurrent = view?.current_price ?? lastBar?.close ?? null;
+        const liveCurrent = intendedBar?.close ?? view?.current_price ?? null;
         const livePct =
           action === "SELL" && liveEntry > 0 && liveCurrent !== null
             ? ((liveCurrent - liveEntry) / liveEntry) * 100
@@ -758,7 +772,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       }
 
       try {
-        const res = await decide(round.round_id, action);
+        const res = await decide(round.round_id, action, intendedElapsed);
         const superseded = decisionSeqRef.current !== seq;
         if (!superseded) {
           // 응답을 적용하기 전에 시작된 폴링을 무효화한다. 결정 전에 서버가 처리한 폴링
@@ -769,10 +783,13 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
           setBars((previous) => mergeBars(previous, res.new_bars));
         }
         if (action === "BUY" && res.status === "long") {
-          const latestBars = barsRef.current;
-          const entryBar =
-            res.new_bars[res.new_bars.length - 1] ?? latestBars[latestBars.length - 1];
-          if (entryBar) setLiveBuyTime(entryBar.time);
+          // 서버가 확정한 진입 봉으로 교체한다. 구 서버는 entry_time이 없으므로
+          // 클릭 시점의 의도 봉(낙관 표시)을 그대로 둔다.
+          if (res.entry_time != null) {
+            setLiveBuyTime(res.entry_time);
+          } else if (intendedBar) {
+            setLiveBuyTime(intendedBar.time);
+          }
         }
         if (superseded) return;
         maybeFireResultCutin(res.result);

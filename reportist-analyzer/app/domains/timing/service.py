@@ -90,6 +90,7 @@ from app.domains.timing.ranking import (
     match_grade as grade_of_match,
 )
 from app.domains.timing.session import (
+    PLAY_TIME_BASE,
     first_52w_index,
     mask_bars,
     parse_bars,
@@ -124,6 +125,10 @@ MODE_SPEED_MS: dict[TimingMode, int] = {
 }
 CAPITAL_KRW = 10_000_000
 SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
+# 결정 요청이 서버에 도착할 때 허용 봉이 클릭 시점보다 최대 이만큼 앞선 체결을
+# 클릭 시점에 그려져 있던 봉으로 되감는다(요청 비행 시간 + 차트 스태거 흡수).
+# 이보다 과거를 지정하면 허용 봉으로 체결해 소급 매매로 쓰지 못하게 한다.
+DECISION_REWIND_BARS = 2
 # 일봉에서 결정 시점 뒤에 남길 최소 미래 봉 수. 이보다 적으면 플레이할
 # 구간이 없으므로 그런 시점은 뽑지 않는다(플레이 없이 손익이 생기는 라운드 방지).
 MIN_DAILY_FUTURE_BARS = 480
@@ -1300,6 +1305,9 @@ class TimingService:
             elapsed_bars=state.cursor - state.decision_idx,
             remaining_bars=max(0, state.end_idx - state.cursor),
             entry_price=state.entry_price,
+            entry_time=(
+                PLAY_TIME_BASE + state.entry_idx if state.entry_idx is not None else None
+            ),
             paused=state.paused,
             week52_low=week52[0] if week52 else None,
             week52_high=week52[1] if week52 else None,
@@ -1528,8 +1536,15 @@ class TimingService:
         round_id: str,
         action: Literal["BUY", "SELL", "PASS"],
         now: float | None = None,
+        elapsed_bars: int | None = None,
     ) -> ViewResponse:
-        """매수·매도·패스를 처리한다. 매도·패스에서만 미래를 공개한다."""
+        """매수·매도·패스를 처리한다. 매도·패스에서만 미래를 공개한다.
+
+        체결 봉은 요청 도착 시점의 허용 봉이 기본이지만, 클라이언트가 클릭 시점에
+        실제로 본 봉(elapsed_bars)이 허용 봉보다 최대 DECISION_REWIND_BARS 뒤처지면
+        그 봉으로 체결한다. 비행 시간과 차트 스태거가 겹쳐도 체감이 1~2턴 밀리지 않게 한다.
+        수동 모드는 시계가 멈춰 있어 항상 현재 커서 봉으로 체결한다.
+        """
         state = await self._get_round(round_id)
         if state.status == "revealed":
             raise RoundAlreadyEndedError()
@@ -1543,12 +1558,18 @@ class TimingService:
         catchup = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
         state.cursor = allowed
 
+        exec_idx = allowed
+        if elapsed_bars is not None and not state.is_manual:
+            intended = state.decision_idx + elapsed_bars
+            if allowed - DECISION_REWIND_BARS <= intended <= allowed:
+                exec_idx = intended
+
         if action == "BUY":
             if state.status != "playing":
                 raise RoundStateError("이미 매수했어요. 매도 또는 패스해 주세요.")
             state.status = "long"
-            state.entry_idx = allowed
-            state.entry_price = round(state.bars[allowed].close, 2)
+            state.entry_idx = exec_idx
+            state.entry_price = round(state.bars[exec_idx].close, 2)
             # 보유 중 라운드는 재배포 후에도 복원할 수 있도록 스냅샷을 갱신한다.
             self._save_snapshot(state)
             return self._response(state, catchup)
@@ -1556,11 +1577,13 @@ class TimingService:
         if action == "SELL":
             if state.status != "long":
                 raise RoundStateError("매수한 뒤에 매도할 수 있어요.")
-            self._finalize(state, "SELL", allowed)
+            if state.entry_idx is not None:
+                exec_idx = max(exec_idx, state.entry_idx)
+            self._finalize(state, "SELL", exec_idx)
         else:
             if state.status != "playing":
                 raise RoundStateError("보유 중에는 패스할 수 없어요.")
-            self._finalize(state, "PASS", allowed)
+            self._finalize(state, "PASS", exec_idx)
 
         return self._response(state, catchup)
 

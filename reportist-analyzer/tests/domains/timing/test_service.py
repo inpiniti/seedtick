@@ -130,6 +130,60 @@ async def test_buy_then_sell_reveals_future(service):
 
 
 @pytest.mark.asyncio
+async def test_decide_rewinds_to_seen_bar_within_two_bars(service):
+    """도착 시점 허용 봉보다 2봉 뒤처진, 클릭 시점에 본 봉으로 체결한다."""
+    created = await service.create_round(market="US", rng=random.Random(7))
+    state = service._rounds[created.round_id]
+    rid = created.round_id
+    base = state.created_at
+
+    bought = await service.decide(rid, "BUY", now=base + 5, elapsed_bars=3)
+    assert bought.status == "long"
+    assert state.entry_idx == state.decision_idx + 3
+    assert bought.entry_price == round(state.bars[state.decision_idx + 3].close, 2)
+    assert bought.entry_time == PLAY_TIME_BASE + state.decision_idx + 3
+    # 커서는 도착 시점 허용 봉까지 전진한 채로 유지된다.
+    assert bought.elapsed_bars == 5
+
+    sold = await service.decide(rid, "SELL", now=base + 9, elapsed_bars=7)
+    assert sold.result is not None
+    assert sold.result.entry_time == state.bars[state.decision_idx + 3].time
+    assert sold.result.exit_time == state.bars[state.decision_idx + 7].time
+    assert sold.result.holding_bars == 4
+    assert sold.result.game_days == 8
+
+
+@pytest.mark.asyncio
+async def test_decide_ignores_stale_or_future_seen_bar(service):
+    """너무 과거이거나 미래인 경과 봉은 무시하고 도착 시점 허용 봉으로 체결한다."""
+    created = await service.create_round(market="US", rng=random.Random(11))
+    state = service._rounds[created.round_id]
+    rid = created.round_id
+    base = state.created_at
+
+    await service.decide(rid, "BUY", now=base + 6, elapsed_bars=1)
+    assert state.entry_idx == state.decision_idx + 6
+
+    sold = await service.decide(rid, "SELL", now=base + 10, elapsed_bars=99)
+    assert sold.result is not None
+    assert sold.result.exit_time == state.bars[state.decision_idx + 10].time
+
+
+@pytest.mark.asyncio
+async def test_manual_decide_ignores_seen_bar(service):
+    """수동 모드는 시계가 멈춰 있어 본 봉 지정이 있어도 현재 커서 봉으로 체결한다."""
+    created = await service.create_round(market="US", rng=random.Random(7), mode="manual")
+    state = service._rounds[created.round_id]
+
+    await service.advance(created.round_id)
+    await service.advance(created.round_id)
+    bought = await service.decide(created.round_id, "BUY", elapsed_bars=0)
+
+    assert bought.status == "long"
+    assert state.entry_idx == state.decision_idx + 2
+
+
+@pytest.mark.asyncio
 async def test_pass_reveals_future_without_entry(service):
     created = await service.create_round(market="US", rng=random.Random(11))
     state = service._rounds[created.round_id]

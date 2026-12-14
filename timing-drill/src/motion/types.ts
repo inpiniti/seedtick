@@ -15,6 +15,8 @@ export interface ChartGeometry {
 export interface ChartBridge {
   getPoint: (time: number, price?: number) => ChartPoint | null;
   getGeometry: () => ChartGeometry | null;
+  /** 실제로 차트에 그려진 마지막 봉의 시간. 스태거 대기 중인 봉은 포함하지 않는다. */
+  getLatestBarTime: () => number | null;
 }
 
 export interface FxEvent {

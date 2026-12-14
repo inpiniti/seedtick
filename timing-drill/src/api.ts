@@ -225,11 +225,22 @@ export function setRoundPaused(roundId: string, paused: boolean): Promise<ViewRe
   );
 }
 
-/** 매수·매도·패스. 같은 요청이 두 번 실행되지 않도록 자동 재시도는 하지 않는다. */
-export function decide(roundId: string, action: UserAction): Promise<ViewResponse> {
+/**
+ * 매수·매도·패스. 같은 요청이 두 번 실행되지 않도록 자동 재시도는 하지 않는다.
+ * elapsedBars는 클릭 시점에 차트에 그려져 있던 봉의 경과 개수다. 서버가 도착 시점
+ * 허용 봉보다 최대 2봉까지만 되감아 체결하므로, 비행 시간에 봉이 넘어가도 체감이 밀리지 않는다.
+ */
+export function decide(
+  roundId: string,
+  action: UserAction,
+  elapsedBars?: number,
+): Promise<ViewResponse> {
   return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/decision`, {
     method: "POST",
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({
+      action,
+      ...(elapsedBars !== undefined ? { elapsed_bars: elapsedBars } : {}),
+    }),
   }, { timeoutMs: 12_000 });
 }
 

@@ -126,6 +126,8 @@ export interface ViewResponse {
   elapsed_bars: number;
   remaining_bars: number;
   entry_price: number | null;
+  /** 플레이 중 가린 시간 기준 진입 봉(보유 중 라이브 마커용). 구 서버에서는 없을 수 있다. */
+  entry_time?: number | null;
   /** 자동 진행 시계가 정지했는지. 일시정지 중에는 매매가 막힌다. */
   paused: boolean;
   /** 봉 진행에 따라 롤링되는 52주 최저·최고가(일봉만 해당). */
