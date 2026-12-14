@@ -10,6 +10,7 @@ export function useOdometer(
   value: number,
   format: (value: number) => string,
   initialValue?: number,
+  durationSeconds = 0.72,
 ) {
   const locale = useLocale();
   const ref = useRef<HTMLElement | null>(null);
@@ -33,7 +34,7 @@ export function useOdometer(
     const proxy = { current: from };
     const tween = gsap.to(proxy, {
       current: value,
-      duration: 0.72,
+      duration: durationSeconds,
       ease: "power3.out",
       onUpdate: () => print(proxy.current),
       onComplete: () => print(value),
@@ -42,7 +43,7 @@ export function useOdometer(
       tween.kill();
       print(value);
     };
-  }, [value, locale]);
+  }, [value, locale, durationSeconds]);
 
   return ref;
 }

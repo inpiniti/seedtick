@@ -50,6 +50,8 @@ interface CandleChartProps {
   onTogglePause: () => void;
   /** 차트 상단 도구 행 왼쪽에 붙는 상태 표시(보유 중 HUD). */
   toolbarStatus?: ReactNode;
+  /** 실제로 차트에 그려진 마지막 봉을 알린다. 스태거로 아직 안 그려진 봉은 포함하지 않으며, 리셋 시 null이다. */
+  onDrawnBar?: (bar: Bar | null) => void;
   /** 차트 위에 겹쳐 그리는 FX·판정 레이어. 차트 높이는 그대로 유지한다. */
   overlay?: ReactNode;
   /** time/price → 픽셀 좌표 브릿지를 부모로 넘긴다. */
@@ -153,6 +155,7 @@ export function CandleChart({
   pauseBusy,
   onTogglePause,
   toolbarStatus,
+  onDrawnBar,
   overlay,
   onBridge,
   onGeometry,
@@ -162,6 +165,7 @@ export function CandleChart({
   const labelsRef = useRef(labelByTime);
   const bridgeCallbackRef = useRef(onBridge);
   const geometryCallbackRef = useRef(onGeometry);
+  const drawnBarCallbackRef = useRef(onDrawnBar);
   const hoverConfigRef = useRef({
     enabled: hoverTooltip,
     price: hoverBasePrice,
@@ -205,7 +209,8 @@ export function CandleChart({
   useEffect(() => {
     bridgeCallbackRef.current = onBridge;
     geometryCallbackRef.current = onGeometry;
-  }, [onBridge, onGeometry]);
+    drawnBarCallbackRef.current = onDrawnBar;
+  }, [onBridge, onGeometry, onDrawnBar]);
 
   const getPoint = useCallback((time: number, price?: number): ChartPoint | null => {
     const chart = chartRef.current;
@@ -246,6 +251,10 @@ export function CandleChart({
     if (geometry) geometryCallbackRef.current?.(geometry);
   }, [buildGeometry]);
 
+  const emitDrawnBar = useCallback((bar: Bar | null) => {
+    drawnBarCallbackRef.current?.(bar);
+  }, []);
+
   const applyPendingBar = useCallback(
     (item: PendingBar) => {
       const series = seriesRef.current;
@@ -265,10 +274,11 @@ export function CandleChart({
         }
       }
       latestBarRef.current = item.bar;
+      emitDrawnBar(item.bar);
       if (!revealedRef.current) chart.timeScale().scrollToRealTime();
       emitGeometry();
     },
-    [emitGeometry],
+    [emitDrawnBar, emitGeometry],
   );
 
   const drainPendingBars = useCallback(() => {
@@ -492,6 +502,7 @@ export function CandleChart({
     for (const maSeries of Object.values(maSeriesRef.current)) maSeries?.setData([]);
     lastTimeRef.current = -1;
     latestBarRef.current = null;
+    emitDrawnBar(null);
     markersRef.current?.setMarkers([]);
     if (priceLineRef.current) {
       series.removePriceLine(priceLineRef.current);
@@ -501,7 +512,7 @@ export function CandleChart({
       series.removePriceLine(exitPriceLineRef.current);
       exitPriceLineRef.current = null;
     }
-  }, [resetKey]);
+  }, [resetKey, emitDrawnBar]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -520,6 +531,7 @@ export function CandleChart({
       series.setData(bars.map(toCandle));
       volumeSeries.setData(bars.map((bar) => toVolume(bar, paletteRef.current)));
       latestBarRef.current = bars[bars.length - 1] ?? null;
+      emitDrawnBar(latestBarRef.current);
       nextReleaseAtRef.current = 0;
       for (const line of getMaLines(paletteRef.current)) {
         maSeriesRef.current[line.period]?.setData(movingAverage(bars, line.period));
@@ -585,6 +597,7 @@ export function CandleChart({
     drainPendingBars,
     flushPendingBars,
     emitGeometry,
+    emitDrawnBar,
   ]);
 
   useEffect(() => {

@@ -97,6 +97,11 @@ export function ArenaWorkspace({
 }: ArenaWorkspaceProps) {
   useLocale();
   const [streamCount, setStreamCount] = useState(0);
+  // 차트에 실제로 그려진 마지막 봉. 도착만 하고 스태거 대기 중인 봉은 포함하지 않는다.
+  const [drawnBar, setDrawnBar] = useState<Bar | null>(null);
+  const handleDrawnBar = useCallback((bar: Bar | null) => {
+    setDrawnBar((previous) => (previous?.time === bar?.time ? previous : bar));
+  }, []);
   const marketBadgeRef = useRef<HTMLSpanElement | null>(null);
   const stockNameRef = useRef<HTMLSpanElement | null>(null);
   const glitchTimerRef = useRef<number | null>(null);
@@ -265,13 +270,19 @@ export function ArenaWorkspace({
 
   const shownName = identity?.name ?? t("arena.undisclosedName");
   const marketDisplay = identity ? marketName(identity.market) : t("arena.undisclosedMarket");
+  // HUD·52주 현재가는 서버 최신값이 아니라 차트에 그려진 봉 기준으로 맞춘다.
+  // 도착한 봉이 스태거로 늦게 그려지는 동안 상단 숫자가 봉보다 앞서 나가지 않게 한다.
+  const drawnIndex =
+    !revealed && drawnBar ? displayBars.findIndex((bar) => bar.time === drawnBar.time) : -1;
+  const drawnLag = drawnIndex >= 0 ? displayBars.length - 1 - drawnIndex : 0;
+  const drawnClose = drawnIndex >= 0 && drawnBar ? drawnBar.close : null;
   const week52Low = view?.week52_low ?? round.week52_low ?? null;
   const week52High = view?.week52_high ?? round.week52_high ?? null;
-  const week52Current = view?.current_price ?? round.decision_price ?? null;
+  const week52Current = drawnClose ?? view?.current_price ?? round.decision_price ?? null;
   const slippagePct = round.slippage_pct ?? 0.5;
 
   const entryForHud = view?.entry_price ?? result?.entry_price ?? null;
-  const currentForHud = view?.current_price ?? null;
+  const currentForHud = drawnClose ?? view?.current_price ?? null;
   const holdingPct =
     holding && entryForHud !== null && entryForHud !== undefined && currentForHud !== null
       ? ((currentForHud - entryForHud) / entryForHud) * 100
@@ -283,12 +294,13 @@ export function ArenaWorkspace({
     () => ({
       pnlPct: holdingPct,
       pnlKrw: holdingKrw,
-      holdingBars: view?.elapsed_bars ?? 0,
-      remainingBars: view?.remaining_bars ?? null,
+      holdingBars: Math.max(0, (view?.elapsed_bars ?? 0) - drawnLag),
+      remainingBars:
+        view?.remaining_bars != null ? view.remaining_bars + drawnLag : null,
       beatMs,
       paused,
     }),
-    [holdingPct, holdingKrw, view?.elapsed_bars, view?.remaining_bars, beatMs, paused],
+    [holdingPct, holdingKrw, view?.elapsed_bars, view?.remaining_bars, drawnLag, beatMs, paused],
   );
   const fxActive = phase === "playing" || phase === "long";
   const chartOverlay = useMemo(
@@ -392,6 +404,7 @@ export function ArenaWorkspace({
                 : t("arena.exitPass")
             }
             paused={paused}
+            onDrawnBar={handleDrawnBar}
             canPause={!revealed && round.mode !== "manual"}
             pauseBusy={pauseBusy}
             onTogglePause={onTogglePause}

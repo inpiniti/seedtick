@@ -38,8 +38,10 @@ export function LiveHud({
 }: LiveHudProps) {
   useLocale();
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const pctRef = useOdometer(pnlPct, pctFormat);
-  const moneyRef = useOdometer(pnlKrw, moneyFormat);
+  // 숫자 트윈이 봉 박자보다 길면 화면상 숫자가 봉 뒤에 처진다. 박자에 맞춰 짧게 끝낸다.
+  const tweenSeconds = beatMs > 0 ? Math.min(0.72, (beatMs / 1000) * 0.3) : 0.72;
+  const pctRef = useOdometer(pnlPct, pctFormat, undefined, tweenSeconds);
+  const moneyRef = useOdometer(pnlKrw, moneyFormat, undefined, tweenSeconds);
   const prevBucketRef = useRef<number | null>(null);
 
   useGSAP(
