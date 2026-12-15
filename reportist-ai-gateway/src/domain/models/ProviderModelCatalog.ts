@@ -7,6 +7,8 @@
 //   pricing만으로는 크레딧을 요구하는 모델이 섞인다.
 //   isFree=true인 toolcall:free 변형도 tools 배열이 필수라 텍스트 채팅으로 호출하면 400을
 //   반환하므로 listModels 공통 필터에서 제외한다.
+// - 공통: decisions/embeddings/rerank처럼 전용 엔드포인트가 필요한 출력 모델도
+//   UI 테스트 경로가 없어 채팅으로 보내면 400을 반환하므로 listModels 공통 필터에서 제외한다.
 // - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
@@ -95,6 +97,19 @@ function isToolcallOnlyModel(id: string, name: string): boolean {
   );
 }
 
+/**
+ * UI 테스트가 실제로 호출할 수 있는 출력의 모델만 남긴다.
+ * text는 채팅, image/speech/transcription은 게이트웨이 테스트의 전용 경로가 있다.
+ * decisions/embeddings/rerank 등은 전용 엔드포인트가 필요해 채팅으로 보내면 400을 반환한다.
+ */
+const UI_TESTABLE_OUTPUTS = new Set(['text', 'image', 'speech', 'transcription']);
+
+function isUiTestableModel(model: CatalogModel): boolean {
+  if (isToolcallOnlyModel(model.id, model.name)) return false;
+  const outputs = model.outputModalities?.length ? model.outputModalities : ['text'];
+  return outputs.some((output) => UI_TESTABLE_OUTPUTS.has(output));
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -145,7 +160,7 @@ export class ProviderModelCatalog {
       models = await this.listZen(apiKey);
     }
 
-    const chatModels = models.filter((model) => !isToolcallOnlyModel(model.id, model.name));
+    const chatModels = models.filter((model) => isUiTestableModel(model));
     if (chatModels.length > 0) {
       this.cache.set(cacheKey, { at: now, models: chatModels });
     }

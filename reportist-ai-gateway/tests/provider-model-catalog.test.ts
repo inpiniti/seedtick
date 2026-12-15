@@ -1,6 +1,8 @@
 // provider-model-catalog.test.ts - 제공사별 실제 사용 가능 모델 목록 변환 검증
-import { describe, expect, test, vi } from 'bun:test';
+import { describe, expect, spyOn, test, vi } from 'bun:test';
+import { modelService } from '../src/domain/models/ModelService.ts';
 import { ProviderModelCatalog } from '../src/domain/models/ProviderModelCatalog.ts';
+import type { FreeModelMeta } from '../src/domain/types.ts';
 
 function zenResponse(data: unknown[]): Response {
   return new Response(JSON.stringify({ data }), {
@@ -160,6 +162,69 @@ describe('ProviderModelCatalog - Kilo', () => {
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
     expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
+  });
+});
+
+describe('ProviderModelCatalog - OpenRouter', () => {
+  test('UI 테스트 경로가 없는 전용 출력 모델과 tools 필수 모델은 제외한다', async () => {
+    // decisions/embeddings/rerank 모델은 chat/completions가 아니라 전용 엔드포인트를 써서
+    // UI 테스트 채팅으로 보내면 400을 반환한다. image/speech/transcription은 전용 테스트 경로가 있다.
+    const fixture = [
+      { id: 'z-ai/glm-5.3:free', name: 'Z.ai: GLM 5.3 (free)', outputModalities: ['text'] },
+      {
+        id: 'antdigital/lingdt-decision-fast-1.0:free',
+        name: 'Ant Digital: LingDT Decision Fast 1.0 (free)',
+        outputModalities: ['decisions'],
+      },
+      {
+        id: 'nvidia/nemotron-3.5-embed-8b:free',
+        name: 'NVIDIA Nemotron 3.5 Embed 8B (free)',
+        outputModalities: ['embeddings'],
+      },
+      {
+        id: 'nvidia/nemotron-3.5-rerank-8b:free',
+        name: 'NVIDIA Nemotron 3.5 Rerank 8B (free)',
+        outputModalities: ['rerank'],
+      },
+      {
+        id: 'scaledown/toolcall:free',
+        name: 'ScaleDown: Toolcall (free)',
+        outputModalities: ['text'],
+      },
+      {
+        id: 'some/image-gen:free',
+        name: 'Some: Image Gen (free)',
+        outputModalities: ['image'],
+        isImageGenerationModel: true,
+      },
+      {
+        id: 'some/voice:free',
+        name: 'Some: Voice (free)',
+        outputModalities: ['speech'],
+        isSpeechGenerationModel: true,
+      },
+      {
+        id: 'some/transcribe:free',
+        name: 'Some: Transcribe (free)',
+        outputModalities: ['transcription'],
+        isTranscriptionModel: true,
+      },
+    ] as unknown as FreeModelMeta[];
+    const spy = spyOn(modelService, 'getFreeModels').mockImplementation(
+      (async () => fixture) as unknown as typeof modelService.getFreeModels
+    );
+    try {
+      const catalog = new ProviderModelCatalog();
+      const models = await catalog.listModels('openrouter');
+      expect(models.map((m) => m.id)).toEqual([
+        'z-ai/glm-5.3:free',
+        'some/image-gen:free',
+        'some/voice:free',
+        'some/transcribe:free',
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
