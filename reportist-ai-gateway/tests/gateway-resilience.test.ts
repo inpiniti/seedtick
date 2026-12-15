@@ -153,8 +153,8 @@ type ResolveInternals = {
   ): Promise<string[]>;
 };
 
-describe('명시 모델 실패 시 자동 대체', () => {
-  test('요청 모델 뒤에 자동 후보가 이어져 실패 시 다음 모델로 넘어간다', async () => {
+describe('명시 모델 엄격 모드', () => {
+  test('요청 모델만 반환하고 자동 후보를 고르지 않는다', async () => {
     const stubLogger = {
       critical: async () => {},
       warning: async () => {},
@@ -176,8 +176,8 @@ describe('명시 모델 실패 시 자동 대체', () => {
         'text',
         true
       );
-      expect(models[0]).toBe('explicit/model:free');
-      expect(models.slice(1)).toEqual(pool);
+      expect(models).toEqual(['explicit/model:free']);
+      expect(spy).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();
     }

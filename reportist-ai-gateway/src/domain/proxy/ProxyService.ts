@@ -414,11 +414,10 @@ export class ProxyService {
     requireTools = false
   ): Promise<string[]> {
     const direct = requestedModel?.trim();
-    const forced: string[] = [];
     if (direct) {
       // 이미지 생성 모델을 채팅 엔드포인트에 보내면 텍스트 content가 비어 422로 오고,
       // ErrorClassifier가 이를 reasoning_exhausted로 오분류해 모든 키를 쿨다운시킨다.
-      // 카탈로그에서 출력 모달리티를 확인해 여기서 걸러내고 자동 텍스트 모델로 대체한다.
+      // 카탈로그에서 출력 모달리티를 확인해 여기서 걸러낸다.
       const directMeta = await modelService.findModelById(direct);
       const directOutputs = directMeta?.outputModalities?.length
         ? directMeta.outputModalities
@@ -429,24 +428,26 @@ export class ProxyService {
         Boolean(directMeta?.isImageGenerationModel) ||
         Boolean(directOutputs && !directOutputs.includes(outputModality));
 
-      // 404로 확인된 모델은 다음 요청부터 자동 선택으로 전환해 같은 404를 반복하지 않는다.
+      // 명시 모델 엄격 모드: 지원하지 않거나 제공사에서 내려진(404 확인) 모델은
+      // 다른 모델로 대체하지 않고 빈 대상을 반환한다. 호출부가 소진 에러로 변환하므로
+      // 요청 모델이 아닌 응답은 절대 만들지 않는다.
       if (modalityMismatch) {
         console.warn(
-          `[Gateway] 요청 모델 ${direct}은(는) ${outputModality} 출력을 지원하지 않아 자동 모델로 대체합니다.`
+          `[Gateway] 요청 모델 ${direct}은(는) ${outputModality} 출력을 지원하지 않아 대체 없이 종료합니다.`
         );
-      } else if (modelService.isModelUnavailable(direct)) {
-        console.warn(
-          `[Gateway] 요청 모델 ${direct}은(는) 제공사에서 내려져 자동 모델로 대체합니다.`
-        );
-      } else {
-        forced.push(direct);
+        return [];
       }
+      if (modelService.isModelUnavailable(direct)) {
+        console.warn(`[Gateway] 요청 모델 ${direct}은(는) 제공사에서 내려져 대체 없이 종료합니다.`);
+        return [];
+      }
+      // 명시 모델이 있으면 자동 후보를 붙이지 않고 그 모델만 시도한다.
+      return [direct];
     }
 
-    // 명시 모델이 실패하면 그 모델에서 멈추지 않고 자동 후보로 계속 넘어간다.
-    // 조기 탈출(연속 5xx/추론 소진)이 있으므로 후보를 넓게 두어도 체감 지연은 크지 않다.
+    // 모델 미지정 요청만 자동 후보를 고른다.
     const AUTO_CANDIDATE_LIMIT = 6;
-    const excludeIds: string[] = [...forced];
+    const excludeIds: string[] = [];
     const candidates: string[] = [];
 
     for (let i = 0; i < AUTO_CANDIDATE_LIMIT; i++) {
@@ -469,17 +470,17 @@ export class ProxyService {
       const fallback = textOnlyModels
         ? 'nvidia/nemotron-3.5-lightning:free'
         : 'nvidia/nemotron-3.5-super-vl:free';
-      return forced.includes(fallback) ? forced : [...forced, fallback];
+      return [fallback];
     }
 
     if (preferFastNonReasoning) {
       // 빠른 비추론 우선 모드에서는 커서 회전으로 느린 2~3순위 모델이 맨 앞으로 오지 않게 고정한다.
-      return [...forced, ...candidates];
+      return [...candidates];
     }
 
     const start = this.autoModelCursor % candidates.length;
     this.autoModelCursor = (this.autoModelCursor + 1) % Number.MAX_SAFE_INTEGER;
-    return [...forced, ...candidates.slice(start), ...candidates.slice(0, start)];
+    return [...candidates.slice(start), ...candidates.slice(0, start)];
   }
 
   /**
@@ -943,6 +944,17 @@ export class ProxyService {
       Boolean(request.tools?.length)
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
+    // 명시 모델이 대상에서 제외됐으면(모달리티 불일치/제공사에서 내려짐) 대체하지 않고 에러로 끝낸다.
+    if (targetModels.length === 0) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: `요청 모델 ${request.model?.trim()}은(는) 이 엔드포인트에서 지원되지 않아요.`,
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
 
     for (const targetModel of targetModels) {
       if (isAborted()) return abortedError();
@@ -1132,10 +1144,17 @@ export class ProxyService {
     }
 
     // 2. Gemini 직통 또는 통합 풀 소진 시 Gemini 폴백
-    // 텍스트 전용 요청에서는 멀티모달 Gemini로 새지 않도록 폴백을 건너뛴다.
+    // 텍스트 전용 요청에서는 멀티모달 Gemini로 새지 않도록 폴백을 건너뜀다.
+    // 명시 모델이 Gemini가 아니면 대체 모델로 응답하지 않고 폴백을 건너뛴다(엄격 모드).
     const geminiAdapter = this.adapters.get('gemini');
     const geminiKeys = this.keyStore.getKeys('gemini');
-    if (!options?.textOnlyModels && geminiAdapter && geminiKeys.length > 0) {
+    const explicitModel = Boolean(request.model?.trim());
+    if (
+      !options?.textOnlyModels &&
+      (!explicitModel || isGeminiDirectRequest) &&
+      geminiAdapter &&
+      geminiKeys.length > 0
+    ) {
       const geminiModel = isGeminiDirectRequest
         ? request.model?.trim() || 'gemini-3.5-flash-lite'
         : 'gemini-3.5-flash-lite';
@@ -1260,6 +1279,17 @@ export class ProxyService {
       Boolean(request.tools?.length)
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
+    // 명시 모델이 대상에서 제외됐으면(모달리티 불일치/제공사에서 내려짐) 대체하지 않고 에러로 끝낸다.
+    if (targetModels.length === 0) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: `요청 모델 ${request.model?.trim()}은(는) 이 엔드포인트에서 지원되지 않아요.`,
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
 
     for (const targetModel of targetModels) {
       const modelRequest = await this.adaptRequestForModel(request, targetModel);
@@ -1405,9 +1435,14 @@ export class ProxyService {
     }
 
     // 2. Gemini 직통 또는 통합 풀 소진 시 Gemini 폴백
+    // 명시 모델이 Gemini가 아니면 대체 모델로 응답하지 않고 폴백을 건너뛴다(엄격 모드).
     const geminiAdapter = this.adapters.get('gemini');
     const geminiKeys = this.keyStore.getKeys('gemini');
-    if (geminiAdapter?.callStream && geminiKeys.length > 0) {
+    if (
+      (!directModel || isGeminiDirectRequest) &&
+      geminiAdapter?.callStream &&
+      geminiKeys.length > 0
+    ) {
       const geminiModel = isGeminiDirectRequest
         ? request.model?.trim() || 'gemini-3.5-flash-lite'
         : 'gemini-3.5-flash-lite';

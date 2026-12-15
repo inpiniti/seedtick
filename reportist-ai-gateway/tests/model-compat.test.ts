@@ -109,21 +109,20 @@ describe('채팅 대상 모델 필터링', () => {
     isImageGenerationModel: true,
   } as FreeModelMeta;
 
-  test('이미지 생성 모델이 채팅으로 지정되면 자동 텍스트 모델로 대체한다', async () => {
+  test('이미지 생성 모델이 채팅으로 지정되면 대체 없이 빈 대상을 반환한다', async () => {
     spyOn(modelService, 'findModelById').mockImplementation(
       (async () => IMAGE_MODEL) as unknown as typeof modelService.findModelById
     );
     let selectCount = 0;
     spyOn(modelService, 'selectBestModel').mockImplementation((async () => {
       selectCount += 1;
-      if (selectCount > 1) return null;
       return { ...MODEL, id: 'candidate/text:free' };
     }) as unknown as typeof modelService.selectBestModel);
 
     const targets = await internals().resolveTargetModels(IMAGE_MODEL.id, [], 'text');
 
-    expect(targets).not.toContain(IMAGE_MODEL.id);
-    expect(targets).toContain('candidate/text:free');
+    expect(targets).toEqual([]);
+    expect(selectCount).toBe(0);
   });
 
   test('출력 모달리티가 맞는 텍스트 모델은 그대로 사용한다', async () => {

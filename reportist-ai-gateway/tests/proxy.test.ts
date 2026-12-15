@@ -192,4 +192,97 @@ describe('ProxyService', () => {
       findSpy.mockRestore();
     }
   });
+
+  test('명시 모델이 전부 실패하면 Gemini 폴백 없이 에러를 반환한다 (chat)', async () => {
+    const { ProxyService } = await import('../src/domain/proxy/ProxyService.ts');
+    const { modelService } = await import('../src/domain/models/ModelService.ts');
+    const { spyOn } = await import('bun:test');
+
+    const stubLogger = {
+      critical: async () => {},
+      warning: async () => {},
+      info: () => {},
+    } as unknown as NonNullable<ConstructorParameters<typeof ProxyService>[0]>;
+    const service = new ProxyService(stubLogger, [
+      { provider: 'openrouter', keys: ['or-1'] },
+      { provider: 'gemini', keys: ['gm-1'] },
+    ]);
+    const internals = service as unknown as {
+      adapters: Map<string, Record<string, unknown>>;
+      slots: Array<{ provider: string; key: string }>;
+    };
+    // 운영 슬롯 풀(OpenRouter/Kilo만)과 동일하게 맞춘다.
+    internals.slots = [{ provider: 'openrouter', key: 'or-1' }];
+
+    const findSpy = spyOn(modelService, 'findModelById').mockResolvedValue(null);
+    const calledModels: string[] = [];
+    let geminiCalls = 0;
+    internals.adapters.set('openrouter', {
+      call: async (_req: ChatRequest, modelId: string) => {
+        calledModels.push(modelId);
+        return { ok: false, status: 503, errorBody: 'Service Unavailable' };
+      },
+    });
+    internals.adapters.set('gemini', {
+      call: async () => {
+        geminiCalls += 1;
+        return { ok: true, status: 200, response: mockChatResponse, errorBody: '' };
+      },
+    });
+
+    try {
+      const result = await service.chat({ ...mockRequest, model: 'explicit/model:free' });
+      expect('error' in result && result.error.code).toBe('GATEWAY_ALL_EXHAUSTED');
+      expect(calledModels).toEqual(['explicit/model:free']);
+      expect(geminiCalls).toBe(0);
+    } finally {
+      findSpy.mockRestore();
+    }
+  });
+
+  test('명시 모델이 전부 실패하면 Gemini 폴백 없이 에러를 반환한다 (chatStream)', async () => {
+    const { ProxyService } = await import('../src/domain/proxy/ProxyService.ts');
+    const { modelService } = await import('../src/domain/models/ModelService.ts');
+    const { spyOn } = await import('bun:test');
+
+    const stubLogger = {
+      critical: async () => {},
+      warning: async () => {},
+      info: () => {},
+    } as unknown as NonNullable<ConstructorParameters<typeof ProxyService>[0]>;
+    const service = new ProxyService(stubLogger, [
+      { provider: 'openrouter', keys: ['or-1'] },
+      { provider: 'gemini', keys: ['gm-1'] },
+    ]);
+    const internals = service as unknown as {
+      adapters: Map<string, Record<string, unknown>>;
+      slots: Array<{ provider: string; key: string }>;
+    };
+    internals.slots = [{ provider: 'openrouter', key: 'or-1' }];
+
+    const findSpy = spyOn(modelService, 'findModelById').mockResolvedValue(null);
+    const calledModels: string[] = [];
+    let geminiStreamCalls = 0;
+    internals.adapters.set('openrouter', {
+      callStream: async (_req: ChatRequest, modelId: string) => {
+        calledModels.push(modelId);
+        return { ok: false, status: 503, errorBody: 'Service Unavailable' };
+      },
+    });
+    internals.adapters.set('gemini', {
+      callStream: async () => {
+        geminiStreamCalls += 1;
+        return { ok: true, status: 200, stream: new ReadableStream(), errorBody: '' };
+      },
+    });
+
+    try {
+      const result = await service.chatStream({ ...mockRequest, model: 'explicit/model:free' });
+      expect('error' in result && result.error.code).toBe('GATEWAY_ALL_EXHAUSTED');
+      expect(calledModels).toEqual(['explicit/model:free']);
+      expect(geminiStreamCalls).toBe(0);
+    } finally {
+      findSpy.mockRestore();
+    }
+  });
 });
