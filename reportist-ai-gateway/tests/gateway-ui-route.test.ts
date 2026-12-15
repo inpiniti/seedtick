@@ -81,6 +81,60 @@ describe('Gateway UI route', () => {
     expect(res.status).toBe(400);
   });
 
+  test('POST /gateway/test 는 무료 모델 가드레일을 피하려고 zdr/data_collection을 명시한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const upstreamBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: '00000000-0000-0000-0000-000000000001',
+              provider: 'openrouter',
+              alias: '테스트 키',
+              api_key: 'or-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('openrouter.ai')) {
+        upstreamBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            id: 'chatcmpl-test',
+            choices: [
+              { index: 0, message: { role: 'assistant', content: 'PONG' }, finish_reason: 'stop' },
+            ],
+            usage: {},
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openrouter',
+        keyHash: '12345678',
+        model: 'meta/muse-ember-1.1:free',
+        messages: [{ role: 'user', content: '안녕' }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(upstreamBodies).toHaveLength(1);
+    expect(upstreamBodies[0]?.zdr).toBe(false);
+    expect(upstreamBodies[0]?.data_collection).toBe('allow');
+  });
+
   test('GET /v1/models/live 는 새 관리 UI(/gateway)로 리다이렉트한다', async () => {
     const res = await req('/v1/models/live');
     expect(res.status).toBe(302);

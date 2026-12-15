@@ -437,8 +437,17 @@ export const gatewayUiRoute = new Elysia()
       };
     }
 
+    // 무료 모델 엔드포인트는 ZDR/데이터 수집 정책에 걸려 404(0 endpoints)가 되기 쉬우므로
+    // 이미지 경로와 동일하게 zdr=false + data_collection=allow를 명시한다.
     const result = await proxyService.chatPassThrough(
-      { model, messages: chatRequest, reasoning_effort: input.reasoningEffort, max_tokens: 2048 },
+      {
+        model,
+        messages: chatRequest,
+        reasoning_effort: input.reasoningEffort,
+        max_tokens: 2048,
+        zdr: false,
+        data_collection: 'allow',
+      },
       { provider: provider as string, apiKey: resolved.apiKey, model }
     );
     if ('error' in result) {
@@ -689,7 +698,7 @@ var PROVIDERS = [
   { id: 'openrouter', label: 'OpenRouter' },
   { id: 'kilo', label: 'Kilo' }
 ];
-var EFFORT_LABELS = { none: '없음', low: '낮음', medium: '중간', high: '높음', extra: '엑스트라', max: '최대' };
+var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: '중간', high: '높음', xhigh: '아주 높음', extra: '엑스트라', max: '최대' };
 var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
   keys: [],
