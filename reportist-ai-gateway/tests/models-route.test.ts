@@ -447,4 +447,47 @@ describe('ModelService & Models Route', () => {
     expect(json.providers.openrouter.models['recraft/recraft-v4.1-flash-v2:free']).toBeUndefined();
     expect(json.providers.openrouter.models['test/fixture-speech-model:free']).toBeUndefined();
   });
+
+  it('Gemini 직통 모델이 /v1/models와 opencode-config gemini 프로바이더에 노출되고 자동 선택에서는 제외된다', async () => {
+    const listResponse = await app.handle(new Request('http://gateway.test/v1/models?refresh=1'));
+    expect(listResponse.status).toBe(200);
+    const listJson = (await listResponse.json()) as {
+      data: Array<{ id: string; owned_by: string }>;
+    };
+    const gemini = listJson.data.find((m) => m.id === 'gemini-3.5-flash-lite');
+    expect(gemini).toBeDefined();
+    expect(gemini?.owned_by).toBe('google');
+
+    const configResponse = await app.handle(
+      new Request('http://gateway.test/v1/models/opencode-config?refresh=1')
+    );
+    const configJson = (await configResponse.json()) as {
+      providers: Record<
+        string,
+        {
+          settings: { baseURL: string; apiKey: string };
+          models: Record<
+            string,
+            { modelID?: string; capabilities?: { tools: boolean; input: string[] } }
+          >;
+        }
+      >;
+    };
+    expect(configJson.providers.gemini?.settings.baseURL).toBe('http://gateway.test/v1');
+    expect(configJson.providers.gemini?.settings.apiKey).toBe('{env:GATEWAY_SECRET}');
+    const geminiModel = configJson.providers.gemini?.models['gemini-3.5-flash-lite'];
+    expect(geminiModel?.modelID).toBe('gemini-3.5-flash-lite');
+    expect(geminiModel?.capabilities?.tools).toBe(true);
+    expect(configJson.providers.gemini?.models['gemini-3.5-flash']).toBeDefined();
+    // Gemini 시드는 OpenRouter 프로바이더에 섞이지 않는다.
+    expect(configJson.providers.openrouter.models['gemini-3.5-flash-lite']).toBeUndefined();
+
+    // 자동 선택: gemini가 아닌 모델을 전부 제외하면 후보가 없어야 한다 (명시 선택 전용).
+    const all = await modelService.getFreeModels();
+    const best = await modelService.selectBestModel({
+      outputModality: 'text',
+      excludeIds: all.filter((m) => !m.id.startsWith('gemini-')).map((m) => m.id),
+    });
+    expect(best).toBeNull();
+  });
 });

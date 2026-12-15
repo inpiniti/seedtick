@@ -5,10 +5,12 @@
 // - Kilo: 자체 게이트웨이 카탈로그에서 pricing이 0인 모델만 무료로 호출된다.
 // - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
+// - Gemini: 선택한 키로 generativelanguage models.list를 조회해 generateContent 지원
+//   텍스트 모델만 추린다 (정적 시드는 ModelService 카탈로그 폴백용).
 
 import { modelService } from './ModelService.ts';
 
-export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode';
+export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode' | 'gemini';
 
 export interface CatalogModel {
   id: string;
@@ -33,6 +35,7 @@ interface CatalogOptions {
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
+const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
 
 function formatContext(length: number): string | null {
   if (!length || length <= 0) return null;
@@ -90,6 +93,11 @@ export class ProviderModelCatalog {
       models = await this.listOpenRouter(options.forceRefresh);
     } else if (provider === 'kilo') {
       models = await this.listKilo();
+    } else if (provider === 'gemini') {
+      const apiKey = options.resolveKey
+        ? await options.resolveKey('gemini', options.keyHash)
+        : null;
+      models = await this.listGemini(apiKey);
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -109,7 +117,12 @@ export class ProviderModelCatalog {
       all
         // 이미지 생성 모델은 게이트웨이가 하드코딩으로 섞어 넣는 폴백이라
         // 실제 제공사 목록에 없으므로 UI 테스트 목록에서는 제외한다.
-        .filter((model) => !model.id.startsWith('opencode/') && !model.isImageGenerationModel)
+        .filter(
+          (model) =>
+            !model.id.startsWith('opencode/') &&
+            !model.id.startsWith('gemini-') &&
+            !model.isImageGenerationModel
+        )
         .map((model) => ({
           id: model.id,
           name: model.name,
@@ -167,6 +180,43 @@ export class ProviderModelCatalog {
           supportedEfforts: efforts.length ? efforts : undefined,
           defaultEffort:
             typeof reasoning.default_effort === 'string' ? reasoning.default_effort : undefined,
+        });
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listGemini(apiKey: string | null): Promise<CatalogModel[]> {
+    if (!apiKey) return [];
+    try {
+      const res = await this.doFetch(GEMINI_MODELS_URL, {
+        headers: { 'x-goog-api-key': apiKey },
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { models?: unknown[] };
+      const rows = Array.isArray(json.models) ? json.models : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const fullName = typeof m.name === 'string' ? m.name : '';
+        const id = fullName.replace(/^models\//, '');
+        if (!id.startsWith('gemini-')) continue;
+        const methods = asStringArray(m.supportedGenerationMethods);
+        if (!methods.includes('generateContent')) continue;
+        // 이미지 생성/음성/TTS 등 텍스트 채팅이 아닌 모델은 UI 테스트 목록에서 제외한다.
+        if (/image|imagen|tts|audio|speech|video-generation/.test(id)) continue;
+        const contextLength = typeof m.inputTokenLimit === 'number' ? m.inputTokenLimit : 0;
+        models.push({
+          id,
+          name: typeof m.displayName === 'string' && m.displayName ? m.displayName : id,
+          inputModalities: ['text', 'image'],
+          outputModalities: ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          supportsTools: true,
+          supportsReasoning: true,
         });
       }
       return models;

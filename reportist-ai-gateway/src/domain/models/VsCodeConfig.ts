@@ -33,7 +33,11 @@ const MAX_OUTPUT_TOKENS = 16_000;
 
 function toModelConfig(model: FreeModelMeta, baseURL: string): VsCodeModelConfig {
   const inputs = model.inputModalities?.length ? model.inputModalities : ['text'];
-  const displayId = model.id.startsWith('opencode/') ? model.id : `openrouter/${model.id}`;
+  const displayId = model.id.startsWith('opencode/')
+    ? model.id
+    : model.id.startsWith('gemini-')
+      ? `gemini/${model.id}`
+      : `openrouter/${model.id}`;
 
   return {
     id: model.id,

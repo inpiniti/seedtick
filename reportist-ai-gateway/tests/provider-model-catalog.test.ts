@@ -125,3 +125,56 @@ describe('ProviderModelCatalog - Kilo', () => {
     expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
   });
 });
+
+describe('ProviderModelCatalog - Gemini', () => {
+  const geminiFixture = [
+    {
+      name: 'models/gemini-3.5-flash-lite',
+      displayName: 'Gemini 3.5 Flash Lite',
+      inputTokenLimit: 1048576,
+      supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
+    },
+    {
+      name: 'models/gemini-3.5-flash-image',
+      displayName: 'Gemini Flash Image',
+      inputTokenLimit: 1048576,
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
+      name: 'models/text-embedding-004',
+      displayName: 'Embedding',
+      inputTokenLimit: 2048,
+      supportedGenerationMethods: ['embedContent'],
+    },
+  ];
+
+  test('generateContent 지원 gemini 텍스트 모델만 추리고 x-goog-api-key로 조회한다', async () => {
+    let seenApiKey: string | null | undefined;
+    const catalog = new ProviderModelCatalog((async (_url: unknown, init?: RequestInit) => {
+      seenApiKey = (init?.headers as Record<string, string>)?.['x-goog-api-key'];
+      return new Response(JSON.stringify({ models: geminiFixture }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+    const models = await catalog.listModels('gemini', {
+      keyHash: 'gm123456',
+      resolveKey: async () => 'gm-test-key',
+    });
+    expect(seenApiKey).toBe('gm-test-key');
+    expect(models.map((m) => m.id)).toEqual(['gemini-3.5-flash-lite']);
+    expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
+    expect(models[0]?.supportsTools).toBe(true);
+  });
+
+  test('키가 없으면 빈 목록을 반환한다', async () => {
+    const catalog = new ProviderModelCatalog(
+      (async () =>
+        new Response(JSON.stringify({ models: geminiFixture }), {
+          status: 200,
+        })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('gemini', { resolveKey: async () => null });
+    expect(models).toEqual([]);
+  });
+});

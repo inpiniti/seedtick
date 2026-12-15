@@ -543,6 +543,64 @@ function buildOpenCodeFreeModels(now: number): FreeModelMeta[] {
   });
 }
 
+// Gemini 직통 모델 시드. 게이트웨이는 `gemini-` 접두 모델을 GeminiAdapter로 직통 라우팅하므로
+// 카탈로그에 올려야 OpenCode/VS Code 클라이언트가 모델을 발견하고 선택할 수 있다.
+// 자동 모델 선택에서는 제외한다(selectBestModel) — 명시 선택 전용으로 두어
+// 무료 티어 쿼터(RPD)를 모델 미지정 요청이 몰래 소진하지 않게 한다.
+// 실제 사용 가능 모델 전체는 키 등록 후 ProviderModelCatalog(listGemini)가 실시간으로 조회한다.
+const GEMINI_FREE_MODEL_SEEDS: ReadonlyArray<{
+  id: string;
+  name: string;
+  createdDate: string;
+  contextLength: number;
+  description: string;
+}> = [
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Google: Gemini 3.5 Flash Lite',
+    createdDate: '2026-06-01',
+    contextLength: 1048576,
+    description:
+      'Fast Gemini Flash Lite model with tool calling and image understanding. Gateway emergency fallback model (500 RPD free tier).',
+  },
+  {
+    id: 'gemini-3.5-flash',
+    name: 'Google: Gemini 3.5 Flash',
+    createdDate: '2026-06-01',
+    contextLength: 1048576,
+    description:
+      'Gemini Flash model with tool calling and image understanding for coding-agent workflows.',
+  },
+];
+
+function buildGeminiFreeModels(now: number): FreeModelMeta[] {
+  return GEMINI_FREE_MODEL_SEEDS.map((seed) => {
+    const created = Math.floor(new Date(`${seed.createdDate}T00:00:00Z`).getTime() / 1000);
+    return {
+      id: seed.id,
+      name: seed.name,
+      providerName: 'Google (Gemini)',
+      created,
+      createdDate: seed.createdDate,
+      daysAgo: Math.max(0, Math.floor((now - created * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength: seed.contextLength,
+      contextLengthFormatted: '1M tokens',
+      description: seed.description,
+      modality: 'text+image->text',
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      supportsReasoning: true,
+      supportsTools: true,
+      supportedParameters: ['tools', 'temperature'],
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      intelligenceTier: 'Gemini 무료 티어 (명시 선택)',
+      parametersSummary: 'Gemini 3.5 Flash family',
+    };
+  });
+}
+
 export class ModelService {
   private cache: FreeModelMeta[] | null = null;
   private lastFetchTime = 0;
@@ -788,6 +846,8 @@ export class ModelService {
   async selectBestModel(options: SelectModelOptions): Promise<FreeModelMeta | null> {
     const all = await this.getFreeModels();
     const filtered = all
+      // Gemini 직통 모델은 명시 선택 전용 — 자동 후보에서 빼서 무료 쿼터를 소진하지 않게 한다.
+      .filter((model) => !model.id.startsWith('gemini-'))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -846,6 +906,12 @@ export class ModelService {
       for (const model of buildOpenCodeFreeModels(Date.now())) {
         if (!byId.has(model.id)) byId.set(model.id, model);
       }
+    }
+    // Gemini 시드는 키 유무와 무관하게 항상 노출한다(OpenRouter 무료 카탈로그와 같은 방식).
+    // 키는 Supabase 게이트웨이 UI에서 provider=gemini로 등록하며,
+    // 키가 없으면 명시 요청이 GATEWAY_ALL_EXHAUSTED로 끝날 뿐 자동 선택에는 들어가지 않는다.
+    for (const model of buildGeminiFreeModels(Date.now())) {
+      if (!byId.has(model.id)) byId.set(model.id, model);
     }
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
@@ -949,6 +1015,7 @@ export class ModelService {
 
   private getProviderTag(modelId: string): string {
     if (modelId.startsWith('opencode/')) return 'opencode';
+    if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
     return provider || 'unknown';
   }

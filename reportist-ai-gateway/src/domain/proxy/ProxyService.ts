@@ -2089,7 +2089,7 @@ export class ProxyService {
       case 'google':
         baseUrl =
           baseUrl || 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-        resolvedModel = resolvedModel || 'gemini-4-carbon';
+        resolvedModel = resolvedModel || 'gemini-3.5-flash-lite';
         break;
       case 'openrouter':
         baseUrl = baseUrl || 'https://openrouter.ai/api/v1/chat/completions';

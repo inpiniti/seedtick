@@ -86,4 +86,147 @@ describe('GeminiAdapter.callStream', () => {
     expect(result.ok).toBe(false);
     expect(result.status).toBe(429);
   });
+
+  it('tools/tool_choice와 이전 tool_call·tool 결과를 Gemini 형식으로 변환하고 functionCall을 tool_calls로 되돌린다', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [{ functionCall: { name: 'read_file', args: { path: 'b.ts' } } }],
+              },
+              finishReason: 'STOP',
+              index: 0,
+            },
+          ],
+          usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 4, totalTokenCount: 16 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch);
+
+    const adapter = new GeminiAdapter({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/',
+      apiKeys: ['gm-key'],
+      queryAuth: true,
+    });
+
+    const result = await adapter.call(
+      {
+        messages: [
+          { role: 'user', content: 'a.ts를 읽어줘' },
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              {
+                id: 'call_1',
+                type: 'function',
+                function: { name: 'read_file', arguments: '{"path":"a.ts"}' },
+              },
+            ],
+          },
+          { role: 'tool', tool_call_id: 'call_1', content: '{"lines":3}' },
+          { role: 'user', content: 'b.ts도 읽어줘' },
+        ],
+        tools: [
+          {
+            type: 'function',
+            function: {
+              name: 'read_file',
+              description: '파일 읽기',
+              parameters: {
+                type: 'object',
+                properties: { path: { type: 'string' } },
+              },
+            },
+          },
+        ],
+        tool_choice: 'auto',
+      },
+      'gemini-3.5-flash-lite',
+      'gm-key'
+    );
+
+    const tools = capturedBody.tools as Array<{
+      functionDeclarations: Array<{ name: string }>;
+    }>;
+    expect(tools[0]?.functionDeclarations[0]?.name).toBe('read_file');
+    expect(capturedBody.toolConfig).toEqual({ functionCallingConfig: { mode: 'AUTO' } });
+
+    const contents = capturedBody.contents as Array<{
+      role: string;
+      parts: Array<Record<string, unknown>>;
+    }>;
+    const flatParts = contents.flatMap((c) => c.parts);
+    expect(
+      flatParts.some(
+        (p) =>
+          JSON.stringify(p) ===
+          JSON.stringify({ functionCall: { name: 'read_file', args: { path: 'a.ts' } } })
+      )
+    ).toBe(true);
+    expect(
+      flatParts.some(
+        (p) =>
+          JSON.stringify(p) ===
+          JSON.stringify({
+            functionResponse: { name: 'read_file', response: { lines: 3 } },
+          })
+      )
+    ).toBe(true);
+
+    expect(result.ok).toBe(true);
+    const choice = result.response?.choices[0];
+    expect(choice?.finish_reason).toBe('tool_calls');
+    expect(choice?.message.tool_calls?.[0]?.function).toEqual({
+      name: 'read_file',
+      arguments: '{"path":"b.ts"}',
+    });
+  });
+
+  it('스트리밍 functionCall 청크를 delta.tool_calls로 변환한다', async () => {
+    const encoder = new TextEncoder();
+    const geminiSse = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"a.ts"}}}]},"finishReason":"STOP","index":0}]}\n\n'
+          )
+        );
+        controller.close();
+      },
+    });
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+      (async () =>
+        new Response(geminiSse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        })) as unknown as typeof fetch
+    );
+
+    const adapter = new GeminiAdapter({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/',
+      apiKeys: ['gm-key'],
+      queryAuth: true,
+    });
+    const result = await adapter.callStream(
+      { messages: [{ role: 'user', content: '읽어줘' }], stream: true },
+      'gemini-3.5-flash-lite',
+      'gm-key'
+    );
+
+    expect(result.ok).toBe(true);
+    const sseText = await new Response(result.stream).text();
+    expect(sseText).toContain('"tool_calls"');
+    expect(sseText).toContain('"name":"read_file"');
+    expect(sseText).toContain('"finish_reason":"tool_calls"');
+  });
 });

@@ -34,6 +34,8 @@ export interface OpenCodeConfigFragment {
   providers: {
     opencode: OpenCodeProviderConfig;
     openrouter: OpenCodeProviderConfig;
+    /** Gemini 직통(gemini-*) 모델이 카탈로그에 있을 때만 포함한다. */
+    gemini?: OpenCodeProviderConfig;
   };
 }
 
@@ -97,6 +99,7 @@ export function buildOpenCodeConfig(
   });
 
   const opencodeEntries: Record<string, OpenCodeModelConfig> = {};
+  const geminiEntries: Record<string, OpenCodeModelConfig> = {};
   const openrouterEntries: Record<string, OpenCodeModelConfig> = {};
   const opencodeSelectableIds: string[] = [];
 
@@ -105,6 +108,9 @@ export function buildOpenCodeConfig(
       const modelKey = model.id.slice(OPENCODE_PREFIX.length);
       opencodeEntries[modelKey] = toModelConfig(model, model.id);
       opencodeSelectableIds.push(`${OPENCODE_PREFIX}${modelKey}`);
+    } else if (model.id.startsWith('gemini-')) {
+      // Gemini 직통 모델: 게이트웨이가 gemini-* 요청을 GeminiAdapter로 라우팅한다.
+      geminiEntries[model.id] = toModelConfig(model, model.id);
     } else {
       // OpenRouter 모델은 업스트림 ID가 곧 게이트웨이가 기대하는 ID다.
       openrouterEntries[model.id] = toModelConfig(model);
@@ -118,6 +124,14 @@ export function buildOpenCodeConfig(
       openrouter: toProviderConfig('OpenRouter (Reportist Gateway)', baseURL, openrouterEntries),
     },
   };
+
+  if (Object.keys(geminiEntries).length > 0) {
+    config.providers.gemini = toProviderConfig(
+      'Gemini (Reportist Gateway)',
+      baseURL,
+      geminiEntries
+    );
+  }
 
   if (opencodeSelectableIds.length > 0) {
     config.model = opencodeSelectableIds[0];

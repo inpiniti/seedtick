@@ -52,8 +52,9 @@ function includeAllOutputs(raw: unknown): boolean {
 
 function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   if (provider === 'opencode') return modelId.startsWith('opencode/');
+  if (provider === 'gemini') return modelId.startsWith('gemini-');
   if (provider === 'openrouter' || provider === 'cline' || provider === 'kilo') {
-    return !modelId.startsWith('opencode/');
+    return !modelId.startsWith('opencode/') && !modelId.startsWith('gemini-');
   }
   return false;
 }
@@ -92,7 +93,9 @@ export const modelsRoute = new Elysia()
         object: 'model',
         owned_by: model.id.startsWith('opencode/')
           ? 'opencode'
-          : model.id.split('/')[0] || 'openrouter',
+          : model.id.startsWith('gemini-')
+            ? 'google'
+            : model.id.split('/')[0] || 'openrouter',
       }));
       return {
         object: 'list',

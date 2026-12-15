@@ -168,6 +168,30 @@ curl -s 'https://<게이트웨이>/v1/models/vscode-config?apiKeyInput=chat.lm.s
 VS Code UI에서 저장한 `${input:chat.lm.secret...}` 참조로 바꾸거나, 로컬 파일에
 실제 시크릿을 넣어 사용한다. 시크릿을 저장소에 커밋하지 않는다.
 
+### Gemini 키 추가하기 (OpenCode에서 gemini/* 선택)
+
+Gemini API 키는 Consumer 웹앱(gemini.google.com)이 아니라 **Google AI Studio
+(aistudio.google.com/apikey)** 에서 발급받는다. 웹앱 구독으로는 API 키가 나오지 않는다.
+
+1. AI Studio에서 발급받은 키를 게이트웨이 관리 UI(`/gateway`)에서 제공자 `Gemini`로 등록한다.
+   Supabase 키 스토어가 켜져 있으면 `.env`의 `GEMINI_API_KEY`는 읽지 않으므로(DB 행만 유효),
+   반드시 UI 또는 `gateway_api_keys(provider='gemini')` 행으로 등록해야 한다.
+2. `GET /v1/models/opencode-config` 출력의 `providers.gemini` 블록을 `opencode.jsonc`에 병합한다.
+   `gemini-3.5-flash-lite` / `gemini-3.5-flash`가 `gemini/...` 이름으로 선택 목록에 뜬다.
+3. 선택하면 게이트웨이가 `gemini-` 접두를 감지해 Gemini 전용 어댑터로 직통 호출한다.
+   `tools` / `tool_choice` / `tool_calls`(이전 호출·실행 결과 포함)를 Gemini 함수 호출 형식으로
+   변환하므로 코딩 에이전트 루프가 동작한다.
+
+주의:
+
+- Gemini 모델은 **명시 선택 전용**이다. 모델 미지정(자동 선택) 후보에서는 제외되어
+  게이트웨이의 기존 무료 모델 흐름과 다른 서비스의 쿼터를 건드리지 않는다.
+  단, 통합 풀(OpenRouter 등)이 전부 소진됐을 때의 최후 폴백(`gemini-3.5-flash-lite`)은 유지된다.
+- 무료 티어는 키/프로젝트별로 일일 요청 한도(RPD)가 있다. 한도 소진 시 게이트웨이가
+  해당 키를 쿨다운/일일 소진으로 표시하고 다음 등록 키로 넘어간다.
+- 발급 직후 키는 AI Studio 프로젝트의 서비스 계정·결제 상태에 따라 401/403이 날 수 있다.
+  관리 UI의 모델 테스트(`GET /gateway/models?provider=gemini`)로 키별 호출 가능 모델을 확인하자.
+
 한글이 포함된 요청을 Windows curl로 테스트할 때는 `-d`에 한글을 직접 넣지 말고
 UTF-8(JSON, BOM 없음) 파일을 만들어 `--data-binary @body.json`으로 보내야 한다.
 게이트웨이는 UTF-8을 그대로 전달하며, 터미널 코드페이지 때문에 깨지는 것은 클라이언트 문제다.

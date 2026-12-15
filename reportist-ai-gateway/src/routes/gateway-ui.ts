@@ -319,7 +319,12 @@ export const gatewayUiRoute = new Elysia()
   })
   .get('/gateway/models', async ({ query, set }) => {
     const provider = query.provider as CatalogProvider;
-    if (provider !== 'openrouter' && provider !== 'kilo' && provider !== 'opencode') {
+    if (
+      provider !== 'openrouter' &&
+      provider !== 'kilo' &&
+      provider !== 'opencode' &&
+      provider !== 'gemini'
+    ) {
       set.status = 400;
       return { error: { message: '지원하지 않는 제공자예요.' } };
     }

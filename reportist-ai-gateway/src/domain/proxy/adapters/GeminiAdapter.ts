@@ -11,12 +11,28 @@ interface ContentPart {
   image_url?: { url?: string };
 }
 
+interface GeminiFunctionCall {
+  name: string;
+  args?: Record<string, unknown>;
+}
+
 interface GeminiPart {
   text?: string;
   inlineData?: {
     mimeType: string;
     data: string;
   };
+  functionCall?: GeminiFunctionCall;
+  functionResponse?: {
+    name: string;
+    response: Record<string, unknown>;
+  };
+}
+
+interface GeminiFunctionDeclaration {
+  name: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
 }
 
 interface GeminiContent {
@@ -30,6 +46,69 @@ interface GeminiRequest {
     temperature?: number;
     maxOutputTokens?: number;
   };
+  tools?: Array<{ functionDeclarations: GeminiFunctionDeclaration[] }>;
+  toolConfig?: {
+    functionCallingConfig: {
+      mode: string;
+      allowedFunctionNames?: string[];
+    };
+  };
+}
+
+/** OpenAI 도구 인자(JSON 문자열)를 Gemini functionCall.args 객체로 변환한다. */
+function parseArgumentsObject(raw: unknown): Record<string, unknown> {
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+    return {};
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return {};
+}
+
+/** OpenAI tools 배열을 Gemini functionDeclarations로 변환한다 (function 타입만). */
+function toFunctionDeclarations(tools: ChatRequest['tools']): GeminiFunctionDeclaration[] {
+  const declarations: GeminiFunctionDeclaration[] = [];
+  for (const tool of tools ?? []) {
+    const fn = (tool as { function?: Record<string, unknown> }).function;
+    const name = typeof fn?.name === 'string' ? fn.name : '';
+    if (!name) continue;
+    const declaration: GeminiFunctionDeclaration = { name };
+    if (typeof fn?.description === 'string') declaration.description = fn.description;
+    if (fn?.parameters && typeof fn.parameters === 'object') {
+      declaration.parameters = fn.parameters as Record<string, unknown>;
+    }
+    declarations.push(declaration);
+  }
+  return declarations;
+}
+
+/** OpenAI tool_choice를 Gemini functionCallingConfig로 변환한다. */
+function toToolConfig(
+  toolChoice: ChatRequest['tool_choice']
+): GeminiRequest['toolConfig'] | undefined {
+  if (typeof toolChoice === 'string') {
+    if (toolChoice === 'none') return { functionCallingConfig: { mode: 'NONE' } };
+    if (toolChoice === 'required') return { functionCallingConfig: { mode: 'ANY' } };
+    if (toolChoice === 'auto') return { functionCallingConfig: { mode: 'AUTO' } };
+    return undefined;
+  }
+  if (toolChoice && typeof toolChoice === 'object') {
+    const fn = (toolChoice as { function?: Record<string, unknown> }).function;
+    const name = typeof fn?.name === 'string' ? fn.name : '';
+    if (name) {
+      return { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [name] } };
+    }
+  }
+  return undefined;
 }
 
 interface GeminiCandidate {
@@ -233,6 +312,7 @@ export class GeminiAdapter implements ILLMAdapter {
 
       const streamId = `chatcmpl-gemini-${Date.now()}`;
       let sentRole = false;
+      let toolCallIndex = 0;
       let buffer = firstText;
 
       const emitLine = (
@@ -253,21 +333,38 @@ export class GeminiAdapter implements ILLMAdapter {
 
         const candidate = parsed.candidates?.[0];
         if (!candidate) return;
-        const text = (candidate.content?.parts ?? [])
-          .map((p) => (typeof p.text === 'string' ? p.text : ''))
-          .join('');
-        const finishReason = candidate.finishReason
-          ? this.mapFinishReason(candidate.finishReason)
-          : null;
+        const parts = candidate.content?.parts ?? [];
+        const text = parts.map((p) => (typeof p.text === 'string' ? p.text : '')).join('');
+        // functionCall 파트를 OpenAI delta.tool_calls로 변환한다.
+        const streamedToolCalls = parts
+          .filter((p): p is GeminiPart & { functionCall: GeminiFunctionCall } =>
+            Boolean(p.functionCall?.name)
+          )
+          .map((p) => ({
+            index: toolCallIndex++,
+            id: `call_gemini_${streamId}_${toolCallIndex - 1}`,
+            type: 'function',
+            function: {
+              name: p.functionCall.name,
+              arguments: JSON.stringify(p.functionCall.args ?? {}),
+            },
+          }));
+        const finishReason =
+          streamedToolCalls.length > 0
+            ? 'tool_calls'
+            : candidate.finishReason
+              ? this.mapFinishReason(candidate.finishReason)
+              : null;
 
-        if (!text && !finishReason) return;
+        if (!text && !finishReason && streamedToolCalls.length === 0) return;
 
-        const delta: Record<string, string> = {};
+        const delta: Record<string, unknown> = {};
         if (!sentRole) {
           delta.role = 'assistant';
           sentRole = true;
         }
         if (text) delta.content = text;
+        if (streamedToolCalls.length > 0) delta.tool_calls = streamedToolCalls;
 
         const openAiChunk = {
           id: streamId,
@@ -356,8 +453,40 @@ export class GeminiAdapter implements ILLMAdapter {
 
     let isFirstUser = true;
 
+    // tool 결과 메시지는 tool_call_id로 어떤 함수 호출에 대한 응답인지 연결한다.
+    const functionNameByCallId = new Map<string, string>();
+    for (const msg of request.messages) {
+      for (const call of msg.tool_calls ?? []) {
+        if (call.id && call.function?.name) functionNameByCallId.set(call.id, call.function.name);
+      }
+    }
+
     for (const msg of request.messages) {
       if (msg.role === 'system') {
+        continue;
+      }
+
+      // 도구 실행 결과는 Gemini functionResponse 파트로 전달한다.
+      if (msg.role === 'tool') {
+        const name =
+          msg.name ||
+          (msg.tool_call_id ? functionNameByCallId.get(msg.tool_call_id) : undefined) ||
+          'function';
+        const resultText = this.extractText(msg.content);
+        let response: Record<string, unknown>;
+        try {
+          const parsed = JSON.parse(resultText) as unknown;
+          response =
+            parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : { result: parsed };
+        } catch {
+          response = { result: resultText };
+        }
+        contents.push({
+          role: 'user',
+          parts: [{ functionResponse: { name, response } }],
+        });
         continue;
       }
       const role = msg.role === 'assistant' ? 'model' : 'user';
@@ -393,10 +522,24 @@ export class GeminiAdapter implements ILLMAdapter {
         if (role === 'user') isFirstUser = false;
       }
 
+      // 이전 턴의 도구 호출은 model 발화의 functionCall 파트로 되살린다.
+      for (const call of msg.tool_calls ?? []) {
+        if (!call.function?.name) continue;
+        parts.push({
+          functionCall: {
+            name: call.function.name,
+            args: parseArgumentsObject(call.function.arguments),
+          },
+        });
+      }
+
       if (parts.length > 0) {
         contents.push({ role, parts });
       }
     }
+
+    const functionDeclarations = toFunctionDeclarations(request.tools);
+    const toolConfig = toToolConfig(request.tool_choice);
 
     return {
       contents,
@@ -404,13 +547,30 @@ export class GeminiAdapter implements ILLMAdapter {
         temperature: request.temperature ?? 0.7,
         maxOutputTokens: request.max_tokens ?? 32768,
       },
+      ...(functionDeclarations.length > 0 ? { tools: [{ functionDeclarations }] } : {}),
+      ...(toolConfig ? { toolConfig } : {}),
     };
   }
 
   private transformResponse(raw: GeminiRawResponse, modelId: string): ChatResponse {
     const candidate = raw.candidates[0];
-    const content = candidate?.content?.parts?.[0]?.text ?? '';
-    const finishReason = this.mapFinishReason(candidate?.finishReason);
+    const allParts = candidate?.content?.parts ?? [];
+    const content = allParts.map((p) => (typeof p.text === 'string' ? p.text : '')).join('');
+    // functionCall 파트를 OpenAI tool_calls로 변환한다 (에이전트 루프 필수).
+    const toolCalls = allParts
+      .filter((p): p is GeminiPart & { functionCall: GeminiFunctionCall } =>
+        Boolean(p.functionCall?.name)
+      )
+      .map((p, i) => ({
+        id: `call_gemini_${Date.now()}_${i}`,
+        type: 'function',
+        function: {
+          name: p.functionCall.name,
+          arguments: JSON.stringify(p.functionCall.args ?? {}),
+        },
+      }));
+    const finishReason =
+      toolCalls.length > 0 ? 'tool_calls' : this.mapFinishReason(candidate?.finishReason);
     const usage = raw.usageMetadata;
 
     return {
@@ -423,6 +583,7 @@ export class GeminiAdapter implements ILLMAdapter {
           message: {
             role: 'assistant',
             content,
+            ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
           },
           finish_reason: finishReason,
         },
