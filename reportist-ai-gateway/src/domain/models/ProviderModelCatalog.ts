@@ -2,7 +2,9 @@
 //
 // 공개 카탈로그(/v1/models)는 제공사별로 실제 호출 가능한 집합과 다르다:
 // - OpenRouter: :free 변형만 실제로 무료로 호출된다 (공개 API id 접미사 기준).
-// - Kilo: 자체 게이트웨이 카탈로그에서 pricing이 0인 모델만 무료로 호출된다.
+// - Kilo: 자체 게이트웨이 카탈로그에서 isFree=true인 모델만 무료로 호출된다.
+//   토큰 가격이 0으로 기재돼도 isFree=false인 유료 쌍둥이 변형(scaledown/toolcall 등)이 있어
+//   pricing만으로는 크레딧을 요구하는 모델이 섞인다.
 // - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
@@ -167,8 +169,12 @@ export class ProviderModelCatalog {
         const id = typeof m.id === 'string' ? m.id : '';
         if (!id) continue;
         const pricing = asRecord(m.pricing);
+        // 카탈로그의 isFree 플래그가 권위 있는 기준이다. pricing.prompt/completion이 0이라도
+        // isFree=false인 변형은 호출 시 크레딧 잔액을 요구해 402를 반환한다.
         const isFree =
-          String(pricing.prompt ?? '') === '0' && String(pricing.completion ?? '') === '0';
+          m.isFree === true &&
+          String(pricing.prompt ?? '') === '0' &&
+          String(pricing.completion ?? '') === '0';
         if (!isFree) continue;
         const arch = asRecord(m.architecture);
         const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));

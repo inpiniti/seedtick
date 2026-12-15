@@ -85,7 +85,7 @@ describe('ProviderModelCatalog - OpenCode(Zen)', () => {
 });
 
 describe('ProviderModelCatalog - Kilo', () => {
-  test('pricing 0 + 텍스트 출력만 추린다', async () => {
+  test('isFree=true + pricing 0 + 텍스트 출력만 추린다', async () => {
     const fixture = [
       {
         id: 'meta/muse-ember-1.1:free',
@@ -93,8 +93,27 @@ describe('ProviderModelCatalog - Kilo', () => {
         architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
         top_provider: { context_length: 1048576 },
         pricing: { prompt: '0', completion: '0' },
+        isFree: true,
         supported_parameters: ['tools', 'reasoning'],
         reasoning: { supported_efforts: ['none', 'high'] },
+      },
+      {
+        id: 'scaledown/toolcall:free',
+        name: 'ScaleDown: Toolcall (free)',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: ['tools', 'tool_choice'],
+      },
+      {
+        // 토큰 가격이 0으로 기재돼도 isFree=false인 유료 쌍둥이 변형은 제외한다.
+        // 호출하면 크레딧을 요구하며 402를 반환해 무료 목록에 섞으면 안 된다.
+        id: 'scaledown/toolcall',
+        name: 'ScaleDown: Toolcall',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: false,
+        supported_parameters: ['tools', 'tool_choice'],
       },
       {
         id: 'paid/model',
@@ -119,7 +138,7 @@ describe('ProviderModelCatalog - Kilo', () => {
         })) as unknown as typeof fetch
     );
     const models = await catalog.listModels('kilo');
-    expect(models.map((m) => m.id)).toEqual(['meta/muse-ember-1.1:free']);
+    expect(models.map((m) => m.id)).toEqual(['meta/muse-ember-1.1:free', 'scaledown/toolcall:free']);
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
     expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);

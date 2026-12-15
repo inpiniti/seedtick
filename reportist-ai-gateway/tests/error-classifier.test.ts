@@ -30,6 +30,8 @@ describe('ErrorClassifier', () => {
     [400, 'content_filter violation', 'safety_filter'],
     [400, 'safety settings triggered', 'safety_filter'],
     [400, 'Upstream request failed: Model is unavailable.', 'model_not_found'],
+    [402, 'Add credits to continue, or switch to a free model', 'insufficient_credits'],
+    [402, '{"error":{"message":"Insufficient credits","code":402}}', 'insufficient_credits'],
     [401, 'Unauthorized', 'unauthorized'],
     [401, 'Invalid API key', 'unauthorized'],
     [403, 'Forbidden', 'forbidden'],

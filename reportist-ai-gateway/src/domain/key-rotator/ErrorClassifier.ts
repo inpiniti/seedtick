@@ -47,6 +47,9 @@ export class ErrorClassifier {
       return 'unknown';
     }
     if (httpStatus === 401) return 'unauthorized';
+    // 402는 계정 크레딧/잔액 부족이라 키 단위 문제다. unknown으로 뭉개면 로그에서
+    // 충전이 필요한 키를 구분할 수 없어 별도 카테고리로 분리한다.
+    if (httpStatus === 402) return 'insufficient_credits';
     if (httpStatus === 403) return 'forbidden';
     if (httpStatus === 404) {
       if (GUARDRAIL_REJECTED_PATTERN.test(errorBody)) return 'provider_rejected';

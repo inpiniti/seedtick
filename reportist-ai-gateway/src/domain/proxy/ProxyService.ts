@@ -1126,10 +1126,11 @@ export class ProxyService {
               }
             }
 
-            // 401/403/404(가드레일/미존재)는 키를 바꿔도 즉시 다음 슬롯/모델로 가는 편이 지연이 적다.
+            // 401/402/403/404(가드레일/미존재)는 키를 바꿔도 즉시 다음 슬롯/모델로 가는 편이 지연이 적다.
             if (
               attempt < maxAttempts &&
               category !== 'unauthorized' &&
+              category !== 'insufficient_credits' &&
               category !== 'forbidden' &&
               category !== 'provider_rejected' &&
               category !== 'model_not_found'
@@ -1423,8 +1424,13 @@ export class ProxyService {
               }
             }
 
-            // 401/403은 모델/키를 바꿔도 소용이 없으므로 400ms 대기 없이 다음 슬롯으로 넘어간다.
-            if (attempt < maxAttempts && category !== 'unauthorized' && category !== 'forbidden') {
+            // 401/402/403은 모델/키를 바꿔도 소용이 없으므로 400ms 대기 없이 다음 슬롯으로 넘어간다.
+            if (
+              attempt < maxAttempts &&
+              category !== 'unauthorized' &&
+              category !== 'insufficient_credits' &&
+              category !== 'forbidden'
+            ) {
               await new Promise((r) => setTimeout(r, 400));
             }
           } finally {
@@ -1603,8 +1609,10 @@ export class ProxyService {
           this.cooldown.setCooldown('openrouter', model, apiKey, 86_400_000, 'model_not_found');
         } else if (result.status === 429) {
           this.cooldown.setCooldown('openrouter', model, apiKey, 60_000, 'rpm_exceeded');
-        } else if (result.status === 401 || result.status === 402 || result.status === 403) {
+        } else if (result.status === 401 || result.status === 403) {
           this.cooldown.setCooldown('openrouter', model, apiKey, 3_600_000, 'unauthorized');
+        } else if (result.status === 402) {
+          this.cooldown.setCooldown('openrouter', model, apiKey, 3_600_000, 'insufficient_credits');
         } else {
           this.cooldown.setCooldown('openrouter', model, apiKey, 30_000, 'server_overloaded');
         }
@@ -1864,8 +1872,10 @@ export class ProxyService {
       this.cooldown.setCooldown(provider, model, apiKey, 86_400_000, 'model_not_found');
     } else if (status === 429) {
       this.cooldown.setCooldown(provider, model, apiKey, 60_000, 'rpm_exceeded');
-    } else if (status === 401 || status === 402 || status === 403) {
+    } else if (status === 401 || status === 403) {
       this.cooldown.setCooldown(provider, model, apiKey, 3_600_000, 'unauthorized');
+    } else if (status === 402) {
+      this.cooldown.setCooldown(provider, model, apiKey, 3_600_000, 'insufficient_credits');
     } else if (status !== 400) {
       this.cooldown.setCooldown(provider, model, apiKey, 30_000, 'server_overloaded');
     }
@@ -2489,6 +2499,36 @@ export class ProxyService {
           return { ...authOutcome, circuitOpened: true };
         }
         return { ...authOutcome, circuitOpened: false };
+      }
+
+      case 'insufficient_credits': {
+        // 해당 키 계정의 크레딧이 떨어진 것이므로 모델이 아니라 키를 제공사 전체에서
+        // 쉬게 한다. 다른 키는 결제가 가능할 수 있어 모델 루프는 끊지 않는다.
+        this.cooldown.setProviderKeyCooldown(provider, apiKey, AUTH_KEY_COOLDOWN_MS, category);
+        console.info(
+          `[Gateway] 크레딧 부족 — ${provider}:*:${apiKey.slice(-8)}를 ${Math.round(AUTH_KEY_COOLDOWN_MS / 60_000)}분간 차단합니다.`
+        );
+        void this.errorLogger.warning(
+          'GATEWAY_INSUFFICIENT_CREDITS',
+          `${provider} 키(${apiKey.slice(-8)}) 크레딧 부족 — 충전 전까지 모든 모델에서 차단`,
+          { provider, modelId, apiKeyHash: apiKey.slice(-8), category }
+        );
+        // 서로 다른 키들이 연달아 크레딧 부족이면 같은 결제 계정일 확률이 높다.
+        const creditsOutcome = this.cooldown.recordSharedFailure(
+          provider,
+          '*',
+          category,
+          apiKey,
+          SHARED_FAILURE_WINDOW_MS
+        );
+        if (creditsOutcome.distinctKeys >= SHARED_FATE_ESCALATION_KEY_COUNT) {
+          this.cooldown.blockModel(provider, modelId, AUTH_CIRCUIT_MS);
+          console.info(
+            `[Gateway] 크레딧 부족 공유 운명 의심 (${creditsOutcome.distinctKeys}개 키) — ${provider}:${modelId} 회로를 30분간 엽니다. 남은 키는 건드리지 않습니다.`
+          );
+          return { ...creditsOutcome, circuitOpened: true };
+        }
+        return { ...creditsOutcome, circuitOpened: false };
       }
 
       case 'model_not_found':

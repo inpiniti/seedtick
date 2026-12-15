@@ -330,6 +330,7 @@ export type ErrorCategory =
   | 'reasoning_mandatory'
   | 'safety_filter'
   | 'unauthorized'
+  | 'insufficient_credits'
   | 'forbidden'
   | 'model_not_found'
   | 'provider_rejected'

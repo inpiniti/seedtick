@@ -168,4 +168,8 @@ describe('모델 루프 중단', () => {
   test('rate limit은 같은 모델의 다음 키로 재시도한다', () => {
     expect(internals().shouldBreakModelLoop('rpm_exceeded')).toBe(false);
   });
+
+  test('크레딧 부족은 특정 키 문제이므로 같은 모델의 다음 키로 재시도한다', () => {
+    expect(internals().shouldBreakModelLoop('insufficient_credits')).toBe(false);
+  });
 });
