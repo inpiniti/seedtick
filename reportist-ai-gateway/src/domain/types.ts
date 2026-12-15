@@ -179,6 +179,10 @@ export interface ImageGenerationRequest {
   prompt: string;
   n?: number;
   aspect_ratio?: string;
+  /** OpenAI 표준 크기 (예: '1024x1024'). aspect_ratio가 없을 때 변환해 쓴다. */
+  size?: string;
+  /** OpenAI 표준 응답 형식. /v1/images/generations 응답 변환에만 쓴다. */
+  response_format?: 'url' | 'b64_json';
   data_collection?: 'allow' | 'deny';
   zdr?: boolean;
 }

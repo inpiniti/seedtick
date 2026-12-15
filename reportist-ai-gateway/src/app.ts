@@ -3,11 +3,13 @@
 import { Elysia } from 'elysia';
 import { authMiddleware } from './middleware/auth.ts';
 import { errorHandler } from './middleware/error-handler.ts';
+import { audioRoute } from './routes/audio.ts';
 import { chatRoute } from './routes/chat.ts';
 import { debugRoute } from './routes/debug.ts';
 import { gatewayUiRoute } from './routes/gateway-ui.ts';
 import { healthRoute } from './routes/health.ts';
 import { imagesRoute } from './routes/images.ts';
+import { messagesRoute } from './routes/messages.ts';
 import { modelsRoute } from './routes/models.ts';
 
 const ALLOWED_HEADERS = [
@@ -51,6 +53,8 @@ export const app = new Elysia()
   .use(healthRoute)
   .use(modelsRoute)
   .use(imagesRoute)
+  .use(audioRoute)
+  .use(messagesRoute)
   .use(chatRoute)
   .use(debugRoute)
   .use(gatewayUiRoute);

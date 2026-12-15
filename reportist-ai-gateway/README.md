@@ -59,6 +59,15 @@ bun run typecheck
   - `tools` / `tool_choice`를 upstream으로 그대로 전달하고, 응답의 `tool_calls`와 `finish_reason: "tool_calls"`를 보존합니다. VS Code Copilot·OpenCode 같은 OpenAI 호환 에이전트 클라이언트를 Custom Endpoint로 붙일 수 있습니다.
   - `messages`의 `tool_call_id` / `tool_calls`도 유지되어 tool 결과를 포함한 멀티턴 루프가 동작합니다.
   - 도구가 포함된 요청은 자동 모델 선택 시 도구 지원 모델을 우선합니다. (직접 지정한 모델은 그대로 사용)
+- `POST /v1/messages`: Anthropic Claude Messages 규격 엔드포인트
+  - `system` / content blocks(text, image, tool_use, tool_result) / `tools` / `tool_choice`를 내부 OpenAI 호환 호출로 번역하고, 응답과 SSE 스트림(`stream: true`)을 Anthropic 이벤트 형식으로 변환합니다.
+  - 인증은 `Authorization: Bearer <GATEWAY_SECRET>` 또는 Anthropic 표준 `x-api-key: <GATEWAY_SECRET>`를 받습니다. `max_tokens`가 없으면 1024로 기본값을 씁니다.
+- `POST /v1/images/generations`: OpenAI 규격 이미지 생성 엔드포인트
+  - `size`를 `aspect_ratio`로 변환하고, 응답은 `data[].b64_json|url` OpenAI 형식으로 반환합니다.
+  - 기본 이미지 모델은 카탈로그에 없으므로 `model`을 명시해야 하며, 없으면 503 `GATEWAY_MODEL_NOT_SUPPORTED`를 반환합니다.
+- `POST /v1/images`: 레거시(OpenRouter 스타일) 이미지 생성 껍데기 엔드포인트. 결과는 data URL로 반환합니다.
+- `POST /v1/audio/speech`: OpenAI 규격 음성 합성(TTS) 껍데기 엔드포인트. 연결된 모델이 없어 503을 반환합니다.
+- `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 껍데기 엔드포인트. `multipart/form-data`의 `file`/`model`을 검증한 뒤 연결된 모델이 없어 503을 반환합니다.
 - `GET /health`: 헬스체크
 - `GET /v1/models/status`: 실시간 모델 정책/모달리티/성능 집계(JSON, `?scope=all`로 speech/audio/video 포함 전체 출력)
 - `GET /v1/models/key-matrix`: 키별 모델 사용 가능 여부 매트릭스(JSON, y/n)

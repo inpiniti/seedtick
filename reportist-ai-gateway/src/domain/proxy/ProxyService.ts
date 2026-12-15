@@ -1495,9 +1495,21 @@ export class ProxyService {
       outputModality: 'image',
       requiredInputs: ['text'],
     });
-    const model = request.model?.trim() || autoModel?.id || 'recraft/recraft-v4.1-flash-v2:free';
+    const model = request.model?.trim() || autoModel?.id;
     const keys = this.keyStore.getKeys('openrouter');
     const attempts: GatewayAttempt[] = [];
+
+    // 기본 이미지 모델이 없는 껍데기 상태: 명시 모델 없이는 죽은 모델로 호출하지 않는다.
+    if (!model) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: '사용 가능한 이미지 생성 모델이 없어요. model을 명시해 주세요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
 
     if (keys.length === 0) {
       return {

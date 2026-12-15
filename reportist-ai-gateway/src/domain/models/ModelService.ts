@@ -355,30 +355,8 @@ const FALLBACK_FREE_MODELS: FreeModelMeta[] = [
   },
 ];
 
-// OpenRouter의 /api/v1/models(텍스트 모델)에는 노출되지 않지만 무료로 쓸 수 있는 이미지 생성 모델.
-// 이미지 생성 모델은 /api/v1/images 엔드포인트로 호출해야 하므로 별도로 관리한다.
-const IMAGE_GENERATION_FREE_MODELS: FreeModelMeta[] = [
-  {
-    id: 'recraft/recraft-v4.1-flash-v2:free',
-    name: 'Recraft: Recraft V4.1 Flash V2 (free)',
-    providerName: 'Recraft',
-    created: 1794608385,
-    createdDate: '2026-11-13',
-    daysAgo: 5,
-    contextLength: 65536,
-    contextLengthFormatted: '텍스트 → 이미지',
-    description:
-      'Recraft V4.1 Flash V2 is a fast text-to-image model from Recraft, updated from Recraft V4.1 Flash in the speed tier of the V4.1 family. Suited for rapid iteration, prototyping and high-volume generation with improved generation speed and text rendering inside images.',
-    modality: 'text->image',
-    inputModalities: ['text'],
-    outputModalities: ['image'],
-    isImageGenerationModel: true,
-    intelligenceIndex: null,
-    intelligenceTier: '무료 텍스트→이미지 생성 (V4.1 Flash V2)',
-    parametersSummary: 'V4.1 Flash V2',
-    supportedParameters: ['n', 'aspect_ratio'],
-  },
-];
+// 이미지 생성 모델 시드는 두지 않는다. OpenRouter 무료 이미지 모델이 카탈로그에서 사라져
+// 자동 선택할 기본 모델이 없고, /v1/images 껍데기는 model을 명시한 경우에만 업스트림으로 넘긴다.
 
 // OpenCode Console 무료 채팅 모델 전체 (브릿지가 설정된 경우 노출).
 // 스펙은 models.dev/api.json(opencode/opencode-go 프로바이더) 기준이다.
@@ -873,13 +851,10 @@ export class ModelService {
     return filtered[0] ?? null;
   }
 
-  /** 이미지 생성 모델을 모델 목록에 합친다 (중복 제거 + 최신순 정렬) */
+  /** 기본 카탈로그 외 시드 모델(OpenCode/Gemini)을 합친다 (중복 제거 + 최신순 정렬) */
   private withImageModels(models: FreeModelMeta[]): FreeModelMeta[] {
     const byId = new Map<string, FreeModelMeta>();
     for (const model of models) byId.set(model.id, model);
-    for (const model of IMAGE_GENERATION_FREE_MODELS) {
-      if (!byId.has(model.id)) byId.set(model.id, model);
-    }
     if (isOpenCodeAvailable()) {
       for (const model of buildOpenCodeFreeModels(Date.now())) {
         if (!byId.has(model.id)) byId.set(model.id, model);

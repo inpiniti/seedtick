@@ -21,6 +21,12 @@ export const authMiddleware = new Elysia().onBeforeHandle(
       return;
     }
 
+    // Anthropic 표준 클라이언트는 Authorization 대신 x-api-key 헤더를 보낸다.
+    const anthropicKey = headers['x-api-key'];
+    if (anthropicKey && anthropicKey === env.gatewaySecret) {
+      return;
+    }
+
     const authHeader = headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
       set.status = 401;
