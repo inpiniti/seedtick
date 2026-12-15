@@ -2,6 +2,7 @@
 
 import { isOpenCodeAvailable } from '../../config/env.ts';
 import type { FreeModelMeta } from '../types.ts';
+import { GEMINI_FREE_TEXT_MODELS } from './GeminiModels.ts';
 
 interface ModelPerfMetric {
   speedTokensPerSecond: number;
@@ -543,49 +544,26 @@ function buildOpenCodeFreeModels(now: number): FreeModelMeta[] {
   });
 }
 
-// Gemini 직통 모델 시드. 게이트웨이는 `gemini-` 접두 모델을 GeminiAdapter로 직통 라우팅하므로
-// 카탈로그에 올려야 OpenCode/VS Code 클라이언트가 모델을 발견하고 선택할 수 있다.
-// 자동 모델 선택에서는 제외한다(selectBestModel) — 명시 선택 전용으로 두어
-// 무료 티어 쿼터(RPD)를 모델 미지정 요청이 몰래 소진하지 않게 한다.
-// 실제 사용 가능 모델 전체는 키 등록 후 ProviderModelCatalog(listGemini)가 실시간으로 조회한다.
-const GEMINI_FREE_MODEL_SEEDS: ReadonlyArray<{
-  id: string;
-  name: string;
-  createdDate: string;
-  contextLength: number;
-  description: string;
-}> = [
-  {
-    id: 'gemini-3.5-flash-lite',
-    name: 'Google: Gemini 3.5 Flash Lite',
-    createdDate: '2026-06-01',
-    contextLength: 1048576,
-    description:
-      'Fast Gemini Flash Lite model with tool calling and image understanding. Gateway emergency fallback model (500 RPD free tier).',
-  },
-  {
-    id: 'gemini-3.5-flash',
-    name: 'Google: Gemini 3.5 Flash',
-    createdDate: '2026-06-01',
-    contextLength: 1048576,
-    description:
-      'Gemini Flash model with tool calling and image understanding for coding-agent workflows.',
-  },
-];
+// Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
+// GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
+// 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
+// 명시 선택 전용으로 두어 무료 티어 쿼터(RPD)를 모델 미지정 요청이 몰래 소진하지 않게 한다.
+// 허용 목록은 무료 쿼터가 있는 텍스트 모델만 추린 것이며 ProviderModelCatalog와 공유한다.
+const GEMINI_SEED_CREATED_DATE = '2026-06-01';
 
 function buildGeminiFreeModels(now: number): FreeModelMeta[] {
-  return GEMINI_FREE_MODEL_SEEDS.map((seed) => {
-    const created = Math.floor(new Date(`${seed.createdDate}T00:00:00Z`).getTime() / 1000);
+  const created = Math.floor(new Date(`${GEMINI_SEED_CREATED_DATE}T00:00:00Z`).getTime() / 1000);
+  return GEMINI_FREE_TEXT_MODELS.map((seed) => {
     return {
       id: seed.id,
       name: seed.name,
       providerName: 'Google (Gemini)',
       created,
-      createdDate: seed.createdDate,
+      createdDate: GEMINI_SEED_CREATED_DATE,
       daysAgo: Math.max(0, Math.floor((now - created * 1000) / (24 * 60 * 60 * 1000))),
       contextLength: seed.contextLength,
       contextLengthFormatted: '1M tokens',
-      description: seed.description,
+      description: `Gemini text model with tool calling and image understanding. Free tier quota: ${seed.freeRpd} RPD.`,
       modality: 'text+image->text',
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
@@ -596,7 +574,7 @@ function buildGeminiFreeModels(now: number): FreeModelMeta[] {
       codingIndex: null,
       agenticIndex: null,
       intelligenceTier: 'Gemini 무료 티어 (명시 선택)',
-      parametersSummary: 'Gemini 3.5 Flash family',
+      parametersSummary: 'Gemini Flash family',
     };
   });
 }

@@ -5,12 +5,13 @@
 // - Kilo: 자체 게이트웨이 카탈로그에서 pricing이 0인 모델만 무료로 호출된다.
 // - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
-// - Gemini: 선택한 키로 generativelanguage models.list를 조회해 generateContent 지원
-//   텍스트 모델만 추린다 (정적 시드는 ModelService 카탈로그 폴백용).
+// - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
+//   텍스트 모델 허용 목록(GeminiModels)에 있는 것만 추린다.
 // - Cline: api.cline.bot 공개 모델 목록에서 :free 접미사 모델을 추리되, Cline 툴이
 //   무료로 표시하는 모델 중 공개 목록에 가격 메타가 없는 것(BEAM/Nemotron Lightning/
 //   Free Models Router)은 시드로 보강한다. 시드는 공개 목록에 실재할 때만 노출한다.
 
+import { GEMINI_FREE_MODEL_ID_SET } from './GeminiModels.ts';
 import { modelService } from './ModelService.ts';
 
 export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode' | 'gemini' | 'cline';
@@ -217,11 +218,11 @@ export class ProviderModelCatalog {
         const m = asRecord(raw);
         const fullName = typeof m.name === 'string' ? m.name : '';
         const id = fullName.replace(/^models\//, '');
-        if (!id.startsWith('gemini-')) continue;
+        // 무료 쿼터가 있는 텍스트 모델만 노출한다. models.list 전체를 그대로 보여주면
+        // 유료 전용(무료 쿼터 0) 모델과 이미지/TTS/Live API 모델이 섞여 선택해도 실패한다.
+        if (!GEMINI_FREE_MODEL_ID_SET.has(id)) continue;
         const methods = asStringArray(m.supportedGenerationMethods);
         if (!methods.includes('generateContent')) continue;
-        // 이미지 생성/음성/TTS 등 텍스트 채팅이 아닌 모델은 UI 테스트 목록에서 제외한다.
-        if (/image|imagen|tts|audio|speech|video-generation/.test(id)) continue;
         const contextLength = typeof m.inputTokenLimit === 'number' ? m.inputTokenLimit : 0;
         models.push({
           id,

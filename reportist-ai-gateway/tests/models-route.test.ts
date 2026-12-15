@@ -479,6 +479,11 @@ describe('ModelService & Models Route', () => {
     expect(geminiModel?.modelID).toBe('gemini-3.5-flash-lite');
     expect(geminiModel?.capabilities?.tools).toBe(true);
     expect(configJson.providers.gemini?.models['gemini-3.5-flash']).toBeDefined();
+    expect(configJson.providers.gemini?.models['gemini-3.1-flash-lite']).toBeDefined();
+    expect(configJson.providers.gemini?.models['gemini-2.5-flash-lite']).toBeDefined();
+    // 무료 쿼터가 없는 모델은 카탈로그에도 올리지 않는다.
+    expect(configJson.providers.gemini?.models['gemini-4-carbon']).toBeUndefined();
+    expect(listJson.data.some((m) => m.id === 'gemini-4-carbon')).toBe(false);
     // Gemini 시드는 OpenRouter 프로바이더에 섞이지 않는다.
     expect(configJson.providers.openrouter.models['gemini-3.5-flash-lite']).toBeUndefined();
 

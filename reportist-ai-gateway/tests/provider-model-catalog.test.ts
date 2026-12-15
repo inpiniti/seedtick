@@ -197,6 +197,25 @@ describe('ProviderModelCatalog - Gemini', () => {
       supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
     },
     {
+      name: 'models/gemini-3.1-flash-lite',
+      displayName: 'Gemini 3.1 Flash Lite',
+      inputTokenLimit: 1048576,
+      supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
+    },
+    // 무료 쿼터가 없는 유료 전용 모델은 generateContent를 지원해도 제외한다.
+    {
+      name: 'models/gemini-4-carbon',
+      displayName: 'Gemini 4 Carbon',
+      inputTokenLimit: 1048576,
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
+      name: 'models/gemma-4-31b-it',
+      displayName: 'Gemma 4 31B IT',
+      inputTokenLimit: 262144,
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
       name: 'models/gemini-3.5-flash-image',
       displayName: 'Gemini Flash Image',
       inputTokenLimit: 1048576,
@@ -224,7 +243,7 @@ describe('ProviderModelCatalog - Gemini', () => {
       resolveKey: async () => 'gm-test-key',
     });
     expect(seenApiKey).toBe('gm-test-key');
-    expect(models.map((m) => m.id)).toEqual(['gemini-3.5-flash-lite']);
+    expect(models.map((m) => m.id)).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
   });

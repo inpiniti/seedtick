@@ -177,7 +177,10 @@ Gemini API 키는 Consumer 웹앱(gemini.google.com)이 아니라 **Google AI St
    Supabase 키 스토어가 켜져 있으면 `.env`의 `GEMINI_API_KEY`는 읽지 않으므로(DB 행만 유효),
    반드시 UI 또는 `gateway_api_keys(provider='gemini')` 행으로 등록해야 한다.
 2. `GET /v1/models/opencode-config` 출력의 `providers.gemini` 블록을 `opencode.jsonc`에 병합한다.
-   `gemini-3.5-flash-lite` / `gemini-3.5-flash`가 `gemini/...` 이름으로 선택 목록에 뜬다.
+   무료 쿼터가 있는 텍스트 모델(`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`,
+   `gemini-3.5-flash`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`,
+   `gemini-3-flash-preview`, `gemini-2.5-flash-lite`)만 `gemini/...` 이름으로 선택 목록에 뜬다.
+   허용 목록은 `src/domain/models/GeminiModels.ts`에서 관리한다.
 3. 선택하면 게이트웨이가 `gemini-` 접두를 감지해 Gemini 전용 어댑터로 직통 호출한다.
    `tools` / `tool_choice` / `tool_calls`(이전 호출·실행 결과 포함)를 Gemini 함수 호출 형식으로
    변환하므로 코딩 에이전트 루프가 동작한다.
