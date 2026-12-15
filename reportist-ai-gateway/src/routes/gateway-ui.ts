@@ -937,6 +937,7 @@ var state = {
   sending: false,
   apiEpId: 'chat',
   apiSending: false,
+  apiRequestSeq: 0,
   logTimer: null,
   openProviders: { opencode: true },
   editingKeyId: null,
@@ -1857,7 +1858,24 @@ function updateApiBodyState() {
   }
 }
 
+function resetApiResponse() {
+  // 엔드포인트를 바꾸면 이전 응답을 지우고, 진행 중인 요청의 늦은 응답도 버린다.
+  state.apiRequestSeq = (state.apiRequestSeq || 0) + 1;
+  if (state.apiSending) {
+    state.apiSending = false;
+    var sendBtn = el('apiSend');
+    sendBtn.disabled = false;
+    sendBtn.textContent = '보내기';
+  }
+  el('apiResponse').textContent = '응답이 여기에 표시돼요.';
+  var meta = el('apiRespMeta');
+  meta.textContent = '';
+  meta.style.color = 'var(--muted)';
+  el('apiRespCopy').style.display = 'none';
+}
+
 function selectApiEndpoint(id) {
+  var endpointChanged = state.apiEpId !== id;
   state.apiEpId = id;
   var ep = apiEpById(id);
   syncApiPickerLabel(ep);
@@ -1882,8 +1900,7 @@ function selectApiEndpoint(id) {
   el('apiBody').value = ep.body ? JSON.stringify(ep.body, null, 2) : '';
   updateApiBodyState();
   el('apiSendHint').textContent = ep.auth && !state.secret ? '인증이 필요한 엔드포인트예요. 상단에 게이트웨이 시크릿을 입력하고 저장한 뒤 보내 주세요.' : '';
-  el('apiRespMeta').textContent = '';
-  el('apiRespCopy').style.display = 'none';
+  if (endpointChanged) resetApiResponse();
 }
 
 function buildApiCurl(ep) {
@@ -1910,6 +1927,7 @@ function sendApiRequest() {
     }
   }
   state.apiSending = true;
+  var reqSeq = state.apiRequestSeq = (state.apiRequestSeq || 0) + 1;
   var sendBtn = el('apiSend');
   sendBtn.disabled = true;
   sendBtn.textContent = '보내는 중…';
@@ -1925,6 +1943,7 @@ function sendApiRequest() {
       return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text }; });
     })
     .then(function (out) {
+      if (reqSeq !== state.apiRequestSeq) return;
       var ms = Date.now() - startedAt;
       var display = out.text;
       try { display = JSON.stringify(JSON.parse(out.text), null, 2); } catch (e) {}
@@ -1935,11 +1954,13 @@ function sendApiRequest() {
       el('apiRespCopy').style.display = '';
     })
     .catch(function (e) {
+      if (reqSeq !== state.apiRequestSeq) return;
       el('apiResponse').textContent = '네트워크 오류: ' + e.message;
       el('apiRespMeta').textContent = '네트워크 오류';
       el('apiRespMeta').style.color = 'var(--red)';
     })
     .finally(function () {
+      if (reqSeq !== state.apiRequestSeq) return;
       state.apiSending = false;
       sendBtn.disabled = false;
       sendBtn.textContent = '보내기';

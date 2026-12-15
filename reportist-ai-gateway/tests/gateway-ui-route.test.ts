@@ -58,6 +58,19 @@ describe('Gateway UI route', () => {
     expect(html).toContain('function sendApiRequest()');
     expect(html).toContain('function buildApiCurl(ep)');
     expect(html).toContain('id="apiSend"');
+    // 엔드포인트를 바꾸면 이전 응답을 초기화하고, 진행 중이던 이전 요청의 늦은 응답은 버려야 한다.
+    const selectFn = html.slice(
+      html.indexOf('function selectApiEndpoint('),
+      html.indexOf('function buildApiCurl(')
+    );
+    expect(selectFn).toContain('if (endpointChanged) resetApiResponse();');
+    expect(html).toContain('function resetApiResponse()');
+    expect(html).toContain("el('apiResponse').textContent = '응답이 여기에 표시돼요.';");
+    const sendFn = html.slice(
+      html.indexOf('function sendApiRequest()'),
+      html.indexOf('function setTab(')
+    );
+    expect(sendFn).toContain('reqSeq !== state.apiRequestSeq');
     expect(html).toContain('function copyKey(key, btn)');
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
