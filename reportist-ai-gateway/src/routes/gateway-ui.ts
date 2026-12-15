@@ -1088,6 +1088,14 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .model-sheet .sheet{position:absolute;left:0;right:0;bottom:0;max-height:72dvh;background:var(--panel);border-top:1px solid var(--border2);border-radius:16px 16px 0 0;display:flex;flex-direction:column}
 .model-sheet .sheet-head{display:flex;gap:8px;align-items:center;padding:12px 12px 8px}
 .model-sheet .sheet-head .input{flex:1;min-width:0}
+.model-type-tabs{display:flex;gap:6px;flex-shrink:0;overflow-x:auto;padding:2px 12px 10px;scrollbar-width:none}
+.model-type-tabs::-webkit-scrollbar{display:none}
+.model-type-tabs[hidden]{display:none}
+.model-type-tab{appearance:none;display:inline-flex;align-items:center;gap:5px;flex-shrink:0;min-height:32px;padding:5px 12px;border-radius:999px;border:1px solid var(--border2);background:var(--panel2);color:var(--muted);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.model-type-tab:hover{color:var(--text)}
+.model-type-tab[aria-selected="true"]{background:#2c2c33;color:var(--text)}
+.model-type-count{font-size:11px;font-weight:700;color:var(--faint)}
+.model-type-tab[aria-selected="true"] .model-type-count{color:var(--muted)}
 .model-list{overflow-y:auto;padding:4px 8px calc(10px + env(safe-area-inset-bottom))}
 .model-item{width:100%;display:flex;align-items:center;gap:8px;padding:11px 10px;border:none;border-radius:8px;background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer}
 .model-item:hover{background:var(--hover)}
@@ -1310,6 +1318,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
       <input id="modelSearch" class="input" type="search" placeholder="모델 검색" aria-label="모델 검색" />
       <button id="modelSheetClose" class="btn secondary" type="button">닫기</button>
     </div>
+    <div class="model-type-tabs" id="modelTypeTabs" role="tablist" aria-label="모델 유형" hidden></div>
     <div class="model-list" id="modelList"></div>
   </div>
 </div>
@@ -1359,6 +1368,7 @@ var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
   keys: [],
   models: [],
+  modelTypeFilter: 'all',
   matrix: {},
   selectedKey: null,
   modelId: null,
@@ -1628,6 +1638,7 @@ function selectKey(provider, hash, masked) {
   state.modelId = null;
   state.effort = null;
   state.models = [];
+  state.modelTypeFilter = 'all';
   // 모바일에서는 키를 고르면 목록을 접어 모델·대화 영역이 보이게 한다.
   if (window.innerWidth <= 900) state.openProviders = {};
   closeKeySheet();
@@ -1748,22 +1759,75 @@ function pickModel(id) {
   closeModelSheet();
 }
 
+function modelOutputType(m) {
+  return (m && m.outputModalities && m.outputModalities[0]) || 'text';
+}
+function modelTypes(list) {
+  var preferred = ['text', 'speech', 'transcription', 'image', 'video', 'audio', 'file'];
+  var types = [];
+  (list || []).forEach(function (m) {
+    var t = modelOutputType(m);
+    if (types.indexOf(t) === -1) types.push(t);
+  });
+  types.sort(function (a, b) {
+    var ia = preferred.indexOf(a);
+    var ib = preferred.indexOf(b);
+    if (ia === -1) ia = preferred.length;
+    if (ib === -1) ib = preferred.length;
+    return ia - ib;
+  });
+  return types;
+}
+function renderModelTypeTabs(list) {
+  var host = el('modelTypeTabs');
+  if (!host) return;
+  var types = modelTypes(list);
+  // 유형이 하나뿐이면 탭이 필요 없어 숨긴다. 둘 이상일 때만 검색창 아래에 유형별 탭을 띄운다.
+  if (types.length < 2) {
+    state.modelTypeFilter = 'all';
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  if (state.modelTypeFilter !== 'all' && types.indexOf(state.modelTypeFilter) === -1) {
+    state.modelTypeFilter = 'all';
+  }
+  var counts = {};
+  list.forEach(function (m) {
+    var t = modelOutputType(m);
+    counts[t] = (counts[t] || 0) + 1;
+  });
+  var html = '<button type="button" class="model-type-tab" role="tab" data-model-type="all" aria-selected="' + (state.modelTypeFilter === 'all') + '">전체<span class="model-type-count">' + list.length + '</span></button>';
+  types.forEach(function (t) {
+    html += '<button type="button" class="model-type-tab" role="tab" data-model-type="' + esc(t) + '" aria-selected="' + (state.modelTypeFilter === t) + '">' + esc(modalityLabel(t)) + '<span class="model-type-count">' + counts[t] + '</span></button>';
+  });
+  host.hidden = false;
+  host.innerHTML = html;
+  host.querySelectorAll('[data-model-type]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      state.modelTypeFilter = btn.getAttribute('data-model-type');
+      renderModelSheetList(el('modelSearch').value);
+    });
+  });
+}
 function renderModelSheetList(query) {
   var host = el('modelList');
   var q = (query || '').trim().toLowerCase();
   var list = state.selectedKey ? state.models : [];
-  var filtered = q
-    ? list.filter(function (m) {
-        return (m.id + ' ' + (m.name || '')).toLowerCase().indexOf(q) !== -1;
-      })
-    : list;
+  renderModelTypeTabs(list);
+  var typeFilter = state.modelTypeFilter;
+  var filtered = list.filter(function (m) {
+    if (typeFilter !== 'all' && modelOutputType(m) !== typeFilter) return false;
+    if (!q) return true;
+    return (m.id + ' ' + (m.name || '')).toLowerCase().indexOf(q) !== -1;
+  });
   if (!filtered.length) {
     host.innerHTML = '<div class="empty">' + (q ? '검색 결과가 없어요.' : '선택할 수 있는 모델이 없어요') + '</div>';
     return;
   }
   host.innerHTML = filtered
     .map(function (m) {
-      var out = (m.outputModalities && m.outputModalities[0]) || 'text';
+      var out = modelOutputType(m);
       return (
         '<button type="button" class="model-item' +
         (m.id === state.modelId ? ' sel' : '') +
@@ -1787,6 +1851,7 @@ function renderModelSheetList(query) {
 function openModelSheet() {
   var search = el('modelSearch');
   search.value = '';
+  state.modelTypeFilter = 'all';
   renderModelSheetList('');
   el('modelSheet').classList.add('open');
   // 검색창에 자동 포커스를 주지 않는다. 모바일에서 키보드가 딸려 올라와 목록이 가려지므로,

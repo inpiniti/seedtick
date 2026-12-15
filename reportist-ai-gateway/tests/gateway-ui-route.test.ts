@@ -124,6 +124,31 @@ describe('Gateway UI route', () => {
     expect(html).toContain('id="modelSheet"');
     expect(html).toContain('function pickModel(');
     expect(html).toContain('function renderModelSheetList(');
+    // 모델 유형(출력 모달리티)이 2개 이상일 때만 검색창 아래에 유형별 탭을 띄운다.
+    expect(html).toContain('id="modelTypeTabs"');
+    expect(html).toContain('role="tablist" aria-label="모델 유형" hidden');
+    expect(html).toContain('function renderModelTypeTabs(');
+    expect(html).toContain('function modelOutputType(');
+    expect(html).toContain('modelTypeFilter');
+    expect(html).toContain('data-model-type');
+    expect(html.indexOf('id="modelSearch"')).toBeLessThan(html.indexOf('id="modelTypeTabs"'));
+    expect(html.indexOf('id="modelTypeTabs"')).toBeLessThan(html.indexOf('id="modelList"'));
+    expect(html).toContain('.model-type-tabs[hidden]');
+    expect(html).toContain('.model-type-tab[aria-selected="true"]');
+    const typeTabsFn = html.slice(
+      html.indexOf('function renderModelTypeTabs('),
+      html.indexOf('function renderModelSheetList(')
+    );
+    expect(typeTabsFn).toContain('if (types.length < 2)');
+    expect(typeTabsFn).toContain("state.modelTypeFilter = 'all';");
+    expect(typeTabsFn).toContain('data-model-type="all"');
+    expect(typeTabsFn).toContain('aria-selected');
+    const sheetListFn = html.slice(
+      html.indexOf('function renderModelSheetList('),
+      html.indexOf('function openModelSheet()')
+    );
+    expect(sheetListFn).toContain('renderModelTypeTabs(list);');
+    expect(sheetListFn).toContain('modelOutputType(m) !== typeFilter');
     // 모델 선택 시트는 검색창에 자동 포커스하지 않는다. 모바일에서 키보드가 딸려 올라와
     // 목록이 가려지므로, 검색이 필요할 때만 사용자가 직접 입력창을 탭해 포커스한다.
     const openSheetFn = html.slice(
@@ -131,6 +156,7 @@ describe('Gateway UI route', () => {
       html.indexOf('function closeModelSheet()')
     );
     expect(openSheetFn).toContain("el('modelSheet').classList.add('open')");
+    expect(openSheetFn).toContain("state.modelTypeFilter = 'all';");
     expect(openSheetFn).not.toContain('.focus()');
     // 시트를 닫으면 검색창 포커스를 풀어 키보드를 내린다.
     const closeSheetFn = html.slice(
