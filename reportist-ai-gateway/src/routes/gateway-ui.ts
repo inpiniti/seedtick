@@ -826,7 +826,11 @@ function renderContext() {
   var host = el('contextLine');
   var key = state.selectedKey;
   if (!key) {
-    host.innerHTML = '<span style="color:var(--muted-foreground)">왼쪽에서 키를 선택해 주세요</span>';
+    host.innerHTML = '<span style="color:var(--muted-foreground)">' +
+      (state.secret
+        ? '왼쪽에서 키를 선택해 주세요'
+        : '상단에 게이트웨이 시크릿을 입력하고 저장하면 키 목록이 나타나요') +
+      '</span>';
     return;
   }
   host.innerHTML =
@@ -1108,7 +1112,16 @@ function loadKeys() {
     renderProviders();
     renderContext();
     renderModels();
-  }).catch(function (e) { toast(e.message, true); });
+  }).catch(function (e) {
+    // 시크릿을 아직 입력하지 않았다면 첫 화면에서 에러 토스트를 띄우지 않는다.
+    // 시크릿을 입력했는데 틀렸을 때만 알려준다.
+    if (e.status === 401 && !state.secret) {
+      renderProviders();
+      renderContext();
+      return;
+    }
+    toast(e.message, true);
+  });
 }
 
 function loadMatrix() {

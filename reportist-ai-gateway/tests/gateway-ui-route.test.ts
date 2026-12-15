@@ -81,6 +81,12 @@ describe('Gateway UI route', () => {
     expect(res.status).toBe(400);
   });
 
+  test('GET /v1/models/live 는 새 관리 UI(/gateway)로 리다이렉트한다', async () => {
+    const res = await req('/v1/models/live');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/gateway');
+  });
+
   test('GET /gateway/logs 는 Supabase 미설정 시 메모리 폴백을 반환한다', async () => {
     const res = await req('/gateway/logs?limit=5', { headers: authHeader() });
     expect(res.status).toBe(200);
