@@ -74,7 +74,7 @@ describe('Gateway UI route', () => {
     expect(html).toContain('id="apiLangSelect"');
     expect(html).toContain('function loadApiVoices(');
     expect(html).toContain("'/v1/audio/speech/models'");
-    expect(html).toContain('URL.createObjectURL(out.blob)');
+    expect(html).toContain('function pcmBlobToWav(');
     // 엔드포인트를 바꾸면 이전 응답을 초기화하고, 진행 중이던 이전 요청의 늦은 응답은 버려야 한다.
     const selectFn = html.slice(
       html.indexOf('function selectApiEndpoint('),
@@ -664,6 +664,58 @@ describe('Gateway UI route', () => {
     expect(upstreamBody.voice).toBe('bram');
     const provider = upstreamBody.provider as Record<string, unknown>;
     expect(provider.options).toEqual({ heygen: { language: 'ko' } });
+  });
+
+  test('POST /gateway/test PCM 응답을 WAV data URL로 감싸 브라우저에서 재생되게 한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: '00000000-0000-0000-0000-000000000007',
+              provider: 'openrouter',
+              alias: 'OpenRouter 키',
+              api_key: 'or-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('openrouter.ai/api/v1/audio/speech')) {
+        return new Response(new Uint8Array([1, 0, 2, 0, 3, 0, 4, 0]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/L16' },
+        });
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openrouter',
+        keyHash: '12345678',
+        model: 'heygen/heygen-voice-1-turbo:free',
+        messages: [{ role: 'user', content: '안녕하세요' }],
+        speechOutput: true,
+        voice: 'nadine',
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { audio?: string };
+    expect(json.audio).toContain('data:audio/wav;base64,');
+    const wav = Buffer.from(json.audio?.split(',')[1] ?? '', 'base64');
+    expect(wav.subarray(0, 4).toString()).toBe('RIFF');
+    expect(wav.subarray(8, 12).toString()).toBe('WAVE');
+    expect(wav.readUInt32LE(24)).toBe(44100);
+    expect(wav.readUInt32LE(40)).toBe(8);
   });
 
   test('GET /gateway/models 는 선택한 OpenCode 키로 Zen 실제 사용 가능 목록을 반환한다', async () => {

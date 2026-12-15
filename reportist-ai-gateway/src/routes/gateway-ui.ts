@@ -117,6 +117,29 @@ function logUiTest(
   });
 }
 
+/** 브라우저 <audio>가 재생할 수 있게 원본 PCM(16비트 모노)에 WAV 헤더를 씌운다. */
+function wrapPcmAsWav(pcm: Uint8Array, sampleRate: number): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.byteLength, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.byteLength, 40);
+  return Buffer.concat([header, Buffer.from(pcm)]);
+}
+
+function pcmSampleRateForModel(model: string): number {
+  return model.startsWith('heygen/') ? 44100 : 24000;
+}
+
 interface TestBody {
   provider?: string;
   keyId?: string;
@@ -611,7 +634,12 @@ export const gatewayUiRoute = new Elysia()
         }
         const contentType = res.headers.get('content-type') ?? 'audio/mpeg';
         const bytes = new Uint8Array(await res.arrayBuffer());
-        const audio = `data:${contentType};base64,${Buffer.from(bytes).toString('base64')}`;
+        // 원본 PCM은 브라우저 <audio>가 재생하지 못해 오류로 표시되므로 WAV로 감싼다.
+        const isPcm = /pcm/i.test(contentType) || contentType.includes('L16');
+        const audioBytes = isPcm
+          ? wrapPcmAsWav(bytes, pcmSampleRateForModel(model))
+          : Buffer.from(bytes);
+        const audio = `data:${isPcm ? 'audio/wav' : contentType};base64,${audioBytes.toString('base64')}`;
         logUiTest(
           provider,
           model,
@@ -2585,6 +2613,31 @@ function syncApiBodyField(patch) {
   return body;
 }
 
+// 원본 PCM은 <audio>가 재생하지 못하므로 WAV 헤더를 씌워 Blob으로 만든다.
+function pcmBlobToWav(blob, sampleRate) {
+  return blob.arrayBuffer().then(function (buf) {
+    var pcm = new Uint8Array(buf);
+    var out = new ArrayBuffer(44 + pcm.byteLength);
+    var dv = new DataView(out);
+    function writeStr(off, s) { for (var i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); }
+    writeStr(0, 'RIFF');
+    dv.setUint32(4, 36 + pcm.byteLength, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true);
+    dv.setUint16(22, 1, true);
+    dv.setUint32(24, sampleRate, true);
+    dv.setUint32(28, sampleRate * 2, true);
+    dv.setUint16(32, 2, true);
+    dv.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    dv.setUint32(40, pcm.byteLength, true);
+    new Uint8Array(out, 44).set(pcm);
+    return new Blob([out], { type: 'audio/wav' });
+  });
+}
+
 function clearApiAudio() {
   var wrap = el('apiAudioWrap');
   if (wrap) { wrap.innerHTML = ''; wrap.style.display = 'none'; }
@@ -2784,20 +2837,31 @@ function sendApiRequest() {
       var meta = el('apiRespMeta');
       meta.style.color = out.ok ? 'var(--green)' : 'var(--red)';
       if (out.blob) {
-        var url = URL.createObjectURL(out.blob);
-        state.apiAudioUrl = url;
-        var wrap = el('apiAudioWrap');
-        wrap.innerHTML = '';
-        var player = document.createElement('audio');
-        player.controls = true;
-        player.src = url;
-        player.style.width = '100%';
-        wrap.appendChild(player);
-        wrap.style.display = '';
-        el('apiResponse').textContent = '오디오 응답이에요 (' + out.contentType + ' · ' + out.blob.size + '바이트). 위 플레이어로 들어보세요.';
-        meta.textContent = out.status + ' · ' + ms + 'ms · ' + out.blob.size + '바이트';
-        el('apiRespCopy').style.display = 'none';
-        return;
+        var isPcm = /pcm/i.test(out.contentType) || out.contentType.indexOf('L16') !== -1;
+        var playPromise = Promise.resolve(out.blob);
+        if (isPcm) {
+          var reqBody = parseApiBody();
+          var reqModel = reqBody && typeof reqBody.model === 'string' ? reqBody.model : '';
+          var sampleRate = reqModel.indexOf('heygen/') === 0 ? 44100 : 24000;
+          playPromise = pcmBlobToWav(out.blob, sampleRate);
+        }
+        return playPromise.then(function (playBlob) {
+          if (reqSeq !== state.apiRequestSeq) return;
+          var playType = isPcm ? 'audio/wav' : out.contentType;
+          var url = URL.createObjectURL(playBlob);
+          state.apiAudioUrl = url;
+          var wrap = el('apiAudioWrap');
+          wrap.innerHTML = '';
+          var player = document.createElement('audio');
+          player.controls = true;
+          player.src = url;
+          player.style.width = '100%';
+          wrap.appendChild(player);
+          wrap.style.display = '';
+          el('apiResponse').textContent = '오디오 응답이에요 (' + playType + ' · ' + playBlob.size + '바이트). 위 플레이어로 들어보세요.';
+          meta.textContent = out.status + ' · ' + ms + 'ms · ' + playBlob.size + '바이트';
+          el('apiRespCopy').style.display = 'none';
+        });
       }
       var display = out.text;
       try { display = JSON.stringify(JSON.parse(out.text), null, 2); } catch (e) {}
