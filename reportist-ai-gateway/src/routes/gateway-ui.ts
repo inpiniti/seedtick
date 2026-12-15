@@ -574,10 +574,12 @@ input[type="password"]{letter-spacing:1px}
 .btn.oghost:hover{background:var(--hover);color:var(--text)}
 .btn.blue{background:var(--blue);border-color:transparent;color:#fff}
 .btn.blue:hover{background:var(--blue-hover)}
+.btn svg{flex-shrink:0}
 .btn.icon{width:36px;padding:0;flex-shrink:0}
 .btn.send{width:38px;height:38px;border-radius:999px;padding:0;flex-shrink:0}
 .tabs{display:flex;background:var(--panel2);border:1px solid var(--border);border-radius:9px;padding:3px;gap:2px;flex-shrink:0}
-.tab{appearance:none;background:none;border:none;padding:5px 14px;border-radius:6px;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;min-height:30px}
+.tab{appearance:none;background:none;border:none;padding:5px 14px;border-radius:6px;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;min-height:30px;display:inline-flex;align-items:center;gap:6px}
+.tab svg{flex-shrink:0}
 .tab:hover{color:var(--text)}
 .tab[aria-selected="true"]{background:#2c2c33;color:var(--text)}
 .layout{flex:1;min-height:0;display:flex}
@@ -636,7 +638,7 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .msg.assistant .bubble{background:transparent;padding:2px 0;max-width:100%}
 .bubble img{max-width:100%;border-radius:10px;display:block}
 .chat-empty{margin:auto;text-align:center;color:var(--faint);font-size:14px}
-.chat-empty .big{font-size:30px;margin-bottom:10px}
+.chat-empty .big{margin-bottom:10px;display:flex;justify-content:center;color:var(--faint)}
 .composer{flex-shrink:0;padding:8px 20px 16px;background:var(--bg)}
 .composer-box{max-width:880px;margin:0 auto;border:1px solid var(--border2);background:var(--panel2);border-radius:16px;padding:12px 12px 8px}
 .composer-input{border:none;background:transparent;height:auto;min-height:44px;padding:2px 4px;resize:none;line-height:1.5;font-size:14.5px}
@@ -645,7 +647,8 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .attach-chips{display:flex;gap:8px;flex-wrap:wrap}
 .attach-chips:not(:empty){margin-bottom:10px}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--sel);border:1px solid var(--border2);border-radius:999px;padding:5px 8px 5px 12px;font-size:12.5px}
-.chip button{border:none;background:none;cursor:pointer;color:var(--muted);font-size:14px;line-height:1;padding:2px 4px;border-radius:999px}
+.chip button{border:none;background:none;cursor:pointer;color:var(--muted);line-height:1;padding:2px 4px;border-radius:999px;display:inline-flex;align-items:center}
+.chip button svg{display:block}
 .chip button:hover{color:var(--red)}
 .hint{font-size:12px;color:var(--faint)}
 #paneLogs{flex:1;min-height:0;flex-direction:column}
@@ -706,6 +709,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .chat{padding:16px 12px}
   .composer{padding:8px 12px 12px}
   #modelSelect{min-width:0 !important}
+  /* 좁은 화면에서는 긴 라벨 버튼을 아이콘만으로 보여 공간을 확보한다 (aria-label/title로 의미 유지) */
+  .icon-responsive .btn-label,.tab .btn-label{display:none}
+  .icon-responsive{padding:0 10px;min-width:36px}
+  .tab{padding:5px 10px}
   .filters{padding:12px}
   .filters .input[type="search"]{width:100%}
 }
@@ -716,14 +723,14 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   <header class="top">
     <h1>AI 게이트웨이 관리</h1>
     <div class="tabs" role="tablist">
-      <button id="tabTest" class="tab" role="tab" aria-selected="true" type="button">키·모델 테스트</button>
-      <button id="tabLogs" class="tab" role="tab" aria-selected="false" type="button">요청 로그</button>
-      <button id="tabApi" class="tab" role="tab" aria-selected="false" type="button">API 테스트</button>
+      <button id="tabTest" class="tab" role="tab" aria-selected="true" type="button" aria-label="키·모델 테스트" title="키·모델 테스트"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg><span class="btn-label">키·모델 테스트</span></button>
+      <button id="tabLogs" class="tab" role="tab" aria-selected="false" type="button" aria-label="요청 로그" title="요청 로그"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg><span class="btn-label">요청 로그</span></button>
+      <button id="tabApi" class="tab" role="tab" aria-selected="false" type="button" aria-label="API 테스트" title="API 테스트"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg><span class="btn-label">API 테스트</span></button>
     </div>
     <div class="spacer"></div>
     <div class="secret">
       <input id="secretInput" class="input" type="password" placeholder="게이트웨이 시크릿" />
-      <button id="secretSave" class="btn secondary" type="button">저장하기</button>
+      <button id="secretSave" class="btn secondary icon-responsive" type="button" aria-label="저장하기" title="저장하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg><span class="btn-label">저장하기</span></button>
     </div>
   </header>
 
@@ -734,8 +741,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <div class="context-line" id="contextLine"><span style="color:var(--muted)">왼쪽에서 키를 선택해 주세요</span></div>
         <div class="model-row">
           <select id="modelSelect" class="input" style="flex:1;min-width:220px"></select>
-          <button id="modelRefresh" class="btn secondary" type="button">모델 목록 새로고침</button>
-          <button id="clearChatBtn" class="btn secondary" type="button" disabled>대화 초기화하기</button>
+          <button id="modelRefresh" class="btn secondary icon-responsive" type="button" aria-label="모델 목록 새로고침" title="모델 목록 새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">모델 목록 새로고침</span></button>
+          <button id="clearChatBtn" class="btn secondary icon-responsive" type="button" disabled aria-label="대화 초기화하기" title="대화 초기화하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span class="btn-label">대화 초기화하기</span></button>
         </div>
         <div class="meta-row" id="modelMeta"></div>
         <div class="meta-row" id="effortRow" style="display:none">
@@ -745,7 +752,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
       </div>
       <div class="chat" id="chatArea">
         <div class="chat-empty" id="chatEmpty">
-          <div class="big">💬</div>
+          <div class="big"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></div>
           <div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div>
         </div>
       </div>
@@ -785,7 +792,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <option value="failure">실패했어요</option>
       </select>
       <input id="logQuery" class="input" type="search" placeholder="모델·키 별칭·해시로 검색해요" />
-      <button id="logRefresh" class="btn secondary" type="button">새로고침</button>
+      <button id="logRefresh" class="btn secondary icon-responsive" type="button" aria-label="새로고침" title="새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">새로고침</span></button>
       <label class="check"><input id="logAuto" type="checkbox" /> 10초마다 자동 새로고침</label>
       <span id="logSourceHint" style="color:var(--faint);font-size:12.5px"></span>
     </div>
@@ -814,20 +821,20 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
             <span>요청 본문 (JSON)</span>
             <span class="hint" id="apiBodyState"></span>
             <span style="flex:1"></span>
-            <button id="apiBodyReset" class="btn oghost" type="button">템플릿으로 초기화</button>
+            <button id="apiBodyReset" class="btn oghost icon-responsive" type="button" aria-label="템플릿으로 초기화" title="템플릿으로 초기화"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span class="btn-label">템플릿으로 초기화</span></button>
           </div>
           <textarea id="apiBody" class="input api-body" rows="10" spellcheck="false"></textarea>
         </div>
         <div class="api-actions">
-          <button id="apiSend" class="btn blue" type="button">보내기</button>
-          <button id="apiCurl" class="btn secondary" type="button">cURL 복사</button>
+          <button id="apiSend" class="btn blue icon-responsive" type="button" aria-label="보내기" title="보내기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span class="btn-label">보내기</span></button>
+          <button id="apiCurl" class="btn secondary icon-responsive" type="button" aria-label="cURL 복사" title="cURL 복사"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="btn-label">cURL 복사</span></button>
           <span class="hint" id="apiSendHint"></span>
         </div>
         <div class="api-subhead">
           <span>응답</span>
           <span class="api-resp-meta" id="apiRespMeta"></span>
           <span style="flex:1"></span>
-          <button id="apiRespCopy" class="btn oghost" type="button" style="display:none">응답 복사</button>
+          <button id="apiRespCopy" class="btn oghost icon-responsive" type="button" style="display:none" aria-label="응답 복사" title="응답 복사"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="btn-label">응답 복사</span></button>
         </div>
         <pre id="apiResponse" class="api-resp">엔드포인트를 고르고 보내기를 누르면 응답이 여기에 표시돼요.</pre>
       </main>
@@ -848,6 +855,10 @@ var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: 
 var SEND_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 var COPY_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 var CHECK_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+var PENCIL_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>';
+var X_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+var TRASH_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+var PLUS_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
 var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
   keys: [],
@@ -995,15 +1006,15 @@ function renderProviders() {
       html += '</button>';
       html += '<button type="button" class="btn oghost key-action" data-copy-key-provider="' + esc(key.provider) + '" data-copy-key-hash="' + esc(key.hash) + '" data-copy-key-masked="' + esc(key.masked) + '" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>';
       if (key.id) {
-        html += '<button type="button" class="btn oghost key-action" data-edit-key="' + key.id + '" title="키·별칭 수정하기" aria-label="키·별칭 수정하기">✎</button>';
-        html += '<button type="button" class="btn oghost key-action" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
+        html += '<button type="button" class="btn oghost key-action" data-edit-key="' + key.id + '" title="키·별칭 수정하기" aria-label="키·별칭 수정하기">' + PENCIL_ICON + '</button>';
+        html += '<button type="button" class="btn oghost key-action" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">' + TRASH_ICON + '</button>';
       }
       html += '</div>';
       if (key.id && state.editingKeyId === key.id) {
         html += '<div class="key-edit">';
         html += '<input class="input" data-edit-alias="' + key.id + '" value="' + esc(key.alias || '') + '" placeholder="별칭을 입력해 주세요" aria-label="키 별칭" />';
         html += '<input class="input" type="password" data-edit-apikey="' + key.id + '" placeholder="새 API 키 (바꿀 때만 입력해 주세요)" aria-label="새 API 키" autocomplete="off" />';
-        html += '<div class="key-edit-actions"><button type="button" class="btn blue small" data-edit-save="' + key.id + '">저장하기</button><button type="button" class="btn secondary small" data-edit-cancel="' + key.id + '">취소하기</button></div>';
+        html += '<div class="key-edit-actions"><button type="button" class="btn blue small" data-edit-save="' + key.id + '">' + CHECK_ICON + '<span>저장하기</span></button><button type="button" class="btn secondary small" data-edit-cancel="' + key.id + '">' + X_ICON + '<span>취소하기</span></button></div>';
         html += '<div class="hint">새 키를 입력하지 않으면 기존 키를 그대로 써요.</div>';
         html += '</div>';
       }
@@ -1012,7 +1023,7 @@ function renderProviders() {
     html += '<div class="add-form">';
     html += '<input class="input" id="alias-' + p.id + '" placeholder="키 별칭 (선택, 예: 메인 키)" />';
     html += '<input class="input" id="newkey-' + p.id + '" type="password" placeholder="' + p.label + ' API 키를 붙여넣어 주세요" />';
-    html += '<button type="button" class="btn secondary" data-add-key="' + p.id + '">키 추가하기</button>';
+    html += '<button type="button" class="btn secondary icon-responsive" data-add-key="' + p.id + '" aria-label="키 추가하기" title="키 추가하기">' + PLUS_ICON + '<span class="btn-label">키 추가하기</span></button>';
     html += '</div>';
     html += '</div>';
   });
@@ -1114,7 +1125,7 @@ function renderContext() {
     '<strong>' + esc(keyTitle(key)) + '</strong>' +
     '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>' +
     '<button type="button" class="btn oghost key-action" data-context-copy="1" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>' +
-    (key.id ? '<button type="button" class="btn secondary small" data-context-edit="1">키·별칭 수정하기</button>' : '');
+    (key.id ? '<button type="button" class="btn secondary small icon-responsive" data-context-edit="1" aria-label="키·별칭 수정하기" title="키·별칭 수정하기">' + PENCIL_ICON + '<span class="btn-label">키·별칭 수정하기</span></button>' : '');
   var copyBtn = host.querySelector('[data-context-copy]');
   if (copyBtn) {
     copyBtn.addEventListener('click', function () { copyKey(state.selectedKey, copyBtn); });
@@ -1132,11 +1143,11 @@ function currentModel() {
 
 function modalityIcon(kind) {
   var s = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
-  if (kind === 'text') return '<svg ' + s + '><path d="M5 5h14"/><path d="M12 5v14"/></svg>';
-  if (kind === 'image') return '<svg ' + s + '><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m3 17 5-4 4 3 3-2 6 5"/></svg>';
-  if (kind === 'audio') return '<svg ' + s + '><rect x="9" y="3" width="6" height="10" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
-  if (kind === 'video') return '<svg ' + s + '><rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>';
-  return '<svg ' + s + '><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>';
+  if (kind === 'text') return '<svg ' + s + '><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>';
+  if (kind === 'image') return '<svg ' + s + '><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
+  if (kind === 'audio') return '<svg ' + s + '><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  if (kind === 'video') return '<svg ' + s + '><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>';
+  return '<svg ' + s + '><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
 }
 function modalityLabel(kind) {
   return { text: '텍스트', image: '이미지', audio: '오디오', video: '영상', file: '파일' }[kind] || kind;
@@ -1228,7 +1239,7 @@ function renderAttachState() {
 function renderAttachChips() {
   var host = el('attachChips');
   host.innerHTML = state.attachments.map(function (a, i) {
-    return '<span class="chip">' + esc(a.name) + '<button type="button" data-att-idx="' + i + '" aria-label="첨부 제거">✕</button></span>';
+    return '<span class="chip">' + esc(a.name) + '<button type="button" data-att-idx="' + i + '" aria-label="첨부 제거" title="첨부 제거">' + X_ICON + '</button></span>';
   }).join('');
   host.querySelectorAll('[data-att-idx]').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -1316,7 +1327,7 @@ function clearChat() {
   if (!confirm('지금까지의 대화를 모두 지울까요?')) return;
   state.messages = [];
   state.attachments = [];
-  el('chatArea').innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="big">💬</div><div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div></div>';
+  el('chatArea').innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="big"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></div><div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div></div>';
   renderAttachChips();
   renderClearChatBtn();
   el('chatInput').focus();

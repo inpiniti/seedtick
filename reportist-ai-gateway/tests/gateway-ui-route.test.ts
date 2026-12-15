@@ -58,6 +58,14 @@ describe('Gateway UI route', () => {
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
     expect(html).toContain('키 복사하기');
+    // 이모지/문자 기호 대신 Lucide 인라인 SVG 아이콘을 쓴다.
+    expect(html).not.toContain('💬');
+    expect(html).not.toContain('✎');
+    expect(html).not.toContain('✕');
+    expect(html).toContain('M7.9 20A9 9 0 1 0 4 16.1L2 22Z');
+    // 모바일에서는 긴 라벨 버튼을 아이콘만으로 보여준다.
+    expect(html).toContain('icon-responsive');
+    expect(html).toContain('.icon-responsive .btn-label');
     // 모바일에서는 열린 아코디언이 압축돼 다음 섹션과 겹치지 않도록 사이드바 자체가 스크롤되고
     // 시크릿 입력은 헤더 둘째 줄에서 전체 너비를 쓴다.
     expect(html).toContain('aside.side{width:100%;max-height:38dvh;overflow-y:auto');
