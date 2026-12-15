@@ -7,11 +7,9 @@
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
 //   텍스트 모델 허용 목록(GeminiModels)에 있는 것만 추린다.
-// - Cline: api.cline.bot 공개 모델 목록에서 :free 접미사 모델을 추리되, Cline 툴이
-//   무료로 표시하는 모델 중 공개 목록에 가격 메타가 없는 것(BEAM/Nemotron Lightning)은
-//   시드로 보강한다. 시드는 공개 목록에 실재할 때만 노출한다. OpenRouter의 가상 라우터
-//   (openrouter/free)는 공개 목록에 있어도 Cline 채팅 엔드포인트가 404(model not
-//   supported)를 반환하므로 노출하지 않는다.
+// - Cline: 공개 목록(api.cline.bot/api/v1/models)은 OpenRouter 카탈로그 미러라 목록에
+//   있어도 Cline 채팅 엔드포인트가 404(model not found)를 반환하는 모델이 대부분이다.
+//   실제 키로 호출해 검증된 모델만 allowlist로 노출한다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import { modelService } from './ModelService.ts';
@@ -46,13 +44,16 @@ const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
 const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 
-// Cline 툴 모델 선택기에서 무료로 표시되지만 공개 목록에는 :free 접미사가 없는 모델들.
-// 공개 목록에 해당 id가 있을 때만 노출하므로 Cline이 내린 모델은 자동으로 빠진다.
-// openrouter/free(Free Models Router)는 OpenRouter 본체 전용 가상 라우터라 넣지 않는다:
-// Cline 공개 목록에는 실재하지만 chat/completions 호출 시 404(model not supported)가 난다.
-const CLINE_FREE_MODEL_SEEDS: ReadonlyArray<{ id: string; name: string }> = [
-  { id: 'reflection/beam-1.0-501b-a23b', name: 'Beam 1.0 (Free)' },
+// 실제 Cline 키(younginpiniti)로 chat/completions를 호출해 검증된 무료 모델만 노출한다.
+// - nvidia/nemotron-3.5-lightning: 호출 성공
+// - z-ai/glm-5.3:free: 모델은 실재하나 RPM 초과(공유 무료 쿼터 제한) 응답
+// 공개 목록에 있어도 404(model not found/not supported)를 반환해 제외한 것들:
+// openrouter/free(가상 라우터), reflection/beam-1.0-501b-a23b,
+// google/gemma-4-26b-a4b-it:free, google/gemma-4-31b-it:free.
+// 새 모델은 실제 키 호출로 검증한 뒤에만 여기에 추가한다.
+const CLINE_CALLABLE_FREE_MODELS: ReadonlyArray<{ id: string; name: string }> = [
   { id: 'nvidia/nemotron-3.5-lightning', name: 'Nemotron 3.5 Lightning Free' },
+  { id: 'z-ai/glm-5.3:free', name: 'z-ai/glm-5.3:free' },
 ];
 
 function formatContext(length: number): string | null {
@@ -280,25 +281,11 @@ export class ProviderModelCatalog {
         supportsReasoning: false,
       };
       const models: CatalogModel[] = [];
-      const included = new Set<string>();
-      // Cline 툴이 무료로 표시하는 시드 모델을 먼저 노출한다.
-      for (const seed of CLINE_FREE_MODEL_SEEDS) {
-        if (!liveIds.has(seed.id) || included.has(seed.id)) continue;
-        included.add(seed.id);
-        models.push({ id: seed.id, name: seed.name, ...base });
-      }
-      for (const raw of rows) {
-        const m = asRecord(raw);
-        const id = typeof m.id === 'string' ? m.id : '';
-        // Cline 카탈로그는 OpenRouter와 같은 slug 네임스페이스라 무료 판정은 접미사로 한다.
-        if (!id.endsWith(':free') || included.has(id)) continue;
-        // ~ 접두사는 최신 모델 별칭이라 실모델과 중복 노출된다 (같은 업스트림 429를 두 번 맞음).
-        if (id.startsWith('~')) continue;
-        // scaledown/toolcall:free처럼 tools 배열이 필수인 모델은 UI 테스트(도구 없음)에서
-        // 400만 내므로 제외한다 (ModelService 가드레일 모델과 같은 기준).
-        if (/toolcall|tool-call|tool_call/i.test(id)) continue;
-        included.add(id);
-        models.push({ id, name: id, ...base });
+      // 공개 목록은 OpenRouter 미러라 :free 접미사로 추리면 404 모델이 대거 섞인다.
+      // 실제 호출 검증된 allowlist만, 공개 목록에 실재할 때 노출한다.
+      for (const model of CLINE_CALLABLE_FREE_MODELS) {
+        if (!liveIds.has(model.id)) continue;
+        models.push({ id: model.id, name: model.name, ...base });
       }
       return models;
     } catch {

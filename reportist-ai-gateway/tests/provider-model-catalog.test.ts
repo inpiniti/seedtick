@@ -132,9 +132,8 @@ describe('ProviderModelCatalog - Cline', () => {
     { id: 'google/gemma-4-31b-it:free', object: 'model', created: 1796000001, owned_by: 'google' },
     // tools 배열 필수 가드레일 모델은 UI 테스트에서 제외한다.
     { id: 'scaledown/toolcall:free', object: 'model', created: 1796000002, owned_by: 'scaledown' },
-    // 시드 모델: Cline 툴이 무료로 표시하지만 접미사가 없는 모델들.
-    // openrouter/free는 OpenRouter 가상 라우터라 공개 목록에 있어도 목록에서 제외해야 한다
-    // (Cline 채팅 엔드포인트가 404 model not supported를 반환한다).
+    // 공개 목록(OpenRouter 미러)에 있어도 Cline 채팅이 404를 반환해 제외하는 모델들:
+    // openrouter/free(가상 라우터), beam, gemma :free.
     { id: 'openrouter/free', object: 'model', created: 1796000003, owned_by: 'openrouter' },
     {
       id: 'reflection/beam-1.0-501b-a23b',
@@ -154,7 +153,7 @@ describe('ProviderModelCatalog - Cline', () => {
     { id: '', object: 'model', created: 1796000005, owned_by: 'unknown' },
   ];
 
-  test(':free 접미사 텍스트 모델만 추리고 메타가 없는 모델은 추론 미지원으로 노출한다', async () => {
+  test('실제 호출 검증된 allowlist만 노출하고 미러 목록의 나머지 모델은 제외한다', async () => {
     let seenAuth: string | undefined;
     const catalog = new ProviderModelCatalog((async (_url: unknown, init?: RequestInit) => {
       seenAuth = (init?.headers as Record<string, string>)?.Authorization;
@@ -168,15 +167,10 @@ describe('ProviderModelCatalog - Cline', () => {
       resolveKey: async () => 'sk_cline-test-key',
     });
     expect(seenAuth).toBe('Bearer sk_cline-test-key');
-    // 시드(Beam/Nemotron Lightning)를 먼저 노출하고, 뒤에 :free 접미사 모델이 온다.
-    // openrouter/free(가상 라우터)는 결과에 없어야 한다.
-    expect(models.map((m) => m.id)).toEqual([
-      'reflection/beam-1.0-501b-a23b',
-      'nvidia/nemotron-3.5-lightning',
-      'z-ai/glm-5.3:free',
-      'google/gemma-4-31b-it:free',
-    ]);
-    expect(models[0]?.name).toBe('Beam 1.0 (Free)');
+    // 검증된 allowlist(Nemotron Lightning/GLM 5.3 free)만 노출한다.
+    // beam/gemma/router는 공개 목록에 있어도 결과에 없어야 한다.
+    expect(models.map((m) => m.id)).toEqual(['nvidia/nemotron-3.5-lightning', 'z-ai/glm-5.3:free']);
+    expect(models[0]?.name).toBe('Nemotron 3.5 Lightning Free');
     expect(models[0]?.supportsReasoning).toBe(false);
     expect(models[0]?.outputModalities).toEqual(['text']);
   });

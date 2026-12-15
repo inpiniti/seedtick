@@ -2743,8 +2743,10 @@ export class ProxyService {
       case 'cline':
         // UI 테스트 채팅의 Cline 키 직접 호출용 (BYOK 패스스루).
         // 누락 시 default(OpenAI 엔드포인트)로 빠져 Cline 키가 401을 맞는다.
+        // 기본 모델은 실제 키로 호출 성공이 검증된 Nemotron Lightning이다
+        // (gemma-4-31b-it:free는 공개 목록에만 있고 Cline 채팅은 404를 반환한다).
         baseUrl = baseUrl || 'https://api.cline.bot/api/v1/chat/completions';
-        resolvedModel = resolvedModel || 'google/gemma-4-31b-it:free';
+        resolvedModel = resolvedModel || 'nvidia/nemotron-3.5-lightning';
         break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';
