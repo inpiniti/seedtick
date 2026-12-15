@@ -715,9 +715,13 @@ export const gatewayUiRoute = new Elysia()
             text
           );
           set.status = 502;
+          const message =
+            res.status === 402 && text.includes('openrouter_credits')
+              ? 'OpenRouter 계정에 오디오용 크레딧이 부족해요. 오디오 요청에는 최소 $0.50 이상 잔액이 필요해요. https://openrouter.ai/settings/credits 에서 충전한 뒤 다시 녹음해 보내 주세요.'
+              : `음성 전사에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`;
           return {
             error: {
-              message: `음성 전사에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+              message,
             },
           };
         }
