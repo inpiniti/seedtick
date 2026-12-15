@@ -11,6 +11,8 @@ export type UserPassThroughProvider =
   | 'claude'
   | 'anthropic'
   | 'gemini'
+  | 'cline'
+  | 'kilo'
   | 'openrouter'
   | 'deepseek'
   | 'grok'

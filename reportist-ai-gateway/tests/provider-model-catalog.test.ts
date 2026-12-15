@@ -126,6 +126,45 @@ describe('ProviderModelCatalog - Kilo', () => {
   });
 });
 
+describe('ProviderModelCatalog - Cline', () => {
+  const clineFixture = [
+    { id: 'z-ai/glm-5.3:free', object: 'model', created: 1796000000, owned_by: 'z-ai' },
+    { id: 'google/gemma-4-31b-it:free', object: 'model', created: 1796000001, owned_by: 'google' },
+    // tools 배열 필수 가드레일 모델은 UI 테스트에서 제외한다.
+    { id: 'scaledown/toolcall:free', object: 'model', created: 1796000002, owned_by: 'scaledown' },
+    { id: 'openrouter/free', object: 'model', created: 1796000003, owned_by: 'openrouter' },
+    { id: 'openai/gpt-6.3-astra', object: 'model', created: 1796000004, owned_by: 'openai' },
+    { id: '', object: 'model', created: 1796000005, owned_by: 'unknown' },
+  ];
+
+  test(':free 접미사 텍스트 모델만 추리고 메타가 없는 모델은 추론 미지원으로 노출한다', async () => {
+    let seenAuth: string | undefined;
+    const catalog = new ProviderModelCatalog((async (_url: unknown, init?: RequestInit) => {
+      seenAuth = (init?.headers as Record<string, string>)?.Authorization;
+      return new Response(JSON.stringify({ data: clineFixture }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+    const models = await catalog.listModels('cline', {
+      keyHash: 'cl123456',
+      resolveKey: async () => 'sk_cline-test-key',
+    });
+    expect(seenAuth).toBe('Bearer sk_cline-test-key');
+    expect(models.map((m) => m.id)).toEqual(['z-ai/glm-5.3:free', 'google/gemma-4-31b-it:free']);
+    expect(models[0]?.supportsReasoning).toBe(false);
+    expect(models[0]?.outputModalities).toEqual(['text']);
+  });
+
+  test('조회 실패 시 빈 목록을 반환한다', async () => {
+    const catalog = new ProviderModelCatalog(
+      (async () => new Response('boom', { status: 502 })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('cline');
+    expect(models).toEqual([]);
+  });
+});
+
 describe('ProviderModelCatalog - Gemini', () => {
   const geminiFixture = [
     {

@@ -378,6 +378,55 @@ describe('Gateway UI route', () => {
     }
   });
 
+  test('GET /gateway/models?provider=cline 은 Cline 무료 모델 목록을 반환한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'key-cline',
+              provider: 'cline',
+              alias: 'Cline 키',
+              api_key: 'sk_cline-test-key-87654321',
+              key_hash: '87654321',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('api.cline.bot/api/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            object: 'list',
+            data: [
+              { id: 'z-ai/glm-5.3:free', object: 'model', created: 1796000000, owned_by: 'z-ai' },
+              {
+                id: 'openai/gpt-6.3-astra',
+                object: 'model',
+                created: 1796000001,
+                owned_by: 'openai',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/models?provider=cline&keyHash=87654321', {
+      headers: authHeader(),
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { provider: string; models: Array<{ id: string }> };
+    expect(json.provider).toBe('cline');
+    expect(json.models.map((m) => m.id)).toEqual(['z-ai/glm-5.3:free']);
+  });
+
   test('GET /v1/models/live 는 새 관리 UI(/gateway)로 리다이렉트한다', async () => {
     const res = await req('/v1/models/live');
     expect(res.status).toBe(302);

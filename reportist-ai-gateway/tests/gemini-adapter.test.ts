@@ -125,6 +125,54 @@ describe('GeminiAdapter.callStream', () => {
     }
   });
 
+  it('chatPassThrough cline 경로는 Cline 엔드포인트로 호출하고 OpenAI 기본값으로 빠지지 않는다', async () => {
+    // 회귀 테스트: cline 케이스가 없어 default(OpenAI) 엔드포인트로 가던 문제를 막는다.
+    // 관리 UI는 Cline에 zdr/data_collection을 실지 않으므로 본문에도 없어야 한다.
+    let requestedUrl = '';
+    let capturedBody: Record<string, unknown> = {};
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      requestedUrl = String(input);
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl-cline-test',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: '안녕하세요' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch);
+
+    const service = new ProxyService();
+    const result = await service.chatPassThrough(
+      {
+        model: 'z-ai/glm-5.3:free',
+        messages: [{ role: 'user', content: '안녕' }],
+      },
+      { provider: 'cline', apiKey: 'sk_cline-passthrough-key', model: 'z-ai/glm-5.3:free' }
+    );
+
+    expect(requestedUrl).toBe('https://api.cline.bot/api/v1/chat/completions');
+    expect(capturedBody.model).toBe('z-ai/glm-5.3:free');
+    const bodyText = JSON.stringify(capturedBody);
+    expect(bodyText).not.toContain('data_collection');
+    expect(bodyText).not.toContain('"zdr"');
+    expect(bodyText).not.toContain('reasoning_effort');
+    expect('error' in result).toBe(false);
+    if (!('error' in result)) {
+      expect(result.choices[0]?.message.content).toBe('안녕하세요');
+    }
+  });
+
   it('HTTP 429 응답은 스트림을 시작하지 않고 실패를 반환한다', async () => {
     fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
       (async () =>

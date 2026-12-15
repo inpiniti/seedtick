@@ -323,7 +323,8 @@ export const gatewayUiRoute = new Elysia()
       provider !== 'openrouter' &&
       provider !== 'kilo' &&
       provider !== 'opencode' &&
-      provider !== 'gemini'
+      provider !== 'gemini' &&
+      provider !== 'cline'
     ) {
       set.status = 400;
       return { error: { message: '지원하지 않는 제공자예요.' } };
@@ -479,14 +480,16 @@ export const gatewayUiRoute = new Elysia()
 
     // 무료 모델 엔드포인트는 ZDR/데이터 수집 정책에 걸려 404(0 endpoints)가 되기 쉬우므로
     // 이미지 경로와 동일하게 zdr=false + data_collection=allow를 명시한다.
+    // 단, 이 확장 필드는 OpenRouter/Kilo(OpenRouter 계열) 전용이다. Cline/Gemini는
+    // 모르는 필드를 400(Unknown name)으로 거부하므로 두 제공사에는 실지 않는다.
+    const includeRouterPolicyFields = provider === 'openrouter' || provider === 'kilo';
     const result = await proxyService.chatPassThrough(
       {
         model,
         messages: chatRequest,
         reasoning_effort: input.reasoningEffort,
         max_tokens: 2048,
-        zdr: false,
-        data_collection: 'allow',
+        ...(includeRouterPolicyFields ? { zdr: false, data_collection: 'allow' as const } : {}),
       },
       { provider: provider as string, apiKey: resolved.apiKey, model }
     );

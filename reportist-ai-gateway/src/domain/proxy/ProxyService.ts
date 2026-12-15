@@ -2119,6 +2119,12 @@ export class ProxyService {
         baseUrl = baseUrl || 'https://api.kilo.ai/api/gateway/chat/completions';
         resolvedModel = resolvedModel || 'inclusionai/ling-3.0-flash-fin:free';
         break;
+      case 'cline':
+        // UI 테스트 채팅의 Cline 키 직접 호출용 (BYOK 패스스루).
+        // 누락 시 default(OpenAI 엔드포인트)로 빠져 Cline 키가 401을 맞는다.
+        baseUrl = baseUrl || 'https://api.cline.bot/api/v1/chat/completions';
+        resolvedModel = resolvedModel || 'google/gemma-4-31b-it:free';
+        break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';
         resolvedModel = resolvedModel || 'deepseek-v4.1-flash';

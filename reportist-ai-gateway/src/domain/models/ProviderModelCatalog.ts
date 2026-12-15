@@ -7,10 +7,12 @@
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회해 generateContent 지원
 //   텍스트 모델만 추린다 (정적 시드는 ModelService 카탈로그 폴백용).
+// - Cline: api.cline.bot 공개 모델 목록에서 :free 접미사 모델만 추린다
+//   (가격/모달리티 메타가 없어 OpenRouter와 같은 접미사 기준으로 무료를 판정한다).
 
 import { modelService } from './ModelService.ts';
 
-export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode' | 'gemini';
+export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode' | 'gemini' | 'cline';
 
 export interface CatalogModel {
   id: string;
@@ -36,6 +38,7 @@ const CACHE_TTL_MS = 2 * 60 * 1000;
 const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
+const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 
 function formatContext(length: number): string | null {
   if (!length || length <= 0) return null;
@@ -98,6 +101,9 @@ export class ProviderModelCatalog {
         ? await options.resolveKey('gemini', options.keyHash)
         : null;
       models = await this.listGemini(apiKey);
+    } else if (provider === 'cline') {
+      const apiKey = options.resolveKey ? await options.resolveKey('cline', options.keyHash) : null;
+      models = await this.listCline(apiKey);
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -217,6 +223,44 @@ export class ProviderModelCatalog {
           speedTokensPerSecond: null,
           supportsTools: true,
           supportsReasoning: true,
+        });
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listCline(apiKey: string | null): Promise<CatalogModel[]> {
+    try {
+      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
+      const res = await this.doFetch(CLINE_MODELS_URL, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const id = typeof m.id === 'string' ? m.id : '';
+        // Cline 카탈로그는 OpenRouter와 같은 slug 네임스페이스라 무료 판정은 접미사로 한다.
+        // openrouter/free(라우터 메타 모델)는 접미사가 아니므로 자연히 제외된다.
+        if (!id.endsWith(':free')) continue;
+        // scaledown/toolcall:free처럼 tools 배열이 필수인 모델은 UI 테스트(도구 없음)에서
+        // 400만 내므로 제외한다 (ModelService 가드레일 모델과 같은 기준).
+        if (/toolcall|tool-call|tool_call/i.test(id)) continue;
+        models.push({
+          id,
+          name: id,
+          // 공개 목록에 모달리티/추론 메타가 없어 텍스트 채팅으로만 노출한다.
+          // supportsReasoning=false로 두면 UI가 reasoning_effort를 보내지 않는다.
+          inputModalities: ['text'],
+          outputModalities: ['text'],
+          contextLengthFormatted: null,
+          speedTokensPerSecond: null,
+          supportsTools: false,
+          supportsReasoning: false,
         });
       }
       return models;
