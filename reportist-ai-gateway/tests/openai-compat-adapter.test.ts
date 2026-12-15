@@ -76,6 +76,46 @@ describe('OpenAICompatAdapter', () => {
     }
   });
 
+  it('Cline이 500으로 감싼 중첩 429 에러를 읽을 수 있는 메시지와 429 상태로 복원한다', async () => {
+    // 회귀 테스트: Cline은 OpenRouter 무료 모델의 429를 이스케이프된 JSON 문자열로 감싸
+    // HTTP 500을 반환한다. 관리 UI에 원본이 그대로 노출되면 읽을 수 없으므로 풀어낸다.
+    const inner = JSON.stringify({
+      error: {
+        message: 'Provider returned error',
+        code: 429,
+        metadata: {
+          raw: 'z-ai/glm-5.3:free is temporarily rate-limited upstream. Please retry shortly',
+        },
+      },
+    });
+    const wrapped = JSON.stringify({
+      error: `inference request failed: failed to invoke model 'z-ai/glm-5.3:free' from Openrouter: request failed with status 429: ${inner}`,
+    });
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+      (async () => new Response(wrapped, { status: 500 })) as unknown as typeof fetch
+    );
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://api.cline.bot/api/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕?' }] },
+        'z-ai/glm-5.3:free',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(429);
+      expect(result.errorBody).toBe(
+        'z-ai/glm-5.3:free is temporarily rate-limited upstream. Please retry shortly'
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('callStream은 SSE 주석(: ping)을 건너뛴 뒤 정상 토큰 청크를 스트리밍한다', async () => {
     const encoder = new TextEncoder();
     const sse = new ReadableStream<Uint8Array>({

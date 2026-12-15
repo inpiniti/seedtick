@@ -4,6 +4,89 @@ import { readResetAtHeader } from '../../key-rotator/ResetAtParser.ts';
 import type { ChatRequest, ChatResponse, ChatToolCall, ProviderConfig } from '../../types.ts';
 import type { ILLMAdapter } from './ILLMAdapter.ts';
 
+/** 문자열(JSON이거나 문장 속에 묻힌 JSON 포함)을 객체로 풀어 본다. */
+function parseEmbeddedJsonObject(text: string): Record<string, unknown> | null {
+  const candidates = [text];
+  const braceAt = text.indexOf('{');
+  if (braceAt > 0) candidates.push(text.slice(braceAt));
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // 다음 후보를 시도한다.
+    }
+  }
+  return null;
+}
+
+/**
+ * 중첩 JSON 에러 본문에서 가장 읽을 수 있는 메시지를 꺼낸다.
+ * Cline은 OpenRouter 에러를 문자열로 감싸 500으로 돌려주므로 원본 그대로는
+ * 이스케이프된 JSON 덩어리가 돼 "Provider returned error" 같은 무의미한 문구만 남는다.
+ * error.metadata.raw가 있으면 그 실제 업스트림 메시지를 우선한다.
+ */
+function findNestedRawMessage(value: unknown, depth: number): string | null {
+  if (depth > 4) return null;
+  if (typeof value === 'string') {
+    const parsed = parseEmbeddedJsonObject(value);
+    return parsed ? findNestedRawMessage(parsed, depth + 1) : null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const error = record.error as Record<string, unknown> | undefined;
+  const raw = (error?.metadata as Record<string, unknown> | undefined)?.raw;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (typeof error?.message === 'string') return findNestedRawMessage(error.message, depth + 1);
+  if (typeof record.error === 'string') return findNestedRawMessage(record.error, depth + 1);
+  return null;
+}
+
+/** 중첩 JSON 에러에서 실제 업스트림 HTTP 코드(429 등)를 찾는다. */
+function findNestedErrorCode(value: unknown, depth: number): number | null {
+  if (depth > 4) return null;
+  if (typeof value === 'string') {
+    const parsed = parseEmbeddedJsonObject(value);
+    return parsed ? findNestedErrorCode(parsed, depth + 1) : null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const error = record.error as Record<string, unknown> | undefined;
+  if (typeof error?.code === 'number' && error.code >= 400 && error.code < 600) return error.code;
+  if (typeof error?.message === 'string') return findNestedErrorCode(error.message, depth + 1);
+  if (typeof record.error === 'string') return findNestedErrorCode(record.error, depth + 1);
+  return null;
+}
+
+/** 제공사 에러 본문을 UI/로그에 쓸 읽을 수 있는 한 줄 메시지로 요약한다. */
+function summarizeProviderError(
+  errorBody: string,
+  fallbackStatus: number
+): { message: string; status: number } {
+  const rawMessage = findNestedRawMessage(errorBody, 0);
+  if (rawMessage) {
+    return { message: rawMessage, status: findNestedErrorCode(errorBody, 0) ?? fallbackStatus };
+  }
+  const parsed = parseEmbeddedJsonObject(errorBody);
+  const error = parsed?.error as Record<string, unknown> | string | undefined;
+  const plain =
+    typeof error === 'string'
+      ? error
+      : typeof error?.message === 'string'
+        ? error.message
+        : typeof parsed?.message === 'string'
+          ? parsed.message
+          : null;
+  // 평문 메시지가 있으면 이스케이프된 JSON 덩어리 대신 그 문구를 쓴다.
+  // 단, 본문이 JSON이 아니면 원본(예: HTML 에러 페이지)을 그대로 유지한다.
+  return {
+    message: plain ?? errorBody,
+    status: findNestedErrorCode(errorBody, 0) ?? fallbackStatus,
+  };
+}
+
 function normalizeReasoningEffort(effort?: string): string | null {
   if (!effort) return null;
   const lower = effort.toLowerCase().trim();
@@ -105,10 +188,12 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       const responseText = await response.text();
 
       if (!response.ok) {
+        // Cline처럼 업스트림 429를 500으로 감싸는 제공사는 중첩 에러를 풀어 상태를 복원한다.
+        const summarized = summarizeProviderError(responseText, response.status);
         return {
           ok: false,
-          status: response.status,
-          errorBody: responseText,
+          status: summarized.status,
+          errorBody: summarized.message,
           resetAt: readResetAtHeader(response.headers),
         };
       }
@@ -140,10 +225,11 @@ export class OpenAICompatAdapter implements ILLMAdapter {
         const errObj = rawData.error as Record<string, unknown>;
         const errCode = typeof errObj.code === 'number' ? errObj.code : 503;
         const errMsg = typeof errObj.message === 'string' ? errObj.message : responseText;
+        const summarized = summarizeProviderError(errMsg, errCode);
         return {
           ok: false,
-          status: errCode,
-          errorBody: errMsg,
+          status: summarized.status,
+          errorBody: summarized.message,
           resetAt: readResetAtHeader(response.headers),
         };
       }
@@ -270,10 +356,11 @@ export class OpenAICompatAdapter implements ILLMAdapter {
 
       if (!response.ok) {
         const errorBody = await response.text();
+        const summarized = summarizeProviderError(errorBody, response.status);
         return {
           ok: false,
-          status: response.status,
-          errorBody,
+          status: summarized.status,
+          errorBody: summarized.message,
           resetAt: readResetAtHeader(response.headers),
         };
       }

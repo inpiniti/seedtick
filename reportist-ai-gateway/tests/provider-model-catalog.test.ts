@@ -132,7 +132,22 @@ describe('ProviderModelCatalog - Cline', () => {
     { id: 'google/gemma-4-31b-it:free', object: 'model', created: 1796000001, owned_by: 'google' },
     // tools 배열 필수 가드레일 모델은 UI 테스트에서 제외한다.
     { id: 'scaledown/toolcall:free', object: 'model', created: 1796000002, owned_by: 'scaledown' },
+    // 시드 모델: Cline 툴이 무료로 표시하지만 접미사가 없는 모델들.
     { id: 'openrouter/free', object: 'model', created: 1796000003, owned_by: 'openrouter' },
+    {
+      id: 'reflection/beam-1.0-501b-a23b',
+      object: 'model',
+      created: 1796000006,
+      owned_by: 'reflection',
+    },
+    {
+      id: 'nvidia/nemotron-3.5-lightning',
+      object: 'model',
+      created: 1796000007,
+      owned_by: 'nvidia',
+    },
+    // ~ 별칭은 실모델(z-ai/glm-5.3:free)과 중복이라 제외한다.
+    { id: '~z-ai/glm-latest:free', object: 'model', created: 1796000008, owned_by: '~z-ai' },
     { id: 'openai/gpt-6.3-astra', object: 'model', created: 1796000004, owned_by: 'openai' },
     { id: '', object: 'model', created: 1796000005, owned_by: 'unknown' },
   ];
@@ -151,7 +166,15 @@ describe('ProviderModelCatalog - Cline', () => {
       resolveKey: async () => 'sk_cline-test-key',
     });
     expect(seenAuth).toBe('Bearer sk_cline-test-key');
-    expect(models.map((m) => m.id)).toEqual(['z-ai/glm-5.3:free', 'google/gemma-4-31b-it:free']);
+    // 시드(무료 라우터/Beam/Nemotron Lightning)를 먼저 노출하고, 뒤에 :free 접미사 모델이 온다.
+    expect(models.map((m) => m.id)).toEqual([
+      'openrouter/free',
+      'reflection/beam-1.0-501b-a23b',
+      'nvidia/nemotron-3.5-lightning',
+      'z-ai/glm-5.3:free',
+      'google/gemma-4-31b-it:free',
+    ]);
+    expect(models[0]?.name).toBe('Free Models Router');
     expect(models[0]?.supportsReasoning).toBe(false);
     expect(models[0]?.outputModalities).toEqual(['text']);
   });

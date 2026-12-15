@@ -7,8 +7,9 @@
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회해 generateContent 지원
 //   텍스트 모델만 추린다 (정적 시드는 ModelService 카탈로그 폴백용).
-// - Cline: api.cline.bot 공개 모델 목록에서 :free 접미사 모델만 추린다
-//   (가격/모달리티 메타가 없어 OpenRouter와 같은 접미사 기준으로 무료를 판정한다).
+// - Cline: api.cline.bot 공개 모델 목록에서 :free 접미사 모델을 추리되, Cline 툴이
+//   무료로 표시하는 모델 중 공개 목록에 가격 메타가 없는 것(BEAM/Nemotron Lightning/
+//   Free Models Router)은 시드로 보강한다. 시드는 공개 목록에 실재할 때만 노출한다.
 
 import { modelService } from './ModelService.ts';
 
@@ -39,6 +40,14 @@ const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
 const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
+
+// Cline 툴 모델 선택기에서 무료로 표시되지만 공개 목록에는 :free 접미사가 없는 모델들.
+// 공개 목록에 해당 id가 있을 때만 노출하므로 Cline이 내린 모델은 자동으로 빠진다.
+const CLINE_FREE_MODEL_SEEDS: ReadonlyArray<{ id: string; name: string }> = [
+  { id: 'openrouter/free', name: 'Free Models Router' },
+  { id: 'reflection/beam-1.0-501b-a23b', name: 'Beam 1.0 (Free)' },
+  { id: 'nvidia/nemotron-3.5-lightning', name: 'Nemotron 3.5 Lightning Free' },
+];
 
 function formatContext(length: number): string | null {
   if (!length || length <= 0) return null;
@@ -240,28 +249,42 @@ export class ProviderModelCatalog {
       if (!res.ok) return [];
       const json = (await res.json()) as { data?: unknown[] };
       const rows = Array.isArray(json.data) ? json.data : [];
+      const liveIds = new Set<string>();
+      for (const raw of rows) {
+        const id = asRecord(raw).id;
+        if (typeof id === 'string' && id) liveIds.add(id);
+      }
+      const base = {
+        // 공개 목록에 모달리티/추론 메타가 없어 텍스트 채팅으로만 노출한다.
+        // supportsReasoning=false로 두면 UI가 reasoning_effort를 보내지 않는다.
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+        contextLengthFormatted: null,
+        speedTokensPerSecond: null,
+        supportsTools: false,
+        supportsReasoning: false,
+      };
       const models: CatalogModel[] = [];
+      const included = new Set<string>();
+      // 무료 라우터 등 Cline 툴이 무료로 표시하는 시드 모델을 먼저 노출한다.
+      // 라우터는 단일 업스트림이 rate-limit에 걸려도 다른 무료 모델로 돌려줘 기본 선택에 유리하다.
+      for (const seed of CLINE_FREE_MODEL_SEEDS) {
+        if (!liveIds.has(seed.id) || included.has(seed.id)) continue;
+        included.add(seed.id);
+        models.push({ id: seed.id, name: seed.name, ...base });
+      }
       for (const raw of rows) {
         const m = asRecord(raw);
         const id = typeof m.id === 'string' ? m.id : '';
         // Cline 카탈로그는 OpenRouter와 같은 slug 네임스페이스라 무료 판정은 접미사로 한다.
-        // openrouter/free(라우터 메타 모델)는 접미사가 아니므로 자연히 제외된다.
-        if (!id.endsWith(':free')) continue;
+        if (!id.endsWith(':free') || included.has(id)) continue;
+        // ~ 접두사는 최신 모델 별칭이라 실모델과 중복 노출된다 (같은 업스트림 429를 두 번 맞음).
+        if (id.startsWith('~')) continue;
         // scaledown/toolcall:free처럼 tools 배열이 필수인 모델은 UI 테스트(도구 없음)에서
         // 400만 내므로 제외한다 (ModelService 가드레일 모델과 같은 기준).
         if (/toolcall|tool-call|tool_call/i.test(id)) continue;
-        models.push({
-          id,
-          name: id,
-          // 공개 목록에 모달리티/추론 메타가 없어 텍스트 채팅으로만 노출한다.
-          // supportsReasoning=false로 두면 UI가 reasoning_effort를 보내지 않는다.
-          inputModalities: ['text'],
-          outputModalities: ['text'],
-          contextLengthFormatted: null,
-          speedTokensPerSecond: null,
-          supportsTools: false,
-          supportsReasoning: false,
-        });
+        included.add(id);
+        models.push({ id, name: id, ...base });
       }
       return models;
     } catch {
