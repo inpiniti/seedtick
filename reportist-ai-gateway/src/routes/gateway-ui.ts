@@ -694,6 +694,18 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .toast.err{background:#3d1618;border-color:rgba(242,85,90,.5);color:#ffb3b8}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:999px;animation:sp .7s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
+#modelPickerBtn{display:none}
+.model-sheet{position:fixed;inset:0;z-index:60;display:none}
+.model-sheet.open{display:block}
+.model-sheet .scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.model-sheet .sheet{position:absolute;left:0;right:0;bottom:0;max-height:72dvh;background:var(--panel);border-top:1px solid var(--border2);border-radius:16px 16px 0 0;display:flex;flex-direction:column}
+.model-sheet .sheet-head{display:flex;gap:8px;align-items:center;padding:12px 12px 8px}
+.model-sheet .sheet-head .input{flex:1;min-width:0}
+.model-list{overflow-y:auto;padding:4px 8px calc(10px + env(safe-area-inset-bottom))}
+.model-item{width:100%;display:flex;align-items:center;gap:8px;padding:11px 10px;border:none;border-radius:8px;background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer}
+.model-item:hover{background:var(--hover)}
+.model-item.sel{background:var(--sel)}
+.model-item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:900px){
   header.top{flex-wrap:wrap;height:auto;min-height:52px;padding:8px 12px;row-gap:8px;column-gap:10px}
   .top .spacer{display:none}
@@ -720,6 +732,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .key-edit .input{font-size:16px}
   .composer-input{font-size:16px}
   .api-body{font-size:16px}
+  /* 모바일에서는 모델 선택을 검색 가능한 바텀시트로 열고, 긴 키 텍스트와 메타 배지는 한 줄로 접는다 */
+  #modelSelect{display:none}
+  #modelPickerBtn{display:inline-flex;flex:1;min-width:0;justify-content:space-between}
+  #modelPickerBtn .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .context-line .ctx-key{display:none !important}
+  .meta-row{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .meta-row::-webkit-scrollbar{display:none}
+  .meta-row>*{flex-shrink:0}
+  #effortRow{flex-wrap:nowrap;overflow-x:auto}
 }
 </style>
 </head>
@@ -746,6 +767,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <div class="context-line" id="contextLine"><span style="color:var(--muted)">키 목록에서 키를 선택해 주세요</span></div>
         <div class="model-row">
           <select id="modelSelect" class="input" style="flex:1;min-width:220px"></select>
+          <button id="modelPickerBtn" class="btn secondary" type="button" aria-label="모델 선택하기"><span class="cur" id="modelPickerLabel">모델 선택</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg></button>
           <button id="modelRefresh" class="btn secondary icon-responsive" type="button" aria-label="모델 목록 새로고침" title="모델 목록 새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">모델 목록 새로고침</span></button>
           <button id="clearChatBtn" class="btn secondary icon-responsive" type="button" disabled aria-label="대화 초기화하기" title="대화 초기화하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span class="btn-label">대화 초기화하기</span></button>
         </div>
@@ -845,6 +867,16 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
       </main>
     </div>
   </section>
+</div>
+<div class="model-sheet" id="modelSheet">
+  <div class="scrim" id="modelSheetScrim"></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="모델 선택">
+    <div class="sheet-head">
+      <input id="modelSearch" class="input" type="search" placeholder="모델 검색" aria-label="모델 검색" />
+      <button id="modelSheetClose" class="btn secondary" type="button">닫기</button>
+    </div>
+    <div class="model-list" id="modelList"></div>
+  </div>
 </div>
 <div id="toast" class="toast"></div>
 
@@ -1109,6 +1141,8 @@ function selectKey(provider, hash, masked) {
   state.modelId = null;
   state.effort = null;
   state.models = [];
+  // 모바일에서는 키를 고르면 목록을 접어 모델·대화 영역이 보이게 한다.
+  if (window.innerWidth <= 900) state.openProviders = {};
   renderProviders();
   renderContext();
   renderModels();
@@ -1130,7 +1164,7 @@ function renderContext() {
   host.innerHTML =
     '<span class="badge secondary">' + esc(providerLabel(key.provider)) + '</span>' +
     '<strong>' + esc(keyTitle(key)) + '</strong>' +
-    '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>' +
+    '<span class="ctx-key" style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>' +
     '<button type="button" class="btn oghost key-action" data-context-copy="1" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>' +
     (key.id ? '<button type="button" class="btn secondary small icon-responsive" data-context-edit="1" aria-label="키·별칭 수정하기" title="키·별칭 수정하기">' + PENCIL_ICON + '<span class="btn-label">키·별칭 수정하기</span></button>' : '');
   var copyBtn = host.querySelector('[data-context-copy]');
@@ -1180,9 +1214,82 @@ function renderModels() {
     state.modelId = list.length ? list[0].id : null;
   }
   if (state.modelId) select.value = state.modelId;
+  syncModelPickerLabel();
   renderModelMeta();
   renderEffort();
   renderAttachState();
+}
+
+function syncModelPickerLabel() {
+  var label = el('modelPickerLabel');
+  if (!label) return;
+  var m = currentModel();
+  if (!state.selectedKey) label.textContent = '모델을 보려면 먼저 키를 선택해 주세요';
+  else if (!m) label.textContent = '선택할 수 있는 모델이 없어요';
+  else {
+    var out = (m.outputModalities && m.outputModalities[0]) || 'text';
+    label.textContent = (m.name || m.id) + ' · ' + modalityLabel(out) + ' 출력';
+  }
+}
+
+function pickModel(id) {
+  state.modelId = id || null;
+  var select = el('modelSelect');
+  if (state.modelId) select.value = state.modelId;
+  syncModelPickerLabel();
+  renderModelMeta();
+  renderEffort();
+  renderAttachState();
+  closeModelSheet();
+}
+
+function renderModelSheetList(query) {
+  var host = el('modelList');
+  var q = (query || '').trim().toLowerCase();
+  var list = state.selectedKey ? state.models : [];
+  var filtered = q
+    ? list.filter(function (m) {
+        return (m.id + ' ' + (m.name || '')).toLowerCase().indexOf(q) !== -1;
+      })
+    : list;
+  if (!filtered.length) {
+    host.innerHTML = '<div class="empty">' + (q ? '검색 결과가 없어요.' : '선택할 수 있는 모델이 없어요') + '</div>';
+    return;
+  }
+  host.innerHTML = filtered
+    .map(function (m) {
+      var out = (m.outputModalities && m.outputModalities[0]) || 'text';
+      return (
+        '<button type="button" class="model-item' +
+        (m.id === state.modelId ? ' sel' : '') +
+        '" data-model-id="' +
+        esc(m.id) +
+        '"><span class="nm">' +
+        esc(m.name || m.id) +
+        ' · ' +
+        modalityLabel(out) +
+        ' 출력</span></button>'
+      );
+    })
+    .join('');
+  host.querySelectorAll('[data-model-id]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      pickModel(btn.getAttribute('data-model-id'));
+    });
+  });
+}
+
+function openModelSheet() {
+  var search = el('modelSearch');
+  search.value = '';
+  renderModelSheetList('');
+  el('modelSheet').classList.add('open');
+  search.focus();
+}
+
+function closeModelSheet() {
+  var sheet = el('modelSheet');
+  if (sheet) sheet.classList.remove('open');
 }
 
 function renderModelMeta() {
@@ -1824,10 +1931,16 @@ function init() {
       .catch(function () { toast('복사에 실패했어요', true); });
   });
   el('modelSelect').addEventListener('change', function () {
-    state.modelId = this.value || null;
-    renderModelMeta();
-    renderEffort();
-    renderAttachState();
+    pickModel(this.value || null);
+  });
+  el('modelPickerBtn').addEventListener('click', openModelSheet);
+  el('modelSheetScrim').addEventListener('click', closeModelSheet);
+  el('modelSheetClose').addEventListener('click', closeModelSheet);
+  el('modelSearch').addEventListener('input', function () {
+    renderModelSheetList(this.value);
+  });
+  el('modelSearch').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeModelSheet();
   });
   el('modelRefresh').addEventListener('click', function () {
     loadModels(true).then(function () { toast('최신 모델 목록을 불러왔어요'); });

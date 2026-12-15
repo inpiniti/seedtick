@@ -79,6 +79,15 @@ describe('Gateway UI route', () => {
     // 모바일 입력 글자 크기를 16px로 올려 포커스 시 자동 확대를 막는다.
     expect(html).toContain('.key-edit .input{font-size:16px}');
     expect(html).toContain('.composer-input{font-size:16px}');
+    // 모바일 모델 선택은 검색 가능한 바텀시트를 쓰고, 키 선택 시 목록을 접으며,
+    // 긴 키 텍스트는 숨기고 메타 배지는 한 줄 가로 스크롤로 접는다.
+    expect(html).toContain('id="modelPickerBtn"');
+    expect(html).toContain('id="modelSheet"');
+    expect(html).toContain('function pickModel(');
+    expect(html).toContain('function renderModelSheetList(');
+    expect(html).toContain('if (window.innerWidth <= 900) state.openProviders = {};');
+    expect(html).toContain('.context-line .ctx-key{display:none !important}');
+    expect(html).toContain('.meta-row{flex-wrap:nowrap;overflow-x:auto');
   });
 
   test('GET /gateway 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
