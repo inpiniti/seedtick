@@ -133,6 +133,8 @@ describe('ProviderModelCatalog - Cline', () => {
     // tools 배열 필수 가드레일 모델은 UI 테스트에서 제외한다.
     { id: 'scaledown/toolcall:free', object: 'model', created: 1796000002, owned_by: 'scaledown' },
     // 시드 모델: Cline 툴이 무료로 표시하지만 접미사가 없는 모델들.
+    // openrouter/free는 OpenRouter 가상 라우터라 공개 목록에 있어도 목록에서 제외해야 한다
+    // (Cline 채팅 엔드포인트가 404 model not supported를 반환한다).
     { id: 'openrouter/free', object: 'model', created: 1796000003, owned_by: 'openrouter' },
     {
       id: 'reflection/beam-1.0-501b-a23b',
@@ -166,15 +168,15 @@ describe('ProviderModelCatalog - Cline', () => {
       resolveKey: async () => 'sk_cline-test-key',
     });
     expect(seenAuth).toBe('Bearer sk_cline-test-key');
-    // 시드(무료 라우터/Beam/Nemotron Lightning)를 먼저 노출하고, 뒤에 :free 접미사 모델이 온다.
+    // 시드(Beam/Nemotron Lightning)를 먼저 노출하고, 뒤에 :free 접미사 모델이 온다.
+    // openrouter/free(가상 라우터)는 결과에 없어야 한다.
     expect(models.map((m) => m.id)).toEqual([
-      'openrouter/free',
       'reflection/beam-1.0-501b-a23b',
       'nvidia/nemotron-3.5-lightning',
       'z-ai/glm-5.3:free',
       'google/gemma-4-31b-it:free',
     ]);
-    expect(models[0]?.name).toBe('Free Models Router');
+    expect(models[0]?.name).toBe('Beam 1.0 (Free)');
     expect(models[0]?.supportsReasoning).toBe(false);
     expect(models[0]?.outputModalities).toEqual(['text']);
   });

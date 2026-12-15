@@ -8,8 +8,10 @@
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
 //   텍스트 모델 허용 목록(GeminiModels)에 있는 것만 추린다.
 // - Cline: api.cline.bot 공개 모델 목록에서 :free 접미사 모델을 추리되, Cline 툴이
-//   무료로 표시하는 모델 중 공개 목록에 가격 메타가 없는 것(BEAM/Nemotron Lightning/
-//   Free Models Router)은 시드로 보강한다. 시드는 공개 목록에 실재할 때만 노출한다.
+//   무료로 표시하는 모델 중 공개 목록에 가격 메타가 없는 것(BEAM/Nemotron Lightning)은
+//   시드로 보강한다. 시드는 공개 목록에 실재할 때만 노출한다. OpenRouter의 가상 라우터
+//   (openrouter/free)는 공개 목록에 있어도 Cline 채팅 엔드포인트가 404(model not
+//   supported)를 반환하므로 노출하지 않는다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import { modelService } from './ModelService.ts';
@@ -46,8 +48,9 @@ const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 
 // Cline 툴 모델 선택기에서 무료로 표시되지만 공개 목록에는 :free 접미사가 없는 모델들.
 // 공개 목록에 해당 id가 있을 때만 노출하므로 Cline이 내린 모델은 자동으로 빠진다.
+// openrouter/free(Free Models Router)는 OpenRouter 본체 전용 가상 라우터라 넣지 않는다:
+// Cline 공개 목록에는 실재하지만 chat/completions 호출 시 404(model not supported)가 난다.
 const CLINE_FREE_MODEL_SEEDS: ReadonlyArray<{ id: string; name: string }> = [
-  { id: 'openrouter/free', name: 'Free Models Router' },
   { id: 'reflection/beam-1.0-501b-a23b', name: 'Beam 1.0 (Free)' },
   { id: 'nvidia/nemotron-3.5-lightning', name: 'Nemotron 3.5 Lightning Free' },
 ];
@@ -278,8 +281,7 @@ export class ProviderModelCatalog {
       };
       const models: CatalogModel[] = [];
       const included = new Set<string>();
-      // 무료 라우터 등 Cline 툴이 무료로 표시하는 시드 모델을 먼저 노출한다.
-      // 라우터는 단일 업스트림이 rate-limit에 걸려도 다른 무료 모델로 돌려줘 기본 선택에 유리하다.
+      // Cline 툴이 무료로 표시하는 시드 모델을 먼저 노출한다.
       for (const seed of CLINE_FREE_MODEL_SEEDS) {
         if (!liveIds.has(seed.id) || included.has(seed.id)) continue;
         included.add(seed.id);
