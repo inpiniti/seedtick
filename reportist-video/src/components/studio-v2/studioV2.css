@@ -941,124 +941,6 @@
   padding: 0;
 }
 
-/* 인터랙티브 설원 & 모노크롬 펭귄 스테이지.
-   포인터 이벤트는 부모 .sv2-center가 위임받으므로 프리뷰 클릭·호버를 방해하지 않는다. */
-.sv2-stage-shell {
-  position: absolute;
-  inset: 0;
-  /* z-index를 주면 스택 컨텍스트가 생겨 자식 오버레이가 프리뷰(형제 z-index 1)보다
-     항상 아래에 그려진다. 캔버스는 아래에 두되 대화 버튼·기록은 위에 띄우기 위해
-     여기서는 컨텍스트를 만들지 않고 자식끼리 z-index를 조정한다. */
-  pointer-events: none;
-}
-.sv2-penguin-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-/* 동물 토론의 현재 주제와 화제 배경. 스테이지 왼쪽 위에 항상 떠 있다. */
-.sv2-discussion-topic {
-  position: absolute;
-  left: 14px;
-  top: 14px;
-  z-index: 2;
-  max-width: min(380px, 50vw);
-  padding: 8px 12px;
-  border: 1px solid var(--sv2-border);
-  border-radius: var(--sv2-radius);
-  background: color-mix(in srgb, var(--sv2-surface) 92%, transparent);
-  box-shadow: var(--sv2-shadow);
-  color: var(--sv2-text-2);
-  font-size: 11px;
-  line-height: 1.5;
-  word-break: keep-all;
-  pointer-events: auto;
-}
-.sv2-discussion-topic p {
-  margin: 0;
-  font-weight: 600;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
-}
-.sv2-discussion-topic .sv2-discussion-topic-context {
-  margin-top: 3px;
-  color: var(--sv2-text-3);
-  font-weight: 500;
-  -webkit-line-clamp: 2;
-}
-.sv2-discussion-controls {
-  position: absolute;
-  right: 14px;
-  bottom: 12px;
-  z-index: 2;
-  display: flex;
-  gap: 6px;
-  pointer-events: auto;
-}
-.sv2-discussion-button {
-  appearance: none;
-  border: 1px solid var(--sv2-border);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sv2-surface) 92%, transparent);
-  color: var(--sv2-text-2);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-  padding: 5px 11px;
-  cursor: pointer;
-  box-shadow: var(--sv2-shadow);
-}
-.sv2-discussion-button:hover {
-  background: var(--sv2-surface-2);
-  color: var(--sv2-text);
-}
-.sv2-discussion-button:focus-visible {
-  outline: none;
-  box-shadow: var(--sv2-focus-ring);
-}
-.sv2-transcript {
-  position: absolute;
-  right: 14px;
-  top: 14px;
-  z-index: 2;
-  width: min(320px, 42vw);
-  max-height: min(60%, 360px);
-  overflow-y: auto;
-  pointer-events: auto;
-  border: 1px solid var(--sv2-border);
-  border-radius: var(--sv2-radius);
-  background: color-mix(in srgb, var(--sv2-surface) 96%, transparent);
-  box-shadow: var(--sv2-shadow-lg);
-  padding: 12px 14px;
-  color: var(--sv2-text-2);
-  font-size: 11px;
-  line-height: 1.55;
-}
-.sv2-transcript p {
-  margin: 3px 0;
-  word-break: keep-all;
-}
-.sv2-transcript strong {
-  color: var(--sv2-text);
-  font-weight: 700;
-}
-.sv2-transcript-briefing {
-  border-bottom: 1px solid var(--sv2-border);
-  margin-bottom: 8px;
-  padding-bottom: 8px;
-}
-.sv2-transcript-briefing > strong {
-  display: block;
-  margin-bottom: 3px;
-}
-.sv2-transcript-briefing span,
-.sv2-transcript-note,
-.sv2-transcript-empty {
-  color: var(--sv2-text-3);
-}
 .sv2-stage-wrap {
   position: relative;
   z-index: 1;
@@ -1070,11 +952,9 @@
   justify-content: center;
   width: 100%;
   gap: 12px;
-  /* 기존 .sv2-center가 담당하던 스테이지 여백을 이관해 타임라인은 하단바 전체를 채운다. */
+  /* 미리보기 영역 여백을 담당해 타임라인은 하단바 전체를 채운다. */
   padding: 18px 22px 8px;
-  /* 이 레이어는 스테이지 셸 위를 덮지만 투명하므로 클릭까지 가로채면
-     우측 하단의 '다른 주제로'·'대화 기록' 버튼이 보이기만 하고 눌리지 않는다.
-     빈 영역은 아래 스테이지로 통과시키고 실제 조작 요소만 다시 이벤트를 받는다. */
+  /* 빈 영역 클릭은 아래로 통과시키고 실제 조작 요소만 다시 이벤트를 받는다. */
   pointer-events: none;
 }
 .sv2-stage-wrap .sv2-preview-frame,
@@ -2936,14 +2816,6 @@
 }
 .sv2-settings-row > :last-child {
   justify-self: end;
-}
-/* 동물 선택처럼 칩이 많은 행은 제목 아래 전체 폭으로 배치한다. */
-.sv2-settings-row--column {
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-.sv2-settings-row--column .sv2-settings-chips {
-  justify-content: flex-start;
 }
 .sv2-settings-row-text {
   display: flex;

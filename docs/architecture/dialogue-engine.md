@@ -2,11 +2,12 @@
 
 ## 결정
 
-- `reportist-video/src/components/studio-v2/penguin-stage/`의 캔버스 엔진을
+- `reportist-video`에 있던 펭귄 스테이지 캔버스 엔진을
   `packages/dialogue-engine/`로 분리했다. React에 의존하지 않는 순수 TS이며,
   호스트 앱의 i18n 대신 `Locale` 타입만 자체 정의한다.
 - 새 서비스 `reportist-tales/`는 이 패키지를 별칭으로 import 한다.
-  `reportist-video`는 그대로 두어 기존 동물 에피소드 기능에 영향이 없다.
+  `reportist-video`의 동물 스테이지와 동물 에피소드 기능은 이후 전면 제거했고,
+  이 패키지가 `reportist-tales`의 단독 엔진으로 남았다.
 - 서비스명은 "이야기(tales)", 내부 재생 단위는 "장면(Sceneplay)"이다.
   창작이 아니라 **기록 재연**이므로 `SOURCE`를 필수로 검증한다.
 

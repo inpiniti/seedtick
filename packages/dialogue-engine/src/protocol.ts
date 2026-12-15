@@ -14,7 +14,7 @@ import { ANIMAL_LABELS, ANIMAL_SPECIES, type AnimalSpecies } from './species.ts'
  * SUMMARY|배움과 벗, 그리고 남이 알아주지 않아도 흔들리지 않는 마음.
  * ```
  *
- * 뉴스용 `episode-parser.mjs`와 같은 철학을 쓰되, 목적이 "창작"이 아니라
+ * 뉴스 에피소드를 파싱하던 파서와 같은 철학을 쓰되, 목적이 "창작"이 아니라
  * "기록 재연"이므로 `SOURCE`(근거 구절)를 필수로 검증하고, 화자를
  * `ROLE`로 먼저 등록해야 `LINE`이 연결되도록 한다.
  */
