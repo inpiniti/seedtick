@@ -657,6 +657,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <div class="model-row">
           <select id="modelSelect" class="input" style="flex:1;min-width:220px"></select>
           <button id="modelRefresh" class="btn secondary" type="button">모델 목록 새로고침</button>
+          <button id="clearChatBtn" class="btn secondary" type="button" disabled>대화 초기화하기</button>
         </div>
         <div class="meta-row" id="modelMeta"></div>
         <div class="meta-row" id="effortRow" style="display:none">
@@ -1098,6 +1099,26 @@ function appendMessage(role, content, images) {
   return bubble;
 }
 
+function hasChatHistory() {
+  // 전송 실패 시에도 화면에 남은 말풍글이 있으면 지울 내역이 있는 것으로 본다.
+  return state.messages.length > 0 || !!el('chatArea').querySelector('.msg');
+}
+function renderClearChatBtn() {
+  el('clearChatBtn').disabled = state.sending || !hasChatHistory();
+}
+function clearChat() {
+  if (state.sending) return;
+  if (!hasChatHistory()) { toast('지울 대화 내역이 없어요'); return; }
+  if (!confirm('지금까지의 대화를 모두 지울까요?')) return;
+  state.messages = [];
+  state.attachments = [];
+  el('chatArea').innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="big">💬</div><div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div></div>';
+  renderAttachChips();
+  renderClearChatBtn();
+  el('chatInput').focus();
+  toast('대화를 초기화했어요');
+}
+
 function buildUserContent(text) {
   var parts = [];
   var textExtra = '';
@@ -1130,6 +1151,7 @@ function sendChat() {
 
   var btn = el('sendBtn');
   state.sending = true;
+  renderClearChatBtn();
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span>';
   var pending = appendMessage('assistant', '답변을 기다리는 중이에요…');
@@ -1169,6 +1191,7 @@ function sendChat() {
     state.attachments = [];
     el('chatInput').value = '';
     renderAttachChips();
+    renderClearChatBtn();
   });
 }
 
@@ -1363,6 +1386,8 @@ function init() {
   el('modelRefresh').addEventListener('click', function () {
     loadModels(true).then(function () { toast('최신 모델 목록을 불러왔어요'); });
   });
+  el('clearChatBtn').addEventListener('click', clearChat);
+  renderClearChatBtn();
   el('attachBtn').addEventListener('click', function () { el('fileInput').click(); });
   el('fileInput').addEventListener('change', function () {
     onFilesPicked(this.files);

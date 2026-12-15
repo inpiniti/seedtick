@@ -33,6 +33,9 @@ describe('Gateway UI route', () => {
     expect(html).toContain('키·모델 테스트');
     expect(html).toContain('요청 로그');
     expect(html).toContain('OpenCode');
+    expect(html).toContain('id="clearChatBtn"');
+    expect(html).toContain('대화 초기화하기');
+    expect(html).toContain('function clearChat()');
   });
 
   test('GET /gateway/keys 는 시크릿 없이 401을 반환한다', async () => {
