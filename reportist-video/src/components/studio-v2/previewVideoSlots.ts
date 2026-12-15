@@ -111,6 +111,42 @@ export function needsPreviewSeek(
   return Math.abs(currentTime - targetTime) > (isPlaying ? PLAYING_SEEK_EPSILON : PAUSED_SEEK_EPSILON);
 }
 
+/** 스크럽 중 <video> 시크를 합치는 최소 간격(ms). 플레이헤드 UI는 즉시 움직이고 디코더 시크만 늦춘다. */
+export const PREVIEW_SCRUB_SEEK_THROTTLE_MS = 80;
+
+/** 캔버스에 실제 비디오 프레임을 그려도 되는지 판단하는 입력 스냅샷. */
+export interface PreviewVideoDrawState {
+  readyState: number;
+  videoWidth: number;
+  seeking: boolean;
+  currentTime: number;
+  desiredTime: number;
+  isPlaying: boolean;
+  /** 마지막으로 발급한 seek의 목표 소스 시점. 없으면 null. */
+  pendingTargetTime?: number | null;
+}
+
+/**
+ * seek이 완료됐다고 볼 수 있을 때만 true를 반환한다.
+ *
+ * `currentTime` 속성은 시크를 건드린 즉시 목표값으로 바뀌므로, 위치 일치만으로는
+ * 디코딩된 프레임이 준비됐는지 알 수 없다. seeking 여부와 미완료 pending seek를 함께 본다.
+ * 재생 중에는 pending 목표와의 거리가 아니라 실제 드리프트(0.3초 허용)로 판단한다.
+ */
+export function canDrawPreviewVideoFrame(state: PreviewVideoDrawState): boolean {
+  if (state.readyState < 2 || state.videoWidth <= 0 || state.seeking) return false;
+  if (needsPreviewSeek(state.currentTime, state.desiredTime, state.isPlaying)) return false;
+  if (
+    !state.isPlaying &&
+    state.pendingTargetTime != null &&
+    Number.isFinite(state.pendingTargetTime) &&
+    Math.abs(state.pendingTargetTime - state.desiredTime) > PAUSED_SEEK_EPSILON
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * 0초 시작 컷에서 currentTime도 0이면 시크가 생략되어 첫 프레임 GPU 텍스처
  * 업로드가 누락될 수 있다. 아주 작은 값으로 1회 시크해 첫 프레임을 확정한다.

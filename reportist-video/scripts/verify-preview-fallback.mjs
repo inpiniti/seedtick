@@ -7,6 +7,7 @@
 //   2. 분석/내보내기 중에는 예열 슬롯을 끄고 활성 1개만 metadata
 //   3. readyState 1(HAVE_METADATA)에서도 시크가 실행되고, 0초 컷은 0.001초로 1회 시크
 //   4. drawCompositorCoverFrame이 <video>뿐 아니라 <img>/ImageBitmap 소스도 같은 크롭으로 그림
+//   5. seek 완료 전(seeking/pending/드리프트)에는 비디오 프레임을 그리지 않음
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -166,7 +167,43 @@ console.log('=== 2. 시크 데드락 해소 ===');
 }
 
 // ---------------------------------------------------------------------------
-console.log('=== 3. 이미지 소스 공용 크롭 렌더링 ===');
+console.log('=== 3. seek 완료 전 프레임 그리기 차단 ===');
+{
+  const drawState = (patch = {}) => ({
+    readyState: 2,
+    videoWidth: 1280,
+    seeking: false,
+    currentTime: 3,
+    desiredTime: 3,
+    isPlaying: false,
+    pendingTargetTime: null,
+    ...patch,
+  });
+  check('정상 상태에서는 그림', slots.canDrawPreviewVideoFrame(drawState()) === true);
+  check('seeking 중에는 그리지 않음', slots.canDrawPreviewVideoFrame(drawState({ seeking: true })) === false);
+  check('readyState 1이면 그리지 않음', slots.canDrawPreviewVideoFrame(drawState({ readyState: 1 })) === false);
+  check('videoWidth 0이면 그리지 않음', slots.canDrawPreviewVideoFrame(drawState({ videoWidth: 0 })) === false);
+  check('일시정지 drift 0.02초는 그림', slots.canDrawPreviewVideoFrame(drawState({ desiredTime: 3.02 })) === true);
+  check('일시정지 drift 0.2초는 그리지 않음', slots.canDrawPreviewVideoFrame(drawState({ desiredTime: 3.2 })) === false);
+  check('재생 drift 0.2초는 그림', slots.canDrawPreviewVideoFrame(drawState({ desiredTime: 3.2, isPlaying: true })) === true);
+  check('재생 drift 0.5초는 그리지 않음', slots.canDrawPreviewVideoFrame(drawState({ desiredTime: 3.5, isPlaying: true })) === false);
+  check(
+    '일시정지 pending 목표가 어긋나면 그리지 않음',
+    slots.canDrawPreviewVideoFrame(drawState({ pendingTargetTime: 5 })) === false
+  );
+  check(
+    '일시정지 pending 목표가 일치하면 그림',
+    slots.canDrawPreviewVideoFrame(drawState({ pendingTargetTime: 3 })) === true
+  );
+  check(
+    '재생 중에는 pending 거리보다 drift로 판단',
+    slots.canDrawPreviewVideoFrame(drawState({ pendingTargetTime: 5, isPlaying: true })) === true
+  );
+  check('스크럽 스로틀 상수 양수', slots.PREVIEW_SCRUB_SEEK_THROTTLE_MS > 0);
+}
+
+// ---------------------------------------------------------------------------
+console.log('=== 4. 이미지 소스 공용 크롭 렌더링 ===');
 {
   const drawCalls = [];
   const ctx = {
