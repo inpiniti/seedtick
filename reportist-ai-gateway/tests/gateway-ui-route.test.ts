@@ -98,6 +98,11 @@ describe('Gateway UI route', () => {
     expect(html).toContain('function openKeySheet(');
     expect(html).toContain('function syncKeyPickerLabel(');
     expect(html).toContain('.meta-row .meta-extra{display:none}');
+    // API 테스트 탭도 모바일에서는 엔드포인트 목록을 바텀시트로 열고 본문 높이를 rows로 쓴다.
+    expect(html).toContain('id="apiPickerBtn"');
+    expect(html).toContain('.api-list.sheet-open');
+    expect(html).toContain('function openApiSheet(');
+    expect(html).toContain('.api-body{width:100%;height:auto');
   });
 
   test('GET /gateway 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {

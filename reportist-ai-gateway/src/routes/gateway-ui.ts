@@ -673,7 +673,7 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .api-param label .kind{color:var(--faint);font-size:11px}
 .api-param .input{flex:1;min-width:0}
 .api-subhead{display:flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;color:var(--muted)}
-.api-body{width:100%;font-family:var(--code-font,monospace);font-size:12.5px;line-height:1.55;resize:vertical}
+.api-body{width:100%;height:auto;font-family:var(--code-font,monospace);font-size:12.5px;line-height:1.55;resize:vertical}
 .api-actions{display:flex;align-items:center;gap:8px}
 .api-resp{flex:1;min-height:180px;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:var(--code-font,monospace);font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--text)}
 .api-resp-meta{font-size:12px;font-weight:600}
@@ -695,6 +695,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:999px;animation:sp .7s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
 #modelPickerBtn{display:none}
+.api-bar{display:none}
+.api-scrim{display:none}
 .key-bar{display:none}
 .key-scrim{display:none}
 .model-sheet{position:fixed;inset:0;z-index:60;display:none}
@@ -751,6 +753,17 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .key-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
   .meta-row .meta-extra{display:none}
   .meta-row .mod{font-size:0;gap:0}
+  /* API 테스트 탭도 엔드포인트 목록을 바텀시트로 열고 파라미터는 위아래로 쌓는다 */
+  .api-bar{display:inline-flex;width:100%;justify-content:space-between}
+  .api-bar .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .api-list{display:none}
+  .api-list.sheet-open{display:block;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:72dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:16px 16px 0 0}
+  .api-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
+  .api-main{padding:14px 12px}
+  .api-param{flex-direction:column;align-items:stretch;gap:6px}
+  .api-param label{width:auto}
+  .api-route{word-break:break-all}
+  .api-resp{white-space:pre}
 }
 </style>
 </head>
@@ -846,6 +859,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <div class="api-layout">
       <aside class="api-list" id="apiEndpointList"></aside>
       <main class="api-main">
+        <button id="apiPickerBtn" class="btn secondary api-bar" type="button" aria-label="엔드포인트 선택하기"><span class="cur" id="apiPickerLabel">엔드포인트 선택</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg></button>
         <div class="api-head">
           <div style="flex:1;min-width:0">
             <div class="api-title" id="apiTitle"></div>
@@ -874,11 +888,12 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span style="flex:1"></span>
           <button id="apiRespCopy" class="btn oghost icon-responsive" type="button" style="display:none" aria-label="응답 복사" title="응답 복사"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="btn-label">응답 복사</span></button>
         </div>
-        <pre id="apiResponse" class="api-resp">엔드포인트를 고르고 보내기를 누르면 응답이 여기에 표시돼요.</pre>
+        <pre id="apiResponse" class="api-resp">응답이 여기에 표시돼요.</pre>
       </main>
     </div>
   </section>
 </div>
+<div class="api-scrim" id="apiSheetScrim"></div>
 <div class="key-scrim" id="keySheetScrim"></div>
 <div class="model-sheet" id="modelSheet">
   <div class="scrim" id="modelSheetScrim"></div>
@@ -1330,6 +1345,23 @@ function openKeySheet() {
 function closeKeySheet() {
   el('providerList').classList.remove('sheet-open');
   el('keySheetScrim').classList.remove('show');
+}
+
+function syncApiPickerLabel(ep) {
+  var label = el('apiPickerLabel');
+  if (!label || !ep) return;
+  label.textContent = ep.method + ' ' + ep.path;
+}
+
+function openApiSheet() {
+  if (window.innerWidth > 900) return;
+  el('apiEndpointList').classList.add('sheet-open');
+  el('apiSheetScrim').classList.add('show');
+}
+
+function closeApiSheet() {
+  el('apiEndpointList').classList.remove('sheet-open');
+  el('apiSheetScrim').classList.remove('show');
 }
 
 function renderModelMeta() {
@@ -1823,6 +1855,8 @@ function updateApiBodyState() {
 function selectApiEndpoint(id) {
   state.apiEpId = id;
   var ep = apiEpById(id);
+  syncApiPickerLabel(ep);
+  closeApiSheet();
   renderApiEndpoints();
   el('apiTitle').innerHTML = '<span class="m-badge ' + (ep.method === 'GET' ? 'm-get' : 'm-post') + '">' + esc(ep.method) + '</span>'
     + '<span class="api-route">' + esc(ep.path) + '</span>'
@@ -1946,6 +1980,8 @@ function init() {
   el('tabLogs').addEventListener('click', function () { setTab('logs'); });
   el('tabApi').addEventListener('click', function () { setTab('api'); });
   el('apiSend').addEventListener('click', sendApiRequest);
+  el('apiPickerBtn').addEventListener('click', openApiSheet);
+  el('apiSheetScrim').addEventListener('click', closeApiSheet);
   el('apiBody').addEventListener('input', updateApiBodyState);
   el('apiBodyReset').addEventListener('click', function () {
     var ep = apiEpById(state.apiEpId);
