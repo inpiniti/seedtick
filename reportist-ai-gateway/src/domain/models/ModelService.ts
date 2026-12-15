@@ -21,7 +21,7 @@ interface GetModelsOptions {
 }
 
 interface SelectModelOptions {
-  outputModality: 'text' | 'image' | 'audio' | 'video';
+  outputModality: 'text' | 'image' | 'audio' | 'video' | 'speech' | 'transcription';
   requiredInputs?: Array<'text' | 'image' | 'audio' | 'video'>;
   excludeIds?: string[];
   excludeProviderPrefixes?: string[];
@@ -578,6 +578,23 @@ export class ModelService {
     return this.unavailableModelIds.has(modelId.trim());
   }
 
+  /** output_modalities 쿼리 카탈로그(speech/transcription/image)를 조회한다. 실패하면 빈 배열. */
+  private async fetchOpenRouterCatalogData(url: string): Promise<Array<Record<string, unknown>>> {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'HTTP-Referer': 'https://reportist.kr',
+          'X-Title': 'Reportist',
+        },
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      return Array.isArray(json?.data) ? (json.data as Array<Record<string, unknown>>) : [];
+    } catch {
+      return [];
+    }
+  }
+
   async getFreeModels(options?: GetModelsOptions): Promise<FreeModelMeta[]> {
     const now = Date.now();
     if (!options?.forceRefresh && this.cache && now - this.lastFetchTime < this.CACHE_TTL_MS) {
@@ -585,7 +602,7 @@ export class ModelService {
     }
 
     try {
-      const [response, liveCatalog] = await Promise.all([
+      const [response, liveCatalog, speechRaw, transcriptionRaw, imageRaw] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
             'HTTP-Referer': 'https://reportist.kr',
@@ -593,6 +610,16 @@ export class ModelService {
           },
         }),
         this.fetchOpenRouterLiveCatalog(),
+        // 전용 출력 모델(TTS/STT/이미지)은 기본 카탈로그에 없으므로 output_modalities로 따로 조회한다.
+        this.fetchOpenRouterCatalogData(
+          'https://openrouter.ai/api/v1/models?output_modalities=speech'
+        ),
+        this.fetchOpenRouterCatalogData(
+          'https://openrouter.ai/api/v1/models?output_modalities=transcription'
+        ),
+        this.fetchOpenRouterCatalogData(
+          'https://openrouter.ai/api/v1/models?output_modalities=image'
+        ),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
@@ -614,7 +641,12 @@ export class ModelService {
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
       }
 
-      const rawModels = json.data as Array<Record<string, unknown>>;
+      const rawModels = [
+        ...(json.data as Array<Record<string, unknown>>),
+        ...speechRaw,
+        ...transcriptionRaw,
+        ...imageRaw,
+      ];
       const freeModels: FreeModelMeta[] = [];
 
       for (const m of rawModels) {
@@ -701,6 +733,10 @@ export class ModelService {
           modality,
           inputModalities,
           outputModalities: outputModalities.length > 0 ? outputModalities : ['text'],
+          isImageGenerationModel:
+            outputModalities.length === 1 && outputModalities[0] === 'image' ? true : undefined,
+          isSpeechGenerationModel: outputModalities.includes('speech') ? true : undefined,
+          isTranscriptionModel: outputModalities.includes('transcription') ? true : undefined,
           intelligenceIndex,
           codingIndex,
           agenticIndex,
@@ -718,6 +754,16 @@ export class ModelService {
           supportedParameters,
         });
       }
+
+      // 기본 카탈로그와 output_modalities 카탈로그에 겹치는 모델은 한 번만 남긴다.
+      const seenModelIds = new Set<string>();
+      const dedupedModels = freeModels.filter((model) => {
+        if (seenModelIds.has(model.id)) return false;
+        seenModelIds.add(model.id);
+        return true;
+      });
+      freeModels.length = 0;
+      freeModels.push(...dedupedModels);
 
       if (freeModels.length > 0) {
         // 최신 생성순 정렬
@@ -787,7 +833,9 @@ export class ModelService {
     return available.filter((model) => {
       if (model.isImageGenerationModel) return true;
       const outputs = model.outputModalities?.length ? model.outputModalities : ['text'];
-      return outputs.includes('text');
+      return (
+        outputs.includes('text') || outputs.includes('speech') || outputs.includes('transcription')
+      );
     });
   }
 
@@ -795,12 +843,12 @@ export class ModelService {
   async findModelById(modelId: string): Promise<FreeModelMeta | null> {
     const id = modelId.trim();
     if (!id) return null;
-    const all = await this.getFreeModels();
+    const all = await this.getFreeModels({ includeAllOutputs: true });
     return all.find((model) => model.id === id) ?? null;
   }
 
   async selectBestModel(options: SelectModelOptions): Promise<FreeModelMeta | null> {
-    const all = await this.getFreeModels();
+    const all = await this.getFreeModels({ includeAllOutputs: true });
     const filtered = all
       // Gemini 직통 모델은 명시 선택 전용 — 자동 후보에서 빼서 무료 쿼터를 소진하지 않게 한다.
       .filter((model) => !model.id.startsWith('gemini-'))

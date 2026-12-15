@@ -1,23 +1,69 @@
-// audio.ts - POST /v1/audio/speech, POST /v1/audio/transcriptions (OpenAI 표준 껍데기)
-// 음성 합성/전사 모델이 아직 게이트웨이에 연결되지 않아 표준 요청 검증 후 503으로 응답한다.
+// audio.ts - POST /v1/audio/speech, POST /v1/audio/transcriptions (OpenAI 표준)
 
 import { Elysia, t } from 'elysia';
+import { proxyService } from '../domain/proxy/ProxyService.ts';
+import type { TranscriptionResponse } from '../domain/types.ts';
 
 function openAiError(message: string, type: string, param: string | null, code: string) {
   return { error: { message, type, param, code } };
 }
 
+function formatTimestamp(seconds: number, separator: ',' | '.'): string {
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const hours = Math.floor(totalMs / 3_600_000);
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  const pad = (v: number, w = 2) => String(v).padStart(w, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(secs)}${separator}${pad(ms, 3)}`;
+}
+
+/** verbose_json segments를 SRT/VTT 자막 본문으로 변환한다. */
+export function segmentsToSubtitles(
+  segments: Array<{ start: number; end: number; text: string }>,
+  format: 'srt' | 'vtt'
+): string {
+  const separator = format === 'srt' ? ',' : '.';
+  const cues = segments.map((seg, i) => {
+    const timing = `${formatTimestamp(seg.start, separator)} --> ${formatTimestamp(seg.end, separator)}`;
+    return format === 'srt' ? `${i + 1}\n${timing}\n${seg.text}` : `${timing}\n${seg.text}`;
+  });
+  return `${format === 'vtt' ? 'WEBVTT\n\n' : ''}${cues.join('\n\n')}\n`;
+}
+
 export const audioRoute = new Elysia()
   .post(
     '/v1/audio/speech',
-    async ({ set }) => {
-      set.status = 503;
-      return openAiError(
-        '사용 가능한 음성 합성(TTS) 모델이 설정되지 않았어요.',
-        'server_error',
-        null,
-        'GATEWAY_MODEL_NOT_SUPPORTED'
-      );
+    async ({ body, set }) => {
+      const result = await proxyService.generateSpeech({
+        model: body.model,
+        input: body.input,
+        voice: body.voice,
+        instructions: body.instructions,
+        response_format: body.response_format,
+        speed: body.speed,
+        stream_format: body.stream_format,
+        output_delivery: body.output_delivery,
+        timestamp_granularities: body.timestamp_granularities,
+      });
+
+      if ('error' in result) {
+        set.status = 503;
+        return openAiError(result.error.message, 'server_error', null, result.error.code);
+      }
+
+      if (result.contentType.includes('json')) {
+        return new Response(new TextDecoder().decode(result.body), {
+          headers: { 'Content-Type': result.contentType },
+        });
+      }
+
+      return new Response(result.body, {
+        headers: {
+          'Content-Type': result.contentType,
+          ...(result.generationId ? { 'X-Generation-Id': result.generationId } : {}),
+        },
+      });
     },
     {
       body: t.Object({
@@ -26,22 +72,19 @@ export const audioRoute = new Elysia()
         voice: t.Optional(t.String()),
         instructions: t.Optional(t.String()),
         response_format: t.Optional(
-          t.Union([
-            t.Literal('mp3'),
-            t.Literal('opus'),
-            t.Literal('aac'),
-            t.Literal('flac'),
-            t.Literal('wav'),
-            t.Literal('pcm'),
-          ])
+          t.Union([t.Literal('mp3'), t.Literal('pcm'), t.Literal('wav')])
         ),
         speed: t.Optional(t.Number({ minimum: 0.25, maximum: 4 })),
         stream_format: t.Optional(t.Union([t.Literal('sse'), t.Literal('audio')])),
+        output_delivery: t.Optional(t.Union([t.Literal('stream'), t.Literal('url')])),
+        timestamp_granularities: t.Optional(
+          t.Array(t.Union([t.Literal('word'), t.Literal('character')]))
+        ),
       }),
       detail: {
-        summary: 'Speech (TTS shell)',
+        summary: 'Speech (TTS)',
         description:
-          'OpenAI 표준 음성 합성 엔드포인트 껍데기. TTS 모델이 연결되면 이 경로에서 오디오 바이트를 반환합니다.',
+          'OpenAI 표준 음성 합성 엔드포인트. 기본값은 mp3 오디오 바이트를 반환하며 model이 없으면 무료 TTS 모델을 자동 선택합니다.',
         tags: ['Audio'],
       },
     }
@@ -51,7 +94,7 @@ export const audioRoute = new Elysia()
     if (!form) {
       set.status = 400;
       return openAiError(
-        'multipart/form-data 본문(file, model)이 필요해요.',
+        'multipart/form-data 본문(file)이 필요해요.',
         'invalid_request_error',
         'file',
         'VALIDATION_ERROR'
@@ -69,22 +112,54 @@ export const audioRoute = new Elysia()
       );
     }
 
-    const model = form.get('model');
-    if (!model || typeof model !== 'string') {
-      set.status = 400;
-      return openAiError(
-        '전사 모델(model)이 필요해요.',
-        'invalid_request_error',
-        'model',
-        'VALIDATION_ERROR'
-      );
+    const textField = (name: string): string | undefined => {
+      const value = form.get(name);
+      return typeof value === 'string' && value ? value : undefined;
+    };
+    const responseFormat = textField('response_format');
+    const wantsSubtitles = responseFormat === 'srt' || responseFormat === 'vtt';
+
+    const result = await proxyService.transcribe({
+      model: textField('model'),
+      file,
+      filename: file instanceof File ? file.name : undefined,
+      language: textField('language'),
+      prompt: textField('prompt'),
+      temperature: (() => {
+        const raw = textField('temperature');
+        const parsed = raw ? Number.parseFloat(raw) : Number.NaN;
+        return Number.isFinite(parsed) ? parsed : undefined;
+      })(),
+      // OpenRouter는 json/verbose_json만 받으므로 자막 형식은 verbose로 받아 변환한다.
+      response_format: wantsSubtitles ? 'verbose_json' : responseFormat,
+      timestamp_granularities: form
+        .getAll('timestamp_granularities[]')
+        .filter((v): v is string => typeof v === 'string'),
+      diarize: textField('diarize') === 'true',
+      keyterms: form.getAll('keyterms[]').filter((v): v is string => typeof v === 'string'),
+    });
+
+    if ('error' in result) {
+      set.status = 503;
+      return openAiError(result.error.message, 'server_error', null, result.error.code);
     }
 
-    set.status = 503;
-    return openAiError(
-      '사용 가능한 음성 전사(STT) 모델이 설정되지 않았어요.',
-      'server_error',
-      null,
-      'GATEWAY_MODEL_NOT_SUPPORTED'
-    );
+    const transcription = result as TranscriptionResponse;
+    if (responseFormat === 'text') {
+      return new Response(transcription.text ?? '', {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+    if (wantsSubtitles) {
+      const segments = Array.isArray(transcription.segments) ? transcription.segments : [];
+      const body =
+        segments.length > 0
+          ? segmentsToSubtitles(segments, responseFormat)
+          : `${transcription.text ?? ''}\n`;
+      return new Response(body, {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+
+    return transcription;
   });

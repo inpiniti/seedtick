@@ -3,6 +3,9 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { app } from '../src/app.ts';
 import { env } from '../src/config/env.ts';
+import { modelService } from '../src/domain/models/ModelService.ts';
+import { ProxyService, proxyService } from '../src/domain/proxy/ProxyService.ts';
+import { segmentsToSubtitles } from '../src/routes/audio.ts';
 import { sizeToAspectRatio, toOpenAiImageResponse } from '../src/routes/images.ts';
 import {
   anthropicRequestToChat,
@@ -252,20 +255,85 @@ describe('POST /v1/messages route', () => {
   });
 });
 
-describe('Audio shells', () => {
-  it('POST /v1/audio/speech returns 503 OpenAI envelope', async () => {
-    const response = await app.handle(
-      new Request('http://localhost/v1/audio/speech', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeader() },
-        body: JSON.stringify({ model: 'tts-1', input: '안녕하세요', voice: 'alloy' }),
-      })
-    );
+describe('Audio service (mocked OpenRouter upstream)', () => {
+  it('generateSpeech returns upstream audio bytes', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['test-openrouter-key'] },
+    ]);
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech')) {
+        return new Response(new Uint8Array([1, 2, 3]), {
+          headers: { 'Content-Type': 'audio/mpeg', 'X-Generation-Id': 'gen-tts-1' },
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
 
-    expect(response.status).toBe(503);
-    const json = (await response.json()) as { error: { code: string; type: string } };
-    expect(json.error.code).toBe('GATEWAY_MODEL_NOT_SUPPORTED');
-    expect(json.error.type).toBe('server_error');
+    try {
+      const result = await service.generateSpeech({
+        model: 'fish-audio/s3-pro:free',
+        input: '안녕하세요',
+        response_format: 'mp3',
+      });
+      if ('error' in result) throw new Error(result.error.message);
+      expect(result.contentType).toBe('audio/mpeg');
+      expect(new Uint8Array(result.body)).toEqual(new Uint8Array([1, 2, 3]));
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('transcribe returns upstream transcription JSON', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['test-openrouter-key'] },
+    ]);
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/transcriptions')) {
+        return jsonResponse({ text: '안녕하세요', usage: { seconds: 1 } });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.transcribe({
+        model: 'fish-audio/transcribe-2-pro:free',
+        file: new File(['fake-audio'], 'memo.mp3', { type: 'audio/mpeg' }),
+        filename: 'memo.mp3',
+      });
+      if ('error' in result) throw new Error(result.error.message);
+      expect(result.text).toBe('안녕하세요');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe('Audio routes', () => {
+  it('POST /v1/audio/speech returns audio bytes with generation id', async () => {
+    const spy = spyOn(proxyService, 'generateSpeech').mockResolvedValue({
+      contentType: 'audio/mpeg',
+      body: new Uint8Array([9, 8]).buffer as ArrayBuffer,
+      generationId: 'gen-9',
+    });
+
+    try {
+      const response = await app.handle(
+        new Request('http://localhost/v1/audio/speech', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader() },
+          body: JSON.stringify({ model: 'fish-audio/s3-pro:free', input: '안녕하세요' }),
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('audio/mpeg');
+      expect(response.headers.get('x-generation-id')).toBe('gen-9');
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([9, 8]));
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('POST /v1/audio/transcriptions without multipart returns 400', async () => {
@@ -283,21 +351,76 @@ describe('Audio shells', () => {
     expect(json.error.param).toBe('file');
   });
 
-  it('POST /v1/audio/transcriptions with file+model returns 503 shell', async () => {
-    const form = new FormData();
-    form.append('file', new File(['fake-audio'], 'memo.mp3', { type: 'audio/mpeg' }));
-    form.append('model', 'whisper-1');
+  it('POST /v1/audio/transcriptions with file returns upstream JSON', async () => {
+    const spy = spyOn(proxyService, 'transcribe').mockResolvedValue({
+      text: '안녕하세요',
+      segments: [{ start: 0, end: 1.5, text: '안녕하세요' }],
+    });
 
-    const response = await app.handle(
-      new Request('http://localhost/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { ...authHeader() },
-        body: form,
-      })
-    );
+    try {
+      const form = new FormData();
+      form.append('file', new File(['fake-audio'], 'memo.mp3', { type: 'audio/mpeg' }));
+      form.append('model', 'fish-audio/transcribe-2-pro:free');
 
-    expect(response.status).toBe(503);
-    const json = (await response.json()) as { error: { code: string } };
-    expect(json.error.code).toBe('GATEWAY_MODEL_NOT_SUPPORTED');
+      const response = await app.handle(
+        new Request('http://localhost/v1/audio/transcriptions', {
+          method: 'POST',
+          headers: { ...authHeader() },
+          body: form,
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as { text: string };
+      expect(json.text).toBe('안녕하세요');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('POST /v1/audio/transcriptions with response_format=srt returns subtitles', async () => {
+    const spy = spyOn(proxyService, 'transcribe').mockResolvedValue({
+      text: '안녕하세요',
+      segments: [{ start: 0, end: 1.5, text: '안녕하세요' }],
+    });
+
+    try {
+      const form = new FormData();
+      form.append('file', new File(['fake-audio'], 'memo.mp3', { type: 'audio/mpeg' }));
+      form.append('model', 'fish-audio/transcribe-2-pro:free');
+      form.append('response_format', 'srt');
+
+      const response = await app.handle(
+        new Request('http://localhost/v1/audio/transcriptions', {
+          method: 'POST',
+          headers: { ...authHeader() },
+          body: form,
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).toContain('00:00:00,000 --> 00:00:01,500');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('segmentsToSubtitles formats SRT and VTT', () => {
+    const segments = [{ start: 1.25, end: 2.5, text: '안녕' }];
+    expect(segmentsToSubtitles(segments, 'srt')).toContain('00:00:01,250 --> 00:00:02,500');
+    expect(segmentsToSubtitles(segments, 'vtt')).toContain('WEBVTT');
+    expect(segmentsToSubtitles(segments, 'vtt')).toContain('00:00:01.250 --> 00:00:02.500');
+  });
+});
+
+describe('OpenRouter audio model catalog (live)', () => {
+  it('includes free speech and transcription models when requesting all outputs', async () => {
+    const models = await modelService.getFreeModels({
+      includeAllOutputs: true,
+      forceRefresh: true,
+    });
+    expect(models.some((m) => m.outputModalities?.includes('speech'))).toBe(true);
+    expect(models.some((m) => m.outputModalities?.includes('transcription'))).toBe(true);
   });
 });

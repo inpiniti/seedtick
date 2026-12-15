@@ -66,8 +66,9 @@ bun run typecheck
   - `size`를 `aspect_ratio`로 변환하고, 응답은 `data[].b64_json|url` OpenAI 형식으로 반환합니다.
   - 기본 이미지 모델은 카탈로그에 없으므로 `model`을 명시해야 하며, 없으면 503 `GATEWAY_MODEL_NOT_SUPPORTED`를 반환합니다.
 - `POST /v1/images`: 레거시(OpenRouter 스타일) 이미지 생성 껍데기 엔드포인트. 결과는 data URL로 반환합니다.
-- `POST /v1/audio/speech`: OpenAI 규격 음성 합성(TTS) 껍데기 엔드포인트. 연결된 모델이 없어 503을 반환합니다.
-- `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 껍데기 엔드포인트. `multipart/form-data`의 `file`/`model`을 검증한 뒤 연결된 모델이 없어 503을 반환합니다.
+- `POST /v1/audio/speech`: OpenAI 규격 음성 합성(TTS) 엔드포인트. OpenRouter Speech API로 전달하고 오디오 바이트를 반환합니다. `model`이 없으면 무료 TTS 모델을 자동 선택합니다.
+- `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 엔드포인트. `multipart/form-data`의 `file`을 받아 OpenRouter Transcriptions API로 전달합니다. `model`이 없으면 무료 전사 모델을 자동 선택하고, `response_format: "text"|"srt"|"vtt"`는 게이트웨이가 변환해 반환합니다.
+- 모델 카탈로그(`GET /v1/models`, `GET /v1/models/status?scope=all`)는 OpenRouter의 speech/transcription/image 출력 카탈로그도 함께 조회해 무료 전용 모델(TTS/STT/이미지)을 포함합니다. 관리 UI의 모델 테스트 목록도 같은 기준으로 텍스트 외 출력 모델을 보여주며, 음성 합성/전사 모델은 전용 API로 테스트합니다.
 - `GET /health`: 헬스체크
 - `GET /v1/models/status`: 실시간 모델 정책/모달리티/성능 집계(JSON, `?scope=all`로 speech/audio/video 포함 전체 출력)
 - `GET /v1/models/key-matrix`: 키별 모델 사용 가능 여부 매트릭스(JSON, y/n)

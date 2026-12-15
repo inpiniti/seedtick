@@ -199,6 +199,50 @@ export interface ImageGenerationResponse {
   usage?: Record<string, unknown>;
 }
 
+// ─────────────────────────────────────────────
+// 음성 합성 / 전사 (OpenAI 호환, OpenRouter /api/v1/audio/*)
+// ─────────────────────────────────────────────
+
+export interface SpeechGenerationRequest {
+  model?: string;
+  input: string;
+  voice?: string;
+  instructions?: string;
+  response_format?: string;
+  speed?: number;
+  stream_format?: string;
+  output_delivery?: string;
+  timestamp_granularities?: string[];
+}
+
+export interface SpeechGenerationResult {
+  contentType: string;
+  body: ArrayBuffer;
+  generationId?: string;
+}
+
+export interface TranscriptionRequest {
+  model?: string;
+  file: Blob;
+  filename?: string;
+  language?: string;
+  prompt?: string;
+  temperature?: number;
+  response_format?: string;
+  timestamp_granularities?: string[];
+  diarize?: boolean;
+  keyterms?: string[];
+}
+
+export interface TranscriptionResponse {
+  text: string;
+  language?: string;
+  duration?: number;
+  segments?: Array<{ start: number; end: number; text: string }>;
+  words?: Array<{ word: string; start: number; end: number }>;
+  usage?: Record<string, unknown>;
+}
+
 export interface FreeModelMeta {
   id: string;
   name: string;
@@ -215,6 +259,10 @@ export interface FreeModelMeta {
   outputModalities?: string[];
   /** 텍스트 프롬프트로 이미지를 생성하는 모델 여부 */
   isImageGenerationModel?: boolean;
+  /** 텍스트를 음성으로 합성하는 전용 TTS 모델 여부 */
+  isSpeechGenerationModel?: boolean;
+  /** 오디오를 텍스트로 전사하는 전용 STT 모델 여부 */
+  isTranscriptionModel?: boolean;
   intelligenceIndex?: number | null;
   codingIndex?: number | null;
   agenticIndex?: number | null;

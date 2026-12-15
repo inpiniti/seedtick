@@ -23,6 +23,10 @@ import type {
   LLMProvider,
   MessageContentPart,
   ModelConfig,
+  SpeechGenerationRequest,
+  SpeechGenerationResult,
+  TranscriptionRequest,
+  TranscriptionResponse,
   UserPassThroughConfig,
 } from '../types.ts';
 import { FALLBACK_CHAIN } from '../types.ts';
@@ -1687,6 +1691,375 @@ export class ProxyService {
         },
         errorBody: '',
       };
+    } catch (error) {
+      const isTimeout = error instanceof Error && error.name === 'AbortError';
+      return {
+        ok: false,
+        status: isTimeout ? 408 : 0,
+        errorBody: isTimeout
+          ? `Timeout after ${timeoutMs}ms`
+          : error instanceof Error
+            ? error.message
+            : 'Network error',
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /**
+   * 음성 합성 (OpenRouter /api/v1/audio/speech).
+   * OpenAI 호환 엔드포인트로, 기본 응답은 오디오 바이트 스트림이다.
+   * timestamp_granularities/output_delivery:url이면 JSON이 돌아온다.
+   */
+  async generateSpeech(
+    request: SpeechGenerationRequest
+  ): Promise<SpeechGenerationResult | GatewayError> {
+    const autoModel = await modelService.selectBestModel({
+      outputModality: 'speech',
+      requiredInputs: ['text'],
+    });
+    const model = request.model?.trim() || autoModel?.id;
+    const keys = this.keyStore.getKeys('openrouter');
+    const attempts: GatewayAttempt[] = [];
+
+    if (!model) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: '사용 가능한 음성 합성(TTS) 모델이 없어요. model을 명시해 주세요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    if (keys.length === 0) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: '음성 합성을 위한 OpenRouter API 키가 설정되지 않았어요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    for (let attempt = 1; attempt <= keys.length; attempt++) {
+      const apiKey = keys[(attempt - 1) % keys.length];
+      const keyMasked = apiKey.length > 12 ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}` : '***';
+
+      if (this.cooldown.isCoolingDown('openrouter', model, apiKey)) continue;
+
+      try {
+        const attemptStartedAt = Date.now();
+        const result = await this.callSpeechApi(request, model, apiKey, 120_000);
+        if (result.ok && result.response) {
+          this.logSuccess('speech', 'openrouter', model, apiKey, Date.now() - attemptStartedAt);
+          console.info(`[Gateway] Speech success: [openrouter] ${model} (키: ${keyMasked})`);
+          return result.response;
+        }
+
+        const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'speech',
+          'openrouter',
+          model,
+          apiKey,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider: 'openrouter',
+          modelId: model,
+          apiKeyHash: apiKey.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        this.applyAudioFailureCooldown(model, apiKey, result.status);
+
+        console.warn(
+          `[Gateway] 음성 합성 실패 ([openrouter], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logAttempt('speech', 'openrouter', model, apiKey, 0, 'network_error', null, msg);
+        attempts.push({
+          provider: 'openrouter',
+          modelId: model,
+          apiKeyHash: apiKey.slice(-8),
+          httpStatus: 0,
+          errorCategory: 'network_error',
+          errorSnippet: msg.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    return {
+      error: {
+        code: 'GATEWAY_ALL_EXHAUSTED',
+        message: '사용 가능한 음성 합성 키가 없어요. 잠시 후 다시 시도해 주세요.',
+        type: 'gateway_error',
+        attempts,
+      },
+    } as GatewayError;
+  }
+
+  private applyAudioFailureCooldown(model: string, apiKey: string, status: number): void {
+    if (status === 404) {
+      this.cooldown.setCooldown('openrouter', model, apiKey, 86_400_000, 'model_not_found');
+    } else if (status === 429) {
+      this.cooldown.setCooldown('openrouter', model, apiKey, 60_000, 'rpm_exceeded');
+    } else if (status === 401 || status === 402 || status === 403) {
+      this.cooldown.setCooldown('openrouter', model, apiKey, 3_600_000, 'unauthorized');
+    } else if (status !== 400) {
+      this.cooldown.setCooldown('openrouter', model, apiKey, 30_000, 'server_overloaded');
+    }
+  }
+
+  private async callSpeechApi(
+    request: SpeechGenerationRequest,
+    model: string,
+    apiKey: string,
+    timeoutMs: number
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    response?: SpeechGenerationResult;
+    errorBody: string;
+  }> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch('https://openrouter.ai/api/v1/audio/speech', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://reportist.kr',
+          'X-Title': 'Reportist',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          input: request.input,
+          ...(request.voice ? { voice: request.voice } : {}),
+          ...(request.instructions ? { instructions: request.instructions } : {}),
+          response_format: request.response_format ?? 'mp3',
+          ...(typeof request.speed === 'number' ? { speed: request.speed } : {}),
+          ...(request.stream_format ? { stream_format: request.stream_format } : {}),
+          ...(request.output_delivery ? { output_delivery: request.output_delivery } : {}),
+          ...(request.timestamp_granularities?.length
+            ? { timestamp_granularities: request.timestamp_granularities }
+            : {}),
+          provider: { zdr: false, data_collection: 'allow' },
+        }),
+      });
+
+      if (!response.ok) {
+        return { ok: false, status: response.status, errorBody: await response.text() };
+      }
+
+      const contentType = response.headers.get('content-type') ?? 'audio/mpeg';
+      const body = await response.arrayBuffer();
+      const generationId = response.headers.get('x-generation-id') ?? undefined;
+      return {
+        ok: true,
+        status: response.status,
+        response: { contentType, body, generationId },
+        errorBody: '',
+      };
+    } catch (error) {
+      const isTimeout = error instanceof Error && error.name === 'AbortError';
+      return {
+        ok: false,
+        status: isTimeout ? 408 : 0,
+        errorBody: isTimeout
+          ? `Timeout after ${timeoutMs}ms`
+          : error instanceof Error
+            ? error.message
+            : 'Network error',
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /**
+   * 음성 전사 (OpenRouter /api/v1/audio/transcriptions).
+   * OpenAI 호환 multipart로 업스트림에 전달하고 JSON 응답을 그대로 돌려준다.
+   */
+  async transcribe(request: TranscriptionRequest): Promise<TranscriptionResponse | GatewayError> {
+    const autoModel = await modelService.selectBestModel({
+      outputModality: 'transcription',
+      requiredInputs: ['audio'],
+    });
+    const model = request.model?.trim() || autoModel?.id;
+    const keys = this.keyStore.getKeys('openrouter');
+    const attempts: GatewayAttempt[] = [];
+
+    if (!model) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: '사용 가능한 음성 전사(STT) 모델이 없어요. model을 명시해 주세요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    if (keys.length === 0) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: '음성 전사를 위한 OpenRouter API 키가 설정되지 않았어요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    for (let attempt = 1; attempt <= keys.length; attempt++) {
+      const apiKey = keys[(attempt - 1) % keys.length];
+      const keyMasked = apiKey.length > 12 ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}` : '***';
+
+      if (this.cooldown.isCoolingDown('openrouter', model, apiKey)) continue;
+
+      try {
+        const attemptStartedAt = Date.now();
+        const result = await this.callTranscriptionApi(request, model, apiKey, 120_000);
+        if (result.ok && result.response) {
+          this.logSuccess(
+            'transcriptions',
+            'openrouter',
+            model,
+            apiKey,
+            Date.now() - attemptStartedAt
+          );
+          console.info(`[Gateway] Transcription success: [openrouter] ${model} (키: ${keyMasked})`);
+          return result.response;
+        }
+
+        const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'transcriptions',
+          'openrouter',
+          model,
+          apiKey,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider: 'openrouter',
+          modelId: model,
+          apiKeyHash: apiKey.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        this.applyAudioFailureCooldown(model, apiKey, result.status);
+
+        console.warn(
+          `[Gateway] 음성 전사 실패 ([openrouter], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logAttempt(
+          'transcriptions',
+          'openrouter',
+          model,
+          apiKey,
+          0,
+          'network_error',
+          null,
+          msg
+        );
+        attempts.push({
+          provider: 'openrouter',
+          modelId: model,
+          apiKeyHash: apiKey.slice(-8),
+          httpStatus: 0,
+          errorCategory: 'network_error',
+          errorSnippet: msg.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    return {
+      error: {
+        code: 'GATEWAY_ALL_EXHAUSTED',
+        message: '사용 가능한 음성 전사 키가 없어요. 잠시 후 다시 시도해 주세요.',
+        type: 'gateway_error',
+        attempts,
+      },
+    } as GatewayError;
+  }
+
+  private async callTranscriptionApi(
+    request: TranscriptionRequest,
+    model: string,
+    apiKey: string,
+    timeoutMs: number
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    response?: TranscriptionResponse;
+    errorBody: string;
+  }> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const form = new FormData();
+      form.append('file', request.file, request.filename ?? 'audio.mp3');
+      form.append('model', model);
+      if (request.language) form.append('language', request.language);
+      if (request.prompt) form.append('prompt', request.prompt);
+      if (typeof request.temperature === 'number') {
+        form.append('temperature', String(request.temperature));
+      }
+      if (request.response_format) form.append('response_format', request.response_format);
+      for (const granularity of request.timestamp_granularities ?? []) {
+        form.append('timestamp_granularities[]', granularity);
+      }
+      if (request.diarize) form.append('diarize', 'true');
+      for (const term of request.keyterms ?? []) {
+        form.append('keyterms[]', term);
+      }
+
+      const response = await fetch('https://openrouter.ai/api/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'HTTP-Referer': 'https://reportist.kr',
+          'X-Title': 'Reportist',
+        },
+        signal: controller.signal,
+        body: form,
+      });
+
+      const text = await response.text();
+      if (!response.ok) {
+        return { ok: false, status: response.status, errorBody: text };
+      }
+
+      try {
+        const parsed = JSON.parse(text) as TranscriptionResponse;
+        return { ok: true, status: response.status, response: parsed, errorBody: '' };
+      } catch {
+        return { ok: false, status: 502, errorBody: `Invalid JSON: ${text.slice(0, 200)}` };
+      }
     } catch (error) {
       const isTimeout = error instanceof Error && error.name === 'AbortError';
       return {

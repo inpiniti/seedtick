@@ -124,6 +124,9 @@ interface TestBody {
   messages?: ChatMessage[];
   reasoningEffort?: string;
   imageOutput?: boolean;
+  speechOutput?: boolean;
+  transcriptionOutput?: boolean;
+  audio?: { dataUrl?: string; format?: string; name?: string };
 }
 
 export const gatewayUiRoute = new Elysia()
@@ -359,21 +362,22 @@ export const gatewayUiRoute = new Elysia()
     }
     const startedAt = Date.now();
     const chatRequest: ChatMessage[] = messages;
+    const promptText = chatRequest
+      .map((m) => {
+        if (typeof m.content === 'string') return m.content;
+        if (Array.isArray(m.content)) {
+          return (m.content as Array<Record<string, unknown>>)
+            .map((part) => (typeof part.text === 'string' ? part.text : ''))
+            .join(' ');
+        }
+        return '';
+      })
+      .join('\n')
+      .trim();
 
     // 이미지 생성 모델은 채팅이 아니라 Images API로 보낸다.
     if (input.imageOutput && provider === 'openrouter') {
-      const prompt = chatRequest
-        .map((m) => {
-          if (typeof m.content === 'string') return m.content;
-          if (Array.isArray(m.content)) {
-            return (m.content as Array<Record<string, unknown>>)
-              .map((part) => (typeof part.text === 'string' ? part.text : ''))
-              .join(' ');
-          }
-          return '';
-        })
-        .join('\n')
-        .trim();
+      const prompt = promptText;
       try {
         const res = await fetch('https://openrouter.ai/api/v1/images', {
           method: 'POST',
@@ -450,6 +454,153 @@ export const gatewayUiRoute = new Elysia()
         return {
           error: {
             message: `이미지 생성 중 연결이 어려워요. 조금 뒤 다시 시도해 주세요. (${message})`,
+          },
+        };
+      }
+    }
+
+    // 음성 합성 모델은 채팅이 아니라 Speech API로 보낸다.
+    if (input.speechOutput && provider === 'openrouter') {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/audio/speech', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resolved.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            input: promptText,
+            response_format: 'mp3',
+            provider: { zdr: false, data_collection: 'allow' },
+          }),
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          logUiTest(
+            provider,
+            model,
+            resolved.apiKey,
+            resolved.alias,
+            'failure',
+            res.status,
+            null,
+            Date.now() - startedAt,
+            text
+          );
+          set.status = 502;
+          return {
+            error: {
+              message: `음성 합성에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+            },
+          };
+        }
+        const contentType = res.headers.get('content-type') ?? 'audio/mpeg';
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const audio = `data:${contentType};base64,${Buffer.from(bytes).toString('base64')}`;
+        logUiTest(
+          provider,
+          model,
+          resolved.apiKey,
+          resolved.alias,
+          'success',
+          200,
+          null,
+          Date.now() - startedAt
+        );
+        return { audio, model };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logUiTest(
+          provider,
+          model,
+          resolved.apiKey,
+          resolved.alias,
+          'failure',
+          0,
+          'network_error',
+          Date.now() - startedAt,
+          message
+        );
+        set.status = 502;
+        return {
+          error: {
+            message: `음성 합성 중 연결이 어려워요. 조금 뒤 다시 시도해 주세요. (${message})`,
+          },
+        };
+      }
+    }
+
+    // 음성 전사 모델은 첨부 오디오를 Transcriptions API로 보낸다.
+    if (input.transcriptionOutput && provider === 'openrouter') {
+      const dataUrl = input.audio?.dataUrl ?? '';
+      const match = dataUrl.match(/^data:([^;,]+);base64,(.*)$/s);
+      if (!match) {
+        set.status = 400;
+        return { error: { message: '전사할 오디오 파일을 첨부해 주세요.' } };
+      }
+      try {
+        const form = new FormData();
+        form.append(
+          'file',
+          new Blob([Buffer.from(match[2], 'base64')], { type: match[1] }),
+          input.audio?.name ?? 'audio.mp3'
+        );
+        form.append('model', model);
+        const res = await fetch('https://openrouter.ai/api/v1/audio/transcriptions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${resolved.apiKey}` },
+          body: form,
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          logUiTest(
+            provider,
+            model,
+            resolved.apiKey,
+            resolved.alias,
+            'failure',
+            res.status,
+            null,
+            Date.now() - startedAt,
+            text
+          );
+          set.status = 502;
+          return {
+            error: {
+              message: `음성 전사에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+            },
+          };
+        }
+        const raw = JSON.parse(text) as { text?: string };
+        logUiTest(
+          provider,
+          model,
+          resolved.apiKey,
+          resolved.alias,
+          'success',
+          200,
+          null,
+          Date.now() - startedAt
+        );
+        return { content: raw.text ?? '', model };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logUiTest(
+          provider,
+          model,
+          resolved.apiKey,
+          resolved.alias,
+          'failure',
+          0,
+          'network_error',
+          Date.now() - startedAt,
+          message
+        );
+        set.status = 502;
+        return {
+          error: {
+            message: `음성 전사 중 연결이 어려워요. 조금 뒤 다시 시도해 주세요. (${message})`,
           },
         };
       }
@@ -1218,12 +1369,12 @@ function modalityIcon(kind) {
   var s = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
   if (kind === 'text') return '<svg ' + s + '><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>';
   if (kind === 'image') return '<svg ' + s + '><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
-  if (kind === 'audio') return '<svg ' + s + '><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  if (kind === 'audio' || kind === 'speech' || kind === 'transcription') return '<svg ' + s + '><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
   if (kind === 'video') return '<svg ' + s + '><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>';
   return '<svg ' + s + '><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
 }
 function modalityLabel(kind) {
-  return { text: '텍스트', image: '이미지', audio: '오디오', video: '영상', file: '파일' }[kind] || kind;
+  return { text: '텍스트', image: '이미지', audio: '오디오', speech: '음성', transcription: '전사', video: '영상', file: '파일' }[kind] || kind;
 }
 
 function renderModels() {
@@ -1377,7 +1528,7 @@ function renderModelMeta() {
   inputs.forEach(function (k) { html += '<span class="mod" title="' + modalityLabel(k) + ' 입력">' + modalityIcon(k) + modalityLabel(k) + '</span>'; });
   html += '<span style="margin-left:8px">출력</span>';
   outputs.forEach(function (k) {
-    var cls = k === 'image' ? 'badge blue' : k === 'audio' ? 'badge blue' : 'badge secondary';
+    var cls = k === 'image' || k === 'audio' || k === 'speech' || k === 'transcription' ? 'badge blue' : 'badge secondary';
     html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
   });
   if (m.contextLengthFormatted) html += '<span class="badge meta-extra">' + esc(m.contextLengthFormatted) + '</span>';
@@ -1546,6 +1697,15 @@ function sendChat() {
   if (!model) { toast('선택할 수 있는 모델이 없어요. 모델 목록을 새로고침해 주세요.', true); return; }
   var outputs = model.outputModalities && model.outputModalities.length ? model.outputModalities : ['text'];
   var isImage = outputs.length === 1 && outputs[0] === 'image';
+  var isSpeech = outputs.length === 1 && outputs[0] === 'speech';
+  var isTranscription = outputs.length === 1 && outputs[0] === 'transcription';
+  var audioAttachment = null;
+  if (isTranscription) {
+    for (var ai = 0; ai < state.attachments.length; ai++) {
+      if (state.attachments[ai].kind === 'audio') { audioAttachment = state.attachments[ai]; break; }
+    }
+    if (!audioAttachment) { toast('전사할 오디오 파일을 첨부해 주세요.', true); return; }
+  }
   if (!text && state.attachments.length === 0) { toast('보낼 메시지를 입력해 주세요.', true); return; }
 
   var userContent = buildUserContent(text);
@@ -1568,10 +1728,20 @@ function sendChat() {
       model: model.id,
       messages: state.messages,
       reasoningEffort: state.effort || undefined,
-      imageOutput: isImage
+      imageOutput: isImage,
+      speechOutput: isSpeech,
+      transcriptionOutput: isTranscription,
+      audio: audioAttachment ? { dataUrl: audioAttachment.dataUrl, format: audioAttachment.format, name: audioAttachment.name } : undefined
     }
   }).then(function (res) {
-    if (res.images && res.images.length) {
+    if (res.audio) {
+      pending.textContent = '';
+      var player = document.createElement('audio');
+      player.controls = true;
+      player.src = res.audio;
+      pending.appendChild(player);
+      state.messages.push({ role: 'assistant', content: '(음성을 만들었어요)' });
+    } else if (res.images && res.images.length) {
       pending.textContent = '';
       res.images.forEach(function (url) {
         var img = document.createElement('img');
@@ -1778,8 +1948,8 @@ var API_ENDPOINTS = [
   { id: 'images-generations', group: 'LLM API', method: 'POST', path: '/v1/images/generations', title: '이미지 생성 (OpenAI 표준)', desc: 'OpenAI 표준 이미지 생성 API예요. size/response_format을 쓰며 기본 모델이 없어 model 명시가 필요할 수 있어요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', size: '1024x1024', n: 1, response_format: 'b64_json' } },
   { id: 'images', group: 'LLM API', method: 'POST', path: '/v1/images', title: '이미지 생성 (레거시)', desc: '텍스트→이미지 생성 API예요. 결과는 data URL로 반환돼요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', aspect_ratio: '1:1', n: 1 } },
   { id: 'messages', group: 'LLM API', method: 'POST', path: '/v1/messages', title: '메시지 (Anthropic 표준)', desc: 'Claude Messages API 표준이에요. x-api-key 또는 Bearer 인증을 받고 stream도 변환해 줘요.', auth: true, params: [], body: { model: 'gemini-3.5-flash-lite', max_tokens: 1024, messages: [{ role: 'user', content: '안녕이라고 답해줘' }], stream: false } },
-  { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성 (껍데기)', desc: 'OpenAI 표준 TTS 엔드포인트예요. 아직 연결된 모델이 없어 503으로 응답해요.', auth: true, params: [], body: { model: 'tts-1', input: '안녕하세요', voice: 'alloy', response_format: 'mp3' } },
-  { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사 (껍데기)', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)가 필요하고 아직 연결된 모델이 없어 503으로 응답해요.', auth: true, params: [], body: { model: 'whisper-1' } },
+  { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
+  { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
   { id: 'models', group: '공개 API', method: 'GET', path: '/v1/models', title: '모델 목록', desc: '게이트웨이가 노출하는 모델 목록을 반환해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'models-status', group: '공개 API', method: 'GET', path: '/v1/models/status', title: '모델 상태', desc: '모델 정책·모달리티 집계예요. scope=all이면 전체 출력을 포함해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }, { name: 'scope', kind: 'query', label: 'scope', placeholder: 'all', def: '' }] },

@@ -28,6 +28,8 @@ export interface CatalogModel {
   supportedEfforts?: string[];
   defaultEffort?: string | null;
   isImageGenerationModel?: boolean;
+  isSpeechGenerationModel?: boolean;
+  isTranscriptionModel?: boolean;
 }
 
 interface CatalogOptions {
@@ -128,31 +130,25 @@ export class ProviderModelCatalog {
   }
 
   private async listOpenRouter(forceRefresh?: boolean): Promise<CatalogModel[]> {
-    const all = await modelService.getFreeModels({ forceRefresh });
-    return (
-      all
-        // 이미지 생성 모델은 게이트웨이가 하드코딩으로 섞어 넣는 폴백이라
-        // 실제 제공사 목록에 없으므로 UI 테스트 목록에서는 제외한다.
-        .filter(
-          (model) =>
-            !model.id.startsWith('opencode/') &&
-            !model.id.startsWith('gemini-') &&
-            !model.isImageGenerationModel
-        )
-        .map((model) => ({
-          id: model.id,
-          name: model.name,
-          inputModalities: model.inputModalities?.length ? model.inputModalities : ['text'],
-          outputModalities: model.outputModalities?.length ? model.outputModalities : ['text'],
-          contextLengthFormatted: model.contextLengthFormatted ?? null,
-          speedTokensPerSecond: model.speedTokensPerSecond ?? null,
-          supportsTools: model.supportsTools ?? false,
-          supportsReasoning: model.supportsReasoning ?? false,
-          supportedEfforts: model.supportedEfforts,
-          defaultEffort: model.defaultEffort,
-          isImageGenerationModel: model.isImageGenerationModel,
-        }))
-    );
+    // 텍스트 출력뿐 아니라 speech/transcription/image 전용 출력 모델도 테스트 목록에 띄운다.
+    const all = await modelService.getFreeModels({ forceRefresh, includeAllOutputs: true });
+    return all
+      .filter((model) => !model.id.startsWith('opencode/') && !model.id.startsWith('gemini-'))
+      .map((model) => ({
+        id: model.id,
+        name: model.name,
+        inputModalities: model.inputModalities?.length ? model.inputModalities : ['text'],
+        outputModalities: model.outputModalities?.length ? model.outputModalities : ['text'],
+        contextLengthFormatted: model.contextLengthFormatted ?? null,
+        speedTokensPerSecond: model.speedTokensPerSecond ?? null,
+        supportsTools: model.supportsTools ?? false,
+        supportsReasoning: model.supportsReasoning ?? false,
+        supportedEfforts: model.supportedEfforts,
+        defaultEffort: model.defaultEffort,
+        isImageGenerationModel: model.isImageGenerationModel,
+        isSpeechGenerationModel: model.isSpeechGenerationModel,
+        isTranscriptionModel: model.isTranscriptionModel,
+      }));
   }
 
   private async listKilo(): Promise<CatalogModel[]> {
