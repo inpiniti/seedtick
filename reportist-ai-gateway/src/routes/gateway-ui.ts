@@ -731,11 +731,12 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .tab{padding:5px 10px}
   .filters{padding:12px}
   .filters .input[type="search"]{width:100%}
-  /* 입력 글자 크기가 16px 미만이면 모바일 브라우저가 포커스 시 자동 확대한다 */
-  .input{font-size:16px}
+  /* 글 입력칸은 16px 미만이면 포커스 시 자동 확대되므로 유지하고, 코드 본문만 작게 쓴다 */
+  .input{font-size:16px;height:40px;padding:0 14px}
   .key-edit .input{font-size:16px}
-  .composer-input{font-size:16px}
-  .api-body{font-size:16px}
+  .composer-input{font-size:16px;height:auto;padding:2px 4px}
+  .api-body{font-size:13px;height:auto;padding:12px}
+  .key-bar,.api-bar,#modelPickerBtn{height:42px;font-size:14.5px;font-weight:600}
   /* 모바일에서는 모델 선택을 검색 가능한 바텀시트로 열고, 긴 키 텍스트와 메타 배지는 한 줄로 접는다 */
   #modelSelect{display:none}
   #modelPickerBtn{display:inline-flex;flex:1;min-width:0;justify-content:space-between}

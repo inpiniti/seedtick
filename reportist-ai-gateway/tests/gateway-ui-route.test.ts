@@ -82,7 +82,11 @@ describe('Gateway UI route', () => {
     expect(html).toContain('loadKeys().then(function (ok) {');
     // 모바일 입력 글자 크기를 16px로 올려 포커스 시 자동 확대를 막는다.
     expect(html).toContain('.key-edit .input{font-size:16px}');
-    expect(html).toContain('.composer-input{font-size:16px}');
+    expect(html).toContain('.composer-input{font-size:16px;height:auto;padding:2px 4px}');
+    expect(html).toContain('.api-body{font-size:13px;height:auto;padding:12px}');
+    expect(html).toContain(
+      '.key-bar,.api-bar,#modelPickerBtn{height:42px;font-size:14.5px;font-weight:600}'
+    );
     // 모바일 모델 선택은 검색 가능한 바텀시트를 쓰고, 키 선택 시 목록을 접으며,
     // 긴 키 텍스트는 숨기고 메타 배지는 한 줄 가로 스크롤로 접는다.
     expect(html).toContain('id="modelPickerBtn"');
