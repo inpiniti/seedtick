@@ -134,7 +134,10 @@ interface TestBody {
 export const gatewayUiRoute = new Elysia()
   .get(
     '/gateway',
-    () => new Response(GATEWAY_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+    () =>
+      new Response(GATEWAY_PAGE, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' },
+      })
   )
   .get('/gateway/keys', async () => {
     // 오로지 DB(gateway_api_keys)에 저장된 키만 내려준다. 이 엔드포인트는
@@ -377,6 +380,26 @@ export const gatewayUiRoute = new Elysia()
       .join('\n')
       .trim();
 
+    // 음성 합성/전사 모델을 지원하지 않는 키면 채팅 패스스루로 새지 않게 여기서 막는다.
+    // (키를 바꾼 직후 이전 모델이 남아 있으면 음성 모델 + 다른 제공자 키 조합이 생기기 쉽다.)
+    if (input.speechOutput && provider !== 'openrouter' && provider !== 'gemini') {
+      set.status = 400;
+      return {
+        error: {
+          message: '이 모델은 음성을 만드는 모델이에요. OpenRouter 또는 Gemini 키를 선택해 주세요.',
+        },
+      };
+    }
+    if (input.transcriptionOutput && provider !== 'openrouter' && provider !== 'gemini') {
+      set.status = 400;
+      return {
+        error: {
+          message:
+            '이 모델은 음성을 글로 바꾸는 모델이에요. OpenRouter 또는 Gemini 키를 선택해 주세요.',
+        },
+      };
+    }
+
     // 이미지 생성 모델은 채팅이 아니라 Images API로 보낸다.
     if (input.imageOutput && provider === 'openrouter') {
       const prompt = promptText;
@@ -566,9 +589,13 @@ export const gatewayUiRoute = new Elysia()
             text
           );
           set.status = 502;
+          const message =
+            res.status === 402 && (text.includes('openrouter_credits') || text.includes('$0.50'))
+              ? 'OpenRouter 계정에 오디오용 크레딧이 부족해요. 오디오 요청에는 최소 $0.50 이상 잔액이 필요해요. https://openrouter.ai/settings/credits 에서 충전한 뒤 다시 시도해 주세요.'
+              : `음성 합성에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`;
           return {
             error: {
-              message: `음성 합성에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+              message,
             },
           };
         }

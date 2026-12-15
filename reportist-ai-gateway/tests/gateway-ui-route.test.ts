@@ -478,6 +478,104 @@ describe('Gateway UI route', () => {
     expect(json.error?.message).not.toContain('limit_source');
   });
 
+  test('POST /gateway/test 음성 모델을 Kilo 키로 보내면 채팅으로 새지 않고 안내한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const upstreamUrls: string[] = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: '00000000-0000-0000-0000-000000000004',
+              provider: 'kilo',
+              alias: 'Kilo 키',
+              api_key: 'kilo-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      upstreamUrls.push(url);
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'kilo',
+        keyHash: '12345678',
+        model: 'fish-audio/s2.1-pro-free:free',
+        messages: [{ role: 'user', content: '안녕' }],
+        speechOutput: true,
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error?: { message?: string } };
+    expect(json.error?.message).toContain('OpenRouter 또는 Gemini 키');
+    expect(upstreamUrls.some((url) => url.includes('kilo.ai'))).toBe(false);
+  });
+
+  test('POST /gateway/test 음성 합성 OpenRouter 402를 크레딧 안내 문구로 바꾼다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: '00000000-0000-0000-0000-000000000005',
+              provider: 'openrouter',
+              alias: 'OpenRouter 키',
+              api_key: 'or-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('openrouter.ai/api/v1/audio/speech')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message:
+                'This request requires at least $0.50 in balance for audio. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account',
+              code: 402,
+              metadata: { limit_source: 'openrouter_credits' },
+            },
+          }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openrouter',
+        keyHash: '12345678',
+        model: 'fish-audio/s3-pro:free',
+        messages: [{ role: 'user', content: '안녕하세요' }],
+        speechOutput: true,
+      }),
+    });
+
+    expect(res.status).toBe(502);
+    const json = (await res.json()) as { error?: { message?: string } };
+    expect(json.error?.message).toContain('최소 $0.50');
+    expect(json.error?.message).toContain('https://openrouter.ai/settings/credits');
+    expect(json.error?.message).not.toContain('limit_source');
+  });
+
   test('GET /gateway/models 는 선택한 OpenCode 키로 Zen 실제 사용 가능 목록을 반환한다', async () => {
     env.supabaseUrl = 'https://example.supabase.co';
     env.supabaseServiceKey = 'service-role-key';

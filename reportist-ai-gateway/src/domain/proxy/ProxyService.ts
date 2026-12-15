@@ -1841,10 +1841,13 @@ export class ProxyService {
       }
     }
 
+    const creditExhausted = attempts.some((attempt) => attempt.httpStatus === 402);
     return {
       error: {
         code: 'GATEWAY_ALL_EXHAUSTED',
-        message: '사용 가능한 음성 합성 키가 없어요. 잠시 후 다시 시도해 주세요.',
+        message: creditExhausted
+          ? 'OpenRouter 계정에 오디오용 크레딧이 부족해요. 오디오 요청에는 최소 $0.50 이상 잔액이 필요할 수 있어요. 크레딧을 충전한 뒤 다시 시도해 주세요.'
+          : '사용 가능한 음성 합성 키가 없어요. 잠시 후 다시 시도해 주세요.',
         type: 'gateway_error',
         attempts,
       },

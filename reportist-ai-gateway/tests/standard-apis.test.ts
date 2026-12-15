@@ -291,6 +291,40 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
     }
   });
 
+  it('generateSpeech reports the credits hint when upstream returns 402', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['test-openrouter-key'] },
+    ]);
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech')) {
+        return jsonResponse(
+          {
+            error: {
+              message: 'This request requires at least $0.50 in balance for audio.',
+              code: 402,
+              metadata: { limit_source: 'openrouter_credits' },
+            },
+          },
+          402
+        );
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.generateSpeech({
+        model: 'fish-audio/s3-pro:free',
+        input: '안녕하세요',
+      });
+      if (!('error' in result)) throw new Error('expected a gateway error');
+      expect(result.error.message).toContain('크레딧');
+      expect(result.error.attempts?.[0]?.httpStatus).toBe(402);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('getSpeechVoices parses the OpenRouter discovery enum voices', async () => {
     const service = new ModelService();
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
