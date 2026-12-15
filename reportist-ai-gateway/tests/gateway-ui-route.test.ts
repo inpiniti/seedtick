@@ -72,6 +72,22 @@ describe('Gateway UI route', () => {
     expect(html).toContain('.acc-item.open{flex:none}');
     expect(html).toContain('.secret{flex:1 1 100%}');
     expect(html).toContain('header.top{flex-wrap:wrap;height:auto');
+    // 시크릿이 틀려 키 조회가 실패해도 사이드바를 그리고 실패 사실을 안내해야 한다.
+    expect(html).toContain('state.keysLoadFailed = true');
+    expect(html).toContain('시크릿이 맞지 않거나 키 목록을 불러오지 못했어요');
+    expect(html).toContain('loadKeys().then(function (ok) {');
+    // 모바일 입력 글자 크기를 16px로 올려 포커스 시 자동 확대를 막는다.
+    expect(html).toContain('.key-edit .input{font-size:16px}');
+    expect(html).toContain('.composer-input{font-size:16px}');
+  });
+
+  test('GET /gateway 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
+    const res = await req('/gateway');
+    const html = await res.text();
+    const start = html.indexOf('<script>') + '<script>'.length;
+    const script = html.slice(start, html.lastIndexOf('</script>'));
+    // 템플릿 리터럴 안 이스케이프가 깨지면 SyntaxError로 페이지 전체 스크립트가 죽는다.
+    expect(() => new Function(script)).not.toThrow();
   });
 
   test('GET /gateway/keys 는 시크릿 없이 401을 반환한다', async () => {

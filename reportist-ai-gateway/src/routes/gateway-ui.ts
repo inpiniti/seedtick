@@ -715,6 +715,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .tab{padding:5px 10px}
   .filters{padding:12px}
   .filters .input[type="search"]{width:100%}
+  /* 입력 글자 크기가 16px 미만이면 모바일 브라우저가 포커스 시 자동 확대한다 */
+  .input{font-size:16px}
+  .key-edit .input{font-size:16px}
+  .composer-input{font-size:16px}
+  .api-body{font-size:16px}
 }
 </style>
 </head>
@@ -738,7 +743,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <aside class="side" id="providerList"></aside>
     <main class="main">
       <div class="main-head">
-        <div class="context-line" id="contextLine"><span style="color:var(--muted)">왼쪽에서 키를 선택해 주세요</span></div>
+        <div class="context-line" id="contextLine"><span style="color:var(--muted)">키 목록에서 키를 선택해 주세요</span></div>
         <div class="model-row">
           <select id="modelSelect" class="input" style="flex:1;min-width:220px"></select>
           <button id="modelRefresh" class="btn secondary icon-responsive" type="button" aria-label="모델 목록 새로고침" title="모델 목록 새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">모델 목록 새로고침</span></button>
@@ -874,7 +879,8 @@ var state = {
   apiSending: false,
   logTimer: null,
   openProviders: { opencode: true },
-  editingKeyId: null
+  editingKeyId: null,
+  keysLoadFailed: false
 };
 
 function el(id) { return document.getElementById(id); }
@@ -1113,11 +1119,12 @@ function renderContext() {
   var host = el('contextLine');
   var key = state.selectedKey;
   if (!key) {
-    host.innerHTML = '<span style="color:var(--muted-foreground)">' +
-      (state.secret
-        ? '왼쪽에서 키를 선택해 주세요'
-        : '상단에 게이트웨이 시크릿을 입력하고 저장하면 키 목록이 나타나요') +
-      '</span>';
+    var guide = !state.secret
+      ? '상단에 게이트웨이 시크릿을 입력하고 저장하면 키 목록이 나타나요'
+      : state.keysLoadFailed
+        ? '시크릿이 맞지 않거나 키 목록을 불러오지 못했어요. 시크릿을 확인해 주세요'
+        : '키 목록에서 키를 선택해 주세요';
+    host.innerHTML = '<span style="color:var(--muted)">' + guide + '</span>';
     return;
   }
   host.innerHTML =
@@ -1354,7 +1361,7 @@ function sendChat() {
   var key = state.selectedKey;
   var model = currentModel();
   var text = el('chatInput').value.trim();
-  if (!key) { toast('왼쪽에서 먼저 키를 선택해 주세요.', true); return; }
+  if (!key) { toast('키 목록에서 먼저 키를 선택해 주세요.', true); return; }
   if (!model) { toast('선택할 수 있는 모델이 없어요. 모델 목록을 새로고침해 주세요.', true); return; }
   var outputs = model.outputModalities && model.outputModalities.length ? model.outputModalities : ['text'];
   var isImage = outputs.length === 1 && outputs[0] === 'image';
@@ -1412,6 +1419,7 @@ function sendChat() {
 
 function loadKeys() {
   return api('/gateway/keys').then(function (res) {
+    state.keysLoadFailed = false;
     state.keys = res.keys || [];
     if (!res.supabaseConfigured) {
       toast('아직 DB 키 저장소가 없어요. migration SQL을 적용한 뒤 키를 등록해 주세요.', false);
@@ -1433,15 +1441,17 @@ function loadKeys() {
     renderProviders();
     renderContext();
     loadModels(false);
+    return true;
   }).catch(function (e) {
+    state.keysLoadFailed = true;
+    // 실패해도 사이드바 구조는 항상 그려서 화면이 멈춘 것처럼 보이지 않게 한다.
+    renderProviders();
+    renderContext();
     // 시크릿을 아직 입력하지 않았다면 첫 화면에서 에러 토스트를 띄우지 않는다.
     // 시크릿을 입력했는데 틀렸을 때만 알려준다.
-    if (e.status === 401 && !state.secret) {
-      renderProviders();
-      renderContext();
-      return;
-    }
+    if (e.status === 401 && !state.secret) return false;
     toast(e.message, true);
+    return false;
   });
 }
 
@@ -1706,7 +1716,7 @@ function buildApiCurl(ep) {
     lines.push("-H 'Content-Type: application/json'");
     lines.push("-d '" + el('apiBody').value.trim().replace(/'/g, "'\\''") + "'");
   }
-  return lines.join(' \\' + String.fromCharCode(10) + '  ');
+  return lines.join(' \\\\' + String.fromCharCode(10) + '  ');
 }
 
 function sendApiRequest() {
@@ -1786,8 +1796,12 @@ function init() {
   el('secretSave').addEventListener('click', function () {
     state.secret = el('secretInput').value.trim();
     sessionStorage.setItem('gw_secret', state.secret);
-    toast('시크릿을 저장했어요');
-    loadKeys();
+    loadKeys().then(function (ok) {
+      if (ok) toast('시크릿을 저장했어요');
+    });
+  });
+  el('secretInput').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); el('secretSave').click(); }
   });
   el('tabTest').addEventListener('click', function () { setTab('test'); });
   el('tabLogs').addEventListener('click', function () { setTab('logs'); });
@@ -1835,6 +1849,8 @@ function init() {
   el('logQuery').addEventListener('input', loadLogs);
   el('logAuto').addEventListener('change', function () { setTab(el('paneLogs').style.display === 'none' ? 'test' : 'logs'); });
 
+  renderProviders();
+  renderContext();
   loadKeys().then(function () { return loadModels(false); }).then(function () { return loadMatrix(); });
 }
 init();
