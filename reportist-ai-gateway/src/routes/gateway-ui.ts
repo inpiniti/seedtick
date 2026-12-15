@@ -879,7 +879,7 @@ const GATEWAY_PAGE = `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <title>AI 게이트웨이 관리</title>
 <style>
 :root{
@@ -1086,10 +1086,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .tab{padding:5px 10px}
   .filters{padding:12px}
   .filters .input[type="search"]{width:100%}
-  /* 글 입력칸은 16px 미만이면 포커스 시 자동 확대되므로 유지하고, 코드 본문만 작게 쓴다 */
-  .input{font-size:16px;height:40px;padding:0 14px}
-  .key-edit .input{font-size:16px}
-  .composer-input{font-size:16px;height:auto;padding:2px 4px}
+  /* 뷰포트 최대 배율을 1로 고정해 포커스 확대를 막고, 입력 글자는 작게 쓴다 */
+  .input{font-size:14px;height:40px;padding:0 14px}
+  .key-edit .input{font-size:14px}
+  .composer-input{font-size:14px;height:auto;padding:2px 4px}
   .api-body{font-size:13px;height:auto;padding:12px}
   .key-bar,.api-bar,#modelPickerBtn{height:42px;font-size:14.5px;font-weight:600}
   /* 모바일에서는 모델 선택을 검색 가능한 바텀시트로 열고, 긴 키 텍스트와 메타 배지는 한 줄로 접는다 */

@@ -110,9 +110,10 @@ describe('Gateway UI route', () => {
     expect(html).toContain('state.keysLoadFailed = true');
     expect(html).toContain('시크릿이 맞지 않거나 키 목록을 불러오지 못했어요');
     expect(html).toContain('loadKeys().then(function (ok) {');
-    // 모바일 입력 글자 크기를 16px로 올려 포커스 시 자동 확대를 막는다.
-    expect(html).toContain('.key-edit .input{font-size:16px}');
-    expect(html).toContain('.composer-input{font-size:16px;height:auto;padding:2px 4px}');
+    // 뷰포트 최대 배율을 1로 고정해 포커스 자동 확대를 막고 모바일 입력 글자는 작게 쓴다.
+    expect(html).toContain('maximum-scale=1, user-scalable=no');
+    expect(html).toContain('.key-edit .input{font-size:14px}');
+    expect(html).toContain('.composer-input{font-size:14px;height:auto;padding:2px 4px}');
     expect(html).toContain('.api-body{font-size:13px;height:auto;padding:12px}');
     expect(html).toContain(
       '.key-bar,.api-bar,#modelPickerBtn{height:42px;font-size:14.5px;font-weight:600}'
