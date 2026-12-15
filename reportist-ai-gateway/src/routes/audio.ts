@@ -1,6 +1,7 @@
 // audio.ts - POST /v1/audio/speech, POST /v1/audio/transcriptions (OpenAI 표준)
 
 import { Elysia, t } from 'elysia';
+import { modelService } from '../domain/models/ModelService.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { TranscriptionResponse } from '../domain/types.ts';
 
@@ -32,6 +33,35 @@ export function segmentsToSubtitles(
 }
 
 export const audioRoute = new Elysia()
+  .get('/v1/audio/speech/models', async ({ query, set }) => {
+    const model = typeof query.model === 'string' ? query.model.trim() : '';
+    if (!model) {
+      set.status = 400;
+      return openAiError(
+        '어떤 모델의 음성 목록인지 model 쿼리가 필요해요.',
+        'invalid_request_error',
+        'model',
+        'VALIDATION_ERROR'
+      );
+    }
+    const catalog = await modelService.getSpeechVoices(model);
+    if (!catalog) {
+      set.status = 502;
+      return openAiError(
+        `모델 '${model}'의 음성 목록을 가져올 수 없어요. 모델 ID를 확인해 주세요.`,
+        'server_error',
+        'model',
+        'SPEECH_CATALOG_UNAVAILABLE'
+      );
+    }
+    return {
+      object: 'list',
+      model: catalog.model,
+      voice_type: catalog.voiceType,
+      voices: catalog.voices,
+      response_formats: catalog.responseFormats,
+    };
+  })
   .post(
     '/v1/audio/speech',
     async ({ body, set }) => {

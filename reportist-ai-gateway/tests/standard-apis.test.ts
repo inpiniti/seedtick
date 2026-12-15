@@ -3,7 +3,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { app } from '../src/app.ts';
 import { env } from '../src/config/env.ts';
-import { modelService } from '../src/domain/models/ModelService.ts';
+import { ModelService, modelService } from '../src/domain/models/ModelService.ts';
 import { ProxyService, proxyService } from '../src/domain/proxy/ProxyService.ts';
 import { segmentsToSubtitles } from '../src/routes/audio.ts';
 import { sizeToAspectRatio, toOpenAiImageResponse } from '../src/routes/images.ts';
@@ -260,9 +260,14 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
     const service = new ProxyService(undefined, [
       { provider: 'openrouter', keys: ['test-openrouter-key'] },
     ]);
-    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+    let capturedBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
       const url = String(input);
       if (url.includes('/api/v1/audio/speech')) {
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         return new Response(new Uint8Array([1, 2, 3]), {
           headers: { 'Content-Type': 'audio/mpeg', 'X-Generation-Id': 'gen-tts-1' },
         });
@@ -274,14 +279,89 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
       const result = await service.generateSpeech({
         model: 'fish-audio/s3-pro:free',
         input: '안녕하세요',
+        voice: 'some-voice-id',
         response_format: 'mp3',
       });
+      expect(capturedBody.voice).toBe('some-voice-id');
       if ('error' in result) throw new Error(result.error.message);
       expect(result.contentType).toBe('audio/mpeg');
       expect(new Uint8Array(result.body)).toEqual(new Uint8Array([1, 2, 3]));
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('getSpeechVoices parses the OpenRouter discovery enum voices', async () => {
+    const service = new ModelService();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech/models/')) {
+        return jsonResponse({
+          id: 'heygen/heygen-voice-1-turbo:free',
+          output_modalities: [
+            {
+              type: 'speech',
+              supported_parameters: {
+                voice: { type: 'enum', values: ['nadine', 'bram'] },
+                response_format: { type: 'enum', values: ['pcm'] },
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const catalog = await service.getSpeechVoices('heygen/heygen-voice-1-turbo:free');
+      expect(catalog).toEqual({
+        model: 'heygen/heygen-voice-1-turbo:free',
+        voiceType: 'enum',
+        voices: ['nadine', 'bram'],
+        responseFormats: ['pcm'],
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('getSpeechVoices treats unknown voice type as free-form string', async () => {
+    const service = new ModelService();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech/models/')) {
+        return jsonResponse({
+          id: 'fish-audio/s3-pro:free',
+          output_modalities: [
+            {
+              type: 'speech',
+              supported_parameters: {
+                voice: { type: 'unknown' },
+                response_format: { type: 'enum', values: ['mp3', 'pcm'] },
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const catalog = await service.getSpeechVoices('fish-audio/s3-pro:free');
+      expect(catalog?.voiceType).toBe('string');
+      expect(catalog?.voices).toEqual([]);
+      expect(catalog?.responseFormats).toEqual(['mp3', 'pcm']);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('getSpeechVoices returns the Gemini prebuilt voices for gemini-* models', async () => {
+    const service = new ModelService();
+    const catalog = await service.getSpeechVoices('gemini-2.5-flash-tts');
+    expect(catalog?.voiceType).toBe('enum');
+    expect(catalog?.voices).toContain('Kore');
+    expect(catalog?.voices.length).toBe(30);
   });
 
   it('transcribe returns upstream transcription JSON', async () => {
@@ -418,6 +498,39 @@ describe('Audio routes', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('GET /v1/audio/speech/models returns the voice catalog for a model', async () => {
+    const spy = spyOn(modelService, 'getSpeechVoices').mockResolvedValue({
+      model: 'heygen/heygen-voice-1-turbo:free',
+      voiceType: 'enum',
+      voices: ['bram', 'nadine'],
+      responseFormats: ['pcm'],
+    });
+
+    try {
+      const response = await app.handle(
+        new Request(
+          'http://localhost/v1/audio/speech/models?model=heygen/heygen-voice-1-turbo%3Afree',
+          { headers: authHeader() }
+        )
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(body.model).toBe('heygen/heygen-voice-1-turbo:free');
+      expect(body.voice_type).toBe('enum');
+      expect(body.voices).toEqual(['bram', 'nadine']);
+      expect(body.response_formats).toEqual(['pcm']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('GET /v1/audio/speech/models without model returns 400', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/v1/audio/speech/models', { headers: authHeader() })
+    );
+    expect(response.status).toBe(400);
   });
 
   it('POST /v1/audio/transcriptions without multipart returns 400', async () => {

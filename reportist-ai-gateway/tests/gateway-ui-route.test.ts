@@ -66,6 +66,13 @@ describe('Gateway UI route', () => {
     expect(html).toContain('function sendApiRequest()');
     expect(html).toContain('function buildApiCurl(ep)');
     expect(html).toContain('id="apiSend"');
+    // 음성 합성은 모델별 음성 목록 선택기와 오디오 재생을 갖는다.
+    expect(html).toContain('id="apiVoiceSelect"');
+    expect(html).toContain('id="apiVoiceInput"');
+    expect(html).toContain('id="voiceSelect"');
+    expect(html).toContain('function loadApiVoices(');
+    expect(html).toContain("'/v1/audio/speech/models'");
+    expect(html).toContain('URL.createObjectURL(out.blob)');
     // 엔드포인트를 바꾸면 이전 응답을 초기화하고, 진행 중이던 이전 요청의 늦은 응답은 버려야 한다.
     const selectFn = html.slice(
       html.indexOf('function selectApiEndpoint('),

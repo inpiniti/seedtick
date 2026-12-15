@@ -588,10 +588,54 @@ function buildGeminiFreeModels(now: number): FreeModelMeta[] {
   });
 }
 
+/** Gemini 직통 TTS의 미리 만들어진 음성 이름들 (OpenRouter google/*-tts 카탈로그와 동일 목록). */
+export const GEMINI_TTS_VOICES = [
+  'Zephyr',
+  'Puck',
+  'Charon',
+  'Kore',
+  'Fenrir',
+  'Leda',
+  'Orus',
+  'Aoede',
+  'Callirrhoe',
+  'Autonoe',
+  'Enceladus',
+  'Iapetus',
+  'Umbriel',
+  'Algieba',
+  'Despina',
+  'Erinome',
+  'Algenib',
+  'Rasalgethi',
+  'Laomedeia',
+  'Achernar',
+  'Alnilam',
+  'Schedar',
+  'Gacrux',
+  'Pulcherrima',
+  'Achird',
+  'Zubenelgenubi',
+  'Vindemiatrix',
+  'Sadachbia',
+  'Sadaltager',
+  'Sulafat',
+] as const;
+
+export interface SpeechVoiceCatalog {
+  model: string;
+  /** enum이면 voices 목록에서 고르고, string이면 모델이 자유 문자열 음성 ID를 받는다. */
+  voiceType: 'enum' | 'string';
+  voices: string[];
+  responseFormats: string[];
+}
+
 export class ModelService {
   private cache: FreeModelMeta[] | null = null;
   private lastFetchTime = 0;
   private readonly CACHE_TTL_MS = 2 * 60 * 1000; // 2분 캐시
+  private readonly speechVoiceCache = new Map<string, { at: number; value: SpeechVoiceCatalog }>();
+  private readonly SPEECH_VOICE_CACHE_TTL_MS = 10 * 60 * 1000; // 10분 캐시
   /** OpenRouter가 내린 모델 — 404 확인 시 캐시/폴백 목록에서 즉시 제거한다. */
   private readonly unavailableModelIds = new Set<string>();
 
@@ -607,6 +651,66 @@ export class ModelService {
 
   isModelUnavailable(modelId: string): boolean {
     return this.unavailableModelIds.has(modelId.trim());
+  }
+
+  /**
+   * TTS 모델이 쓸 수 있는 음성 목록. OpenRouter 디스커버리
+   * (GET /api/v1/audio/speech/models/{model})를 조회해 voices/response_format을 돌려준다.
+   * gemini-* 직통 모델은 Gemini 프리빌트 음성 목록을 그대로 쓴다.
+   * 조회 실패나 잘못된 model이면 null.
+   */
+  async getSpeechVoices(modelId: string): Promise<SpeechVoiceCatalog | null> {
+    const model = modelId.trim();
+    if (!model || !/^[A-Za-z0-9._\-/:]+$/.test(model)) return null;
+
+    if (model.startsWith('gemini')) {
+      return {
+        model,
+        voiceType: 'enum',
+        voices: [...GEMINI_TTS_VOICES],
+        responseFormats: ['wav'],
+      };
+    }
+
+    const cached = this.speechVoiceCache.get(model);
+    if (cached && Date.now() - cached.at < this.SPEECH_VOICE_CACHE_TTL_MS) {
+      return cached.value;
+    }
+
+    try {
+      const res = await fetch(`https://openrouter.ai/api/v1/audio/speech/models/${model}`, {
+        headers: {
+          'HTTP-Referer': 'https://reportist.kr',
+          'X-Title': 'Reportist',
+        },
+      });
+      if (!res.ok) return null;
+      const raw = (await res.json()) as {
+        output_modalities?: Array<{
+          type?: string;
+          supported_parameters?: Record<string, { type?: string; values?: unknown } | undefined>;
+        }>;
+      };
+      const speech = (raw.output_modalities ?? []).find((m) => m.type === 'speech');
+      const params = speech?.supported_parameters ?? {};
+      const enumValues = (name: string): string[] => {
+        const values = params[name]?.values;
+        return Array.isArray(values)
+          ? values.filter((v): v is string => typeof v === 'string')
+          : [];
+      };
+      const voices = enumValues('voice');
+      const value: SpeechVoiceCatalog = {
+        model,
+        voiceType: voices.length ? 'enum' : 'string',
+        voices,
+        responseFormats: enumValues('response_format'),
+      };
+      this.speechVoiceCache.set(model, { at: Date.now(), value });
+      return value;
+    } catch {
+      return null;
+    }
   }
 
   /** output_modalities 쿼리 카탈로그(speech/transcription/image)를 조회한다. 실패하면 빈 배열. */

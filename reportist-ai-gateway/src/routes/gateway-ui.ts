@@ -125,6 +125,8 @@ interface TestBody {
   reasoningEffort?: string;
   imageOutput?: boolean;
   speechOutput?: boolean;
+  voice?: string;
+  speechFormat?: string;
   transcriptionOutput?: boolean;
   audio?: { dataUrl?: string; format?: string; name?: string };
 }
@@ -476,7 +478,9 @@ export const gatewayUiRoute = new Elysia()
                 generationConfig: {
                   responseModalities: ['AUDIO'],
                   speechConfig: {
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } },
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: input.voice?.trim() || 'Kore' },
+                    },
                   },
                 },
               }),
@@ -540,7 +544,11 @@ export const gatewayUiRoute = new Elysia()
           body: JSON.stringify({
             model,
             input: promptText,
-            response_format: 'mp3',
+            ...(input.voice?.trim() ? { voice: input.voice.trim() } : {}),
+            response_format:
+              input.speechFormat === 'pcm' || input.speechFormat === 'wav'
+                ? input.speechFormat
+                : 'mp3',
             provider: { zdr: false, data_collection: 'allow' },
           }),
         });
@@ -1111,6 +1119,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span class="lbl">노력도</span>
           <div class="seg" id="effortSeg"></div>
         </div>
+        <div class="meta-row" id="voiceRow" style="display:none">
+          <span class="lbl">음성</span>
+          <select id="voiceSelect" class="input" style="flex:1;max-width:320px;min-width:160px" aria-label="음성 선택"></select>
+          <input id="voiceInput" class="input" style="display:none;flex:1;max-width:320px;min-width:160px" placeholder="음성 ID를 입력해 주세요" aria-label="음성 ID 입력" />
+        </div>
       </div>
       <div class="chat" id="chatArea">
         <div class="chat-empty" id="chatEmpty">
@@ -1183,6 +1196,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span class="badge" id="apiAuthBadge"></span>
         </div>
         <div class="api-params" id="apiParams"></div>
+        <div id="apiVoiceWrap" style="display:none">
+          <div class="api-param">
+            <label for="apiVoiceSelect">음성 <span class="kind">voice</span></label>
+            <select id="apiVoiceSelect" class="input" aria-label="음성 선택"></select>
+            <input id="apiVoiceInput" class="input" type="text" style="display:none" placeholder="음성 ID를 입력해 주세요. 비워두면 모델 기본 음성이에요" aria-label="음성 ID 입력" />
+          </div>
+          <div class="hint" id="apiVoiceHint" style="margin-top:4px"></div>
+        </div>
+        <div id="apiAudioWrap" style="display:none;margin-bottom:8px"></div>
         <div id="apiBodyWrap">
           <div class="api-subhead">
             <span>요청 본문 (JSON)</span>
@@ -1246,6 +1268,13 @@ var state = {
   selectedKey: null,
   modelId: null,
   effort: null,
+  voice: '',
+  speechFormat: undefined,
+  voiceCatalogModel: null,
+  voiceSeq: 0,
+  apiVoiceModel: null,
+  apiVoiceSeq: 0,
+  apiAudioUrl: null,
   attachments: [],
   messages: [],
   sending: false,
@@ -1563,6 +1592,7 @@ function renderModels() {
   syncModelPickerLabel();
   renderModelMeta();
   renderEffort();
+  renderVoice();
   renderAttachState();
 }
 
@@ -1585,6 +1615,7 @@ function pickModel(id) {
   syncModelPickerLabel();
   renderModelMeta();
   renderEffort();
+  renderVoice();
   renderAttachState();
   closeModelSheet();
 }
@@ -1698,6 +1729,64 @@ function renderModelMeta() {
   if (m.speedTokensPerSecond) html += '<span class="badge meta-extra">' + Math.round(m.speedTokensPerSecond) + ' tok/s</span>';
   if (m.supportsTools) html += '<span class="badge meta-extra">도구 호출</span>';
   host.innerHTML = html;
+}
+
+function isSpeechModel(m) {
+  var outputs = m && m.outputModalities && m.outputModalities.length ? m.outputModalities : ['text'];
+  return outputs.length === 1 && outputs[0] === 'speech';
+}
+
+function fetchVoiceCatalog(modelId) {
+  return api('/v1/audio/speech/models?model=' + encodeURIComponent(modelId));
+}
+
+function renderVoice() {
+  var row = el('voiceRow');
+  var select = el('voiceSelect');
+  var input = el('voiceInput');
+  var m = currentModel();
+  var provider = state.selectedKey ? state.selectedKey.provider : null;
+  if (!row || !select || !input || !isSpeechModel(m) || (provider !== 'openrouter' && provider !== 'gemini')) {
+    if (row) row.style.display = 'none';
+    return;
+  }
+  row.style.display = 'flex';
+  if (state.voiceCatalogModel === m.id) return; // 이미 이 모델 목록을 그려 둔 상태
+  var seq = ++state.voiceSeq;
+  select.innerHTML = '<option value="">음성 목록을 불러오는 중이에요…</option>';
+  select.style.display = '';
+  input.style.display = 'none';
+  fetchVoiceCatalog(m.id).then(function (cat) {
+    if (seq !== state.voiceSeq) return;
+    var cur = currentModel();
+    if (!cur || cur.id !== m.id) return;
+    state.voiceCatalogModel = m.id;
+    var formats = cat.response_formats && cat.response_formats.length ? cat.response_formats : [];
+    state.speechFormat = formats.length ? (formats.indexOf('mp3') !== -1 ? 'mp3' : formats[0]) : undefined;
+    if (cat.voice_type === 'enum' && cat.voices && cat.voices.length) {
+      if (state.voice && cat.voices.indexOf(state.voice) === -1) state.voice = '';
+      select.style.display = '';
+      input.style.display = 'none';
+      var html = '<option value="">모델 기본 음성</option>';
+      cat.voices.forEach(function (v) {
+        html += '<option value="' + esc(v) + '"' + (v === state.voice ? ' selected' : '') + '>' + esc(v) + '</option>';
+      });
+      select.innerHTML = html;
+      select.value = state.voice || '';
+    } else {
+      // 정해진 목록이 없는 모델(Fish Audio 등)은 음성 ID를 직접 입력받는다.
+      select.style.display = 'none';
+      input.style.display = '';
+      input.value = state.voice || '';
+      input.placeholder = '음성 ID (비워두면 모델 기본 음성)';
+    }
+  }).catch(function () {
+    if (seq !== state.voiceSeq) return;
+    select.style.display = 'none';
+    input.style.display = '';
+    input.value = state.voice || '';
+    input.placeholder = '음성 목록을 가져오지 못했어요. 음성 ID를 입력하거나 비워두세요';
+  });
 }
 
 function renderEffort() {
@@ -2042,6 +2131,8 @@ function sendChat() {
       reasoningEffort: state.effort || undefined,
       imageOutput: isImage,
       speechOutput: isSpeech,
+      voice: isSpeech ? (state.voice || undefined) : undefined,
+      speechFormat: isSpeech ? state.speechFormat : undefined,
       transcriptionOutput: isTranscription,
       audio: audioAttachment ? { dataUrl: audioAttachment.dataUrl, format: audioAttachment.format, name: audioAttachment.name } : undefined
     }
@@ -2261,7 +2352,8 @@ var API_ENDPOINTS = [
   { id: 'images-generations', group: 'LLM API', method: 'POST', path: '/v1/images/generations', title: '이미지 생성 (OpenAI 표준)', desc: 'OpenAI 표준 이미지 생성 API예요. size/response_format을 쓰며 기본 모델이 없어 model 명시가 필요할 수 있어요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', size: '1024x1024', n: 1, response_format: 'b64_json' } },
   { id: 'images', group: 'LLM API', method: 'POST', path: '/v1/images', title: '이미지 생성 (레거시)', desc: '텍스트→이미지 생성 API예요. 결과는 data URL로 반환돼요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', aspect_ratio: '1:1', n: 1 } },
   { id: 'messages', group: 'LLM API', method: 'POST', path: '/v1/messages', title: '메시지 (Anthropic 표준)', desc: 'Claude Messages API 표준이에요. x-api-key 또는 Bearer 인증을 받고 stream도 변환해 줘요.', auth: true, params: [], body: { model: 'gemini-3.5-flash-lite', max_tokens: 1024, messages: [{ role: 'user', content: '안녕이라고 답해줘' }], stream: false } },
-  { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
+  { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요. 음성은 아래 선택기나 본문 voice로 골라요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
+  { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)과 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
   { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
   { id: 'models', group: '공개 API', method: 'GET', path: '/v1/models', title: '모델 목록', desc: '게이트웨이가 노출하는 모델 목록을 반환해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
@@ -2341,6 +2433,110 @@ function updateApiBodyState() {
   }
 }
 
+function parseApiBody() {
+  try {
+    var parsed = JSON.parse(el('apiBody').value);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function syncApiBodyField(patch) {
+  var body = parseApiBody();
+  if (!body) return null;
+  Object.keys(patch).forEach(function (k) {
+    if (patch[k] == null || patch[k] === '') delete body[k];
+    else body[k] = patch[k];
+  });
+  el('apiBody').value = JSON.stringify(body, null, 2);
+  updateApiBodyState();
+  return body;
+}
+
+function clearApiAudio() {
+  var wrap = el('apiAudioWrap');
+  if (wrap) { wrap.innerHTML = ''; wrap.style.display = 'none'; }
+  if (state.apiAudioUrl) { URL.revokeObjectURL(state.apiAudioUrl); state.apiAudioUrl = null; }
+}
+
+function renderApiVoiceControls(cat, curVoice) {
+  var select = el('apiVoiceSelect');
+  var input = el('apiVoiceInput');
+  var hint = el('apiVoiceHint');
+  var formats = cat && cat.response_formats && cat.response_formats.length ? cat.response_formats : [];
+  if (cat && cat.voice_type === 'enum' && cat.voices && cat.voices.length) {
+    select.style.display = '';
+    input.style.display = 'none';
+    var html = '<option value="">모델 기본 음성</option>';
+    cat.voices.forEach(function (v) {
+      html += '<option value="' + esc(v) + '"' + (v === curVoice ? ' selected' : '') + '>' + esc(v) + '</option>';
+    });
+    if (curVoice && cat.voices.indexOf(curVoice) === -1) {
+      html += '<option value="' + esc(curVoice) + '" selected>' + esc(curVoice) + ' (본문에 직접 입력됨)</option>';
+    }
+    select.innerHTML = html;
+    select.value = curVoice || '';
+    hint.textContent = '이 모델의 음성 목록이에요.' + (formats.length ? ' 응답 형식은 ' + formats.join(', ') + '만 지원해요.' : '') + ' 기본값을 쓰려면 비워두세요.';
+  } else {
+    select.style.display = 'none';
+    input.style.display = '';
+    input.value = curVoice || '';
+    hint.textContent = '이 모델은 정해진 음성 목록이 없어요. 음성 ID를 직접 입력해 주세요.' + (formats.length ? ' 응답 형식은 ' + formats.join(', ') + '만 지원해요.' : '') + ' 비워두면 기본 음성이에요.';
+  }
+}
+
+function loadApiVoices(force) {
+  var wrap = el('apiVoiceWrap');
+  if (!wrap) return;
+  if (state.apiEpId !== 'audio-speech') { wrap.style.display = 'none'; return; }
+  wrap.style.display = '';
+  var body = parseApiBody();
+  var model = body && typeof body.model === 'string' ? body.model.trim() : '';
+  var hint = el('apiVoiceHint');
+  if (!model) {
+    state.apiVoiceModel = null;
+    el('apiVoiceSelect').style.display = 'none';
+    el('apiVoiceInput').style.display = '';
+    el('apiVoiceInput').value = body && typeof body.voice === 'string' ? body.voice : '';
+    hint.textContent = '본문에 model을 입력하면 그 모델의 음성 목록을 불러와요.';
+    return;
+  }
+  if (!force && state.apiVoiceModel === model) return;
+  state.apiVoiceModel = model;
+  var seq = state.apiVoiceSeq = (state.apiVoiceSeq || 0) + 1;
+  hint.textContent = '음성 목록을 불러오는 중이에요…';
+  fetchVoiceCatalog(model).then(function (cat) {
+    if (seq !== state.apiVoiceSeq || state.apiEpId !== 'audio-speech') return;
+    var cur = parseApiBody();
+    var curVoice = cur && typeof cur.voice === 'string' ? cur.voice : '';
+    var formats = cat.response_formats && cat.response_formats.length ? cat.response_formats : [];
+    var patchedFormat = false;
+    if (formats.length && (!cur || formats.indexOf(cur.response_format) === -1)) {
+      var synced = syncApiBodyField({ response_format: formats[0] });
+      patchedFormat = !!synced;
+      if (synced && typeof synced.voice === 'string') curVoice = synced.voice;
+    }
+    renderApiVoiceControls(cat, curVoice);
+    if (patchedFormat) hint.textContent += ' 본문 response_format을 지원 형식으로 맞췄어요.';
+  }).catch(function () {
+    if (seq !== state.apiVoiceSeq || state.apiEpId !== 'audio-speech') return;
+    var cur = parseApiBody();
+    el('apiVoiceSelect').style.display = 'none';
+    el('apiVoiceInput').style.display = '';
+    el('apiVoiceInput').value = cur && typeof cur.voice === 'string' ? cur.voice : '';
+    hint.textContent = '음성 목록을 가져오지 못했어요. 음성 ID를 직접 입력하거나 본문에 voice를 써 주세요.';
+  });
+}
+
+var apiVoiceTimer = null;
+function onApiBodyInput() {
+  updateApiBodyState();
+  if (state.apiEpId !== 'audio-speech') return;
+  clearTimeout(apiVoiceTimer);
+  apiVoiceTimer = setTimeout(function () { loadApiVoices(false); }, 600);
+}
+
 function resetApiResponse() {
   // 엔드포인트를 바꾸면 이전 응답을 지우고, 진행 중인 요청의 늦은 응답도 버린다.
   state.apiRequestSeq = (state.apiRequestSeq || 0) + 1;
@@ -2351,6 +2547,7 @@ function resetApiResponse() {
     sendBtn.textContent = '보내기';
   }
   el('apiResponse').textContent = '응답이 여기에 표시돼요.';
+  clearApiAudio();
   var meta = el('apiRespMeta');
   meta.textContent = '';
   meta.style.color = 'var(--muted)';
@@ -2382,6 +2579,8 @@ function selectApiEndpoint(id) {
   el('apiBodyWrap').style.display = ep.method === 'POST' ? '' : 'none';
   el('apiBody').value = ep.body ? JSON.stringify(ep.body, null, 2) : '';
   updateApiBodyState();
+  state.apiVoiceModel = null;
+  loadApiVoices(true);
   el('apiSendHint').textContent = ep.auth && !state.secret ? '인증이 필요한 엔드포인트예요. 상단에 게이트웨이 시크릿을 입력하고 저장한 뒤 보내 주세요.' : '';
   if (endpointChanged) resetApiResponse();
 }
@@ -2416,6 +2615,7 @@ function sendApiRequest() {
   sendBtn.textContent = '보내는 중…';
   el('apiRespMeta').textContent = '요청 중…';
   el('apiRespMeta').style.color = 'var(--muted)';
+  clearApiAudio();
   el('apiResponse').textContent = '요청을 보내고 있어요. 모델 호출이 포함된 엔드포인트는 시간이 걸릴 수 있어요.';
   var headers = {};
   if (state.secret) headers['Authorization'] = 'Bearer ' + state.secret;
@@ -2423,17 +2623,37 @@ function sendApiRequest() {
   var startedAt = Date.now();
   fetch(buildApiPath(ep), { method: ep.method, headers: headers, body: ep.method === 'POST' ? bodyText : undefined })
     .then(function (res) {
-      return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text }; });
+      var ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.indexOf('audio/') === 0) {
+        return res.blob().then(function (blob) { return { status: res.status, ok: res.ok, blob: blob, contentType: ct }; });
+      }
+      return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text, contentType: ct }; });
     })
     .then(function (out) {
       if (reqSeq !== state.apiRequestSeq) return;
       var ms = Date.now() - startedAt;
+      var meta = el('apiRespMeta');
+      meta.style.color = out.ok ? 'var(--green)' : 'var(--red)';
+      if (out.blob) {
+        var url = URL.createObjectURL(out.blob);
+        state.apiAudioUrl = url;
+        var wrap = el('apiAudioWrap');
+        wrap.innerHTML = '';
+        var player = document.createElement('audio');
+        player.controls = true;
+        player.src = url;
+        player.style.width = '100%';
+        wrap.appendChild(player);
+        wrap.style.display = '';
+        el('apiResponse').textContent = '오디오 응답이에요 (' + out.contentType + ' · ' + out.blob.size + '바이트). 위 플레이어로 들어보세요.';
+        meta.textContent = out.status + ' · ' + ms + 'ms · ' + out.blob.size + '바이트';
+        el('apiRespCopy').style.display = 'none';
+        return;
+      }
       var display = out.text;
       try { display = JSON.stringify(JSON.parse(out.text), null, 2); } catch (e) {}
       el('apiResponse').textContent = display || '(빈 응답)';
-      var meta = el('apiRespMeta');
       meta.textContent = out.status + ' · ' + ms + 'ms · ' + out.text.length + '자';
-      meta.style.color = out.ok ? 'var(--green)' : 'var(--red)';
       el('apiRespCopy').style.display = '';
     })
     .catch(function (e) {
@@ -2491,11 +2711,17 @@ function init() {
   el('apiSend').addEventListener('click', sendApiRequest);
   el('apiPickerBtn').addEventListener('click', openApiSheet);
   el('apiSheetScrim').addEventListener('click', closeApiSheet);
-  el('apiBody').addEventListener('input', updateApiBodyState);
+  el('apiBody').addEventListener('input', onApiBodyInput);
+  el('voiceSelect').addEventListener('change', function () { state.voice = this.value; });
+  el('voiceInput').addEventListener('input', function () { state.voice = this.value.trim(); });
+  el('apiVoiceSelect').addEventListener('change', function () { syncApiBodyField({ voice: this.value || null }); });
+  el('apiVoiceInput').addEventListener('input', function () { syncApiBodyField({ voice: this.value.trim() || null }); });
   el('apiBodyReset').addEventListener('click', function () {
     var ep = apiEpById(state.apiEpId);
     el('apiBody').value = ep.body ? JSON.stringify(ep.body, null, 2) : '';
     updateApiBodyState();
+    state.apiVoiceModel = null;
+    loadApiVoices(true);
   });
   el('apiCurl').addEventListener('click', function () {
     copyTextToClipboard(buildApiCurl(apiEpById(state.apiEpId)))
