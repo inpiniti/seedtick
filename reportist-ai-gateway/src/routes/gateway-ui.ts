@@ -761,7 +761,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 var PROVIDERS = [
   { id: 'opencode', label: 'OpenCode' },
   { id: 'openrouter', label: 'OpenRouter' },
-  { id: 'kilo', label: 'Kilo' }
+  { id: 'kilo', label: 'Kilo' },
+  { id: 'gemini', label: 'Gemini' },
+  { id: 'cline', label: 'Cline' }
 ];
 var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: '중간', high: '높음', xhigh: '아주 높음', extra: '엑스트라', max: '최대' };
 var SEND_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';

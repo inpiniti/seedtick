@@ -40,6 +40,10 @@ describe('Gateway UI route', () => {
     expect(html).toContain('키·별칭 수정하기');
     expect(html).toContain('새 API 키 (바꿀 때만 입력해 주세요)');
     expect(html).toContain('function saveKeyEdit(id)');
+    // 제공사 아코디언은 PROVIDERS 배열로 렌더링되므로 gemini/cline도 포함돼 있어야
+    // 해당 제공사 키를 UI에서 등록할 수 있다 (서버 UI_PROVIDERS와 동일 집합).
+    expect(html).toContain("{ id: 'gemini', label: 'Gemini' }");
+    expect(html).toContain("{ id: 'cline', label: 'Cline' }");
     expect(html).toContain('function copyKey(key, btn)');
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
