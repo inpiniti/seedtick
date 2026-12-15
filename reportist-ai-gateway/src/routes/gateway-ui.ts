@@ -695,6 +695,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:999px;animation:sp .7s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
 #modelPickerBtn{display:none}
+.key-bar{display:none}
+.key-scrim{display:none}
 .model-sheet{position:fixed;inset:0;z-index:60;display:none}
 .model-sheet.open{display:block}
 .model-sheet .scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
@@ -741,6 +743,14 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .meta-row::-webkit-scrollbar{display:none}
   .meta-row>*{flex-shrink:0}
   #effortRow{flex-wrap:nowrap;overflow-x:auto}
+  /* 모바일에서는 키 목록을 접힌 바 하나로 두고 누르면 바텀시트로 연다 */
+  .key-bar{display:inline-flex;width:100%;justify-content:space-between}
+  .key-bar .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  aside.side{display:none}
+  aside.side.sheet-open{display:flex;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:72dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:16px 16px 0 0}
+  .key-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
+  .meta-row .meta-extra{display:none}
+  .meta-row .mod{font-size:0;gap:0}
 }
 </style>
 </head>
@@ -764,6 +774,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <aside class="side" id="providerList"></aside>
     <main class="main">
       <div class="main-head">
+        <button id="keyPickerBtn" class="btn secondary key-bar" type="button" aria-label="키 선택하기"><span class="cur" id="keyPickerLabel">키를 선택해 주세요</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg></button>
         <div class="context-line" id="contextLine"><span style="color:var(--muted)">키 목록에서 키를 선택해 주세요</span></div>
         <div class="model-row">
           <select id="modelSelect" class="input" style="flex:1;min-width:220px"></select>
@@ -868,6 +879,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     </div>
   </section>
 </div>
+<div class="key-scrim" id="keySheetScrim"></div>
 <div class="model-sheet" id="modelSheet">
   <div class="scrim" id="modelSheetScrim"></div>
   <div class="sheet" role="dialog" aria-modal="true" aria-label="모델 선택">
@@ -1017,6 +1029,7 @@ function openKeyEdit(key) {
   state.openProviders[key.provider] = true;
   state.editingKeyId = key.id;
   renderProviders();
+  openKeySheet();
   focusEditInput(key.id);
 }
 
@@ -1143,6 +1156,7 @@ function selectKey(provider, hash, masked) {
   state.models = [];
   // 모바일에서는 키를 고르면 목록을 접어 모델·대화 영역이 보이게 한다.
   if (window.innerWidth <= 900) state.openProviders = {};
+  closeKeySheet();
   renderProviders();
   renderContext();
   renderModels();
@@ -1152,6 +1166,7 @@ function selectKey(provider, hash, masked) {
 function renderContext() {
   var host = el('contextLine');
   var key = state.selectedKey;
+  syncKeyPickerLabel(key);
   if (!key) {
     var guide = !state.secret
       ? '상단에 게이트웨이 시크릿을 입력하고 저장하면 키 목록이 나타나요'
@@ -1292,6 +1307,31 @@ function closeModelSheet() {
   if (sheet) sheet.classList.remove('open');
 }
 
+function syncKeyPickerLabel(key) {
+  var label = el('keyPickerLabel');
+  if (!label) return;
+  if (!key) {
+    label.textContent = !state.secret
+      ? '키를 선택해 주세요'
+      : state.keysLoadFailed
+        ? '키 목록을 불러오지 못했어요'
+        : '키 선택하기';
+    return;
+  }
+  label.textContent = providerLabel(key.provider) + ' · ' + keyTitle(key);
+}
+
+function openKeySheet() {
+  if (window.innerWidth > 900) return;
+  el('providerList').classList.add('sheet-open');
+  el('keySheetScrim').classList.add('show');
+}
+
+function closeKeySheet() {
+  el('providerList').classList.remove('sheet-open');
+  el('keySheetScrim').classList.remove('show');
+}
+
 function renderModelMeta() {
   var host = el('modelMeta');
   var m = currentModel();
@@ -1306,9 +1346,9 @@ function renderModelMeta() {
     var cls = k === 'image' ? 'badge blue' : k === 'audio' ? 'badge blue' : 'badge secondary';
     html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
   });
-  if (m.contextLengthFormatted) html += '<span class="badge">' + esc(m.contextLengthFormatted) + '</span>';
-  if (m.speedTokensPerSecond) html += '<span class="badge">' + Math.round(m.speedTokensPerSecond) + ' tok/s</span>';
-  if (m.supportsTools) html += '<span class="badge">도구 호출</span>';
+  if (m.contextLengthFormatted) html += '<span class="badge meta-extra">' + esc(m.contextLengthFormatted) + '</span>';
+  if (m.speedTokensPerSecond) html += '<span class="badge meta-extra">' + Math.round(m.speedTokensPerSecond) + ' tok/s</span>';
+  if (m.supportsTools) html += '<span class="badge meta-extra">도구 호출</span>';
   host.innerHTML = html;
 }
 
@@ -1934,6 +1974,8 @@ function init() {
     pickModel(this.value || null);
   });
   el('modelPickerBtn').addEventListener('click', openModelSheet);
+  el('keyPickerBtn').addEventListener('click', openKeySheet);
+  el('keySheetScrim').addEventListener('click', closeKeySheet);
   el('modelSheetScrim').addEventListener('click', closeModelSheet);
   el('modelSheetClose').addEventListener('click', closeModelSheet);
   el('modelSearch').addEventListener('input', function () {

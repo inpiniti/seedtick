@@ -88,6 +88,12 @@ describe('Gateway UI route', () => {
     expect(html).toContain('if (window.innerWidth <= 900) state.openProviders = {};');
     expect(html).toContain('.context-line .ctx-key{display:none !important}');
     expect(html).toContain('.meta-row{flex-wrap:nowrap;overflow-x:auto');
+    // 모바일에서는 키 목록을 바텀시트로 열고, 메타 보조 배지는 숨긴다.
+    expect(html).toContain('id="keyPickerBtn"');
+    expect(html).toContain('aside.side.sheet-open');
+    expect(html).toContain('function openKeySheet(');
+    expect(html).toContain('function syncKeyPickerLabel(');
+    expect(html).toContain('.meta-row .meta-extra{display:none}');
   });
 
   test('GET /gateway 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
