@@ -538,30 +538,32 @@ input[type="password"]{letter-spacing:1px}
 .tab:hover{color:var(--text)}
 .tab[aria-selected="true"]{background:#2c2c33;color:var(--text)}
 .layout{flex:1;min-height:0;display:flex}
-aside.side{width:304px;flex-shrink:0;border-right:1px solid var(--border);background:var(--panel);overflow-y:auto;overflow-x:hidden}
+aside.side{width:304px;flex-shrink:0;border-right:1px solid var(--border);background:var(--panel);display:flex;flex-direction:column;overflow:hidden}
 main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
-.acc-item{border-bottom:1px solid var(--border)}
-.acc-head{width:100%;display:flex;align-items:center;gap:8px;padding:13px 14px;background:none;border:none;cursor:pointer;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left}
+.acc-item{border-bottom:1px solid var(--border);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
+.acc-item.open{flex:1;min-height:0}
+.acc-head{width:100%;display:flex;align-items:center;gap:8px;padding:10px 14px;background:none;border:none;cursor:pointer;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left;flex-shrink:0}
 .acc-head:hover{color:var(--text);background:var(--hover)}
 .acc-head .chev{margin-left:auto;transition:transform .18s;color:var(--faint)}
 .acc-item.open .chev{transform:rotate(180deg)}
-.acc-panel{display:none;padding:2px 8px 12px}
-.acc-item.open .acc-panel{display:block}
+.acc-panel{display:none}
+.acc-item.open .acc-panel{display:block;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:2px 8px 8px}
 .badge{display:inline-flex;align-items:center;border-radius:999px;border:1px solid var(--border2);padding:1px 8px;font-size:11.5px;font-weight:600;line-height:1.6;white-space:nowrap;color:var(--muted)}
 .badge.secondary{background:var(--sel);color:var(--text);border-color:transparent}
 .badge.blue{border-color:rgba(110,168,255,.45);color:#6ea8ff;background:rgba(47,111,237,.13)}
 .badge.green{border-color:rgba(62,207,142,.4);color:var(--green);background:rgba(47,191,113,.1)}
 .badge.red{border-color:rgba(242,85,90,.45);color:#ff8f94;background:rgba(242,85,90,.1)}
-.key-row{display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;border-radius:8px;border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--text);min-height:40px}
+.key-row{display:flex;align-items:center;gap:8px;width:100%;padding:4px 9px;border-radius:7px;border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--text);min-height:30px}
 .key-row:hover{background:var(--hover)}
 .key-row.sel{background:var(--sel);border-color:var(--border2)}
-.dot{width:8px;height:8px;border-radius:999px;flex-shrink:0;background:#4a4a52}
+.dot{width:7px;height:7px;border-radius:999px;flex-shrink:0;background:#4a4a52}
 .dot.ok{background:var(--green)}
 .dot.bad{background:var(--red)}
 .key-main{min-width:0;flex:1}
-.key-alias{font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
-.key-sub{font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.add-form{margin-top:8px;border-top:1px dashed var(--border);padding:12px 6px 2px;display:flex;flex-direction:column;gap:8px}
+.key-alias{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:1.35}
+.key-sub{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.35}
+.add-form{display:none;border-top:1px dashed var(--border);padding:10px 14px 14px;flex-direction:column;gap:8px;flex-shrink:0}
+.acc-item.open .add-form{display:flex}
 .empty{color:var(--faint);font-size:13px;padding:14px 10px;text-align:center}
 .main-head{flex-shrink:0;padding:14px 20px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:10px;background:var(--panel)}
 .context-line{display:flex;align-items:center;gap:8px;font-size:13.5px;flex-wrap:wrap}
@@ -799,18 +801,22 @@ function renderProviders() {
       if (key.id) html += '<button type="button" class="btn oghost" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
       html += '</div>';
     });
+    html += '</div>';
     html += '<div class="add-form">';
     html += '<input class="input" id="alias-' + p.id + '" placeholder="키 별칭 (선택, 예: 메인 키)" />';
     html += '<input class="input" id="newkey-' + p.id + '" type="password" placeholder="' + p.label + ' API 키를 붙여넣어 주세요" />';
     html += '<button type="button" class="btn secondary" data-add-key="' + p.id + '">키 추가하기</button>';
     html += '</div>';
-    html += '</div></div>';
+    html += '</div>';
   });
   host.innerHTML = html;
   host.querySelectorAll('.acc-head').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var id = btn.getAttribute('data-provider');
-      state.openProviders[id] = !state.openProviders[id];
+      var wasOpen = !!state.openProviders[id];
+      // IDE 탐색기처럼 한 섹션만 펼친다. 펼친 섹션을 다시 누르면 모두 접힌다.
+      state.openProviders = {};
+      if (!wasOpen) state.openProviders[id] = true;
       renderProviders();
     });
   });
