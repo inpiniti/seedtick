@@ -127,6 +127,25 @@ export class KeyRotator {
     return keys !== undefined && keys.length > 0;
   }
 
+  /**
+   * Supabase에서 키 목록이 바뀌었을 때 큐를 교체한다.
+   * 살아남은 키의 기존 순환 순서는 유지하고, 새로 들어온 키는 뒤에 붙인다.
+   */
+  setKeys(provider: LLMProvider, keys: string[]): void {
+    const previous = this.queues.get(provider) ?? [];
+    const survivors = previous.filter((key) => keys.includes(key));
+    const added = keys.filter((key) => !previous.includes(key));
+    this.initialPools.set(provider, [...keys]);
+    this.queues.set(provider, [...survivors, ...added]);
+
+    const removed = previous.filter((key) => !keys.includes(key));
+    for (const apiKey of removed) {
+      const leaseKey = this.buildKey(provider, apiKey);
+      this.leases.delete(leaseKey);
+      this.activeCounts.delete(leaseKey);
+    }
+  }
+
   getAllProviders(): LLMProvider[] {
     return Array.from(this.queues.keys());
   }

@@ -15,6 +15,7 @@ export const authMiddleware = new Elysia().onBeforeHandle(
     const url = new URL(request.url);
     if (
       url.pathname === '/health' ||
+      url.pathname === '/gateway' ||
       url.pathname.startsWith('/v1/models') ||
       url.pathname.startsWith('/v1/yahoo') ||
       url.pathname.startsWith('/v1/trends')

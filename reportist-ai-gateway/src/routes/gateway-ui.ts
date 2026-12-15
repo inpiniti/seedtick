@@ -1,0 +1,1269 @@
+// gateway-ui.ts - 게이트웨이 관리 페이지(/gateway) + 키/로그/테스트 API
+// 페이지는 공개(/gateway 정확 일치만 인증 우회), 데이터 API는 전역 인증(게이트웨이 시크릿)을 요구한다.
+// 전체 키는 절대 브라우저에 내려 보내지 않는다: 목록은 마스킹만, 테스트 호출은 서버에서 키를 조회해 실행한다.
+
+import { Elysia } from 'elysia';
+import { env } from '../config/env.ts';
+import { proxyService } from '../domain/proxy/ProxyService.ts';
+import { requestLogService } from '../domain/request-log/RequestLogService.ts';
+import type { ChatMessage, LLMProvider } from '../domain/types.ts';
+
+const UI_PROVIDERS: LLMProvider[] = ['openrouter', 'kilo', 'opencode', 'cline', 'gemini'];
+
+function supabaseConfigured(): boolean {
+  return Boolean(env.supabaseUrl && env.supabaseServiceKey);
+}
+
+function sbHeaders(prefer?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    apikey: env.supabaseServiceKey,
+    Authorization: `Bearer ${env.supabaseServiceKey}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (prefer) headers.Prefer = prefer;
+  return headers;
+}
+
+function sbUrl(path: string): string {
+  return `${env.supabaseUrl.replace(/\/+$/, '')}/rest/v1/${path}`;
+}
+
+function maskKey(apiKey: string): string {
+  if (apiKey.length <= 8) return '***';
+  return `${apiKey.slice(0, 4)}…${apiKey.slice(-4)}`;
+}
+
+function hashOf(apiKey: string): string {
+  return apiKey.slice(-8);
+}
+
+interface SupabaseKeyRow {
+  id: string;
+  provider: string;
+  alias: string | null;
+  api_key: string;
+  key_hash: string;
+  enabled: boolean;
+}
+
+async function fetchSupabaseKeys(): Promise<SupabaseKeyRow[] | null> {
+  if (!supabaseConfigured()) return null;
+  try {
+    const res = await fetch(
+      sbUrl(
+        'gateway_api_keys?select=id,provider,alias,api_key,key_hash,enabled&order=provider.asc,created_at.asc'
+      ),
+      { headers: sbHeaders() }
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as SupabaseKeyRow[];
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTestKey(
+  provider: LLMProvider,
+  keyId?: string,
+  keyHash?: string
+): Promise<{ apiKey: string; alias: string | null } | null> {
+  if (provider === 'opencode' && keyHash === 'public') {
+    return { apiKey: 'public', alias: '무키(public)' };
+  }
+  if (keyId) {
+    const rows = await fetchSupabaseKeys();
+    const row = rows?.find((r) => r.id === keyId);
+    if (row) return { apiKey: row.api_key, alias: row.alias };
+  }
+  if (keyHash) {
+    const fromCache = proxyService.getKeyEntries(provider).find((entry) => entry.hash === keyHash);
+    if (fromCache) return { apiKey: fromCache.apiKey, alias: fromCache.alias };
+    const rows = await fetchSupabaseKeys();
+    const row = rows?.find((r) => r.provider === provider && r.key_hash === keyHash);
+    if (row) return { apiKey: row.api_key, alias: row.alias };
+  }
+  return null;
+}
+
+function logUiTest(
+  provider: string,
+  modelId: string,
+  apiKey: string,
+  alias: string | null,
+  status: 'success' | 'failure',
+  httpStatus: number,
+  category: string | null,
+  latencyMs: number,
+  detail?: string
+): void {
+  requestLogService.record({
+    ts: new Date().toISOString(),
+    provider,
+    modelId,
+    keyHash: apiKey ? hashOf(apiKey) : null,
+    keyAlias: alias,
+    status,
+    httpStatus,
+    category,
+    latencyMs,
+    source: 'ui-test',
+    detail: detail ? detail.replace(/\s+/g, ' ').slice(0, 300) : null,
+  });
+}
+
+interface TestBody {
+  provider?: string;
+  keyId?: string;
+  keyHash?: string;
+  model?: string;
+  messages?: ChatMessage[];
+  reasoningEffort?: string;
+  imageOutput?: boolean;
+}
+
+export const gatewayUiRoute = new Elysia()
+  .get(
+    '/gateway',
+    () => new Response(GATEWAY_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+  )
+  .get('/gateway/keys', async () => {
+    const supabaseRows = await fetchSupabaseKeys();
+    const covered = new Set<string>();
+    const keys: Array<Record<string, unknown>> = [];
+
+    if (supabaseRows) {
+      for (const row of supabaseRows) {
+        covered.add(row.provider);
+        keys.push({
+          id: row.id,
+          provider: row.provider,
+          alias: row.alias,
+          masked: maskKey(row.api_key),
+          hash: row.key_hash,
+          enabled: row.enabled,
+          source: 'supabase',
+        });
+      }
+    }
+    // Supabase에 키가 없는 제공사는 런타임(env 폴백) 키를 그대로 보여준다.
+    for (const provider of UI_PROVIDERS) {
+      if (covered.has(provider)) continue;
+      for (const entry of proxyService.getKeyEntries(provider)) {
+        keys.push({
+          id: null,
+          provider,
+          alias: entry.alias,
+          masked: maskKey(entry.apiKey),
+          hash: entry.hash,
+          enabled: true,
+          source: 'env',
+        });
+      }
+    }
+    if (env.opencodeAllowPublic) {
+      keys.push({
+        id: null,
+        provider: 'opencode',
+        alias: '무키(public)',
+        masked: 'public',
+        hash: 'public',
+        enabled: true,
+        source: 'env',
+      });
+    }
+    return { supabaseConfigured: supabaseConfigured(), keys };
+  })
+  .post('/gateway/keys', async ({ body, set }) => {
+    const input = body as { provider?: string; alias?: string; apiKey?: string };
+    const provider = input.provider as LLMProvider;
+    const apiKey = input.apiKey?.trim() ?? '';
+    if (!UI_PROVIDERS.includes(provider)) {
+      set.status = 400;
+      return { error: { message: '지원하지 않는 제공자예요. 제공자를 선택해 주세요.' } };
+    }
+    if (apiKey.length < 8) {
+      set.status = 400;
+      return { error: { message: '키가 너무 짧아요. 전체 키를 붙여넣어 주세요.' } };
+    }
+    if (!supabaseConfigured()) {
+      set.status = 503;
+      return {
+        error: {
+          message:
+            '아직 Supabase 키 저장소가 설정되지 않았어요. supabase/migration_gateway_keys_logs.sql을 SQL Editor에서 실행한 뒤 다시 시도해 주세요.',
+        },
+      };
+    }
+    const res = await fetch(sbUrl('gateway_api_keys'), {
+      method: 'POST',
+      headers: sbHeaders('return=representation'),
+      body: JSON.stringify({
+        provider,
+        alias: input.alias?.trim() ? input.alias.trim() : null,
+        api_key: apiKey,
+        key_hash: hashOf(apiKey),
+        enabled: true,
+      }),
+    });
+    if (!res.ok) {
+      set.status = 502;
+      return {
+        error: {
+          message: `키 저장에 실패했어요 (HTTP ${res.status}). 잠시 뒤 다시 시도해 주세요.`,
+        },
+      };
+    }
+    const rows = (await res.json()) as SupabaseKeyRow[];
+    await proxyService.refreshKeysNow().catch(() => undefined);
+    return { id: rows[0]?.id ?? null, masked: maskKey(apiKey), hash: hashOf(apiKey) };
+  })
+  .delete('/gateway/keys/:id', async ({ params, set }) => {
+    if (!supabaseConfigured()) {
+      set.status = 503;
+      return { error: { message: 'Supabase 키 저장소가 설정되지 않았어요.' } };
+    }
+    const res = await fetch(sbUrl(`gateway_api_keys?id=eq.${encodeURIComponent(params.id)}`), {
+      method: 'DELETE',
+      headers: sbHeaders('return=representation'),
+    });
+    if (!res.ok) {
+      set.status = 502;
+      return { error: { message: `키 삭제에 실패했어요 (HTTP ${res.status}).` } };
+    }
+    const rows = (await res.json()) as unknown[];
+    if (rows.length === 0) {
+      set.status = 404;
+      return { error: { message: '삭제할 키를 찾지 못했어요. 이미 삭제됐을 수 있어요.' } };
+    }
+    await proxyService.refreshKeysNow().catch(() => undefined);
+    return { deleted: true };
+  })
+  .get('/gateway/logs', async ({ query }) => {
+    const limit = Math.min(
+      500,
+      Math.max(1, Number.parseInt(String(query.limit ?? '100'), 10) || 100)
+    );
+    const provider =
+      typeof query.provider === 'string' && query.provider !== 'all' ? query.provider : null;
+    const status = typeof query.status === 'string' && query.status !== 'all' ? query.status : null;
+    const q = typeof query.q === 'string' && query.q.trim() ? query.q.trim().toLowerCase() : null;
+
+    if (supabaseConfigured()) {
+      try {
+        const params = new URLSearchParams({
+          select: '*',
+          order: 'ts.desc',
+          limit: String(limit),
+        });
+        if (provider) params.set('provider', `eq.${provider}`);
+        if (status) params.set('status', `eq.${status}`);
+        if (q)
+          params.set('or', `(model_id.ilike.%${q}%,key_alias.ilike.%${q}%,key_hash.ilike.%${q}%)`);
+        const res = await fetch(sbUrl(`gateway_request_logs?${params.toString()}`), {
+          headers: sbHeaders(),
+        });
+        if (res.ok) {
+          return { source: 'supabase', logs: (await res.json()) as unknown[] };
+        }
+      } catch {
+        // 아래 인메모리 폴백으로 넘어간다.
+      }
+    }
+    const logs = requestLogService
+      .listRecent(limit)
+      .filter((entry) => !provider || entry.provider === provider)
+      .filter((entry) => !status || entry.status === status)
+      .filter(
+        (entry) =>
+          !q ||
+          entry.modelId.toLowerCase().includes(q) ||
+          (entry.keyAlias ?? '').toLowerCase().includes(q) ||
+          (entry.keyHash ?? '').toLowerCase().includes(q)
+      )
+      .map((entry) => ({
+        ts: entry.ts,
+        provider: entry.provider,
+        model_id: entry.modelId,
+        key_hash: entry.keyHash,
+        key_alias: entry.keyAlias,
+        status: entry.status,
+        http_status: entry.httpStatus,
+        category: entry.category,
+        latency_ms: entry.latencyMs,
+        source: entry.source,
+        detail: entry.detail,
+      }));
+    return { source: 'memory', logs };
+  })
+  .post('/gateway/test', async ({ body, set }) => {
+    const input = (body ?? {}) as TestBody;
+    const provider = input.provider as LLMProvider;
+    const model = input.model?.trim() ?? '';
+    const messages = Array.isArray(input.messages) ? input.messages : [];
+    if (!UI_PROVIDERS.includes(provider) || !model || messages.length === 0) {
+      set.status = 400;
+      return { error: { message: '제공자, 모델, 메시지를 모두 선택해 주세요.' } };
+    }
+    const resolved = await resolveTestKey(provider, input.keyId, input.keyHash);
+    if (!resolved) {
+      set.status = 404;
+      return {
+        error: {
+          message: '선택한 키를 찾지 못했어요. 키 목록을 새로고침한 뒤 다시 선택해 주세요.',
+        },
+      };
+    }
+    const startedAt = Date.now();
+    const chatRequest: ChatMessage[] = messages;
+
+    // 이미지 생성 모델은 채팅이 아니라 Images API로 보낸다.
+    if (input.imageOutput && provider === 'openrouter') {
+      const prompt = chatRequest
+        .map((m) => {
+          if (typeof m.content === 'string') return m.content;
+          if (Array.isArray(m.content)) {
+            return (m.content as Array<Record<string, unknown>>)
+              .map((part) => (typeof part.text === 'string' ? part.text : ''))
+              .join(' ');
+          }
+          return '';
+        })
+        .join('\n')
+        .trim();
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/images', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resolved.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            prompt,
+            n: 1,
+            aspect_ratio: '1:1',
+            zdr: false,
+            data_collection: 'allow',
+          }),
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          logUiTest(
+            provider,
+            model,
+            resolved.apiKey,
+            resolved.alias,
+            'failure',
+            res.status,
+            null,
+            Date.now() - startedAt,
+            text
+          );
+          set.status = 502;
+          return {
+            error: {
+              message: `이미지 생성에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+            },
+          };
+        }
+        const raw = JSON.parse(text) as Record<string, unknown>;
+        const dataRaw = Array.isArray(raw.data) ? raw.data : [];
+        const images = dataRaw
+          .map((item) => item as Record<string, unknown>)
+          .map((item) => {
+            const mediaType = typeof item.media_type === 'string' ? item.media_type : 'image/png';
+            if (typeof item.b64_json === 'string' && item.b64_json)
+              return `data:${mediaType};base64,${item.b64_json}`;
+            if (typeof item.url === 'string') return item.url;
+            return '';
+          })
+          .filter(Boolean);
+        logUiTest(
+          provider,
+          model,
+          resolved.apiKey,
+          resolved.alias,
+          'success',
+          200,
+          null,
+          Date.now() - startedAt
+        );
+        return { images, model };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logUiTest(
+          provider,
+          model,
+          resolved.apiKey,
+          resolved.alias,
+          'failure',
+          0,
+          'network_error',
+          Date.now() - startedAt,
+          message
+        );
+        set.status = 502;
+        return {
+          error: {
+            message: `이미지 생성 중 연결이 어려워요. 조금 뒤 다시 시도해 주세요. (${message})`,
+          },
+        };
+      }
+    }
+
+    if (provider === 'opencode') {
+      if (!model.startsWith('opencode/')) {
+        set.status = 400;
+        return { error: { message: 'OpenCode 키는 opencode/ 모델만 사용할 수 있어요.' } };
+      }
+      const result = await proxyService.chat(
+        {
+          model,
+          messages: chatRequest,
+          reasoning_effort: input.reasoningEffort,
+          max_tokens: 2048,
+        },
+        resolved.apiKey
+      );
+      if ('error' in result) {
+        set.status = 502;
+        return { error: result.error };
+      }
+      return {
+        content: result.choices[0]?.message?.content ?? '',
+        model: result.model,
+        usage: result.usage,
+      };
+    }
+
+    const result = await proxyService.chatPassThrough(
+      { model, messages: chatRequest, reasoning_effort: input.reasoningEffort, max_tokens: 2048 },
+      { provider: provider as string, apiKey: resolved.apiKey, model }
+    );
+    if ('error' in result) {
+      const last = result.error.attempts?.at(-1);
+      logUiTest(
+        provider,
+        model,
+        resolved.apiKey,
+        resolved.alias,
+        'failure',
+        last?.httpStatus ?? 502,
+        last?.errorCategory ?? null,
+        Date.now() - startedAt,
+        result.error.message
+      );
+      set.status = 502;
+      return { error: result.error };
+    }
+    logUiTest(
+      provider,
+      model,
+      resolved.apiKey,
+      resolved.alias,
+      'success',
+      200,
+      null,
+      Date.now() - startedAt
+    );
+    return {
+      content: result.choices[0]?.message?.content ?? '',
+      model: result.model,
+      usage: result.usage,
+    };
+  });
+
+const GATEWAY_PAGE = `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI 게이트웨이 관리</title>
+<style>
+:root{
+  --background: hsl(0 0% 100%);
+  --foreground: hsl(240 10% 3.9%);
+  --card: hsl(0 0% 100%);
+  --muted: hsl(240 4.8% 95.9%);
+  --muted-foreground: hsl(240 3.8% 46.1%);
+  --accent: hsl(240 4.8% 95.9%);
+  --border: hsl(240 5.9% 90%);
+  --input: hsl(240 5.9% 90%);
+  --ring: hsl(240 5% 64.9%);
+  --primary: hsl(240 5.9% 10%);
+  --primary-foreground: hsl(0 0% 98%);
+  --destructive: hsl(0 84.2% 60.2%);
+  --radius: 0.5rem;
+  --blue: #3182f6;
+  --green: #03b26c;
+  --red: #f04452;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;background:#f7f9fc;color:hsl(240 10% 3.9%);font-size:15px;line-height:1.45}
+.wrap{max-width:1440px;margin:0 auto;padding:24px 24px 48px}
+header.top{display:flex;align-items:center;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+h1{font-size:22px;font-weight:700;margin:0;letter-spacing:-0.01em}
+.top .spacer{flex:1}
+.secret{display:flex;gap:8px;align-items:center}
+.input{height:40px;border-radius:calc(var(--radius) - 2px);border:1px solid var(--input);background:var(--background);padding:0 12px;font-size:14px;width:100%}
+.input:focus{outline:2px solid var(--ring);outline-offset:2px}
+.input::placeholder{color:var(--muted-foreground)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:40px;padding:0 16px;border-radius:calc(var(--radius) - 2px);border:1px solid transparent;font-size:14px;font-weight:600;cursor:pointer;transition:background .12s,transform .05s;background:var(--primary);color:var(--primary-foreground)}
+.btn:hover{opacity:.92}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.secondary{background:var(--background);color:var(--foreground);border-color:var(--border)}
+.btn.secondary:hover{background:var(--accent)}
+.btn.oghost{background:transparent;color:var(--muted-foreground);border-color:transparent;height:32px;padding:0 8px}
+.btn.oghost:hover{background:var(--accent);color:var(--foreground)}
+.btn.blue{background:var(--blue);color:#fff}
+.btn.icon{width:40px;padding:0}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:20px}
+.tab{appearance:none;background:none;border:none;border-bottom:2px solid transparent;padding:10px 14px;font-size:15px;font-weight:600;color:var(--muted-foreground);cursor:pointer;margin-bottom:-1px}
+.tab:hover{color:var(--foreground)}
+.tab[aria-selected="true"]{color:var(--foreground);border-bottom-color:var(--foreground)}
+.layout{display:flex;gap:20px;align-items:flex-start}
+aside.side{width:330px;flex-shrink:0;background:var(--card);border:1px solid var(--border);border-radius:calc(var(--radius) + 4px);overflow:hidden}
+main.main{flex:1;min-width:0;background:var(--card);border:1px solid var(--border);border-radius:calc(var(--radius) + 4px);display:flex;flex-direction:column}
+.acc-item{border-bottom:1px solid var(--border)}
+.acc-item:last-child{border-bottom:none}
+.acc-head{width:100%;display:flex;align-items:center;gap:8px;padding:16px;background:none;border:none;cursor:pointer;font-size:15px;font-weight:600;color:var(--foreground);text-align:left}
+.acc-head:hover{background:var(--accent)}
+.acc-head .chev{margin-left:auto;transition:transform .18s;color:var(--muted-foreground)}
+.acc-item.open .chev{transform:rotate(180deg)}
+.acc-panel{display:none;padding:0 12px 14px}
+.acc-item.open .acc-panel{display:block}
+.badge{display:inline-flex;align-items:center;border-radius:999px;border:1px solid var(--border);padding:1px 8px;font-size:12px;font-weight:600;line-height:1.5;white-space:nowrap}
+.badge.secondary{background:var(--muted);color:var(--foreground);border-color:transparent}
+.badge.blue{border-color:var(--blue);color:var(--blue);background:#e8f3ff}
+.badge.green{border-color:var(--green);color:var(--green);background:#e6f8f1}
+.badge.red{border-color:var(--red);color:var(--red);background:#ffeef0}
+.key-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 10px;border-radius:calc(var(--radius) - 2px);border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--foreground);min-height:44px}
+.key-row:hover{background:var(--accent)}
+.key-row.sel{background:var(--accent);border-color:var(--border);font-weight:600}
+.dot{width:9px;height:9px;border-radius:999px;flex-shrink:0;background:#c3cad4}
+.dot.ok{background:var(--green)}
+.dot.bad{background:var(--red)}
+.key-main{min-width:0;flex:1}
+.key-alias{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.key-sub{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.add-form{margin-top:10px;border-top:1px dashed var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.empty{color:var(--muted-foreground);font-size:14px;padding:12px 10px;text-align:center}
+.main-head{padding:18px 20px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:12px}
+.context-line{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}
+.model-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+select.input{appearance:none;padding-right:36px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
+.meta-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--muted-foreground);font-size:13px}
+.meta-row .mod{display:inline-flex;align-items:center;gap:4px}
+.seg{display:inline-flex;background:var(--muted);border-radius:calc(var(--radius) - 2px);padding:3px;gap:2px}
+.seg button{border:none;background:none;padding:6px 12px;border-radius:calc(var(--radius) - 4px);font-size:13px;font-weight:600;color:var(--muted-foreground);cursor:pointer;min-height:36px}
+.seg button:hover{color:var(--foreground)}
+.seg button.on{background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.seg button:disabled{opacity:.4;cursor:not-allowed}
+label.lbl{font-size:13px;font-weight:600;color:var(--muted-foreground)}
+.chat{padding:20px;display:flex;flex-direction:column;gap:14px;min-height:340px;max-height:560px;overflow-y:auto}
+.msg{display:flex;flex-direction:column;max-width:78%}
+.msg.user{align-self:flex-end;align-items:flex-end}
+.msg.assistant{align-self:flex-start;align-items:flex-start}
+.bubble{border-radius:14px;padding:12px 16px;font-size:15px;white-space:pre-wrap;word-break:break-word}
+.msg.user .bubble{background:var(--blue);color:#fff}
+.msg.assistant .bubble{background:var(--muted);color:var(--foreground)}
+.bubble img{max-width:100%;border-radius:8px;display:block}
+.chat-empty{margin:auto;text-align:center;color:var(--muted-foreground)}
+.chat-empty .big{font-size:32px;margin-bottom:8px}
+.composer{border-top:1px solid var(--border);padding:14px 20px 18px}
+.attach-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--muted);border-radius:999px;padding:6px 8px 6px 12px;font-size:13px}
+.chip button{border:none;background:none;cursor:pointer;color:var(--muted-foreground);font-size:15px;line-height:1;padding:2px 4px;border-radius:999px}
+.chip button:hover{color:var(--red)}
+.input-row{display:flex;gap:10px;align-items:flex-end}
+textarea.input{height:auto;min-height:48px;padding:12px;resize:vertical;line-height:1.45}
+.hint{font-size:12px;color:var(--muted-foreground);margin-top:8px}
+table.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-weight:600;color:var(--muted-foreground);border-bottom:1px solid var(--border);padding:10px 12px;white-space:nowrap}
+.tbl td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+.tbl tbody tr.data{cursor:pointer}
+.tbl tbody tr.data:hover{background:var(--accent)}
+.tbl .detail td{background:var(--muted);font-size:13px;color:var(--muted-foreground)}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.filters select.input{width:auto}
+.filters .input[type="search"]{width:260px}
+.check{display:inline-flex;align-items:center;gap:6px;font-size:14px;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:var(--primary);color:var(--primary-foreground);padding:12px 20px;border-radius:999px;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:all .2s;z-index:99;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.err{background:var(--destructive)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:999px;animation:sp .7s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (max-width:900px){.layout{flex-direction:column}.side{width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>AI 게이트웨이 관리</h1>
+    <div class="spacer"></div>
+    <div class="secret">
+      <input id="secretInput" class="input" type="password" placeholder="게이트웨이 시크릿을 입력해 주세요" style="width:260px" />
+      <button id="secretSave" class="btn secondary" type="button">저장하기</button>
+    </div>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button id="tabTest" class="tab" role="tab" aria-selected="true" type="button">키·모델 테스트</button>
+    <button id="tabLogs" class="tab" role="tab" aria-selected="false" type="button">요청 로그</button>
+  </div>
+
+  <section id="paneTest">
+    <div class="layout">
+      <aside class="side" id="providerList"></aside>
+      <main class="main">
+        <div class="main-head">
+          <div class="context-line" id="contextLine"><span style="color:var(--muted-foreground)">왼쪽에서 키를 선택해 주세요</span></div>
+          <div class="model-row">
+            <select id="modelSelect" class="input" style="flex:1;min-width:240px"></select>
+            <button id="modelRefresh" class="btn secondary" type="button">모델 목록 새로고침</button>
+          </div>
+          <div class="meta-row" id="modelMeta"></div>
+          <div class="meta-row" id="effortRow" style="display:none">
+            <span class="lbl">노력도</span>
+            <div class="seg" id="effortSeg"></div>
+          </div>
+        </div>
+        <div class="chat" id="chatArea">
+          <div class="chat-empty" id="chatEmpty">
+            <div class="big">💬</div>
+            <div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="attach-chips" id="attachChips"></div>
+          <div class="input-row">
+            <button id="attachBtn" class="btn secondary icon" type="button" title="첨부하기" aria-label="첨부하기">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <input id="fileInput" type="file" multiple style="display:none" />
+            <textarea id="chatInput" class="input" rows="2" placeholder="메시지를 입력해 주세요"></textarea>
+            <button id="sendBtn" class="btn blue" type="button">보내기</button>
+          </div>
+          <div class="hint" id="attachHint"></div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <section id="paneLogs" style="display:none">
+    <div class="filters">
+      <select id="logProvider" class="input">
+        <option value="all">제공자 전체</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="kilo">Kilo</option>
+        <option value="opencode">OpenCode</option>
+        <option value="gemini">Gemini</option>
+        <option value="cline">Cline</option>
+      </select>
+      <select id="logStatus" class="input">
+        <option value="all">결과 전체</option>
+        <option value="success">성공했어요</option>
+        <option value="failure">실패했어요</option>
+      </select>
+      <input id="logQuery" class="input" type="search" placeholder="모델·키 별칭·해시로 검색해요" />
+      <button id="logRefresh" class="btn secondary" type="button">새로고침</button>
+      <label class="check"><input id="logAuto" type="checkbox" /> 10초마다 자동 새로고침</label>
+      <span id="logSourceHint" style="color:var(--muted-foreground);font-size:13px"></span>
+    </div>
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:calc(var(--radius) + 4px);overflow-x:auto">
+      <table class="tbl">
+        <thead><tr><th>시각</th><th>제공자</th><th>모델</th><th>키</th><th>결과</th><th>HTTP</th><th>사유</th><th>지연</th></tr></thead>
+        <tbody id="logRows"></tbody>
+      </table>
+      <div id="logEmpty" class="empty" style="padding:28px">아직 기록된 로그가 없어요. 요청을 보내면 여기에 나타나요.</div>
+    </div>
+  </section>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+var PROVIDERS = [
+  { id: 'opencode', label: 'OpenCode' },
+  { id: 'openrouter', label: 'OpenRouter' },
+  { id: 'kilo', label: 'Kilo' }
+];
+var EFFORT_LABELS = { none: '없음', low: '낮음', medium: '중간', high: '높음', extra: '엑스트라', max: '최대' };
+var state = {
+  secret: sessionStorage.getItem('gw_secret') || '',
+  keys: [],
+  models: [],
+  matrix: {},
+  selectedKey: null,
+  modelId: null,
+  effort: null,
+  attachments: [],
+  messages: [],
+  sending: false,
+  logTimer: null,
+  openProviders: { opencode: true }
+};
+
+function el(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function toast(msg, isErr) {
+  var t = el('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(t._hide);
+  t._hide = setTimeout(function () { t.className = 'toast'; }, 3200);
+}
+function api(path, opts) {
+  opts = opts || {};
+  var headers = {};
+  if (state.secret) headers['Authorization'] = 'Bearer ' + state.secret;
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  if (opts.headers) for (var k in opts.headers) headers[k] = opts.headers[k];
+  return fetch(path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+    .then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (json) {
+        if (!res.ok) {
+          var msg = (json.error && json.error.message) || ('HTTP ' + res.status);
+          if (res.status === 401) msg = '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.';
+          var err = new Error(msg);
+          err.status = res.status;
+          err.payload = json;
+          throw err;
+        }
+        return json;
+      });
+    });
+}
+function providerLabel(id) {
+  for (var i = 0; i < PROVIDERS.length; i++) if (PROVIDERS[i].id === id) return PROVIDERS[i].label;
+  return id;
+}
+function keyStatusDot(key) {
+  var row = state.matrix[key.provider + ':' + key.hash];
+  if (!row) return 'dot';
+  return row.availableCount > 0 ? 'dot ok' : 'dot bad';
+}
+function keyTitle(key) {
+  return key.alias || key.masked;
+}
+
+function renderProviders() {
+  var host = el('providerList');
+  var html = '';
+  PROVIDERS.forEach(function (p) {
+    var keys = state.keys.filter(function (k) { return k.provider === p.id; });
+    var open = !!state.openProviders[p.id];
+    html += '<div class="acc-item' + (open ? ' open' : '') + '">';
+    html += '<button type="button" class="acc-head" data-provider="' + p.id + '"><span>' + p.label + '</span>';
+    html += '<span class="badge secondary">' + keys.length + '개</span>';
+    html += '<svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></button>';
+    html += '<div class="acc-panel">';
+    if (keys.length === 0) {
+      html += '<div class="empty">아직 등록한 키가 없어요.<br/>아래에서 키를 추가해 주세요.</div>';
+    }
+    keys.forEach(function (key) {
+      var sel = state.selectedKey && state.selectedKey.provider === key.provider && state.selectedKey.hash === key.hash && state.selectedKey.masked === key.masked;
+      html += '<div style="display:flex;align-items:center;gap:4px">';
+      html += '<button type="button" class="key-row' + (sel ? ' sel' : '') + '" data-key-provider="' + key.provider + '" data-key-hash="' + esc(key.hash) + '" data-key-masked="' + esc(key.masked) + '">';
+      html += '<span class="' + keyStatusDot(key) + '"></span>';
+      html += '<span class="key-main"><span class="key-alias">' + esc(keyTitle(key)) + '</span><br/><span class="key-sub">' + esc(key.masked) + (key.source === 'env' ? ' · 서버 환경변수' : '') + '</span></span>';
+      html += '</button>';
+      if (key.id) html += '<button type="button" class="btn oghost" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
+      html += '</div>';
+    });
+    html += '<div class="add-form">';
+    html += '<input class="input" id="alias-' + p.id + '" placeholder="키 별칭 (선택, 예: 메인 키)" />';
+    html += '<input class="input" id="newkey-' + p.id + '" type="password" placeholder="' + p.label + ' API 키를 붙여넣어 주세요" />';
+    html += '<button type="button" class="btn secondary" data-add-key="' + p.id + '">키 추가하기</button>';
+    html += '</div>';
+    html += '</div></div>';
+  });
+  host.innerHTML = html;
+  host.querySelectorAll('.acc-head').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-provider');
+      state.openProviders[id] = !state.openProviders[id];
+      renderProviders();
+    });
+  });
+  host.querySelectorAll('[data-key-provider]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      selectKey(btn.getAttribute('data-key-provider'), btn.getAttribute('data-key-hash'), btn.getAttribute('data-key-masked'));
+    });
+  });
+  host.querySelectorAll('[data-del-key]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      deleteKey(btn.getAttribute('data-del-key'));
+    });
+  });
+  host.querySelectorAll('[data-add-key]').forEach(function (btn) {
+    btn.addEventListener('click', function () { addKey(btn.getAttribute('data-add-key')); });
+  });
+}
+
+function findKey(provider, hash, masked) {
+  for (var i = 0; i < state.keys.length; i++) {
+    var k = state.keys[i];
+    if (k.provider === provider && k.hash === hash && k.masked === masked) return k;
+  }
+  return null;
+}
+
+function selectKey(provider, hash, masked) {
+  state.selectedKey = findKey(provider, hash, masked);
+  state.modelId = null;
+  state.effort = null;
+  renderProviders();
+  renderContext();
+  renderModels();
+}
+
+function renderContext() {
+  var host = el('contextLine');
+  var key = state.selectedKey;
+  if (!key) {
+    host.innerHTML = '<span style="color:var(--muted-foreground)">왼쪽에서 키를 선택해 주세요</span>';
+    return;
+  }
+  host.innerHTML =
+    '<span class="badge secondary">' + esc(providerLabel(key.provider)) + '</span>' +
+    '<strong>' + esc(keyTitle(key)) + '</strong>' +
+    '<span style="color:var(--muted-foreground)">' + esc(key.masked) + '</span>' +
+    (key.source === 'env' ? '<span class="badge">서버 환경변수 키</span>' : '');
+}
+
+function modelsForProvider(provider) {
+  if (provider === 'opencode') return state.models.filter(function (m) { return m.id.indexOf('opencode/') === 0; });
+  return state.models.filter(function (m) { return m.id.indexOf('opencode/') !== 0; });
+}
+function currentModel() {
+  for (var i = 0; i < state.models.length; i++) if (state.models[i].id === state.modelId) return state.models[i];
+  return null;
+}
+
+function modalityIcon(kind) {
+  var s = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+  if (kind === 'text') return '<svg ' + s + '><path d="M5 5h14"/><path d="M12 5v14"/></svg>';
+  if (kind === 'image') return '<svg ' + s + '><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m3 17 5-4 4 3 3-2 6 5"/></svg>';
+  if (kind === 'audio') return '<svg ' + s + '><rect x="9" y="3" width="6" height="10" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+  if (kind === 'video') return '<svg ' + s + '><rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>';
+  return '<svg ' + s + '><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>';
+}
+function modalityLabel(kind) {
+  return { text: '텍스트', image: '이미지', audio: '오디오', video: '영상', file: '파일' }[kind] || kind;
+}
+
+function renderModels() {
+  var select = el('modelSelect');
+  var key = state.selectedKey;
+  var list = key ? modelsForProvider(key.provider) : [];
+  var html = '';
+  if (!key) {
+    html = '<option value="">모델을 보려면 먼저 키를 선택해 주세요</option>';
+  } else if (list.length === 0) {
+    html = '<option value="">선택할 수 있는 모델이 없어요</option>';
+  } else {
+    list.forEach(function (m) {
+      var out = (m.outputModalities && m.outputModalities[0]) || 'text';
+      html += '<option value="' + esc(m.id) + '">' + esc(m.name || m.id) + ' · ' + modalityLabel(out) + ' 출력</option>';
+    });
+  }
+  select.innerHTML = html;
+  if (!state.modelId || !list.some(function (m) { return m.id === state.modelId; })) {
+    state.modelId = list.length ? list[0].id : null;
+  }
+  if (state.modelId) select.value = state.modelId;
+  renderModelMeta();
+  renderEffort();
+  renderAttachState();
+}
+
+function renderModelMeta() {
+  var host = el('modelMeta');
+  var m = currentModel();
+  if (!m) { host.innerHTML = ''; return; }
+  var inputs = m.inputModalities && m.inputModalities.length ? m.inputModalities : ['text'];
+  var outputs = m.outputModalities && m.outputModalities.length ? m.outputModalities : ['text'];
+  var html = '';
+  html += '<span>입력</span>';
+  inputs.forEach(function (k) { html += '<span class="mod" title="' + modalityLabel(k) + ' 입력">' + modalityIcon(k) + modalityLabel(k) + '</span>'; });
+  html += '<span style="margin-left:8px">출력</span>';
+  outputs.forEach(function (k) {
+    var cls = k === 'image' ? 'badge blue' : k === 'audio' ? 'badge blue' : 'badge secondary';
+    html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
+  });
+  if (m.contextLengthFormatted) html += '<span class="badge">' + esc(m.contextLengthFormatted) + '</span>';
+  if (m.speedTokensPerSecond) html += '<span class="badge">' + Math.round(m.speedTokensPerSecond) + ' tok/s</span>';
+  if (m.supportsTools) html += '<span class="badge">도구 호출</span>';
+  host.innerHTML = html;
+}
+
+function renderEffort() {
+  var row = el('effortRow');
+  var seg = el('effortSeg');
+  var m = currentModel();
+  if (!m || m.supportsReasoning === false) { row.style.display = 'none'; return; }
+  var efforts = m.supportedEfforts && m.supportedEfforts.length ? m.supportedEfforts : ['none', 'low', 'medium', 'high'];
+  if (!state.effort || efforts.indexOf(state.effort) === -1) {
+    state.effort = efforts.indexOf('none') !== -1 ? 'none' : efforts[0];
+  }
+  row.style.display = 'flex';
+  seg.innerHTML = efforts.map(function (e) {
+    return '<button type="button" data-effort="' + esc(e) + '" class="' + (state.effort === e ? 'on' : '') + '">' + esc(EFFORT_LABELS[e] || e) + '</button>';
+  }).join('');
+  seg.querySelectorAll('[data-effort]').forEach(function (btn) {
+    btn.addEventListener('click', function () { state.effort = btn.getAttribute('data-effort'); renderEffort(); });
+  });
+}
+
+function attachKinds() {
+  var m = currentModel();
+  if (!m) return ['text'];
+  return m.inputModalities && m.inputModalities.length ? m.inputModalities : ['text'];
+}
+function renderAttachState() {
+  var btn = el('attachBtn');
+  var hint = el('attachHint');
+  var kinds = attachKinds();
+  var attachable = kinds.filter(function (k) { return k !== 'text'; });
+  if (!state.selectedKey) {
+    btn.disabled = true; hint.textContent = '키를 선택하면 첨부 가능 여부를 알려드려요.';
+  } else if (attachable.length === 0) {
+    btn.disabled = true; hint.textContent = '선택한 모델은 텍스트만 입력받아요.';
+  } else {
+    btn.disabled = false;
+    hint.textContent = '첨부할 수 있어요: ' + attachable.map(modalityLabel).join(', ') + ' (텍스트 파일은 내용으로 넣어드려요)';
+  }
+  renderAttachChips();
+}
+function renderAttachChips() {
+  var host = el('attachChips');
+  host.innerHTML = state.attachments.map(function (a, i) {
+    return '<span class="chip">' + esc(a.name) + '<button type="button" data-att-idx="' + i + '" aria-label="첨부 제거">✕</button></span>';
+  }).join('');
+  host.querySelectorAll('[data-att-idx]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      state.attachments.splice(Number(btn.getAttribute('data-att-idx')), 1);
+      renderAttachChips();
+    });
+  });
+}
+
+function readFileAs(part) {
+  return function () {
+    if (part.kind === 'text') {
+      return part.file.text().then(function (text) {
+        return { kind: 'text', name: part.name, text: text };
+      });
+    }
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve({ kind: part.kind, name: part.name, format: part.format, dataUrl: String(reader.result || '') }); };
+      reader.onerror = function () { reject(new Error('파일을 읽지 못했어요')); };
+      reader.readAsDataURL(part.file);
+    });
+  };
+}
+
+function onFilesPicked(fileList) {
+  var kinds = attachKinds();
+  var jobs = [];
+  Array.prototype.forEach.call(fileList, function (file) {
+    var type = file.type || '';
+    var ext = (file.name.split('.').pop() || '').toLowerCase();
+    var isText = type.indexOf('text/') === 0 || ['txt', 'md', 'json', 'csv', 'log'].indexOf(ext) !== -1;
+    if (type.indexOf('image/') === 0 && kinds.indexOf('image') !== -1) {
+      if (file.size > 8 * 1024 * 1024) { toast(file.name + '은(는) 너무 커요. 8MB 이하로 보내 주세요.', true); return; }
+      jobs.push(readFileAs({ kind: 'image', name: file.name, file: file }));
+    } else if (type.indexOf('audio/') === 0 && kinds.indexOf('audio') !== -1) {
+      jobs.push(readFileAs({ kind: 'audio', name: file.name, format: ext || 'mp3', file: file }));
+    } else if (type.indexOf('video/') === 0 && kinds.indexOf('video') !== -1) {
+      jobs.push(readFileAs({ kind: 'video', name: file.name, file: file }));
+    } else if (isText) {
+      jobs.push(readFileAs({ kind: 'text', name: file.name, file: file }));
+    } else {
+      toast(file.name + '은(는) 이 모델이 입력받을 수 없는 형식이에요.', true);
+    }
+  });
+  Promise.all(jobs.map(function (job) { return job(); })).then(function (items) {
+    state.attachments.push.apply(state.attachments, items);
+    renderAttachChips();
+  }).catch(function (e) { toast(e.message, true); });
+}
+
+function appendMessage(role, content, images) {
+  var area = el('chatArea');
+  var empty = el('chatEmpty');
+  if (empty) empty.remove();
+  var wrap = document.createElement('div');
+  wrap.className = 'msg ' + role;
+  var bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  if (typeof content === 'string') bubble.textContent = content;
+  if (images && images.length) {
+    images.forEach(function (url) {
+      var img = document.createElement('img');
+      img.src = url;
+      img.alt = '생성된 이미지';
+      bubble.appendChild(img);
+    });
+  }
+  wrap.appendChild(bubble);
+  area.appendChild(wrap);
+  area.scrollTop = area.scrollHeight;
+  return bubble;
+}
+
+function buildUserContent(text) {
+  var parts = [];
+  var textExtra = '';
+  state.attachments.forEach(function (a) {
+    if (a.kind === 'text') textExtra += '\\n\\n[파일: ' + a.name + ']\\n' + a.text;
+    else if (a.kind === 'image') parts.push({ type: 'image_url', image_url: { url: a.dataUrl } });
+    else if (a.kind === 'audio') parts.push({ type: 'input_audio', input_audio: { data: a.dataUrl.replace(/^data:[^,]+,/, ''), format: a.format || 'mp3' } });
+    else if (a.kind === 'video') parts.push({ type: 'video_url', video_url: { url: a.dataUrl } });
+  });
+  var fullText = text + textExtra;
+  if (parts.length === 0) return fullText;
+  if (fullText.trim()) parts.push({ type: 'text', text: fullText });
+  return parts;
+}
+
+function sendChat() {
+  if (state.sending) return;
+  var key = state.selectedKey;
+  var model = currentModel();
+  var text = el('chatInput').value.trim();
+  if (!key) { toast('왼쪽에서 먼저 키를 선택해 주세요.', true); return; }
+  if (!model) { toast('선택할 수 있는 모델이 없어요. 모델 목록을 새로고침해 주세요.', true); return; }
+  var outputs = model.outputModalities && model.outputModalities.length ? model.outputModalities : ['text'];
+  var isImage = outputs.length === 1 && outputs[0] === 'image';
+  if (!text && state.attachments.length === 0) { toast('보낼 메시지를 입력해 주세요.', true); return; }
+
+  var userContent = buildUserContent(text);
+  appendMessage('user', text || '(첨부 파일)');
+  state.messages.push({ role: 'user', content: userContent });
+
+  var btn = el('sendBtn');
+  state.sending = true;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> 보내는 중이에요';
+  var pending = appendMessage('assistant', '답변을 기다리는 중이에요…');
+
+  api('/gateway/test', {
+    method: 'POST',
+    body: {
+      provider: key.provider,
+      keyId: key.id || undefined,
+      keyHash: key.hash,
+      model: model.id,
+      messages: state.messages,
+      reasoningEffort: state.effort || undefined,
+      imageOutput: isImage
+    }
+  }).then(function (res) {
+    if (res.images && res.images.length) {
+      pending.textContent = '';
+      res.images.forEach(function (url) {
+        var img = document.createElement('img');
+        img.src = url; img.alt = '생성된 이미지';
+        pending.appendChild(img);
+      });
+      state.messages.push({ role: 'assistant', content: '(이미지를 만들었어요)' });
+    } else {
+      var content = res.content || '(빈 응답이에요)';
+      pending.textContent = content;
+      state.messages.push({ role: 'assistant', content: content });
+    }
+  }).catch(function (e) {
+    pending.textContent = '요청에 실패했어요. ' + e.message;
+    state.messages.pop();
+  }).then(function () {
+    state.sending = false;
+    btn.disabled = false;
+    btn.textContent = '보내기';
+    state.attachments = [];
+    el('chatInput').value = '';
+    renderAttachChips();
+  });
+}
+
+function loadKeys() {
+  return api('/gateway/keys').then(function (res) {
+    state.keys = res.keys || [];
+    if (!res.supabaseConfigured) {
+      toast('Supabase 키 저장소가 아직 없어요. 서버 환경변수 키로 보여드려요.', false);
+    }
+    if (!state.selectedKey && state.keys.length) {
+      var first = state.keys[0];
+      state.selectedKey = first;
+    } else if (state.selectedKey) {
+      var found = findKey(state.selectedKey.provider, state.selectedKey.hash, state.selectedKey.masked);
+      state.selectedKey = found || state.keys[0] || null;
+    }
+    renderProviders();
+    renderContext();
+    renderModels();
+  }).catch(function (e) { toast(e.message, true); });
+}
+
+function loadMatrix() {
+  return fetch('/v1/models/key-matrix').then(function (r) { return r.json(); }).then(function (json) {
+    state.matrix = {};
+    (json.providers || []).forEach(function (block) {
+      (block.rows || []).forEach(function (row) {
+        state.matrix[row.provider + ':' + row.keyHash] = row;
+      });
+    });
+    renderProviders();
+  }).catch(function () { /* 상태 조회 실패는 조용히 넘어가요 */ });
+}
+
+function loadModels(forceRefresh) {
+  var path = forceRefresh ? '/v1/models?refresh=1' : '/v1/models';
+  return fetch(path).then(function (r) { return r.json(); }).then(function (json) {
+    state.models = (json.data || []).filter(function (m) { return m.id; });
+    renderModels();
+  }).catch(function () { toast('모델 목록을 불러오지 못했어요. 새로고침해 주세요.', true); });
+}
+
+function addKey(provider) {
+  var aliasEl = el('alias-' + provider);
+  var keyEl = el('newkey-' + provider);
+  var apiKey = keyEl.value.trim();
+  if (!apiKey) { toast('API 키를 붙여넣어 주세요.', true); return; }
+  api('/gateway/keys', { method: 'POST', body: { provider: provider, alias: aliasEl.value.trim() || undefined, apiKey: apiKey } })
+    .then(function () {
+      keyEl.value = ''; aliasEl.value = '';
+      toast('키를 저장했어요');
+      return loadKeys().then(function () { return loadMatrix(); });
+    })
+    .catch(function (e) { toast(e.message, true); });
+}
+
+function deleteKey(id) {
+  if (!confirm('이 키를 삭제할까요?')) return;
+  api('/gateway/keys/' + encodeURIComponent(id), { method: 'DELETE' })
+    .then(function () {
+      toast('키를 삭제했어요');
+      return loadKeys().then(function () { return loadMatrix(); });
+    })
+    .catch(function (e) { toast(e.message, true); });
+}
+
+function fmtTime(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso || '');
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+function fmtLatency(ms) {
+  if (ms == null) return '-';
+  if (ms < 1000) return ms + 'ms';
+  return (ms / 1000).toFixed(1) + '초';
+}
+
+var expandedLog = null;
+function loadLogs() {
+  var provider = el('logProvider').value;
+  var status = el('logStatus').value;
+  var q = el('logQuery').value.trim();
+  var params = '?limit=150&provider=' + encodeURIComponent(provider) + '&status=' + encodeURIComponent(status) + (q ? '&q=' + encodeURIComponent(q) : '');
+  api('/gateway/logs' + params).then(function (res) {
+    var logs = res.logs || [];
+    el('logSourceHint').textContent = res.source === 'supabase' ? 'Supabase에 저장된 로그예요' : '최근 요청만 메모리에서 보여드려요 (이 서버 인스턴스 기준)';
+    el('logEmpty').style.display = logs.length ? 'none' : 'block';
+    var html = '';
+    logs.forEach(function (log, idx) {
+      var ok = log.status === 'success';
+      var aliasText = log.key_alias || (log.key_hash ? '…' + log.key_hash : '-');
+      html += '<tr class="data" data-log-idx="' + idx + '">';
+      html += '<td style="white-space:nowrap">' + esc(fmtTime(log.ts)) + '</td>';
+      html += '<td>' + esc(providerLabel(log.provider || '')) + '</td>';
+      html += '<td>' + esc(log.model_id || '-') + '</td>';
+      html += '<td>' + esc(aliasText) + '</td>';
+      html += '<td><span class="badge ' + (ok ? 'green' : 'red') + '">' + (ok ? '성공' : '실패') + '</span></td>';
+      html += '<td>' + (log.http_status == null ? '-' : esc(log.http_status)) + '</td>';
+      html += '<td>' + esc(log.category || '-') + '</td>';
+      html += '<td style="white-space:nowrap">' + esc(fmtLatency(log.latency_ms)) + '</td>';
+      html += '</tr>';
+      if (expandedLog === idx) {
+        html += '<tr class="detail"><td colspan="8">';
+        html += '제공자: ' + esc(log.provider || '-') + ' · 모델: ' + esc(log.model_id || '-') + ' · 출처: ' + esc(log.source || '-') + ' · 키 해시: ' + esc(log.key_hash || '-');
+        if (log.detail) html += '<br/>상세: ' + esc(log.detail);
+        html += '</td></tr>';
+      }
+    });
+    el('logRows').innerHTML = html;
+    el('logRows').querySelectorAll('[data-log-idx]').forEach(function (row) {
+      row.addEventListener('click', function () {
+        var idx = Number(row.getAttribute('data-log-idx'));
+        expandedLog = expandedLog === idx ? null : idx;
+        loadLogs();
+      });
+    });
+  }).catch(function (e) { toast(e.message, true); });
+}
+
+function setTab(tab) {
+  var isTest = tab === 'test';
+  el('tabTest').setAttribute('aria-selected', isTest ? 'true' : 'false');
+  el('tabLogs').setAttribute('aria-selected', isTest ? 'false' : 'true');
+  el('paneTest').style.display = isTest ? 'block' : 'none';
+  el('paneLogs').style.display = isTest ? 'none' : 'block';
+  if (!isTest) {
+    loadLogs();
+    if (state.logTimer) { clearInterval(state.logTimer); state.logTimer = null; }
+    if (el('logAuto').checked) {
+      state.logTimer = setInterval(loadLogs, 10000);
+    }
+  } else if (state.logTimer) {
+    clearInterval(state.logTimer);
+    state.logTimer = null;
+  }
+}
+
+function init() {
+  if (state.secret) el('secretInput').value = state.secret;
+  el('secretSave').addEventListener('click', function () {
+    state.secret = el('secretInput').value.trim();
+    sessionStorage.setItem('gw_secret', state.secret);
+    toast('시크릿을 저장했어요');
+    loadKeys();
+  });
+  el('tabTest').addEventListener('click', function () { setTab('test'); });
+  el('tabLogs').addEventListener('click', function () { setTab('logs'); });
+  el('modelSelect').addEventListener('change', function () {
+    state.modelId = this.value || null;
+    renderModelMeta();
+    renderEffort();
+    renderAttachState();
+  });
+  el('modelRefresh').addEventListener('click', function () {
+    loadModels(true).then(function () { toast('최신 모델 목록을 불러왔어요'); });
+  });
+  el('attachBtn').addEventListener('click', function () { el('fileInput').click(); });
+  el('fileInput').addEventListener('change', function () {
+    onFilesPicked(this.files);
+    this.value = '';
+  });
+  el('sendBtn').addEventListener('click', sendChat);
+  el('chatInput').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+  });
+  el('logRefresh').addEventListener('click', loadLogs);
+  el('logProvider').addEventListener('change', loadLogs);
+  el('logStatus').addEventListener('change', loadLogs);
+  el('logQuery').addEventListener('input', loadLogs);
+  el('logAuto').addEventListener('change', function () { setTab(el('paneLogs').style.display === 'none' ? 'test' : 'logs'); });
+
+  loadModels(false).then(function () { return loadKeys(); }).then(function () { return loadMatrix(); });
+}
+init();
+</script>
+</body>
+</html>`;

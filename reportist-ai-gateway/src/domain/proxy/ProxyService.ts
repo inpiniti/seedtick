@@ -6,7 +6,9 @@ import { CooldownManager } from '../key-rotator/CooldownManager.ts';
 import { ErrorClassifier } from '../key-rotator/ErrorClassifier.ts';
 import { KeyRotator } from '../key-rotator/KeyRotator.ts';
 import { QuotaManager } from '../key-rotator/QuotaManager.ts';
+import { type StoredKeyEntry, SupabaseKeyStore } from '../key-rotator/SupabaseKeyStore.ts';
 import { modelService } from '../models/ModelService.ts';
+import { requestLogService } from '../request-log/RequestLogService.ts';
 import type {
   ChatMessage,
   ChatRequest,
@@ -87,8 +89,10 @@ export class ProxyService {
   private readonly quota: QuotaManager;
   private readonly errorLogger: ErrorLogService;
   private readonly adapters: Map<LLMProvider, ILLMAdapter>;
+  // Supabase 키 스토어 (env 폴백 포함). 런타임에 키 목록이 바뀌면 refreshKeyPools가 큐/슬롯을 교체한다.
+  private readonly keyStore: SupabaseKeyStore;
   // 교차(Interleaving) 통합 슬롯 풀
-  private readonly slots: KeySlot[];
+  private slots: KeySlot[];
   private slotIndex = 0;
   private opencodeIndex = 0;
   private geminiIndex = 0;
@@ -103,14 +107,24 @@ export class ProxyService {
     customProviders?: Array<{ provider: LLMProvider; keys: string[] }>
   ) {
     this.errorLogger = errorLogger ?? errorLogService;
-    this.rotator = new KeyRotator(
-      customProviders ?? [
+    // 커스텀 제공사(테스트)가 주어지면 Supabase 갱신을 끄고 그 풀을 그대로 쓴다.
+    this.keyStore = new SupabaseKeyStore({
+      enabled: customProviders ? false : undefined,
+      fallback: customProviders ?? [
         { provider: 'openrouter', keys: env.openrouterKeys },
         { provider: 'kilo', keys: env.kiloKeys },
+        { provider: 'cline', keys: env.clineKeys },
         { provider: 'gemini', keys: env.geminiKeys },
-        { provider: 'opencode', keys: this.getOpenCodeKeys() },
-      ]
-    );
+        { provider: 'opencode', keys: env.opencodeKeys },
+      ],
+    });
+    this.rotator = new KeyRotator([
+      { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
+      { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
+      { provider: 'cline', keys: this.keyStore.getKeys('cline') },
+      { provider: 'gemini', keys: this.keyStore.getKeys('gemini') },
+      { provider: 'opencode', keys: this.getOpenCodeKeys() },
+    ]);
 
     this.cooldown = new CooldownManager();
     this.classifier = new ErrorClassifier();
@@ -127,8 +141,8 @@ export class ProxyService {
     customProviders?: Array<{ provider: LLMProvider; keys: string[] }>
   ): KeySlot[] {
     const providers: Array<{ provider: LLMProvider; keys: string[] }> = customProviders ?? [
-      { provider: 'openrouter', keys: env.openrouterKeys },
-      { provider: 'kilo', keys: env.kiloKeys },
+      { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
+      { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
     ];
     const filtered = providers.filter((p) => p.keys.length > 0);
 
@@ -238,12 +252,13 @@ export class ProxyService {
   }
 
   private initializeAdapters(): void {
-    // OpenRouter (Primary)
+    // 어댑터는 호출 시점에 키를 받으므로(Supabase 갱신 포함) 전부 미리 만들어 둔다.
+    // 키가 없는 제공사는 호출 루프가 빈 풀을 보고 자연히 건너뜐다.
     this.adapters.set(
       'openrouter',
       new OpenAICompatAdapter({
         baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
-        apiKeys: env.openrouterKeys,
+        apiKeys: this.keyStore.getKeys('openrouter'),
         defaultHeaders: {
           'HTTP-Referer': 'https://reportist.kr',
           'X-Title': 'Reportist',
@@ -252,30 +267,24 @@ export class ProxyService {
       })
     );
 
-    // Cline (Optional)
-    if (env.clineKeys.length > 0) {
-      this.adapters.set(
-        'cline',
-        new OpenAICompatAdapter({
-          baseUrl: 'https://api.cline.bot/api/v1/chat/completions',
-          apiKeys: env.clineKeys,
-        })
-      );
-    }
+    this.adapters.set(
+      'cline',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://api.cline.bot/api/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('cline'),
+      })
+    );
 
-    // Kilo (Optional)
-    if (env.kiloKeys.length > 0) {
-      this.adapters.set(
-        'kilo',
-        new OpenAICompatAdapter({
-          baseUrl: 'https://api.kilo.ai/api/gateway/chat/completions',
-          apiKeys: env.kiloKeys,
-        })
-      );
-    }
+    this.adapters.set(
+      'kilo',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://api.kilo.ai/api/gateway/chat/completions',
+        apiKeys: this.keyStore.getKeys('kilo'),
+      })
+    );
 
     // OpenCode 무료 모델 브릿지 (Vercel → Analyzer → Bun 사이드카)
-    if (isOpenCodeAvailable()) {
+    if (isOpenCodeAvailable() || this.keyStore.getKeys('opencode').length > 0) {
       this.adapters.set(
         'opencode',
         new OpenAICompatAdapter({
@@ -289,17 +298,14 @@ export class ProxyService {
       );
     }
 
-    // Gemini (Optional)
-    if (env.geminiKeys.length > 0) {
-      this.adapters.set(
-        'gemini',
-        new GeminiAdapter({
-          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/',
-          apiKeys: env.geminiKeys,
-          queryAuth: true,
-        })
-      );
-    }
+    this.adapters.set(
+      'gemini',
+      new GeminiAdapter({
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/',
+        apiKeys: this.keyStore.getKeys('gemini'),
+        queryAuth: true,
+      })
+    );
   }
 
   async initialize(): Promise<void> {
@@ -325,12 +331,45 @@ export class ProxyService {
 
   private getOpenCodeKeys(keyOverride?: string): string[] {
     if (keyOverride?.trim()) return [keyOverride.trim()];
-    if (!isOpenCodeAvailable()) return [];
-    const keys = [...env.opencodeKeys];
+    if (!isOpenCodeAvailable() && this.keyStore.getKeys('opencode').length === 0) return [];
+    const keys = [...this.keyStore.getKeys('opencode')];
     if (env.opencodeAllowPublic && !keys.includes(OPENCODE_PUBLIC_KEY)) {
       keys.push(OPENCODE_PUBLIC_KEY);
     }
     return [...new Set(keys)];
+  }
+
+  /** Supabase 키 캐시를 갱신하고 바뀐 제공사의 큐/슬롯 풀을 교체한다. */
+  private applyKeyPools(): void {
+    for (const provider of this.keyStore.getProviders()) {
+      this.rotator.setKeys(
+        provider,
+        provider === 'opencode' ? this.getOpenCodeKeys() : this.keyStore.getKeys(provider)
+      );
+    }
+    this.slots = this.buildInterleavedSlots();
+    this.slotIndex = 0;
+  }
+
+  /** 요청 진입 시 백그라운드로 키 캐시를 점검한다 (TTL이 지나면 Supabase 재조회). */
+  private refreshKeyPoolsInBackground(): void {
+    void this.keyStore
+      .refreshIfStale()
+      .then((changed) => {
+        if (changed) this.applyKeyPools();
+      })
+      .catch(() => undefined);
+  }
+
+  /** UI가 키를 등록/삭제한 직후 즉시 반영하기 위한 강제 갱신. */
+  async refreshKeysNow(): Promise<void> {
+    const changed = await this.keyStore.refresh();
+    if (changed) this.applyKeyPools();
+  }
+
+  /** UI/디버그용 키 메타데이터 (마스킹은 호출 측에서 한다). */
+  getKeyEntries(provider: LLMProvider): StoredKeyEntry[] {
+    return this.keyStore.getEntries(provider);
   }
 
   /** 등록된 sk- 키를 먼저 라운드로빈하고, 무키('public') 폴백은 항상 마지막 슬롯으로 둔다. */
@@ -497,6 +536,57 @@ export class ProxyService {
     this.cooldown.clearModelBlock(provider, modelId);
   }
 
+  /** 실패한 attempt를 요청 로그에 기록한다 (UI 로그 탭 + Supabase 적재). */
+  private logAttempt(
+    source: string,
+    provider: LLMProvider,
+    modelId: string,
+    apiKey: string,
+    httpStatus: number,
+    category: ErrorCategory | string,
+    latencyMs: number | null,
+    detail?: string
+  ): void {
+    const hash = apiKey ? apiKey.slice(-8) : null;
+    requestLogService.record({
+      ts: new Date().toISOString(),
+      provider,
+      modelId,
+      keyHash: hash,
+      keyAlias: hash ? this.keyStore.getAlias(provider, hash) : null,
+      status: 'failure',
+      httpStatus,
+      category,
+      latencyMs,
+      source,
+      detail: detail ? detail.replace(/\s+/g, ' ').slice(0, 300) : null,
+    });
+  }
+
+  /** 성공한 attempt를 요청 로그에 기록한다. */
+  private logSuccess(
+    source: string,
+    provider: LLMProvider,
+    modelId: string,
+    apiKey: string,
+    latencyMs: number | null
+  ): void {
+    const hash = apiKey ? apiKey.slice(-8) : null;
+    requestLogService.record({
+      ts: new Date().toISOString(),
+      provider,
+      modelId,
+      keyHash: hash,
+      keyAlias: hash ? this.keyStore.getAlias(provider, hash) : null,
+      status: 'success',
+      httpStatus: 200,
+      category: null,
+      latencyMs,
+      source,
+      detail: null,
+    });
+  }
+
   /**
    * opencode 실패를 다른 제공사 경로와 동일하게 카테고리별로 처리한다.
    * - 'next-key': 다음 sk- 키를 마저 시도한다 (실패 키만 짧게 차단된 상태).
@@ -566,6 +656,7 @@ export class ProxyService {
         attemptedKeys += 1;
         this.rotator.acquireKey('opencode', key);
         try {
+          const attemptStartedAt = Date.now();
           const result = await this.callWithColdStartRetry(
             adapter,
             request,
@@ -579,6 +670,7 @@ export class ProxyService {
             deadlineMs === undefined
           );
           if (result.ok && result.response) {
+            this.logSuccess('chat', 'opencode', targetModel, key, Date.now() - attemptStartedAt);
             this.rehabilitate('opencode', targetModel, key);
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
               this.opencodeIndex = (index + 1) % configuredCount;
@@ -586,6 +678,16 @@ export class ProxyService {
             return result.response;
           }
           const category = this.classifier.classify(result.status, result.errorBody);
+          this.logAttempt(
+            'chat',
+            'opencode',
+            targetModel,
+            key,
+            result.status,
+            category,
+            Date.now() - attemptStartedAt,
+            result.errorBody
+          );
           attempts.push({
             provider: 'opencode',
             modelId: targetModel,
@@ -637,8 +739,16 @@ export class ProxyService {
         attemptedKeys += 1;
         this.rotator.acquireKey('opencode', key);
         try {
+          const attemptStartedAt = Date.now();
           const result = await adapter.callStream(request, targetModel, key, 180_000);
           if (result.ok && result.stream) {
+            this.logSuccess(
+              'chat-stream',
+              'opencode',
+              targetModel,
+              key,
+              Date.now() - attemptStartedAt
+            );
             this.rehabilitate('opencode', targetModel, key);
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
               this.opencodeIndex = (index + 1) % configuredCount;
@@ -646,6 +756,16 @@ export class ProxyService {
             return { ok: true, stream: result.stream };
           }
           const category = this.classifier.classify(result.status, result.errorBody);
+          this.logAttempt(
+            'chat-stream',
+            'opencode',
+            targetModel,
+            key,
+            result.status,
+            category,
+            Date.now() - attemptStartedAt,
+            result.errorBody
+          );
           attempts.push({
             provider: 'opencode',
             modelId: targetModel,
@@ -722,6 +842,16 @@ export class ProxyService {
       errorSnippet: `출력 언어 가드 거부: ${snippet}`,
       attemptedAt: new Date().toISOString(),
     });
+    this.logAttempt(
+      'chat',
+      provider,
+      modelId,
+      apiKey,
+      200,
+      'invalid_output_language',
+      null,
+      snippet
+    );
     console.warn(
       `[Gateway] 기대 언어와 다른 문자 감지 → ${provider}:${modelId} 응답 거부, 다음 후보로 전환`
     );
@@ -738,6 +868,7 @@ export class ProxyService {
       deadlineMs?: number;
     }
   ): Promise<ChatResponse | GatewayError> {
+    this.refreshKeyPoolsInBackground();
     const attempts: GatewayAttempt[] = [];
     const signal = options?.signal;
     const deadlineMs = options?.deadlineMs ?? 60_000;
@@ -864,6 +995,7 @@ export class ProxyService {
 
           this.rotator.acquireKey(provider, key);
           try {
+            const attemptStartedAt = Date.now();
             const result = await this.callWithColdStartRetry(
               adapter,
               modelRequest,
@@ -881,6 +1013,7 @@ export class ProxyService {
                 !enforceLanguageGuard ||
                 isExpectedLanguageOutput(result.response, outputLanguage)
               ) {
+                this.logSuccess('chat', provider, targetModel, key, Date.now() - attemptStartedAt);
                 this.rehabilitate(provider, targetModel, key);
                 console.info(`[Gateway] Success: [${provider}] ${targetModel} (키: ${keyMasked})`);
                 return result.response;
@@ -890,6 +1023,16 @@ export class ProxyService {
             }
 
             const category = this.classifier.classify(result.status, result.errorBody);
+            this.logAttempt(
+              'chat',
+              provider,
+              targetModel,
+              key,
+              result.status,
+              category,
+              Date.now() - attemptStartedAt,
+              result.errorBody
+            );
             attempts.push({
               provider,
               modelId: targetModel,
@@ -984,19 +1127,21 @@ export class ProxyService {
     // 2. Gemini 직통 또는 통합 풀 소진 시 Gemini 폴백
     // 텍스트 전용 요청에서는 멀티모달 Gemini로 새지 않도록 폴백을 건너뛴다.
     const geminiAdapter = this.adapters.get('gemini');
-    if (!options?.textOnlyModels && geminiAdapter && env.geminiKeys.length > 0) {
+    const geminiKeys = this.keyStore.getKeys('gemini');
+    if (!options?.textOnlyModels && geminiAdapter && geminiKeys.length > 0) {
       const geminiModel = isGeminiDirectRequest
         ? request.model?.trim() || 'gemini-3.5-flash-lite'
         : 'gemini-3.5-flash-lite';
       for (const { key: apiKey, index } of this.orderKeysForUse(
         'gemini',
-        env.geminiKeys,
+        geminiKeys,
         this.geminiIndex
       )) {
         if (this.cooldown.isModelBlocked('gemini', geminiModel)) break;
         if (this.cooldown.isCoolingDown('gemini', geminiModel, apiKey)) continue;
         this.rotator.acquireKey('gemini', apiKey);
         try {
+          const attemptStartedAt = Date.now();
           const result = await this.callWithColdStartRetry(
             geminiAdapter,
             request,
@@ -1006,12 +1151,23 @@ export class ProxyService {
             attempts
           );
           if (result.ok && result.response) {
+            this.logSuccess('chat', 'gemini', geminiModel, apiKey, Date.now() - attemptStartedAt);
             this.rehabilitate('gemini', geminiModel, apiKey);
-            this.geminiIndex = (index + 1) % env.geminiKeys.length;
+            this.geminiIndex = (index + 1) % geminiKeys.length;
             console.info(`[Gateway] Fallback success: [gemini] ${geminiModel}`);
             return result.response;
           }
           const category = this.classifier.classify(result.status, result.errorBody);
+          this.logAttempt(
+            'chat',
+            'gemini',
+            geminiModel,
+            apiKey,
+            result.status,
+            category,
+            Date.now() - attemptStartedAt,
+            result.errorBody
+          );
           attempts.push({
             provider: 'gemini',
             modelId: geminiModel,
@@ -1021,7 +1177,7 @@ export class ProxyService {
             errorSnippet: result.errorBody.slice(0, 200),
             attemptedAt: new Date().toISOString(),
           });
-          await this.handleError(category, 'gemini', geminiModel, apiKey, env.geminiKeys, {
+          await this.handleError(category, 'gemini', geminiModel, apiKey, geminiKeys, {
             header: result.resetAt,
             errorBody: result.errorBody,
           });
@@ -1081,6 +1237,7 @@ export class ProxyService {
     request: ChatRequest,
     opencodeKeyOverride?: string
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
+    this.refreshKeyPoolsInBackground();
     const attempts: GatewayAttempt[] = [];
     const directModel = request.model?.trim();
     if (directModel?.startsWith('opencode/')) {
@@ -1137,8 +1294,16 @@ export class ProxyService {
 
           this.rotator.acquireKey(provider, key);
           try {
+            const attemptStartedAt = Date.now();
             const result = await adapter.callStream(modelRequest, targetModel, key, 120_000);
             if (result.ok && result.stream) {
+              this.logSuccess(
+                'chat-stream',
+                provider,
+                targetModel,
+                key,
+                Date.now() - attemptStartedAt
+              );
               this.rehabilitate(provider, targetModel, key);
               console.info(
                 `[Gateway] Stream success: [${provider}] ${targetModel} (키: ${keyMasked})`
@@ -1147,6 +1312,16 @@ export class ProxyService {
             }
 
             const category = this.classifier.classify(result.status, result.errorBody);
+            this.logAttempt(
+              'chat-stream',
+              provider,
+              targetModel,
+              key,
+              result.status,
+              category,
+              Date.now() - attemptStartedAt,
+              result.errorBody
+            );
             attempts.push({
               provider,
               modelId: targetModel,
@@ -1224,27 +1399,46 @@ export class ProxyService {
 
     // 2. Gemini 직통 또는 통합 풀 소진 시 Gemini 폴백
     const geminiAdapter = this.adapters.get('gemini');
-    if (geminiAdapter?.callStream && env.geminiKeys.length > 0) {
+    const geminiKeys = this.keyStore.getKeys('gemini');
+    if (geminiAdapter?.callStream && geminiKeys.length > 0) {
       const geminiModel = isGeminiDirectRequest
         ? request.model?.trim() || 'gemini-3.5-flash-lite'
         : 'gemini-3.5-flash-lite';
       for (const { key: apiKey, index } of this.orderKeysForUse(
         'gemini',
-        env.geminiKeys,
+        geminiKeys,
         this.geminiIndex
       )) {
         if (this.cooldown.isModelBlocked('gemini', geminiModel)) break;
         if (this.cooldown.isCoolingDown('gemini', geminiModel, apiKey)) continue;
         this.rotator.acquireKey('gemini', apiKey);
         try {
+          const attemptStartedAt = Date.now();
           const result = await geminiAdapter.callStream(request, geminiModel, apiKey, 120_000);
           if (result.ok && result.stream) {
+            this.logSuccess(
+              'chat-stream',
+              'gemini',
+              geminiModel,
+              apiKey,
+              Date.now() - attemptStartedAt
+            );
             this.rehabilitate('gemini', geminiModel, apiKey);
-            this.geminiIndex = (index + 1) % env.geminiKeys.length;
+            this.geminiIndex = (index + 1) % geminiKeys.length;
             console.info(`[Gateway] Stream fallback success: [gemini] ${geminiModel}`);
             return { ok: true, stream: result.stream };
           }
           const category = this.classifier.classify(result.status, result.errorBody);
+          this.logAttempt(
+            'chat-stream',
+            'gemini',
+            geminiModel,
+            apiKey,
+            result.status,
+            category,
+            Date.now() - attemptStartedAt,
+            result.errorBody
+          );
           attempts.push({
             provider: 'gemini',
             modelId: geminiModel,
@@ -1254,7 +1448,7 @@ export class ProxyService {
             errorSnippet: result.errorBody.slice(0, 200),
             attemptedAt: new Date().toISOString(),
           });
-          await this.handleError(category, 'gemini', geminiModel, apiKey, env.geminiKeys, {
+          await this.handleError(category, 'gemini', geminiModel, apiKey, geminiKeys, {
             header: result.resetAt,
             errorBody: result.errorBody,
           });
@@ -1299,7 +1493,7 @@ export class ProxyService {
       requiredInputs: ['text'],
     });
     const model = request.model?.trim() || autoModel?.id || 'recraft/recraft-v4.1-flash-v2:free';
-    const keys = env.openrouterKeys;
+    const keys = this.keyStore.getKeys('openrouter');
     const attempts: GatewayAttempt[] = [];
 
     if (keys.length === 0) {
@@ -1321,13 +1515,25 @@ export class ProxyService {
       if (this.cooldown.isCoolingDown('openrouter', model, apiKey)) continue;
 
       try {
+        const attemptStartedAt = Date.now();
         const result = await this.callImageApi(request, model, apiKey, 120_000);
         if (result.ok && result.response) {
+          this.logSuccess('images', 'openrouter', model, apiKey, Date.now() - attemptStartedAt);
           console.info(`[Gateway] Image success: [openrouter] ${model} (키: ${keyMasked})`);
           return result.response;
         }
 
         const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'images',
+          'openrouter',
+          model,
+          apiKey,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
         attempts.push({
           provider: 'openrouter',
           modelId: model,
@@ -1354,6 +1560,7 @@ export class ProxyService {
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        this.logAttempt('images', 'openrouter', model, apiKey, 0, 'network_error', null, msg);
         attempts.push({
           provider: 'openrouter',
           modelId: model,
@@ -1524,6 +1731,16 @@ export class ProxyService {
         attemptedAt: new Date().toISOString(),
       };
       attempts.push(retryAttempt);
+      this.logAttempt(
+        'chat',
+        provider,
+        modelId,
+        apiKey,
+        result.status,
+        'unknown',
+        null,
+        `Cold start retry: ${result.errorBody}`
+      );
 
       result = await adapter.call(request, modelId, apiKey, callTimeoutMs, signal);
 
@@ -1878,6 +2095,11 @@ export class ProxyService {
           'HTTP-Referer': 'https://reportist.kr',
           'X-Title': 'Reportist',
         };
+        break;
+      case 'kilo':
+        // UI 테스트 채팅의 Kilo 키 직접 호출용 (BYOK 패스스루)
+        baseUrl = baseUrl || 'https://api.kilo.ai/api/gateway/chat/completions';
+        resolvedModel = resolvedModel || 'inclusionai/ling-3.0-flash-fin:free';
         break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';

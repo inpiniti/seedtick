@@ -7,6 +7,7 @@ import { chatRoute } from './routes/chat.ts';
 import { debugRoute } from './routes/debug.ts';
 import { decisionsRoute } from './routes/decisions.ts';
 import { discussionsRoute } from './routes/discussions.ts';
+import { gatewayUiRoute } from './routes/gateway-ui.ts';
 import { healthRoute } from './routes/health.ts';
 import { imagesRoute } from './routes/images.ts';
 import { modelsRoute } from './routes/models.ts';
@@ -63,4 +64,5 @@ export const app = new Elysia()
   .use(trendsRoute)
   .use(stockStageRoute)
   .use(swingRoute)
-  .use(debugRoute);
+  .use(debugRoute)
+  .use(gatewayUiRoute);
