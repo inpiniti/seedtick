@@ -138,7 +138,10 @@ describe('ProviderModelCatalog - Kilo', () => {
         })) as unknown as typeof fetch
     );
     const models = await catalog.listModels('kilo');
-    expect(models.map((m) => m.id)).toEqual(['meta/muse-ember-1.1:free', 'scaledown/toolcall:free']);
+    expect(models.map((m) => m.id)).toEqual([
+      'meta/muse-ember-1.1:free',
+      'scaledown/toolcall:free',
+    ]);
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
     expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
