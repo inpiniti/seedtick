@@ -5,16 +5,10 @@ import { authMiddleware } from './middleware/auth.ts';
 import { errorHandler } from './middleware/error-handler.ts';
 import { chatRoute } from './routes/chat.ts';
 import { debugRoute } from './routes/debug.ts';
-import { decisionsRoute } from './routes/decisions.ts';
-import { discussionsRoute } from './routes/discussions.ts';
 import { gatewayUiRoute } from './routes/gateway-ui.ts';
 import { healthRoute } from './routes/health.ts';
 import { imagesRoute } from './routes/images.ts';
 import { modelsRoute } from './routes/models.ts';
-import { stockStageRoute } from './routes/stock-stage.ts';
-import { swingRoute } from './routes/swing.ts';
-import { trendsRoute } from './routes/trends.ts';
-import { yahooRoute } from './routes/yahoo.ts';
 
 const ALLOWED_HEADERS = [
   'Content-Type',
@@ -58,11 +52,5 @@ export const app = new Elysia()
   .use(modelsRoute)
   .use(imagesRoute)
   .use(chatRoute)
-  .use(discussionsRoute)
-  .use(decisionsRoute)
-  .use(yahooRoute)
-  .use(trendsRoute)
-  .use(stockStageRoute)
-  .use(swingRoute)
   .use(debugRoute)
   .use(gatewayUiRoute);

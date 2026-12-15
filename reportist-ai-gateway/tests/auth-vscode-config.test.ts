@@ -48,6 +48,26 @@ const resetModelCache = () => {
 };
 
 describe('전역 인증 미들웨어', () => {
+  it('게이트웨이 성격이 아닌 라우트(주식·트렌드·토론·의사결정)는 제거돼 404를 반환한다', async () => {
+    for (const path of [
+      '/v1/swing/specialists',
+      '/v1/stock-stage/specialists',
+      '/v1/trends',
+      '/v1/yahoo/quote-summary/AAPL',
+    ]) {
+      const response = await app.handle(new Request(`http://localhost${path}`));
+      expect(response.status).toBe(404);
+    }
+    const discussions = await app.handle(
+      new Request('http://localhost/v1/discussions/prepare', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ topic: '테스트 주제입니다' }),
+      })
+    );
+    expect(discussions.status).toBe(404);
+  });
+
   it('공개 모델 엔드포인트는 인증 없이 접근할 수 있다', async () => {
     const response = await app.handle(new Request('http://localhost/v1/models'));
     expect(response.status).toBe(200);
