@@ -153,11 +153,13 @@ export class GeminiAdapter implements ILLMAdapter {
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const url = `${this.baseUrl}${modelId}:generateContent?key=${apiKey}`;
+      const url = `${this.baseUrl}${modelId}:generateContent`;
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          // 키는 쿼리 대신 헤더로 보낸다 (URL이 로그에 남아도 키가 노출되지 않게).
+          'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(geminiRequest),
         signal: controller.signal,
@@ -224,12 +226,13 @@ export class GeminiAdapter implements ILLMAdapter {
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const url = `${this.baseUrl}${modelId}:streamGenerateContent?alt=sse&key=${apiKey}`;
+      const url = `${this.baseUrl}${modelId}:streamGenerateContent?alt=sse`;
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
+          'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(geminiRequest),
         signal: controller.signal,

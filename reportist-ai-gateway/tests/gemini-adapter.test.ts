@@ -1,5 +1,6 @@
 // gemini-adapter.test.ts - GeminiAdapter 스트리밍 변환 및 에러 처리 테스트
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { ProxyService } from '../src/domain/proxy/ProxyService.ts';
 import { GeminiAdapter } from '../src/domain/proxy/adapters/GeminiAdapter.ts';
 
 describe('GeminiAdapter.callStream', () => {
@@ -29,8 +30,13 @@ describe('GeminiAdapter.callStream', () => {
     });
 
     let requestedUrl = '';
-    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
+    let requestedHeaders: Record<string, string> = {};
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
       requestedUrl = String(input);
+      requestedHeaders = (init?.headers as Record<string, string>) ?? {};
       return new Response(geminiSse, {
         status: 200,
         headers: { 'Content-Type': 'text/event-stream' },
@@ -49,9 +55,9 @@ describe('GeminiAdapter.callStream', () => {
       'gm-key'
     );
 
-    expect(requestedUrl).toContain(
-      'gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=gm-key'
-    );
+    expect(requestedUrl).toContain('gemini-3.5-flash-lite:streamGenerateContent?alt=sse');
+    expect(requestedUrl).not.toContain('key=gm-key');
+    expect(requestedHeaders['x-goog-api-key']).toBe('gm-key');
     expect(result.ok).toBe(true);
     expect(result.stream).toBeDefined();
     const sseText = await new Response(result.stream).text();
@@ -61,6 +67,62 @@ describe('GeminiAdapter.callStream', () => {
     expect(sseText).toContain('"content":"하세요"');
     expect(sseText).toContain('"finish_reason":"stop"');
     expect(sseText).toContain('data: [DONE]');
+  });
+
+  it('chatPassThrough gemini 경로는 네이티브 generateContent로 호출하고 확장 필드를 보내지 않는다', async () => {
+    // 회귀 테스트: 관리 UI 키 테스트가 OpenAI 호환 엔드포인트로 reasoning/data_collection/zdr을
+    // 보내 Google이 400(Unknown name)을 반환하던 문제를 막는다.
+    let requestedUrl = '';
+    let requestedHeaders: Record<string, string> = {};
+    let capturedBody: Record<string, unknown> = {};
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      requestedUrl = String(input);
+      requestedHeaders = (init?.headers as Record<string, string>) ?? {};
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: { role: 'model', parts: [{ text: '안녕하세요' }] },
+              finishReason: 'STOP',
+              index: 0,
+            },
+          ],
+          usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch);
+
+    const service = new ProxyService();
+    const result = await service.chatPassThrough(
+      {
+        model: 'gemini-3.5-flash-lite',
+        messages: [{ role: 'user', content: '안녕' }],
+        reasoning_effort: 'low',
+        zdr: false,
+        data_collection: 'allow',
+      },
+      { provider: 'gemini', apiKey: 'gm-passthrough-key', model: 'gemini-3.5-flash-lite' }
+    );
+
+    expect(requestedUrl).toContain(
+      'generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+    );
+    expect(requestedUrl).not.toContain('/openai/chat/completions');
+    expect(requestedHeaders['x-goog-api-key']).toBe('gm-passthrough-key');
+    const bodyText = JSON.stringify(capturedBody);
+    expect(bodyText).not.toContain('"reasoning"');
+    expect(bodyText).not.toContain('reasoning_effort');
+    expect(bodyText).not.toContain('data_collection');
+    expect(bodyText).not.toContain('"zdr"');
+    expect('error' in result).toBe(false);
+    if (!('error' in result)) {
+      expect(result.choices[0]?.message.content).toBe('안녕하세요');
+    }
   });
 
   it('HTTP 429 응답은 스트림을 시작하지 않고 실패를 반환한다', async () => {

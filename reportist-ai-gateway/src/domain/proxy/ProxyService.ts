@@ -2068,6 +2068,21 @@ export class ProxyService {
     let baseUrl = this.sanitizeCustomBaseUrl(config.baseUrl?.trim());
     let resolvedModel = config.model?.trim();
 
+    // Gemini 기본 경로는 OpenAI 호환 엔드포인트 대신 네이티브 어댑터를 쓴다.
+    // 호환 엔드포인트는 reasoning/data_collection/zdr 같은 OpenAI 확장 필드를
+    // Unknown name 에러(400)로 거부하는데, 어댑터가 effort가 있을 때 이들을 본문에 넣는다.
+    // 사용자가 baseUrl을 직접 지정한 경우에만 기존 호환 어댑터로 보낸다.
+    if ((rawProvider === 'gemini' || rawProvider === 'google') && !baseUrl) {
+      return {
+        adapter: new GeminiAdapter({
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/',
+          apiKeys: [config.apiKey],
+        }),
+        model: resolvedModel || 'gemini-3.5-flash-lite',
+        provider: 'gemini',
+      };
+    }
+
     if (rawProvider === 'claude' || rawProvider === 'anthropic') {
       return {
         adapter: new AnthropicAdapter({
