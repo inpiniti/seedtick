@@ -4,6 +4,7 @@
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
+import { speechLanguageOptionForModel } from '../domain/models/ModelService.ts';
 import {
   type CatalogProvider,
   providerModelCatalog,
@@ -126,6 +127,7 @@ interface TestBody {
   imageOutput?: boolean;
   speechOutput?: boolean;
   voice?: string;
+  language?: string;
   speechFormat?: string;
   transcriptionOutput?: boolean;
   audio?: { dataUrl?: string; format?: string; name?: string };
@@ -558,6 +560,8 @@ export const gatewayUiRoute = new Elysia()
             model,
           };
         }
+        const languageOption = speechLanguageOptionForModel(model);
+        const language = input.language?.trim();
         const res = await fetch('https://openrouter.ai/api/v1/audio/speech', {
           method: 'POST',
           headers: {
@@ -572,7 +576,13 @@ export const gatewayUiRoute = new Elysia()
               input.speechFormat === 'pcm' || input.speechFormat === 'wav'
                 ? input.speechFormat
                 : 'mp3',
-            provider: { zdr: false, data_collection: 'allow' },
+            provider: {
+              zdr: false,
+              data_collection: 'allow',
+              ...(languageOption && language
+                ? { options: { [languageOption.provider]: { [languageOption.field]: language } } }
+                : {}),
+            },
           }),
         });
         if (!res.ok) {
@@ -1150,6 +1160,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span class="lbl">음성</span>
           <select id="voiceSelect" class="input" style="flex:1;max-width:320px;min-width:160px" aria-label="음성 선택"></select>
           <input id="voiceInput" class="input" style="display:none;flex:1;max-width:320px;min-width:160px" placeholder="음성 ID를 입력해 주세요" aria-label="음성 ID 입력" />
+          <span class="lbl" id="langLbl" style="display:none">언어</span>
+          <select id="langSelect" class="input" style="display:none;flex:1;max-width:200px;min-width:140px" aria-label="언어 선택"></select>
         </div>
       </div>
       <div class="chat" id="chatArea">
@@ -1229,6 +1241,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
             <select id="apiVoiceSelect" class="input" aria-label="음성 선택"></select>
             <input id="apiVoiceInput" class="input" type="text" style="display:none" placeholder="음성 ID를 입력해 주세요. 비워두면 모델 기본 음성이에요" aria-label="음성 ID 입력" />
           </div>
+          <div class="api-param" id="apiLangRow" style="display:none;margin-top:8px">
+            <label for="apiLangSelect">언어 <span class="kind">language</span></label>
+            <select id="apiLangSelect" class="input" aria-label="언어 선택"></select>
+          </div>
           <div class="hint" id="apiVoiceHint" style="margin-top:4px"></div>
         </div>
         <div id="apiAudioWrap" style="display:none;margin-bottom:8px"></div>
@@ -1280,6 +1296,30 @@ var PROVIDERS = [
   { id: 'cline', label: 'Cline' }
 ];
 var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: '중간', high: '높음', xhigh: '아주 높음', extra: '엑스트라', max: '최대' };
+// 언어 옵션은 디스커버리가 아직 목록을 발행하지 않아 공통 BCP 47 코드를 쓴다.
+var LANGUAGE_OPTIONS = [
+  ['en', '영어'], ['ko', '한국어'], ['ja', '일본어'], ['zh', '중국어'], ['es', '스페인어'],
+  ['fr', '프랑스어'], ['de', '독일어'], ['it', '이탈리아어'], ['pt', '포르투갈어'], ['ru', '러시아어'],
+  ['hi', '힌디어'], ['ar', '아랍어'], ['nl', '네덜란드어'], ['pl', '폴란드어'], ['tr', '터키어'],
+  ['id', '인도네시아어'], ['th', '태국어'], ['vi', '베트남어'], ['uk', '우크라이나어'], ['sv', '스웨덴어']
+];
+function languageOptionsHtml(current, fromCatalog) {
+  var codes = [];
+  LANGUAGE_OPTIONS.forEach(function (pair) { codes.push(pair[0]); });
+  (fromCatalog || []).forEach(function (code) { if (codes.indexOf(code) === -1) codes.push(code); });
+  var html = '<option value="">자동 감지</option>';
+  codes.forEach(function (code) {
+    var label = code;
+    for (var i = 0; i < LANGUAGE_OPTIONS.length; i++) {
+      if (LANGUAGE_OPTIONS[i][0] === code) { label = LANGUAGE_OPTIONS[i][1] + ' (' + code + ')'; break; }
+    }
+    html += '<option value="' + esc(code) + '"' + (code === current ? ' selected' : '') + '>' + esc(label) + '</option>';
+  });
+  if (current && codes.indexOf(current) === -1) {
+    html += '<option value="' + esc(current) + '" selected>' + esc(current) + ' (직접 입력됨)</option>';
+  }
+  return html;
+}
 var SEND_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 var COPY_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 var CHECK_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
@@ -1296,6 +1336,7 @@ var state = {
   modelId: null,
   effort: null,
   voice: '',
+  language: '',
   speechFormat: undefined,
   voiceCatalogModel: null,
   voiceSeq: 0,
@@ -1771,6 +1812,8 @@ function renderVoice() {
   var row = el('voiceRow');
   var select = el('voiceSelect');
   var input = el('voiceInput');
+  var langSelect = el('langSelect');
+  var langLbl = el('langLbl');
   var m = currentModel();
   var provider = state.selectedKey ? state.selectedKey.provider : null;
   if (!row || !select || !input || !isSpeechModel(m) || (provider !== 'openrouter' && provider !== 'gemini')) {
@@ -1790,6 +1833,23 @@ function renderVoice() {
     state.voiceCatalogModel = m.id;
     var formats = cat.response_formats && cat.response_formats.length ? cat.response_formats : [];
     state.speechFormat = formats.length ? (formats.indexOf('mp3') !== -1 ? 'mp3' : formats[0]) : undefined;
+    if (langSelect && langLbl) {
+      if (cat.language_option) {
+        var known = cat.languages && cat.languages.length ? cat.languages : [];
+        var langKnown = state.language === '';
+        LANGUAGE_OPTIONS.forEach(function (pair) { if (pair[0] === state.language) langKnown = true; });
+        if (known.indexOf(state.language) !== -1) langKnown = true;
+        if (!langKnown) state.language = '';
+        langSelect.innerHTML = languageOptionsHtml(state.language, known);
+        langSelect.value = state.language || '';
+        langSelect.style.display = '';
+        langLbl.style.display = '';
+      } else {
+        state.language = '';
+        langSelect.style.display = 'none';
+        langLbl.style.display = 'none';
+      }
+    }
     if (cat.voice_type === 'enum' && cat.voices && cat.voices.length) {
       if (state.voice && cat.voices.indexOf(state.voice) === -1) state.voice = '';
       select.style.display = '';
@@ -1813,6 +1873,8 @@ function renderVoice() {
     input.style.display = '';
     input.value = state.voice || '';
     input.placeholder = '음성 목록을 가져오지 못했어요. 음성 ID를 입력하거나 비워두세요';
+    if (langSelect) langSelect.style.display = 'none';
+    if (langLbl) langLbl.style.display = 'none';
   });
 }
 
@@ -2159,6 +2221,7 @@ function sendChat() {
       imageOutput: isImage,
       speechOutput: isSpeech,
       voice: isSpeech ? (state.voice || undefined) : undefined,
+      language: isSpeech ? (state.language || undefined) : undefined,
       speechFormat: isSpeech ? state.speechFormat : undefined,
       transcriptionOutput: isTranscription,
       audio: audioAttachment ? { dataUrl: audioAttachment.dataUrl, format: audioAttachment.format, name: audioAttachment.name } : undefined
@@ -2380,7 +2443,7 @@ var API_ENDPOINTS = [
   { id: 'images', group: 'LLM API', method: 'POST', path: '/v1/images', title: '이미지 생성 (레거시)', desc: '텍스트→이미지 생성 API예요. 결과는 data URL로 반환돼요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', aspect_ratio: '1:1', n: 1 } },
   { id: 'messages', group: 'LLM API', method: 'POST', path: '/v1/messages', title: '메시지 (Anthropic 표준)', desc: 'Claude Messages API 표준이에요. x-api-key 또는 Bearer 인증을 받고 stream도 변환해 줘요.', auth: true, params: [], body: { model: 'gemini-3.5-flash-lite', max_tokens: 1024, messages: [{ role: 'user', content: '안녕이라고 답해줘' }], stream: false } },
   { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요. 음성은 아래 선택기나 본문 voice로 골라요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
-  { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)과 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
+  { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)·언어와 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
   { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
   { id: 'models', group: '공개 API', method: 'GET', path: '/v1/models', title: '모델 목록', desc: '게이트웨이가 노출하는 모델 목록을 반환해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
@@ -2487,11 +2550,23 @@ function clearApiAudio() {
   if (state.apiAudioUrl) { URL.revokeObjectURL(state.apiAudioUrl); state.apiAudioUrl = null; }
 }
 
-function renderApiVoiceControls(cat, curVoice) {
+function renderApiVoiceControls(cat, curVoice, curLang) {
   var select = el('apiVoiceSelect');
   var input = el('apiVoiceInput');
   var hint = el('apiVoiceHint');
+  var langRow = el('apiLangRow');
+  var langSelect = el('apiLangSelect');
   var formats = cat && cat.response_formats && cat.response_formats.length ? cat.response_formats : [];
+  if (langRow && langSelect) {
+    if (cat && cat.language_option) {
+      langRow.style.display = '';
+      langSelect.innerHTML = languageOptionsHtml(curLang || '', cat.languages || []);
+      langSelect.value = curLang || '';
+    } else {
+      langRow.style.display = 'none';
+    }
+  }
+  var langNote = cat && cat.language_option ? ' 언어도 고를 수 있어요.' : '';
   if (cat && cat.voice_type === 'enum' && cat.voices && cat.voices.length) {
     select.style.display = '';
     input.style.display = 'none';
@@ -2504,12 +2579,12 @@ function renderApiVoiceControls(cat, curVoice) {
     }
     select.innerHTML = html;
     select.value = curVoice || '';
-    hint.textContent = '이 모델의 음성 목록이에요.' + (formats.length ? ' 응답 형식은 ' + formats.join(', ') + '만 지원해요.' : '') + ' 기본값을 쓰려면 비워두세요.';
+    hint.textContent = '이 모델의 음성 목록이에요.' + (formats.length ? ' 응답 형식은 ' + formats.join(', ') + '만 지원해요.' : '') + ' 기본값을 쓰려면 비워두세요.' + langNote;
   } else {
     select.style.display = 'none';
     input.style.display = '';
     input.value = curVoice || '';
-    hint.textContent = '이 모델은 정해진 음성 목록이 없어요. 음성 ID를 직접 입력해 주세요.' + (formats.length ? ' 응답 형식은 ' + formats.join(', ') + '만 지원해요.' : '') + ' 비워두면 기본 음성이에요.';
+    hint.textContent = '이 모델은 정해진 음성 목록이 없어요. 음성 ID를 직접 입력해 주세요.' + (formats.length ? ' 응답 형식은 ' + formats.join(', ') + '만 지원해요.' : '') + ' 비워두면 기본 음성이에요.' + langNote;
   }
 }
 
@@ -2523,6 +2598,8 @@ function loadApiVoices(force) {
   var hint = el('apiVoiceHint');
   if (!model) {
     state.apiVoiceModel = null;
+    var langRow0 = el('apiLangRow');
+    if (langRow0) langRow0.style.display = 'none';
     el('apiVoiceSelect').style.display = 'none';
     el('apiVoiceInput').style.display = '';
     el('apiVoiceInput').value = body && typeof body.voice === 'string' ? body.voice : '';
@@ -2537,18 +2614,22 @@ function loadApiVoices(force) {
     if (seq !== state.apiVoiceSeq || state.apiEpId !== 'audio-speech') return;
     var cur = parseApiBody();
     var curVoice = cur && typeof cur.voice === 'string' ? cur.voice : '';
+    var curLang = cur && typeof cur.language === 'string' ? cur.language : '';
     var formats = cat.response_formats && cat.response_formats.length ? cat.response_formats : [];
     var patchedFormat = false;
     if (formats.length && (!cur || formats.indexOf(cur.response_format) === -1)) {
       var synced = syncApiBodyField({ response_format: formats[0] });
       patchedFormat = !!synced;
       if (synced && typeof synced.voice === 'string') curVoice = synced.voice;
+      if (synced && typeof synced.language === 'string') curLang = synced.language;
     }
-    renderApiVoiceControls(cat, curVoice);
+    renderApiVoiceControls(cat, curVoice, curLang);
     if (patchedFormat) hint.textContent += ' 본문 response_format을 지원 형식으로 맞췄어요.';
   }).catch(function () {
     if (seq !== state.apiVoiceSeq || state.apiEpId !== 'audio-speech') return;
     var cur = parseApiBody();
+    var langRow1 = el('apiLangRow');
+    if (langRow1) langRow1.style.display = 'none';
     el('apiVoiceSelect').style.display = 'none';
     el('apiVoiceInput').style.display = '';
     el('apiVoiceInput').value = cur && typeof cur.voice === 'string' ? cur.voice : '';
@@ -2740,9 +2821,11 @@ function init() {
   el('apiSheetScrim').addEventListener('click', closeApiSheet);
   el('apiBody').addEventListener('input', onApiBodyInput);
   el('voiceSelect').addEventListener('change', function () { state.voice = this.value; });
+  el('langSelect').addEventListener('change', function () { state.language = this.value; });
   el('voiceInput').addEventListener('input', function () { state.voice = this.value.trim(); });
   el('apiVoiceSelect').addEventListener('change', function () { syncApiBodyField({ voice: this.value || null }); });
   el('apiVoiceInput').addEventListener('input', function () { syncApiBodyField({ voice: this.value.trim() || null }); });
+  el('apiLangSelect').addEventListener('change', function () { syncApiBodyField({ language: this.value || null }); });
   el('apiBodyReset').addEventListener('click', function () {
     var ep = apiEpById(state.apiEpId);
     el('apiBody').value = ep.body ? JSON.stringify(ep.body, null, 2) : '';

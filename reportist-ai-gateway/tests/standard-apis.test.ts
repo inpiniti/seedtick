@@ -325,6 +325,42 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
     }
   });
 
+  it('generateSpeech forwards language as a provider option for HeyGen models', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['test-openrouter-key'] },
+    ]);
+    let capturedBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech')) {
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return new Response(new Uint8Array([1, 2, 3]), {
+          headers: { 'Content-Type': 'audio/L16' },
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.generateSpeech({
+        model: 'heygen/heygen-voice-1-turbo:free',
+        input: '안녕하세요',
+        voice: 'bram',
+        language: 'ko',
+        response_format: 'pcm',
+      });
+      if ('error' in result) throw new Error(result.error.message);
+      expect(capturedBody.voice).toBe('bram');
+      const provider = capturedBody.provider as Record<string, unknown>;
+      expect(provider.options).toEqual({ heygen: { language: 'ko' } });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('getSpeechVoices parses the OpenRouter discovery enum voices', async () => {
     const service = new ModelService();
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
@@ -353,6 +389,8 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
         voiceType: 'enum',
         voices: ['nadine', 'bram'],
         responseFormats: ['pcm'],
+        languages: [],
+        languageOption: { provider: 'heygen', field: 'language' },
       });
     } finally {
       fetchSpy.mockRestore();
@@ -385,6 +423,7 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
       expect(catalog?.voiceType).toBe('string');
       expect(catalog?.voices).toEqual([]);
       expect(catalog?.responseFormats).toEqual(['mp3', 'pcm']);
+      expect(catalog?.languageOption).toBeNull();
     } finally {
       fetchSpy.mockRestore();
     }
@@ -540,6 +579,8 @@ describe('Audio routes', () => {
       voiceType: 'enum',
       voices: ['bram', 'nadine'],
       responseFormats: ['pcm'],
+      languages: ['en', 'ko'],
+      languageOption: { provider: 'heygen', field: 'language' },
     });
 
     try {
@@ -555,6 +596,8 @@ describe('Audio routes', () => {
       expect(body.voice_type).toBe('enum');
       expect(body.voices).toEqual(['bram', 'nadine']);
       expect(body.response_formats).toEqual(['pcm']);
+      expect(body.languages).toEqual(['en', 'ko']);
+      expect(body.language_option).toEqual({ provider: 'heygen', field: 'language' });
     } finally {
       spy.mockRestore();
     }

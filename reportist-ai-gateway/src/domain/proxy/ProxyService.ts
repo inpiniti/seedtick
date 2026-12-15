@@ -7,7 +7,7 @@ import { ErrorClassifier } from '../key-rotator/ErrorClassifier.ts';
 import { KeyRotator } from '../key-rotator/KeyRotator.ts';
 import { QuotaManager } from '../key-rotator/QuotaManager.ts';
 import { type StoredKeyEntry, SupabaseKeyStore } from '../key-rotator/SupabaseKeyStore.ts';
-import { modelService } from '../models/ModelService.ts';
+import { modelService, speechLanguageOptionForModel } from '../models/ModelService.ts';
 import { requestLogService } from '../request-log/RequestLogService.ts';
 import type {
   ChatMessage,
@@ -1896,6 +1896,9 @@ export class ProxyService {
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      // 언어는 요청 필드가 아니라 provider.options로 전달한다 (지원 모델만).
+      const languageOption = speechLanguageOptionForModel(model);
+      const language = request.language?.trim();
       const response = await fetch('https://openrouter.ai/api/v1/audio/speech', {
         method: 'POST',
         headers: {
@@ -1917,7 +1920,13 @@ export class ProxyService {
           ...(request.timestamp_granularities?.length
             ? { timestamp_granularities: request.timestamp_granularities }
             : {}),
-          provider: { zdr: false, data_collection: 'allow' },
+          provider: {
+            zdr: false,
+            data_collection: 'allow',
+            ...(languageOption && language
+              ? { options: { [languageOption.provider]: { [languageOption.field]: language } } }
+              : {}),
+          },
         }),
       });
 

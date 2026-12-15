@@ -207,6 +207,8 @@ export interface SpeechGenerationRequest {
   model?: string;
   input: string;
   voice?: string;
+  /** BCP 47 언어 태그. provider option으로 언어를 받는 모델에서만 업스트림에 전달된다. */
+  language?: string;
   instructions?: string;
   response_format?: string;
   speed?: number;

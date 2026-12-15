@@ -622,12 +622,41 @@ export const GEMINI_TTS_VOICES = [
   'Sulafat',
 ] as const;
 
+export interface SpeechLanguageOption {
+  /** provider.options 아래의 제공사 슬러그 */
+  provider: string;
+  /** 언어를 받는 제공사 옵션 필드명 (예: heygen.language, elevenlabs.language_code) */
+  field: string;
+}
+
 export interface SpeechVoiceCatalog {
   model: string;
   /** enum이면 voices 목록에서 고르고, string이면 모델이 자유 문자열 음성 ID를 받는다. */
   voiceType: 'enum' | 'string';
   voices: string[];
   responseFormats: string[];
+  /** 디스커버리가 발행한 언어(BCP 47) 목록. 아직 실리지 않는 모델이 많아 빈 배열일 수 있다. */
+  languages: string[];
+  /** 언어를 provider option으로 받는 모델이면 그 매핑, 아니면 null(텍스트/음성에서 자동 감지). */
+  languageOption: SpeechLanguageOption | null;
+}
+
+/**
+ * 언어를 provider.options로 받는 모델 저자 매핑 (OpenRouter TTS 문서 기준).
+ * 요청 필드가 아니라 provider.options.<provider>.<field>로 전달해야 한다.
+ */
+const SPEECH_LANGUAGE_OPTIONS: Record<string, SpeechLanguageOption> = {
+  heygen: { provider: 'heygen', field: 'language' },
+  elevenlabs: { provider: 'elevenlabs', field: 'language_code' },
+  'x-ai': { provider: 'xai', field: 'language' },
+  speechify: { provider: 'speechify', field: 'language' },
+  assemblyai: { provider: 'assemblyai', field: 'language' },
+};
+
+/** 모델 ID의 저자 접두사로 언어 provider option 매핑을 찾는다. 없으면 null. */
+export function speechLanguageOptionForModel(modelId: string): SpeechLanguageOption | null {
+  const author = modelId.trim().split('/')[0]?.toLowerCase() ?? '';
+  return SPEECH_LANGUAGE_OPTIONS[author] ?? null;
 }
 
 export class ModelService {
@@ -669,6 +698,8 @@ export class ModelService {
         voiceType: 'enum',
         voices: [...GEMINI_TTS_VOICES],
         responseFormats: ['wav'],
+        languages: [],
+        languageOption: null,
       };
     }
 
@@ -688,6 +719,7 @@ export class ModelService {
       const raw = (await res.json()) as {
         output_modalities?: Array<{
           type?: string;
+          languages?: unknown;
           supported_parameters?: Record<string, { type?: string; values?: unknown } | undefined>;
         }>;
       };
@@ -700,11 +732,16 @@ export class ModelService {
           : [];
       };
       const voices = enumValues('voice');
+      const languages = Array.isArray(speech?.languages)
+        ? speech.languages.filter((v): v is string => typeof v === 'string')
+        : [];
       const value: SpeechVoiceCatalog = {
         model,
         voiceType: voices.length ? 'enum' : 'string',
         voices,
         responseFormats: enumValues('response_format'),
+        languages,
+        languageOption: speechLanguageOptionForModel(model),
       };
       this.speechVoiceCache.set(model, { at: Date.now(), value });
       return value;

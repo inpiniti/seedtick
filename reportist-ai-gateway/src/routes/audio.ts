@@ -60,6 +60,10 @@ export const audioRoute = new Elysia()
       voice_type: catalog.voiceType,
       voices: catalog.voices,
       response_formats: catalog.responseFormats,
+      languages: catalog.languages,
+      language_option: catalog.languageOption
+        ? { provider: catalog.languageOption.provider, field: catalog.languageOption.field }
+        : null,
     };
   })
   .post(
@@ -69,6 +73,7 @@ export const audioRoute = new Elysia()
         model: body.model,
         input: body.input,
         voice: body.voice,
+        language: body.language,
         instructions: body.instructions,
         response_format: body.response_format,
         speed: body.speed,
@@ -100,6 +105,7 @@ export const audioRoute = new Elysia()
         model: t.Optional(t.String()),
         input: t.String({ minLength: 1 }),
         voice: t.Optional(t.String()),
+        language: t.Optional(t.String()),
         instructions: t.Optional(t.String()),
         response_format: t.Optional(
           t.Union([t.Literal('mp3'), t.Literal('pcm'), t.Literal('wav')])
