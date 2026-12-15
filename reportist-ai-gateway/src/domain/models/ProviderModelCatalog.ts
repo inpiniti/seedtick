@@ -105,21 +105,25 @@ export class ProviderModelCatalog {
 
   private async listOpenRouter(forceRefresh?: boolean): Promise<CatalogModel[]> {
     const all = await modelService.getFreeModels({ forceRefresh });
-    return all
-      .filter((model) => !model.id.startsWith('opencode/'))
-      .map((model) => ({
-        id: model.id,
-        name: model.name,
-        inputModalities: model.inputModalities?.length ? model.inputModalities : ['text'],
-        outputModalities: model.outputModalities?.length ? model.outputModalities : ['text'],
-        contextLengthFormatted: model.contextLengthFormatted ?? null,
-        speedTokensPerSecond: model.speedTokensPerSecond ?? null,
-        supportsTools: model.supportsTools ?? false,
-        supportsReasoning: model.supportsReasoning ?? false,
-        supportedEfforts: model.supportedEfforts,
-        defaultEffort: model.defaultEffort,
-        isImageGenerationModel: model.isImageGenerationModel,
-      }));
+    return (
+      all
+        // 이미지 생성 모델은 게이트웨이가 하드코딩으로 섞어 넣는 폴백이라
+        // 실제 제공사 목록에 없으므로 UI 테스트 목록에서는 제외한다.
+        .filter((model) => !model.id.startsWith('opencode/') && !model.isImageGenerationModel)
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          inputModalities: model.inputModalities?.length ? model.inputModalities : ['text'],
+          outputModalities: model.outputModalities?.length ? model.outputModalities : ['text'],
+          contextLengthFormatted: model.contextLengthFormatted ?? null,
+          speedTokensPerSecond: model.speedTokensPerSecond ?? null,
+          supportsTools: model.supportsTools ?? false,
+          supportsReasoning: model.supportsReasoning ?? false,
+          supportedEfforts: model.supportedEfforts,
+          defaultEffort: model.defaultEffort,
+          isImageGenerationModel: model.isImageGenerationModel,
+        }))
+    );
   }
 
   private async listKilo(): Promise<CatalogModel[]> {

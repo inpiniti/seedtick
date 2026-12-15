@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { app } from '../src/app.ts';
 import { env } from '../src/config/env.ts';
+import { modelService } from '../src/domain/models/ModelService.ts';
 import { authHeader } from './test-auth.ts';
 
 const originalFetch = globalThis.fetch;
@@ -120,7 +121,9 @@ describe('Gateway UI route', () => {
       if (url.includes('/rest/v1/gateway_api_keys') && (init?.method ?? 'GET') === 'PATCH') {
         patchBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
         return new Response(
-          JSON.stringify([{ id: 'key-1', alias: '메인 키', api_key: 'oc-new-key-87654321', key_hash: '87654321' }]),
+          JSON.stringify([
+            { id: 'key-1', alias: '메인 키', api_key: 'oc-new-key-87654321', key_hash: '87654321' },
+          ]),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
@@ -312,6 +315,59 @@ describe('Gateway UI route', () => {
 
     const badRes = await req('/gateway/models?provider=unknown', { headers: authHeader() });
     expect(badRes.status).toBe(400);
+  });
+
+  test('GET /gateway/models?provider=openrouter 는 하드코딩 이미지 폴백 없이 텍스트 모델만 반환한다', async () => {
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/frontend/v1/models/find')) {
+        return new Response(JSON.stringify({ data: { models: [], endpoint_perf: {} } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('openrouter.ai/api/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'test/text-model:free',
+                name: 'Test Text Model (free)',
+                created: 1792627200,
+                context_length: 131072,
+                description: 'fixture',
+                architecture: {
+                  modality: 'text->text',
+                  input_modalities: ['text'],
+                  output_modalities: ['text'],
+                },
+                supported_parameters: ['temperature'],
+                pricing: { prompt: '0', completion: '0' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    try {
+      const res = await req('/gateway/models?provider=openrouter&refresh=1', {
+        headers: authHeader(),
+      });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        models: Array<{ id: string; isImageGenerationModel?: boolean }>;
+      };
+      expect(json.models.map((m) => m.id)).toEqual(['test/text-model:free']);
+      expect(json.models.every((m) => !m.isImageGenerationModel)).toBe(true);
+    } finally {
+      // 픽스처로 오염된 전역 카탈로그 캐시를 비워 다른 테스트 파일에 영향을 주지 않는다.
+      const cacheState = modelService as unknown as { cache: unknown; lastFetchTime: number };
+      cacheState.cache = null;
+      cacheState.lastFetchTime = 0;
+    }
   });
 
   test('GET /v1/models/live 는 새 관리 UI(/gateway)로 리다이렉트한다', async () => {
