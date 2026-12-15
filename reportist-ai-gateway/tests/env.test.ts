@@ -1,4 +1,4 @@
-// tests/env.test.ts - 환경 변수 로딩 및 Kilo 키 임시 차단 검증
+// tests/env.test.ts - 환경 변수 로딩 및 Kilo 키 풀 포함 검증
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { loadEnv } from '../src/config/env.ts';
@@ -19,28 +19,33 @@ afterEach(() => {
   }
 });
 
-describe('loadEnv - Kilo 키 임시 차단', () => {
-  it('KILO_API_KEY/KEYS가 설정되어도 kiloKeys는 비어 있다', () => {
+describe('loadEnv - Kilo 키 로딩', () => {
+  it('KILO_API_KEY/KEYS가 설정되면 kiloKeys에 로드된다', () => {
     process.env.KILO_API_KEY = 'kilo-a,kilo-b';
     process.env.KILO_API_KEYS = 'kilo-c';
 
-    expect(loadEnv().kiloKeys).toEqual([]);
+    expect(loadEnv().kiloKeys).toEqual(['kilo-a', 'kilo-b', 'kilo-c']);
   });
 
-  it('다른 제공사 키는 평소대로 로드된다', () => {
+  it('다른 제공사 키와 함께 평소대로 로드된다', () => {
     process.env.KILO_API_KEY = 'kilo-a';
     process.env.OPENROUTER_API_KEY = 'or-a, or-b';
 
     const config = loadEnv();
     expect(config.openrouterKeys).toEqual(['or-a', 'or-b']);
-    expect(config.kiloKeys).toEqual([]);
+    expect(config.kiloKeys).toEqual(['kilo-a']);
   });
 
-  it('기본 ProxyService 슬롯 풀에 Kilo 키가 포함되지 않는다', async () => {
+  it('로드된 Kilo 키가 ProxyService 슬롯 풀에 포함된다', async () => {
     process.env.KILO_API_KEY = 'kilo-a';
+    process.env.OPENROUTER_API_KEY = 'or-a';
+    const config = loadEnv();
     const { ProxyService } = await import('../src/domain/proxy/ProxyService.ts');
 
-    const slots = new ProxyService().getSlots();
-    expect(slots.filter((slot) => slot.provider === 'kilo')).toEqual([]);
+    const slots = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: config.openrouterKeys },
+      { provider: 'kilo', keys: config.kiloKeys },
+    ]).getSlots();
+    expect(slots).toContainEqual({ provider: 'kilo', key: 'kilo-a' });
   });
 });
