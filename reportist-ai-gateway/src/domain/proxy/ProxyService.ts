@@ -50,6 +50,36 @@ const GUARDRAIL_MODEL_BLOCK_MS = 60 * 60_000;
 const GUARDRAIL_KEY_REJECTION_LIMIT = 3;
 const GUARDRAIL_KEY_LONG_BLOCK_MS = 24 * 60 * 60_000;
 
+// 공유 운명(shared-fate) 회로 차단기.
+// 인증 실패/일일 소진/RPM은 키별로도 발생할 수 있지만, 서로 다른 키가 짧은 시간 안에
+// 같은 사유로 연달아 실패하면 키 문제가 아니라 제공사·브리지·워크스페이스·IP 등
+// 전 키가 공유하는 한도에 걸린 것일 확률이 높다. 이때 남은 키 전부를 순회하면
+// 요청 한 번으로 전 키가 쿨다운/일일 소진으로 찍혀 여유 용량이 통째로 사라진다.
+// 그래서 서로 다른 키 2개가 실패하면 모델 회로를 열어 잠시 멈추고, 남은 키는
+// 건드리지 않은 채 다음 요청에서 다시 검증(half-open)한다.
+const SHARED_FATE_ESCALATION_KEY_COUNT = 2;
+const SHARED_FAILURE_WINDOW_MS = 10 * 60_000;
+// 인증 실패 키 1개당 차단 시간. 이전처럼 6시간으로 찍으면 브리지 일시 장애 한 번에
+// 전 키가 반나절씩 죽는다. 2번째 키 실패 시 회로가 열리고, 성공하면 즉시 복구된다.
+const AUTH_KEY_COOLDOWN_MS = 30 * 60_000;
+const AUTH_CIRCUIT_MS = 30 * 60_000;
+const DAILY_CIRCUIT_MS = 30 * 60_000;
+const RPM_CIRCUIT_MS = 5 * 60_000;
+// opencode 직접 경로의 요청당 최대 키 시도 수. 회로 차단과 함께 이중으로 막는다.
+const OPENCODE_MAX_KEYS_PER_REQUEST = 6;
+
+interface FailureOutcome {
+  distinctKeys: number;
+  keyFailures: number;
+  circuitOpened: boolean;
+}
+
+const DEFAULT_FAILURE_OUTCOME: FailureOutcome = {
+  distinctKeys: 1,
+  keyFailures: 1,
+  circuitOpened: false,
+};
+
 export class ProxyService {
   private readonly rotator: KeyRotator;
   private readonly cooldown: CooldownManager;
@@ -138,6 +168,7 @@ export class ProxyService {
       const slot = this.slots[index];
       if (modelId && this.quota.isExhaustedLocal(slot.provider, modelId, slot.key)) continue;
       if (modelId && this.cooldown.isCoolingDown(slot.provider, modelId, slot.key)) continue;
+      if (modelId && this.cooldown.isModelBlocked(slot.provider, modelId)) continue;
       candidates.push({
         slot,
         index,
@@ -185,13 +216,15 @@ export class ProxyService {
 
     if (modelId.startsWith('opencode/')) {
       const keys = this.getOpenCodeKeys();
-      return (
-        keys.length > 0 &&
-        keys.every(
-          (key) =>
-            this.quota.isExhaustedLocal('opencode', modelId, key) ||
-            this.cooldown.isCoolingDown('opencode', modelId, key)
-        )
+      if (keys.length === 0) return false;
+      // 회로가 열려 있어도 무키(public)는 운명이 다르므로 마지막 검증 대상으로 남긴다.
+      // public까지 막혀 있을 때만 모델이 완전히 차단된 것으로 본다.
+      const circuitOpen = this.cooldown.isModelBlocked('opencode', modelId);
+      return keys.every(
+        (key) =>
+          this.quota.isExhaustedLocal('opencode', modelId, key) ||
+          this.cooldown.isCoolingDown('opencode', modelId, key) ||
+          (circuitOpen && key !== OPENCODE_PUBLIC_KEY)
       );
     }
 
@@ -199,7 +232,8 @@ export class ProxyService {
     return this.slots.every(
       (slot) =>
         this.quota.isExhaustedLocal(slot.provider, modelId, slot.key) ||
-        this.cooldown.isCoolingDown(slot.provider, modelId, slot.key)
+        this.cooldown.isCoolingDown(slot.provider, modelId, slot.key) ||
+        this.cooldown.isModelBlocked(slot.provider, modelId)
     );
   }
 
@@ -457,9 +491,20 @@ export class ProxyService {
     } as GatewayError;
   }
 
+  /** 성공한 키/모델의 쿨다운과 회로 차단을 즉시 해제해 다음 요청이 바로 정상 키를 쓰게 한다. */
+  private rehabilitate(provider: LLMProvider, modelId: string, apiKey: string): void {
+    this.cooldown.clearKeyCooldown(provider, modelId, apiKey);
+    this.cooldown.clearModelBlock(provider, modelId);
+  }
+
   /**
    * opencode 실패를 다른 제공사 경로와 동일하게 카테고리별로 처리한다.
-   * 반환값이 true면 키를 바꿔도 해결되지 않는 오류이므로 남은 키 소모를 중단한다.
+   * - 'next-key': 다음 sk- 키를 마저 시도한다 (실패 키만 짧게 차단된 상태).
+   * - 'skip-to-public': 남은 sk- 키는 건드리지 않고 무키(public)만 마지막으로 시도한다.
+   *   서로 다른 키 2개가 같은 사유로 실패하면 브리지/워크스페이스 공유 운명일 확률이
+   *   높으므로, 나머지 키 전부를 순회하며 차단하는 대신 여기서 끊는다. Analyzer의
+   *   AiClient._chat_opencode가 이미 쓰는 방식과 동일하다.
+   * - 'stop': public까지 실패했거나 모델 자체의 문제이므로 순회를 중단한다.
    */
   private async handleOpenCodeFailure(
     category: ErrorCategory,
@@ -467,23 +512,22 @@ export class ProxyService {
     key: string,
     keys: string[],
     errorBody: string
-  ): Promise<boolean> {
-    await this.handleError(category, 'opencode', targetModel, key, keys, { errorBody });
+  ): Promise<'next-key' | 'skip-to-public' | 'stop'> {
+    const outcome = await this.handleError(category, 'opencode', targetModel, key, keys, {
+      errorBody,
+    });
 
-    // 401/403은 일시적인 워크스페이스 거부일 수 있다. 예전에는 한 키의 403에서
-    // 같은 풀의 나머지 sk- 키 전부를 6시간 차단했는데, 그 때문에 첫 실패 한 번으로
-    // 릴레이의 12단계가 전부 로컬 폴백으로 떨어졌다. 실패한 키만 handleError에서
-    // 차단하고 나머지 키/public 슬롯은 계속 시도한다.
-    if (key !== OPENCODE_PUBLIC_KEY && (category === 'forbidden' || category === 'unauthorized')) {
-      return false;
+    if (key === OPENCODE_PUBLIC_KEY) {
+      return 'stop';
     }
-
-    // 무키 경로까지 인증 실패면 남은 키 소모를 중단한다.
-    return (
-      category === 'forbidden' ||
-      category === 'unauthorized' ||
-      this.shouldBreakModelLoop(category, 'opencode', targetModel)
-    );
+    if (outcome.circuitOpened) {
+      return 'skip-to-public';
+    }
+    if ((category === 'forbidden' || category === 'unauthorized') && !outcome.circuitOpened) {
+      // 첫 번째 키의 인증 실패만으로는 공유 운명인지 알 수 없으므로 한 키 더 검증한다.
+      return 'next-key';
+    }
+    return this.shouldBreakModelLoop(category, 'opencode', targetModel) ? 'stop' : 'next-key';
   }
 
   /** opencode/* 전용 경로: 키 소진 시 다른 제공사로 폴백하지 않고 명시적 에러를 반환한다. */
@@ -498,10 +542,28 @@ export class ProxyService {
     const adapter = this.adapters.get('opencode');
     const keys = this.getOpenCodeKeys(keyOverride);
     const configuredCount = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY).length;
+    const startedAt = Date.now();
     if (adapter && keys.length > 0) {
+      let skipRemainingSkKeys = false;
+      let attemptedKeys = 0;
       for (const { key, index } of this.orderOpenCodeKeys(keys)) {
+        if (attemptedKeys >= OPENCODE_MAX_KEYS_PER_REQUEST) break;
+        if (signal?.aborted) break;
+        const isPublic = key === OPENCODE_PUBLIC_KEY;
+        if (skipRemainingSkKeys && !isPublic) continue;
+        // 이전 요청에서 열린 회로는 sk- 키를 전부 멈추고 public만 검증 대상으로 남긴다.
+        if (!isPublic && this.cooldown.isModelBlocked('opencode', targetModel)) {
+          skipRemainingSkKeys = true;
+          continue;
+        }
         if (this.quota.isExhaustedLocal('opencode', targetModel, key)) continue;
         if (this.cooldown.isCoolingDown('opencode', targetModel, key)) continue;
+        // 남은 시간 예산 안에서만 호출한다. 키마다 전체 예산을 다시 쓰면
+        // 요청 하나가 예산의 수십 배로 늘어진다.
+        const remainingMs =
+          deadlineMs !== undefined ? deadlineMs - (Date.now() - startedAt) : undefined;
+        if (remainingMs !== undefined && remainingMs <= 0) break;
+        attemptedKeys += 1;
         this.rotator.acquireKey('opencode', key);
         try {
           const result = await this.callWithColdStartRetry(
@@ -512,11 +574,12 @@ export class ProxyService {
             'opencode',
             attempts,
             signal,
-            deadlineMs ?? 120_000,
+            remainingMs ?? 120_000,
             // 시간 예산이 있는 릴레이 호출은 콜드 스타트 재시도로 예산을 두 배 쓰지 않는다.
             deadlineMs === undefined
           );
           if (result.ok && result.response) {
+            this.rehabilitate('opencode', targetModel, key);
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
               this.opencodeIndex = (index + 1) % configuredCount;
             }
@@ -532,11 +595,15 @@ export class ProxyService {
             errorSnippet: result.errorBody.slice(0, 200),
             attemptedAt: new Date().toISOString(),
           });
-          if (
-            await this.handleOpenCodeFailure(category, targetModel, key, keys, result.errorBody)
-          ) {
-            break;
-          }
+          const action = await this.handleOpenCodeFailure(
+            category,
+            targetModel,
+            key,
+            keys,
+            result.errorBody
+          );
+          if (action === 'stop') break;
+          if (action === 'skip-to-public') skipRemainingSkKeys = true;
         } finally {
           this.rotator.releaseKey('opencode', key);
         }
@@ -555,13 +622,24 @@ export class ProxyService {
     const keys = this.getOpenCodeKeys(keyOverride);
     const configuredCount = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY).length;
     if (adapter?.callStream && keys.length > 0) {
+      let skipRemainingSkKeys = false;
+      let attemptedKeys = 0;
       for (const { key, index } of this.orderOpenCodeKeys(keys)) {
+        if (attemptedKeys >= OPENCODE_MAX_KEYS_PER_REQUEST) break;
+        const isPublic = key === OPENCODE_PUBLIC_KEY;
+        if (skipRemainingSkKeys && !isPublic) continue;
+        if (!isPublic && this.cooldown.isModelBlocked('opencode', targetModel)) {
+          skipRemainingSkKeys = true;
+          continue;
+        }
         if (this.quota.isExhaustedLocal('opencode', targetModel, key)) continue;
         if (this.cooldown.isCoolingDown('opencode', targetModel, key)) continue;
+        attemptedKeys += 1;
         this.rotator.acquireKey('opencode', key);
         try {
           const result = await adapter.callStream(request, targetModel, key, 180_000);
           if (result.ok && result.stream) {
+            this.rehabilitate('opencode', targetModel, key);
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
               this.opencodeIndex = (index + 1) % configuredCount;
             }
@@ -577,11 +655,15 @@ export class ProxyService {
             errorSnippet: result.errorBody.slice(0, 200),
             attemptedAt: new Date().toISOString(),
           });
-          if (
-            await this.handleOpenCodeFailure(category, targetModel, key, keys, result.errorBody)
-          ) {
-            break;
-          }
+          const action = await this.handleOpenCodeFailure(
+            category,
+            targetModel,
+            key,
+            keys,
+            result.errorBody
+          );
+          if (action === 'stop') break;
+          if (action === 'skip-to-public') skipRemainingSkKeys = true;
         } finally {
           this.rotator.releaseKey('opencode', key);
         }
@@ -799,6 +881,7 @@ export class ProxyService {
                 !enforceLanguageGuard ||
                 isExpectedLanguageOutput(result.response, outputLanguage)
               ) {
+                this.rehabilitate(provider, targetModel, key);
                 console.info(`[Gateway] Success: [${provider}] ${targetModel} (키: ${keyMasked})`);
                 return result.response;
               }
@@ -823,13 +906,27 @@ export class ProxyService {
               const allProviderKeys = this.slots
                 .filter((slot) => slot.provider === provider)
                 .map((slot) => slot.key);
-              await this.handleError(category, provider, targetModel, key, allProviderKeys, {
-                header: result.resetAt,
-                errorBody: result.errorBody,
-              });
+              const failureOutcome = await this.handleError(
+                category,
+                provider,
+                targetModel,
+                key,
+                allProviderKeys,
+                {
+                  header: result.resetAt,
+                  errorBody: result.errorBody,
+                }
+              );
               console.warn(
                 `[Gateway] 429 RateLimit 감지 ([${provider}], 키: ${keyMasked}, ${category}) -> 다음 슬롯으로 전환 (시도 ${attempt}/${maxAttempts})`
               );
+              // 공유 한도로 회로가 열렸으면 남은 키를 더 태우지 않고 다음 모델로 간다.
+              if (failureOutcome.circuitOpened) {
+                console.info(
+                  `[Gateway] 공유 한도 회로 개방 → 다음 모델로 전환: ${provider}:${targetModel} (${category})`
+                );
+                break;
+              }
             } else if (
               result.status === 500 ||
               result.status === 502 ||
@@ -896,6 +993,7 @@ export class ProxyService {
         env.geminiKeys,
         this.geminiIndex
       )) {
+        if (this.cooldown.isModelBlocked('gemini', geminiModel)) break;
         if (this.cooldown.isCoolingDown('gemini', geminiModel, apiKey)) continue;
         this.rotator.acquireKey('gemini', apiKey);
         try {
@@ -908,6 +1006,7 @@ export class ProxyService {
             attempts
           );
           if (result.ok && result.response) {
+            this.rehabilitate('gemini', geminiModel, apiKey);
             this.geminiIndex = (index + 1) % env.geminiKeys.length;
             console.info(`[Gateway] Fallback success: [gemini] ${geminiModel}`);
             return result.response;
@@ -1040,6 +1139,7 @@ export class ProxyService {
           try {
             const result = await adapter.callStream(modelRequest, targetModel, key, 120_000);
             if (result.ok && result.stream) {
+              this.rehabilitate(provider, targetModel, key);
               console.info(
                 `[Gateway] Stream success: [${provider}] ${targetModel} (키: ${keyMasked})`
               );
@@ -1062,13 +1162,26 @@ export class ProxyService {
               const allProviderKeys = this.slots
                 .filter((slot) => slot.provider === provider)
                 .map((slot) => slot.key);
-              await this.handleError(category, provider, targetModel, key, allProviderKeys, {
-                header: result.resetAt,
-                errorBody: result.errorBody,
-              });
+              const failureOutcome = await this.handleError(
+                category,
+                provider,
+                targetModel,
+                key,
+                allProviderKeys,
+                {
+                  header: result.resetAt,
+                  errorBody: result.errorBody,
+                }
+              );
               console.warn(
                 `[Gateway] 429 RateLimit 감지 ([${provider}], 키: ${keyMasked}, ${category}) -> 다음 슬롯으로 전환 (시도 ${attempt}/${maxAttempts})`
               );
+              if (failureOutcome.circuitOpened) {
+                console.info(
+                  `[Gateway] 공유 한도 회로 개방 → 다음 모델로 전환: ${provider}:${targetModel} (${category})`
+                );
+                break;
+              }
             } else if (
               result.status === 500 ||
               result.status === 502 ||
@@ -1120,11 +1233,13 @@ export class ProxyService {
         env.geminiKeys,
         this.geminiIndex
       )) {
+        if (this.cooldown.isModelBlocked('gemini', geminiModel)) break;
         if (this.cooldown.isCoolingDown('gemini', geminiModel, apiKey)) continue;
         this.rotator.acquireKey('gemini', apiKey);
         try {
           const result = await geminiAdapter.callStream(request, geminiModel, apiKey, 120_000);
           if (result.ok && result.stream) {
+            this.rehabilitate('gemini', geminiModel, apiKey);
             this.geminiIndex = (index + 1) % env.geminiKeys.length;
             console.info(`[Gateway] Stream fallback success: [gemini] ${geminiModel}`);
             return { ok: true, stream: result.stream };
@@ -1439,21 +1554,38 @@ export class ProxyService {
     apiKey: string,
     allKeys: string[],
     resetHint?: { header?: string | null; errorBody?: string }
-  ): Promise<void> {
+  ): Promise<FailureOutcome> {
     console.info(
       `[Gateway] Handling error: ${category} for ${provider}:${modelId}:${apiKey.slice(-8)}`
     );
 
     switch (category) {
       case 'rpm_exceeded':
-      case 'tpm_exceeded':
+      case 'tpm_exceeded': {
         this.cooldown.setCooldown(provider, modelId, apiKey, 60_000, category);
         console.info(
           `[Gateway] Set cooldown 60s for ${provider}:${modelId}:${apiKey.slice(-8)} (${category})`
         );
-        break;
+        // 서로 다른 키가 연달아 RPM/TPM에 걸리면 키별 한도가 아니라 공유 한도일 확률이
+        // 높으므로 남은 키를 마저 태우지 말고 모델 회로를 짧게 연다.
+        const rpmOutcome = this.cooldown.recordSharedFailure(
+          provider,
+          modelId,
+          category,
+          apiKey,
+          SHARED_FAILURE_WINDOW_MS
+        );
+        if (rpmOutcome.distinctKeys >= SHARED_FATE_ESCALATION_KEY_COUNT) {
+          this.cooldown.blockModel(provider, modelId, RPM_CIRCUIT_MS);
+          console.info(
+            `[Gateway] RPM/TPM 공유 한도 의심 (${rpmOutcome.distinctKeys}개 키) — ${provider}:${modelId} 회로를 5분간 엽니다.`
+          );
+          return { ...rpmOutcome, circuitOpened: true };
+        }
+        return { ...rpmOutcome, circuitOpened: false };
+      }
 
-      case 'daily_exhausted':
+      case 'daily_exhausted': {
         // 제공사가 알려준 리셋 시각이 있으면 사용하고, 없으면 소진 시점 + 24시간을 기록한다.
         this.quota.markExhausted(provider, modelId, apiKey, resetHint);
         console.info(
@@ -1464,21 +1596,56 @@ export class ProxyService {
           `${provider}:${modelId} 키(${apiKey.slice(-8)}) 일일 할당량(RPD) 소진`,
           { provider, modelId, apiKeyHash: apiKey.slice(-8) }
         );
-        break;
+        // 두 번째 키까지 일일 소진이면 계정/IP/워크스페이스 공유 한도일 수 있다.
+        // 남은 키까지 소진으로 찍지 말고 회로를 열어 다음 요청에서 다시 검증한다.
+        const dailyOutcome = this.cooldown.recordSharedFailure(
+          provider,
+          modelId,
+          category,
+          apiKey,
+          SHARED_FAILURE_WINDOW_MS
+        );
+        if (dailyOutcome.distinctKeys >= SHARED_FATE_ESCALATION_KEY_COUNT) {
+          this.cooldown.blockModel(provider, modelId, DAILY_CIRCUIT_MS);
+          console.info(
+            `[Gateway] 일일 소진 공유 한도 의심 (${dailyOutcome.distinctKeys}개 키) — ${provider}:${modelId} 회로를 30분간 엽니다.`
+          );
+          return { ...dailyOutcome, circuitOpened: true };
+        }
+        return { ...dailyOutcome, circuitOpened: false };
+      }
 
       case 'forbidden':
-      case 'unauthorized':
-        // 만료된 키는 다른 모델에서도 똑같이 401을 내므로 제공사 전체 와일드카드로 6시간 차단한다.
-        this.cooldown.setProviderKeyCooldown(provider, apiKey, 6 * 3_600_000, category);
+      case 'unauthorized': {
+        // 만료된 키는 다른 모델에서도 똑같이 401/403을 내므로 제공사 전체 와일드카드로
+        // 차단하되, 시간은 30분으로 짧게 잡는다. 브리지 일시 장애를 전 키 6시간
+        // 차단으로 확대 해석하지 않기 위해서다.
+        this.cooldown.setProviderKeyCooldown(provider, apiKey, AUTH_KEY_COOLDOWN_MS, category);
         console.info(
-          `[Gateway] Set provider-wide cooldown 6h for ${provider}:*:${apiKey.slice(-8)} (${category})`
+          `[Gateway] Set provider-wide cooldown 30m for ${provider}:*:${apiKey.slice(-8)} (${category})`
         );
         void this.errorLogger.warning(
           'GATEWAY_AUTH_FAILED',
           `${provider} 키(${apiKey.slice(-8)}) 인증 실패 (${category}) — 모든 모델에서 차단`,
           { provider, modelId, apiKeyHash: apiKey.slice(-8), category }
         );
-        break;
+        // 401/403을 섞어 내는 브리지도 잡도록 인증 실패는 한 스코프로 센다.
+        const authOutcome = this.cooldown.recordSharedFailure(
+          provider,
+          '*',
+          'auth',
+          apiKey,
+          SHARED_FAILURE_WINDOW_MS
+        );
+        if (authOutcome.distinctKeys >= SHARED_FATE_ESCALATION_KEY_COUNT) {
+          this.cooldown.blockModel(provider, modelId, AUTH_CIRCUIT_MS);
+          console.info(
+            `[Gateway] 인증 실패 공유 운명 의심 (${authOutcome.distinctKeys}개 키) — ${provider}:${modelId} 회로를 30분간 엽니다. 남은 키는 건드리지 않습니다.`
+          );
+          return { ...authOutcome, circuitOpened: true };
+        }
+        return { ...authOutcome, circuitOpened: false };
+      }
 
       case 'model_not_found':
         // OpenCode 브리지가 502로 감싼 provider.no-route는 일시적인 라우팅 실패다.
@@ -1559,7 +1726,11 @@ export class ProxyService {
             { provider, modelId, apiKeyHash: apiKey.slice(-8), keyRejections, errorSnippet }
           );
         }
-        break;
+        return {
+          distinctKeys,
+          keyFailures: keyRejections,
+          circuitOpened: distinctKeys >= GUARDRAIL_ESCALATION_KEY_COUNT,
+        };
       }
 
       case 'reasoning_mandatory':
@@ -1592,6 +1763,7 @@ export class ProxyService {
         console.info(`[Gateway] Breaking model loop for ${provider}:${modelId} (${category})`);
         break;
     }
+    return DEFAULT_FAILURE_OUTCOME;
   }
 
   private shouldBreakModelLoop(

@@ -8,8 +8,16 @@ export class CooldownManager {
   private readonly map = new Map<string, { expiresAt: number | null; reason: string }>();
   // provider:model → (키 해시 → { 최근 거부 시각, 윈도우 내 거부 횟수 })
   private readonly guardrailHits = new Map<string, Map<string, { at: number; count: number }>>();
-  // provider:model → 모델 단위 가드레일 차단 만료 시각
-  private readonly guardrailBlockedUntil = new Map<string, number>();
+  // provider:model → 모델 단위 차단(회로 차단기) 만료 시각. 가드레일/공유 운명 실패 모두 이 맵을 쓴다.
+  private readonly modelBlockedUntil = new Map<string, number>();
+  // "provider|scope|category" → (키 해시 → { 최근 실패 시각, 윈도우 내 실패 횟수 })
+  // scope는 모델 ID 또는 제공사 전체를 뜻하는 '*'. 서로 다른 키가 같은 카테고리로
+  // 연달아 실패하면 키별 문제가 아니라 제공사/브리지 공유 운명(workspace·IP·계정 한도)일
+  // 가능성이 높으므로, 남은 키 전부를 태우지 않고 모델 회로를 열어 잠시 멈춘다.
+  private readonly sharedFailureHits = new Map<
+    string,
+    Map<string, { at: number; count: number }>
+  >();
 
   private buildKey(provider: string, modelId: string, apiKeyHash: string): string {
     return `${provider}:${modelId}:${apiKeyHash}`;
@@ -112,26 +120,86 @@ export class CooldownManager {
     return { distinctKeys: hits.size, keyRejections };
   }
 
-  /** 모델 단위 가드레일 차단 — 모든 키가 해당 모델을 건너뛰도록 표시한다. */
-  blockModelForGuardrail(provider: string, modelId: string, durationMs: number): void {
-    this.guardrailBlockedUntil.set(`${provider}:${modelId}`, Date.now() + durationMs);
+  /** 모델 단위 차단(회로 차단기) — 모든 키가 해당 모델을 건너뛰도록 표시한다. */
+  blockModel(provider: string, modelId: string, durationMs: number): void {
+    this.modelBlockedUntil.set(`${provider}:${modelId}`, Date.now() + durationMs);
   }
 
-  isModelGuardrailBlocked(provider: string, modelId: string): boolean {
+  /** 모델 단위 가드레일 차단 — 하위 호환 별칭. */
+  blockModelForGuardrail(provider: string, modelId: string, durationMs: number): void {
+    this.blockModel(provider, modelId, durationMs);
+  }
+
+  isModelBlocked(provider: string, modelId: string): boolean {
     const key = `${provider}:${modelId}`;
-    const until = this.guardrailBlockedUntil.get(key);
+    const until = this.modelBlockedUntil.get(key);
     if (until === undefined) return false;
     if (Date.now() > until) {
-      this.guardrailBlockedUntil.delete(key);
+      this.modelBlockedUntil.delete(key);
       return false;
     }
     return true;
   }
 
+  /** 모델 단위 가드레일 차단 여부 — 하위 호환 별칭. */
+  isModelGuardrailBlocked(provider: string, modelId: string): boolean {
+    return this.isModelBlocked(provider, modelId);
+  }
+
+  /**
+   * 공유 운명 실패를 기록하고 윈도우 내 통계를 반환한다.
+   * - distinctKeys: 같은 scope에서 실패한 서로 다른 키 수 (회로 차단 판단용)
+   * - keyFailures: 같은 키가 윈도우 안에 반복 실패한 횟수
+   */
+  recordSharedFailure(
+    provider: string,
+    scope: string,
+    category: string,
+    apiKey: string,
+    windowMs: number
+  ): { distinctKeys: number; keyFailures: number } {
+    const scopeKey = `${provider}|${scope}|${category}`;
+    const hash = this.getApiKeyHash(apiKey);
+    const now = Date.now();
+    let hits = this.sharedFailureHits.get(scopeKey);
+    if (!hits) {
+      hits = new Map();
+      this.sharedFailureHits.set(scopeKey, hits);
+    }
+    for (const [keyHash, state] of hits) {
+      if (now - state.at > windowMs) hits.delete(keyHash);
+    }
+    const keyFailures = (hits.get(hash)?.count ?? 0) + 1;
+    hits.set(hash, { at: now, count: keyFailures });
+    return { distinctKeys: hits.size, keyFailures };
+  }
+
+  /**
+   * 성공 시 해당 모델의 회로 차단과 실패 추적을 모두 풀어 다음 요청이
+   * 정상 키를 다시 검증(half-open)하게 한다. 제공사 전체 auth 스코프('*')의
+   * 추적도 함께 지우는데, 서로 다른 키가 성공했다는 것은 브리지가 살아 있다는 뜻이기 때문이다.
+   */
+  clearModelBlock(provider: string, modelId: string): void {
+    this.modelBlockedUntil.delete(`${provider}:${modelId}`);
+    for (const scopeKey of [...this.sharedFailureHits.keys()]) {
+      if (scopeKey.startsWith(`${provider}|${modelId}|`) || scopeKey.startsWith(`${provider}|*|`)) {
+        this.sharedFailureHits.delete(scopeKey);
+      }
+    }
+  }
+
+  /** 성공한 키 자체의 쿨다운(모델 스코프 + 제공사 와일드카드)을 즉시 해제한다. */
+  clearKeyCooldown(provider: string, modelId: string, apiKey: string): void {
+    const hash = this.getApiKeyHash(apiKey);
+    this.map.delete(this.buildKey(provider, modelId, hash));
+    this.map.delete(this.buildProviderKey(provider, hash));
+  }
+
   clear(): void {
     this.map.clear();
     this.guardrailHits.clear();
-    this.guardrailBlockedUntil.clear();
+    this.modelBlockedUntil.clear();
+    this.sharedFailureHits.clear();
   }
 
   // 디버그용

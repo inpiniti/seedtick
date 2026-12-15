@@ -76,6 +76,58 @@ describe('CooldownManager', () => {
     expect(manager.isModelGuardrailBlocked('openrouter', 'model-a')).toBe(false);
   });
 
+  test('공유 운명 실패는 서로 다른 키 수와 스코프를 분리해 센다', () => {
+    const first = manager.recordSharedFailure(
+      'opencode',
+      '*',
+      'auth',
+      'oc_sk_aaa11111',
+      10 * 60_000
+    );
+    expect(first).toEqual({ distinctKeys: 1, keyFailures: 1 });
+    expect(
+      manager.recordSharedFailure('opencode', '*', 'auth', 'oc_sk_aaa11111', 10 * 60_000)
+    ).toEqual({ distinctKeys: 1, keyFailures: 2 });
+    expect(
+      manager.recordSharedFailure('opencode', '*', 'auth', 'oc_sk_bbb22222', 10 * 60_000)
+    ).toEqual({ distinctKeys: 2, keyFailures: 1 });
+    // 모델 스코프와 제공사 전체 스코프는 서로 섞이지 않는다.
+    expect(
+      manager.recordSharedFailure(
+        'opencode',
+        'opencode/hy4-flash-free',
+        'daily_exhausted',
+        'oc_sk_ccc33333',
+        10 * 60_000
+      )
+    ).toEqual({ distinctKeys: 1, keyFailures: 1 });
+  });
+
+  test('모델 회로 차단은 모델별로 열리고 성공 복구 시 실패 추적까지 지운다', () => {
+    manager.recordSharedFailure('opencode', '*', 'auth', 'oc_sk_aaa11111', 10 * 60_000);
+    manager.recordSharedFailure('opencode', '*', 'auth', 'oc_sk_bbb22222', 10 * 60_000);
+    manager.blockModel('opencode', 'opencode/hy4-flash-free', 30 * 60_000);
+    expect(manager.isModelBlocked('opencode', 'opencode/hy4-flash-free')).toBe(true);
+    expect(manager.isModelBlocked('opencode', 'opencode/flint-40b-free')).toBe(false);
+
+    manager.clearModelBlock('opencode', 'opencode/hy4-flash-free');
+    expect(manager.isModelBlocked('opencode', 'opencode/hy4-flash-free')).toBe(false);
+    // 복구 후에는 다시 첫 번째 키 실패부터 세므로 회로가 바로 다시 열리지 않는다.
+    expect(
+      manager.recordSharedFailure('opencode', '*', 'auth', 'oc_sk_ccc33333', 10 * 60_000)
+    ).toEqual({ distinctKeys: 1, keyFailures: 1 });
+  });
+
+  test('clearKeyCooldown은 성공한 키의 모델/와일드카드 쿨다운만 해제한다', () => {
+    manager.setCooldown('kilo', 'model-a', 'expired-key99', 60_000, 'unauthorized');
+    manager.setProviderKeyCooldown('kilo', 'expired-key99', 60_000, 'unauthorized');
+    manager.setProviderKeyCooldown('kilo', 'other-key8888', 60_000, 'unauthorized');
+    manager.clearKeyCooldown('kilo', 'model-a', 'expired-key99');
+    expect(manager.isCoolingDown('kilo', 'model-a', 'expired-key99')).toBe(false);
+    expect(manager.isCoolingDown('kilo', 'model-b', 'expired-key99')).toBe(false);
+    expect(manager.isCoolingDown('kilo', 'model-a', 'other-key8888')).toBe(true);
+  });
+
   test('clear()는 가드레일 추적 상태도 초기화한다', () => {
     manager.recordGuardrailRejection('openrouter', 'model-a', 'key-aaa11111');
     manager.blockModelForGuardrail('openrouter', 'model-a', 60_000);

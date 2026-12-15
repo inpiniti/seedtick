@@ -188,7 +188,7 @@ describe('OpenCode bridge provider', () => {
     );
   });
 
-  test('무키(public)까지 502 인증 실패면 제공사 전체를 6시간 차단한다', async () => {
+  test('무키(public)까지 502 인증 실패면 실패 키만 30분 차단하고 회로를 연다', async () => {
     globalThis.fetch = vi.fn(
       async () =>
         new Response(
@@ -210,8 +210,133 @@ describe('OpenCode bridge provider', () => {
     const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
     const blocked = cooldown.get(`opencode:*:${env.opencodeKeys[0].slice(-8)}`);
     expect(blocked?.reason).toBe('forbidden');
-    expect(blocked?.expiresAt).toBeGreaterThan(Date.now() + 5 * 3_600_000);
+    // 브리지 일시 장애 한 번으로 전 키를 반나절씩 죽이지 않도록 30분으로 짧게 잡는다.
+    expect(blocked?.expiresAt).toBeGreaterThan(Date.now() + 29 * 60_000);
+    expect(blocked?.expiresAt).toBeLessThan(Date.now() + 31 * 60_000);
     expect(cooldown.get('opencode:*:public')?.reason).toBe('forbidden');
+  });
+
+  test('502 인증 실패가 연달아 나도 남은 sk 키는 건드리지 않고 public만 검증한다', async () => {
+    const keys = [
+      'oc_sk_key111111',
+      'oc_sk_key222222',
+      'oc_sk_key333333',
+      'oc_sk_key444444',
+      'oc_sk_key555555',
+    ];
+    env.opencodeKeys = keys;
+    const spy = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      if (headers['X-OpenCode-Api-Key'] === 'public') {
+        return new Response(JSON.stringify(chatResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: { message: '{"status":403,"type":"provider.auth"}' } }),
+        { status: 502 }
+      );
+    });
+    globalThis.fetch = spy as unknown as typeof fetch;
+
+    const service = new ProxyService(logger);
+    const result = await service.chat(request);
+
+    expect('error' in result).toBe(false);
+    const usedKeys = spy.mock.calls.map(
+      (call) => (call[1]?.headers as Record<string, string>)['X-OpenCode-Api-Key']
+    );
+    // 서로 다른 키 2개가 인증 실패하면 공유 운명으로 보고 나머지 키는 시도조차 하지 않는다.
+    expect(usedKeys).toEqual([keys[0], keys[1], 'public']);
+
+    const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
+    expect(cooldown.get(`opencode:*:${keys[2].slice(-8)}`)).toBeUndefined();
+    expect(cooldown.get(`opencode:*:${keys[3].slice(-8)}`)).toBeUndefined();
+    expect(cooldown.get(`opencode:*:${keys[4].slice(-8)}`)).toBeUndefined();
+  });
+
+  test('전부 인증 실패해도 시도한 키 2개와 public만 차단하고 나머지는 여유로 남긴다', async () => {
+    const keys = [
+      'oc_sk_key111111',
+      'oc_sk_key222222',
+      'oc_sk_key333333',
+      'oc_sk_key444444',
+      'oc_sk_key555555',
+    ];
+    env.opencodeKeys = keys;
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ error: { message: '{"status":403,"type":"provider.auth"}' } }),
+          { status: 502 }
+        )
+    ) as unknown as typeof fetch;
+
+    const service = new ProxyService(logger);
+    const result = await service.chat(request);
+
+    expect('error' in result).toBe(true);
+    if ('error' in result) {
+      expect(result.error.attempts).toHaveLength(3);
+      expect(result.error.attempts.map((a) => a.apiKeyHash)).toEqual([
+        keys[0].slice(-8),
+        keys[1].slice(-8),
+        'public',
+      ]);
+    }
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+
+    const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
+    for (const untouched of keys.slice(2)) {
+      expect(cooldown.get(`opencode:*:${untouched.slice(-8)}`)).toBeUndefined();
+    }
+  });
+
+  test('일일 소진도 서로 다른 키 2개에서 멈추고 다음 요청에서 남은 키를 이어서 검증한다', async () => {
+    const keys = [
+      'oc_sk_key111111',
+      'oc_sk_key222222',
+      'oc_sk_key333333',
+      'oc_sk_key444444',
+      'oc_sk_key555555',
+    ];
+    env.opencodeKeys = keys;
+    const spy = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      if (headers['X-OpenCode-Api-Key'] === 'public') {
+        return new Response(JSON.stringify(chatResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: { message: 'FreeUsageLimitError: free usage limit reached' } }),
+        { status: 429 }
+      );
+    });
+    globalThis.fetch = spy as unknown as typeof fetch;
+
+    const service = new ProxyService(logger);
+    const first = await service.chat(request);
+    expect('error' in first).toBe(false);
+
+    const usedKeyAt = (index: number): string | undefined =>
+      (spy.mock.calls[index]?.[1]?.headers as Record<string, string> | undefined)?.[
+        'X-OpenCode-Api-Key'
+      ];
+    // 첫 요청은 키 2개만 소진으로 찍고 public으로 끝난다.
+    expect([usedKeyAt(0), usedKeyAt(1), usedKeyAt(2)]).toEqual([keys[0], keys[1], 'public']);
+    const exhaustedAfterFirst = [...service.getExhaustedMap().keys()];
+    expect(exhaustedAfterFirst.some((k) => k.includes(keys[2].slice(-8)))).toBe(false);
+    expect(exhaustedAfterFirst.some((k) => k.includes(keys[4].slice(-8)))).toBe(false);
+
+    // 다음 요청은 소진으로 찍힌 키를 건너뛰고 남은 키부터 이어서 검증한다.
+    const second = await service.chat(request);
+    expect('error' in second).toBe(false);
+    expect([usedKeyAt(3), usedKeyAt(4), usedKeyAt(5)]).toEqual([keys[2], keys[3], 'public']);
+    const exhaustedAfterSecond = [...service.getExhaustedMap().keys()];
+    expect(exhaustedAfterSecond.some((k) => k.includes(keys[4].slice(-8)))).toBe(false);
   });
 
   test('502 free-limit 응답은 일일 소진으로 처리해 리셋까지 키를 건너뛴다', async () => {
