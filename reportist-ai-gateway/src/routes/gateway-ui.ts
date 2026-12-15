@@ -4,6 +4,10 @@
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
+import {
+  type CatalogProvider,
+  providerModelCatalog,
+} from '../domain/models/ProviderModelCatalog.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import { requestLogService } from '../domain/request-log/RequestLogService.ts';
 import type { ChatMessage, LLMProvider } from '../domain/types.ts';
@@ -290,6 +294,22 @@ export const gatewayUiRoute = new Elysia()
       }));
     return { source: 'memory', logs };
   })
+  .get('/gateway/models', async ({ query, set }) => {
+    const provider = query.provider as CatalogProvider;
+    if (provider !== 'openrouter' && provider !== 'kilo' && provider !== 'opencode') {
+      set.status = 400;
+      return { error: { message: '지원하지 않는 제공자예요.' } };
+    }
+    const models = await providerModelCatalog.listModels(provider, {
+      keyHash: typeof query.keyHash === 'string' ? query.keyHash : undefined,
+      forceRefresh: query.refresh === '1',
+      resolveKey: async (p, hash) => {
+        const resolved = await resolveTestKey(p, undefined, hash);
+        return resolved?.apiKey ?? null;
+      },
+    });
+    return { provider, models };
+  })
   .post('/gateway/test', async ({ body, set }) => {
     const input = (body ?? {}) as TestBody;
     const provider = input.provider as LLMProvider;
@@ -407,13 +427,11 @@ export const gatewayUiRoute = new Elysia()
     }
 
     if (provider === 'opencode') {
-      if (!model.startsWith('opencode/')) {
-        set.status = 400;
-        return { error: { message: 'OpenCode 키는 opencode/ 모델만 사용할 수 있어요.' } };
-      }
+      // Zen 목록의 모델 ID는 접두사 없이 오므로 게이트웨이 표기로 맞춘다.
+      const modelId = model.startsWith('opencode/') ? model : `opencode/${model}`;
       const result = await proxyService.chat(
         {
-          model,
+          model: modelId,
           messages: chatRequest,
           reasoning_effort: input.reasoningEffort,
           max_tokens: 2048,
@@ -878,9 +896,11 @@ function selectKey(provider, hash, masked) {
   state.selectedKey = findKey(provider, hash, masked);
   state.modelId = null;
   state.effort = null;
+  state.models = [];
   renderProviders();
   renderContext();
   renderModels();
+  loadModels(false);
 }
 
 function renderContext() {
@@ -900,10 +920,6 @@ function renderContext() {
     '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>';
 }
 
-function modelsForProvider(provider) {
-  if (provider === 'opencode') return state.models.filter(function (m) { return m.id.indexOf('opencode/') === 0; });
-  return state.models.filter(function (m) { return m.id.indexOf('opencode/') !== 0; });
-}
 function currentModel() {
   for (var i = 0; i < state.models.length; i++) if (state.models[i].id === state.modelId) return state.models[i];
   return null;
@@ -924,7 +940,7 @@ function modalityLabel(kind) {
 function renderModels() {
   var select = el('modelSelect');
   var key = state.selectedKey;
-  var list = key ? modelsForProvider(key.provider) : [];
+  var list = key ? state.models : [];
   var html = '';
   if (!key) {
     html = '<option value="">모델을 보려면 먼저 키를 선택해 주세요</option>';
@@ -1171,7 +1187,7 @@ function loadKeys() {
     }
     renderProviders();
     renderContext();
-    renderModels();
+    loadModels(false);
   }).catch(function (e) {
     // 시크릿을 아직 입력하지 않았다면 첫 화면에서 에러 토스트를 띄우지 않는다.
     // 시크릿을 입력했는데 틀렸을 때만 알려준다.
@@ -1197,11 +1213,25 @@ function loadMatrix() {
 }
 
 function loadModels(forceRefresh) {
-  var path = forceRefresh ? '/v1/models?refresh=1' : '/v1/models';
-  return fetch(path).then(function (r) { return r.json(); }).then(function (json) {
-    state.models = (json.data || []).filter(function (m) { return m.id; });
+  var key = state.selectedKey;
+  if (!key) {
+    state.models = [];
     renderModels();
-  }).catch(function () { toast('모델 목록을 불러오지 못했어요. 새로고침해 주세요.', true); });
+    return Promise.resolve();
+  }
+  var path =
+    '/gateway/models?provider=' + encodeURIComponent(key.provider) +
+    '&keyHash=' + encodeURIComponent(key.hash) +
+    (forceRefresh ? '&refresh=1' : '');
+  return api(path).then(function (res) {
+    state.models = res.models || [];
+    state.modelId = null;
+    renderModels();
+  }).catch(function (e) {
+    state.models = [];
+    renderModels();
+    if (e.status !== 401 || state.secret) toast(e.message || '모델 목록을 불러오지 못했어요.', true);
+  });
 }
 
 function addKey(provider) {
@@ -1348,7 +1378,7 @@ function init() {
   el('logQuery').addEventListener('input', loadLogs);
   el('logAuto').addEventListener('change', function () { setTab(el('paneLogs').style.display === 'none' ? 'test' : 'logs'); });
 
-  loadModels(false).then(function () { return loadKeys(); }).then(function () { return loadMatrix(); });
+  loadKeys().then(function () { return loadModels(false); }).then(function () { return loadMatrix(); });
 }
 init();
 </script>

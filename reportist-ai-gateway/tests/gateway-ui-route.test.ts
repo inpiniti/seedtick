@@ -183,6 +183,68 @@ describe('Gateway UI route', () => {
     expect(upstreamBodies[0]?.data_collection).toBe('allow');
   });
 
+  test('GET /gateway/models 는 선택한 OpenCode 키로 Zen 실제 사용 가능 목록을 반환한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'key-oc',
+              provider: 'opencode',
+              alias: 'OC 키',
+              api_key: 'oc-test-key-87654321',
+              key_hash: '87654321',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('opencode.ai/zen/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'hy4-flash-free',
+                name: 'Hy4 flash Free',
+                type: 'chat',
+                modalities: { input: ['text', 'image/png'], output: ['text'] },
+                capabilities: {
+                  tools: { supported: true },
+                  reasoning: { supported: true, effort: ['none', 'high'] },
+                },
+                limit: { context: 1048576 },
+                cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+              },
+              {
+                id: 'paid-chat',
+                name: 'Paid Chat',
+                type: 'chat',
+                modalities: { input: ['text'], output: ['text'] },
+                cost: { text: { input: { price: 1 }, output: { price: 2 } } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/models?provider=opencode&keyHash=87654321', {
+      headers: authHeader(),
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { models: Array<{ id: string }> };
+    expect(json.models.map((m) => m.id)).toEqual(['hy4-flash-free']);
+
+    const badRes = await req('/gateway/models?provider=unknown', { headers: authHeader() });
+    expect(badRes.status).toBe(400);
+  });
+
   test('GET /v1/models/live 는 새 관리 UI(/gateway)로 리다이렉트한다', async () => {
     const res = await req('/v1/models/live');
     expect(res.status).toBe(302);

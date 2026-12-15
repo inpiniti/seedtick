@@ -1,0 +1,226 @@
+// ProviderModelCatalog.ts - 관리 UI 테스트용 제공사별 실제 사용 가능 모델 목록
+//
+// 공개 카탈로그(/v1/models)는 제공사별로 실제 호출 가능한 집합과 다르다:
+// - OpenRouter: :free 변형만 실제로 무료로 호출된다 (공개 API id 접미사 기준).
+// - Kilo: 자체 게이트웨이 카탈로그에서 pricing이 0인 모델만 무료로 호출된다.
+// - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
+//   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
+
+import { modelService } from './ModelService.ts';
+
+export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode';
+
+export interface CatalogModel {
+  id: string;
+  name: string;
+  inputModalities: string[];
+  outputModalities: string[];
+  contextLengthFormatted: string | null;
+  speedTokensPerSecond: number | null;
+  supportsTools: boolean;
+  supportsReasoning: boolean;
+  supportedEfforts?: string[];
+  defaultEffort?: string | null;
+  isImageGenerationModel?: boolean;
+}
+
+interface CatalogOptions {
+  keyHash?: string;
+  forceRefresh?: boolean;
+  resolveKey?: (provider: CatalogProvider, keyHash?: string) => Promise<string | null>;
+}
+
+const CACHE_TTL_MS = 2 * 60 * 1000;
+const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
+const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
+
+function formatContext(length: number): string | null {
+  if (!length || length <= 0) return null;
+  if (length >= 1_000_000) return `${Math.round(length / 1_000_000)}M tokens`;
+  if (length >= 1_000) return `${Math.round(length / 1_000)}K tokens`;
+  return `${length} tokens`;
+}
+
+/** 'image/png' 같은 MIME 표기를 UI 모달리티 카테고리로 정규화한다. */
+function normalizeModality(raw: string): string {
+  const value = raw.trim().toLowerCase();
+  if (value.startsWith('image')) return 'image';
+  if (value.startsWith('audio')) return 'audio';
+  if (value.startsWith('video')) return 'video';
+  if (value.includes('file')) return 'file';
+  return value;
+}
+
+function dedupe(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+export class ProviderModelCatalog {
+  private readonly cache = new Map<string, { at: number; models: CatalogModel[] }>();
+
+  constructor(private readonly fetchImpl?: typeof fetch) {}
+
+  private doFetch(url: string, init?: RequestInit): Promise<Response> {
+    return (this.fetchImpl ?? globalThis.fetch)(url, init);
+  }
+
+  async listModels(
+    provider: CatalogProvider,
+    options: CatalogOptions = {}
+  ): Promise<CatalogModel[]> {
+    const cacheKey = `${provider}:${options.keyHash ?? ''}`;
+    const now = Date.now();
+    const hit = this.cache.get(cacheKey);
+    if (!options.forceRefresh && hit && now - hit.at < CACHE_TTL_MS) {
+      return hit.models;
+    }
+
+    let models: CatalogModel[] = [];
+    if (provider === 'openrouter') {
+      models = await this.listOpenRouter(options.forceRefresh);
+    } else if (provider === 'kilo') {
+      models = await this.listKilo();
+    } else {
+      const apiKey = options.resolveKey
+        ? await options.resolveKey('opencode', options.keyHash)
+        : null;
+      models = await this.listZen(apiKey);
+    }
+
+    if (models.length > 0) {
+      this.cache.set(cacheKey, { at: now, models });
+    }
+    return models;
+  }
+
+  private async listOpenRouter(forceRefresh?: boolean): Promise<CatalogModel[]> {
+    const all = await modelService.getFreeModels({ forceRefresh });
+    return all
+      .filter((model) => !model.id.startsWith('opencode/'))
+      .map((model) => ({
+        id: model.id,
+        name: model.name,
+        inputModalities: model.inputModalities?.length ? model.inputModalities : ['text'],
+        outputModalities: model.outputModalities?.length ? model.outputModalities : ['text'],
+        contextLengthFormatted: model.contextLengthFormatted ?? null,
+        speedTokensPerSecond: model.speedTokensPerSecond ?? null,
+        supportsTools: model.supportsTools ?? false,
+        supportsReasoning: model.supportsReasoning ?? false,
+        supportedEfforts: model.supportedEfforts,
+        defaultEffort: model.defaultEffort,
+        isImageGenerationModel: model.isImageGenerationModel,
+      }));
+  }
+
+  private async listKilo(): Promise<CatalogModel[]> {
+    try {
+      const res = await this.doFetch(KILO_MODELS_URL);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        const pricing = asRecord(m.pricing);
+        const isFree =
+          String(pricing.prompt ?? '') === '0' && String(pricing.completion ?? '') === '0';
+        if (!isFree) continue;
+        const arch = asRecord(m.architecture);
+        const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
+        if (!outputs.includes('text')) continue;
+        const topProvider = asRecord(m.top_provider);
+        const contextLength =
+          typeof topProvider.context_length === 'number' ? topProvider.context_length : 0;
+        const supported = asStringArray(m.supported_parameters);
+        const reasoning = asRecord(m.reasoning);
+        const efforts = asStringArray(reasoning.supported_efforts);
+        models.push({
+          id,
+          name: typeof m.name === 'string' && m.name ? m.name : id,
+          inputModalities: dedupe(
+            (asStringArray(arch.input_modalities).length
+              ? asStringArray(arch.input_modalities)
+              : ['text']
+            ).map(normalizeModality)
+          ),
+          outputModalities: outputs,
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+          supportsReasoning: efforts.length > 0 || supported.includes('reasoning'),
+          supportedEfforts: efforts.length ? efforts : undefined,
+          defaultEffort:
+            typeof reasoning.default_effort === 'string' ? reasoning.default_effort : undefined,
+        });
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listZen(apiKey: string | null): Promise<CatalogModel[]> {
+    if (!apiKey || apiKey === 'public') return [];
+    try {
+      const res = await this.doFetch(ZEN_MODELS_URL, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        if (m.type !== 'chat') continue;
+        const modalities = asRecord(m.modalities);
+        const outputs = dedupe(asStringArray(modalities.output).map(normalizeModality));
+        if (!outputs.includes('text')) continue;
+        const cost = asRecord(asRecord(m.cost).text);
+        const inputPrice = asRecord(cost.input).price;
+        const outputPrice = asRecord(cost.output).price;
+        if (!(inputPrice === 0 && outputPrice === 0)) continue;
+        const capabilities = asRecord(m.capabilities);
+        const reasoning = asRecord(capabilities.reasoning);
+        const efforts = asStringArray(reasoning.effort);
+        const limit = asRecord(m.limit);
+        models.push({
+          id,
+          name: typeof m.name === 'string' && m.name ? m.name : id,
+          inputModalities: dedupe(
+            (asStringArray(modalities.input).length
+              ? asStringArray(modalities.input)
+              : ['text']
+            ).map(normalizeModality)
+          ),
+          outputModalities: outputs,
+          contextLengthFormatted: formatContext(
+            typeof limit.context === 'number' ? limit.context : 0
+          ),
+          speedTokensPerSecond: null,
+          supportsTools: asRecord(capabilities.tools).supported === true,
+          supportsReasoning: reasoning.supported === true || efforts.length > 0,
+          supportedEfforts: efforts.length ? efforts : undefined,
+        });
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+}
+
+export const providerModelCatalog = new ProviderModelCatalog();

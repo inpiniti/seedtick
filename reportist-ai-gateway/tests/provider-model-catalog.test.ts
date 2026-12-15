@@ -1,0 +1,127 @@
+// provider-model-catalog.test.ts - 제공사별 실제 사용 가능 모델 목록 변환 검증
+import { describe, expect, test, vi } from 'bun:test';
+import { ProviderModelCatalog } from '../src/domain/models/ProviderModelCatalog.ts';
+
+function zenResponse(data: unknown[]): Response {
+  return new Response(JSON.stringify({ data }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const zenFixture = [
+  {
+    id: 'hy4-flash-free',
+    name: 'Hy4 flash Free',
+    type: 'chat',
+    modalities: { input: ['text', 'image/png'], output: ['text'] },
+    capabilities: {
+      tools: { supported: true },
+      reasoning: { supported: true, effort: ['none', 'high'] },
+    },
+    limit: { context: 1048576 },
+    cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+  },
+  {
+    id: 'paid-chat',
+    name: 'Paid Chat',
+    type: 'chat',
+    modalities: { input: ['text'], output: ['text'] },
+    capabilities: { tools: { supported: false }, reasoning: { supported: false } },
+    limit: { context: 128000 },
+    cost: { text: { input: { price: 0.001 }, output: { price: 0.002 } } },
+  },
+  {
+    id: 'jev-1.13-free',
+    name: 'Jev 1.13 Free',
+    type: 'decision',
+    modalities: { input: ['text'], output: ['decision'] },
+    cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+  },
+  {
+    id: 'voice-free',
+    name: 'Voice Free',
+    type: 'chat',
+    modalities: { input: ['text'], output: ['audio'] },
+    cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+  },
+];
+
+describe('ProviderModelCatalog - OpenCode(Zen)', () => {
+  test('채팅 타입 + 텍스트 출력 + 비용 0인 모델만 추리고 MIME을 정규화한다', async () => {
+    const catalog = new ProviderModelCatalog((async () =>
+      zenResponse(zenFixture)) as unknown as typeof fetch);
+    const models = await catalog.listModels('opencode', {
+      keyHash: 'abcd1234',
+      resolveKey: async () => 'oc-test-key',
+    });
+    expect(models.map((m) => m.id)).toEqual(['hy4-flash-free']);
+    expect(models[0]?.inputModalities).toEqual(['text', 'image']);
+    expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
+    expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
+    expect(models[0]?.supportsTools).toBe(true);
+  });
+
+  test('키가 없으면 빈 목록을 반환한다', async () => {
+    const catalog = new ProviderModelCatalog((async () =>
+      zenResponse(zenFixture)) as unknown as typeof fetch);
+    const models = await catalog.listModels('opencode', {
+      keyHash: 'abcd1234',
+      resolveKey: async () => null,
+    });
+    expect(models).toEqual([]);
+  });
+
+  test('캐시 TTL 안에서는 재조회하지 않고 forceRefresh에서만 다시 조회한다', async () => {
+    const fetchSpy = vi.fn(async () => zenResponse(zenFixture));
+    const catalog = new ProviderModelCatalog(fetchSpy as unknown as typeof fetch);
+    const opts = { keyHash: 'abcd1234', resolveKey: async () => 'oc-test-key' };
+    await catalog.listModels('opencode', opts);
+    await catalog.listModels('opencode', opts);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await catalog.listModels('opencode', { ...opts, forceRefresh: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ProviderModelCatalog - Kilo', () => {
+  test('pricing 0 + 텍스트 출력만 추린다', async () => {
+    const fixture = [
+      {
+        id: 'meta/muse-ember-1.1:free',
+        name: 'Muse Ember 1.1 (free)',
+        architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+        top_provider: { context_length: 1048576 },
+        pricing: { prompt: '0', completion: '0' },
+        supported_parameters: ['tools', 'reasoning'],
+        reasoning: { supported_efforts: ['none', 'high'] },
+      },
+      {
+        id: 'paid/model',
+        name: 'Paid',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        pricing: { prompt: '0.001', completion: '0.002' },
+        supported_parameters: [],
+      },
+      {
+        id: 'google/lyria-3-pro-preview',
+        name: 'Lyria',
+        architecture: { input_modalities: ['text'], output_modalities: ['audio'] },
+        pricing: { prompt: '0', completion: '0' },
+        supported_parameters: [],
+      },
+    ];
+    const catalog = new ProviderModelCatalog(
+      (async () =>
+        new Response(JSON.stringify({ data: fixture }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('kilo');
+    expect(models.map((m) => m.id)).toEqual(['meta/muse-ember-1.1:free']);
+    expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
+    expect(models[0]?.supportsTools).toBe(true);
+    expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
+  });
+});
