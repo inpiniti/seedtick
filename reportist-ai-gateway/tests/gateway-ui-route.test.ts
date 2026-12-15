@@ -124,6 +124,42 @@ describe('Gateway UI route', () => {
     expect(html).toContain('id="modelSheet"');
     expect(html).toContain('function pickModel(');
     expect(html).toContain('function renderModelSheetList(');
+    // 모델을 바꾸면 이전 모델과의 대화가 새 모델로 이어지지 않도록 자동 초기화해야 한다.
+    const pickFn = html.slice(
+      html.indexOf('function pickModel('),
+      html.indexOf('function renderModelSheetList(')
+    );
+    expect(pickFn).toContain('var modelChanged = nextId !== state.modelId;');
+    expect(pickFn).toContain('if (modelChanged && hasChatHistory())');
+    expect(pickFn).toContain('resetChat();');
+    expect(pickFn).not.toContain('confirm(');
+    expect(html).toContain('function resetChat()');
+    expect(html).toContain("toast('모델을 바꿔서 대화를 초기화했어요')");
+    // 키를 바꿔 모델이 새로 골라지는 경우도 같은 방식으로 초기화해야 한다.
+    const selectKeyFn = html.slice(
+      html.indexOf('function selectKey('),
+      html.indexOf('function renderContext()')
+    );
+    expect(selectKeyFn).toContain('if (keyChanged && hasChatHistory())');
+    expect(selectKeyFn).toContain('resetChat();');
+    expect(selectKeyFn).not.toContain('confirm(');
+    // 전송 중이거나 녹음 중에는 초기화할 수 없어 모델·키 변경을 막아야 한다.
+    expect(pickFn).toContain('if (modelChanged && state.sending)');
+    expect(pickFn).toContain('if (modelChanged && micRec)');
+    expect(selectKeyFn).toContain('if (keyChanged && state.sending)');
+    expect(selectKeyFn).toContain('if (keyChanged && micRec)');
+    const resetFn = html.slice(
+      html.indexOf('function resetChat()'),
+      html.indexOf('function clearChat()')
+    );
+    expect(resetFn).toContain('state.messages = [];');
+    expect(resetFn).toContain('state.attachments = [];');
+    const clearFn = html.slice(
+      html.indexOf('function clearChat()'),
+      html.indexOf('function buildUserContent(')
+    );
+    expect(clearFn).toContain("if (!confirm('지금까지의 대화를 모두 지울까요?')) return;");
+    expect(clearFn).toContain('resetChat();');
     expect(html).toContain('if (window.innerWidth <= 900) state.openProviders = {};');
     expect(html).toContain('.context-line .ctx-key{display:none !important}');
     expect(html).toContain('.meta-row{flex-wrap:nowrap;overflow-x:auto');

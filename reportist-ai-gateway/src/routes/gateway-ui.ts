@@ -1578,7 +1578,28 @@ function findKey(provider, hash, masked) {
 }
 
 function selectKey(provider, hash, masked) {
-  state.selectedKey = findKey(provider, hash, masked);
+  var nextKey = findKey(provider, hash, masked);
+  var prevKey = state.selectedKey;
+  var keyChanged =
+    !prevKey ||
+    !nextKey ||
+    prevKey.provider !== nextKey.provider ||
+    prevKey.hash !== nextKey.hash ||
+    prevKey.masked !== nextKey.masked;
+  if (keyChanged && state.sending) {
+    toast('답변을 기다리는 중이에요. 끝나면 키를 바꿀 수 있어요.', true);
+    return;
+  }
+  if (keyChanged && micRec) {
+    toast('녹음이 진행 중이에요. 마이크를 다시 눌러 멈춘 뒤 키를 바꿔 주세요.', true);
+    return;
+  }
+  // 키를 바꾸면 모델도 새로 골라지므로 이전 대화가 이어지지 않도록 초기화한다.
+  if (keyChanged && hasChatHistory()) {
+    resetChat();
+    toast('키를 바꿔서 대화를 초기화했어요');
+  }
+  state.selectedKey = nextKey;
   state.modelId = null;
   state.effort = null;
   state.models = [];
@@ -1677,8 +1698,25 @@ function syncModelPickerLabel() {
 }
 
 function pickModel(id) {
-  state.modelId = id || null;
+  var nextId = id || null;
+  var modelChanged = nextId !== state.modelId;
   var select = el('modelSelect');
+  if (modelChanged && state.sending) {
+    toast('답변을 기다리는 중이에요. 끝나면 모델을 바꿀 수 있어요.', true);
+    if (state.modelId) select.value = state.modelId;
+    return;
+  }
+  if (modelChanged && micRec) {
+    toast('녹음이 진행 중이에요. 마이크를 다시 눌러 멈춘 뒤 모델을 바꿔 주세요.', true);
+    if (state.modelId) select.value = state.modelId;
+    return;
+  }
+  state.modelId = nextId;
+  // 모델을 바꾸면 이전 모델과의 대화가 이어지지 않도록 자동으로 초기화한다.
+  if (modelChanged && hasChatHistory()) {
+    resetChat();
+    toast('모델을 바꿔서 대화를 초기화했어요');
+  }
   if (state.modelId) select.value = state.modelId;
   syncModelPickerLabel();
   renderModelMeta();
@@ -2147,16 +2185,19 @@ function hasChatHistory() {
 function renderClearChatBtn() {
   el('clearChatBtn').disabled = state.sending || !!micRec || !hasChatHistory();
 }
-function clearChat() {
-  if (state.sending) return;
-  if (micRec) { toast('녹음이 진행 중이에요. 마이크를 다시 눌러 멈춘 뒤 초기화해 주세요.', true); return; }
-  if (!hasChatHistory()) { toast('지울 대화 내역이 없어요'); return; }
-  if (!confirm('지금까지의 대화를 모두 지울까요?')) return;
+function resetChat() {
   state.messages = [];
   state.attachments = [];
   el('chatArea').innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="big"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></div><div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div></div>';
   renderAttachChips();
   renderClearChatBtn();
+}
+function clearChat() {
+  if (state.sending) return;
+  if (micRec) { toast('녹음이 진행 중이에요. 마이크를 다시 눌러 멈춘 뒤 초기화해 주세요.', true); return; }
+  if (!hasChatHistory()) { toast('지울 대화 내역이 없어요'); return; }
+  if (!confirm('지금까지의 대화를 모두 지울까요?')) return;
+  resetChat();
   el('chatInput').focus();
   toast('대화를 초기화했어요');
 }
