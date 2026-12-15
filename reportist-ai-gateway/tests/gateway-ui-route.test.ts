@@ -139,16 +139,18 @@ describe('Gateway UI route', () => {
     );
     expect(closeSheetFn).toContain('.blur()');
     // 모델을 바꾸면 이전 모델과의 대화가 새 모델로 이어지지 않도록 자동 초기화해야 한다.
+    // 비워진 화면이 곧바로 보이므로 별도 토스트는 띄우지 않는다.
     const pickFn = html.slice(
       html.indexOf('function pickModel('),
       html.indexOf('function renderModelSheetList(')
     );
     expect(pickFn).toContain('var modelChanged = nextId !== state.modelId;');
-    expect(pickFn).toContain('if (modelChanged && hasChatHistory())');
-    expect(pickFn).toContain('resetChat();');
+    expect(pickFn).toContain('if (modelChanged && hasChatHistory()) resetChat();');
     expect(pickFn).not.toContain('confirm(');
+    expect(pickFn).not.toContain('대화를 초기화했어요');
     expect(html).toContain('function resetChat()');
-    expect(html).toContain("toast('모델을 바꿔서 대화를 초기화했어요')");
+    expect(html).not.toContain("toast('모델을 바꿔서 대화를 초기화했어요')");
+    expect(html).not.toContain("toast('키를 바꿔서 대화를 초기화했어요')");
     // 키를 바꿔 모델이 새로 골라지는 경우도 같은 방식으로 초기화해야 한다.
     const selectKeyFn = html.slice(
       html.indexOf('function selectKey('),

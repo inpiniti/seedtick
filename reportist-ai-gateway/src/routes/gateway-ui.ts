@@ -1623,10 +1623,7 @@ function selectKey(provider, hash, masked) {
     return;
   }
   // 키를 바꾸면 모델도 새로 골라지므로 이전 대화가 이어지지 않도록 초기화한다.
-  if (keyChanged && hasChatHistory()) {
-    resetChat();
-    toast('키를 바꿔서 대화를 초기화했어요');
-  }
+  if (keyChanged && hasChatHistory()) resetChat();
   state.selectedKey = nextKey;
   state.modelId = null;
   state.effort = null;
@@ -1741,10 +1738,7 @@ function pickModel(id) {
   }
   state.modelId = nextId;
   // 모델을 바꾸면 이전 모델과의 대화가 이어지지 않도록 자동으로 초기화한다.
-  if (modelChanged && hasChatHistory()) {
-    resetChat();
-    toast('모델을 바꿔서 대화를 초기화했어요');
-  }
+  if (modelChanged && hasChatHistory()) resetChat();
   if (state.modelId) select.value = state.modelId;
   syncModelPickerLabel();
   renderModelMeta();
