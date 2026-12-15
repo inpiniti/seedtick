@@ -11,7 +11,7 @@
 //   무료로 표시하는 모델 중 공개 목록에 가격 메타가 없는 것(BEAM/Nemotron Lightning/
 //   Free Models Router)은 시드로 보강한다. 시드는 공개 목록에 실재할 때만 노출한다.
 
-import { GEMINI_FREE_MODEL_ID_SET } from './GeminiModels.ts';
+import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import { modelService } from './ModelService.ts';
 
 export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode' | 'gemini' | 'cline';
@@ -217,18 +217,33 @@ export class ProviderModelCatalog {
         // 무료 쿼터가 있는 텍스트 모델만 노출한다. models.list 전체를 그대로 보여주면
         // 유료 전용(무료 쿼터 0) 모델과 이미지/TTS/Live API 모델이 섞여 선택해도 실패한다.
         if (!GEMINI_FREE_MODEL_ID_SET.has(id)) continue;
+        const seed = GEMINI_SEED_BY_ID.get(id);
         const methods = asStringArray(m.supportedGenerationMethods);
-        if (!methods.includes('generateContent')) continue;
+        // 음성 전용 모델은 models.list의 지원 메서드 표기가 모델마다 달라 텍스트 판정을 강제하지 않는다.
+        if (
+          seed?.kind !== 'speech' &&
+          seed?.kind !== 'transcription' &&
+          !methods.includes('generateContent')
+        )
+          continue;
         const contextLength = typeof m.inputTokenLimit === 'number' ? m.inputTokenLimit : 0;
+        const isSpeech = seed?.kind === 'speech';
+        const isTranscription = seed?.kind === 'transcription';
         models.push({
           id,
           name: typeof m.displayName === 'string' && m.displayName ? m.displayName : id,
-          inputModalities: ['text', 'image'],
-          outputModalities: ['text'],
+          inputModalities: isTranscription
+            ? ['audio']
+            : isSpeech
+              ? ['text']
+              : ['text', 'image', 'audio'],
+          outputModalities: isSpeech ? ['speech'] : isTranscription ? ['transcription'] : ['text'],
           contextLengthFormatted: formatContext(contextLength),
           speedTokensPerSecond: null,
-          supportsTools: true,
-          supportsReasoning: true,
+          supportsTools: !isSpeech && !isTranscription,
+          supportsReasoning: !isSpeech && !isTranscription,
+          isSpeechGenerationModel: isSpeech || undefined,
+          isTranscriptionModel: isTranscription || undefined,
         });
       }
       return models;

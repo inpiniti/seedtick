@@ -340,3 +340,63 @@ describe('GeminiAdapter.callStream', () => {
     expect(sseText).toContain('"finish_reason":"tool_calls"');
   });
 });
+
+describe('GeminiAdapter audio input', () => {
+  let fetchSpy: ReturnType<typeof spyOn> | null = null;
+
+  afterEach(() => {
+    fetchSpy?.mockRestore();
+    fetchSpy = null;
+  });
+
+  it('input_audio 파트를 inlineData로 변환해 보낸다', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: { role: 'model', parts: [{ text: '전사 결과예요' }] },
+              finishReason: 'STOP',
+            },
+          ],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2, totalTokenCount: 3 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch);
+
+    const adapter = new GeminiAdapter({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/',
+      apiKeys: ['gm-key'],
+      queryAuth: true,
+    });
+
+    const result = await adapter.call(
+      {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '이 오디오 전사해줘' },
+              { type: 'input_audio', input_audio: { data: 'QUJD', format: 'mp3' } },
+            ] as never,
+          },
+        ],
+      },
+      'gemini-3.5-flash-lite',
+      'gm-key'
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.response?.choices[0]?.message.content).toBe('전사 결과예요');
+    const contents = capturedBody.contents as Array<{ parts: Array<Record<string, unknown>> }>;
+    expect(contents[0]?.parts).toContainEqual({
+      inlineData: { mimeType: 'audio/mpeg', data: 'QUJD' },
+    });
+  });
+});

@@ -7,6 +7,8 @@
 // gemini-3.5-flash는 AI Studio 목록에 없지만 무료 키로 generateContent 200을 검증해 포함한다.
 // 쿼터가 바뀌면 이 목록만 갱신하면 UI 테스트 목록과 /v1/models·OpenCode 설정에 함께 반영된다.
 
+export type GeminiSeedKind = 'text' | 'speech' | 'transcription';
+
 export interface GeminiFreeModelSeed {
   id: string;
   /** 모델 선택기에 보이는 표시 이름 */
@@ -14,6 +16,8 @@ export interface GeminiFreeModelSeed {
   contextLength: number;
   /** AI Studio 무료 티어 일일 요청 수(RPD) 한도 */
   freeRpd: number;
+  /** 출력 종류. 없으면 텍스트 채팅 모델로 본다. */
+  kind?: GeminiSeedKind;
 }
 
 export const GEMINI_FREE_TEXT_MODELS: ReadonlyArray<GeminiFreeModelSeed> = [
@@ -65,7 +69,33 @@ export const GEMINI_FREE_TEXT_MODELS: ReadonlyArray<GeminiFreeModelSeed> = [
     contextLength: 1048576,
     freeRpd: 20,
   },
+  // 무료 티어(Standard)에서 무료로 제공되는 전용 음성 모델. 명시 선택 전용으로만 노출한다.
+  {
+    id: 'gemini-3.8-flash-tts',
+    name: 'Google: Gemini 3.8 Flash TTS',
+    contextLength: 32768,
+    freeRpd: 20,
+    kind: 'speech',
+  },
+  {
+    id: 'gemini-3.8-flash-lite-tts',
+    name: 'Google: Gemini 3.8 Flash Lite TTS',
+    contextLength: 32768,
+    freeRpd: 20,
+    kind: 'speech',
+  },
+  {
+    id: 'gemini-transcribe-1',
+    name: 'Google: Gemini Transcribe 1',
+    contextLength: 1048576,
+    freeRpd: 20,
+    kind: 'transcription',
+  },
 ];
+
+export const GEMINI_SEED_BY_ID: ReadonlyMap<string, GeminiFreeModelSeed> = new Map(
+  GEMINI_FREE_TEXT_MODELS.map((model) => [model.id, model])
+);
 
 export const GEMINI_FREE_MODEL_ID_SET: ReadonlySet<string> = new Set(
   GEMINI_FREE_TEXT_MODELS.map((model) => model.id)

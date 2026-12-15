@@ -460,8 +460,77 @@ export const gatewayUiRoute = new Elysia()
     }
 
     // 음성 합성 모델은 채팅이 아니라 Speech API로 보낸다.
-    if (input.speechOutput && provider === 'openrouter') {
+    if (input.speechOutput && (provider === 'openrouter' || provider === 'gemini')) {
       try {
+        if (provider === 'gemini') {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'x-goog-api-key': resolved.apiKey,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: promptText }] }],
+                generationConfig: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } },
+                  },
+                },
+              }),
+            }
+          );
+          const text = await res.text();
+          if (!res.ok) {
+            logUiTest(
+              provider,
+              model,
+              resolved.apiKey,
+              resolved.alias,
+              'failure',
+              res.status,
+              null,
+              Date.now() - startedAt,
+              text
+            );
+            set.status = 502;
+            return {
+              error: {
+                message: `음성 합성에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+              },
+            };
+          }
+          const raw = JSON.parse(text) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
+              };
+            }>;
+          };
+          const inline = (raw.candidates?.[0]?.content?.parts ?? []).find(
+            (p) => p.inlineData?.data
+          );
+          if (!inline?.inlineData?.data) {
+            set.status = 502;
+            return { error: { message: '음성 데이터를 받지 못했어요.' } };
+          }
+          logUiTest(
+            provider,
+            model,
+            resolved.apiKey,
+            resolved.alias,
+            'success',
+            200,
+            null,
+            Date.now() - startedAt
+          );
+          return {
+            audio: `data:${inline.inlineData.mimeType ?? 'audio/wav'};base64,${inline.inlineData.data}`,
+            model,
+          };
+        }
         const res = await fetch('https://openrouter.ai/api/v1/audio/speech', {
           method: 'POST',
           headers: {
@@ -532,12 +601,92 @@ export const gatewayUiRoute = new Elysia()
     }
 
     // 음성 전사 모델은 첨부 오디오를 Transcriptions API로 보낸다.
-    if (input.transcriptionOutput && provider === 'openrouter') {
+    if (input.transcriptionOutput && (provider === 'openrouter' || provider === 'gemini')) {
       const dataUrl = input.audio?.dataUrl ?? '';
       const match = dataUrl.match(/^data:([^;,]+);base64,(.*)$/s);
       if (!match) {
         set.status = 400;
         return { error: { message: '전사할 오디오 파일을 첨부해 주세요.' } };
+      }
+      if (provider === 'gemini') {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'x-goog-api-key': resolved.apiKey,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      { text: 'Transcribe this audio to text.' },
+                      { inlineData: { mimeType: match[1], data: match[2] } },
+                    ],
+                  },
+                ],
+              }),
+            }
+          );
+          const text = await res.text();
+          if (!res.ok) {
+            logUiTest(
+              provider,
+              model,
+              resolved.apiKey,
+              resolved.alias,
+              'failure',
+              res.status,
+              null,
+              Date.now() - startedAt,
+              text
+            );
+            set.status = 502;
+            return {
+              error: {
+                message: `음성 전사에 실패했어요 (HTTP ${res.status}): ${text.slice(0, 300)}`,
+              },
+            };
+          }
+          const raw = JSON.parse(text) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const content = (raw.candidates?.[0]?.content?.parts ?? [])
+            .map((p) => p.text ?? '')
+            .join('');
+          logUiTest(
+            provider,
+            model,
+            resolved.apiKey,
+            resolved.alias,
+            'success',
+            200,
+            null,
+            Date.now() - startedAt
+          );
+          return { content, model };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          logUiTest(
+            provider,
+            model,
+            resolved.apiKey,
+            resolved.alias,
+            'failure',
+            0,
+            'network_error',
+            Date.now() - startedAt,
+            message
+          );
+          set.status = 502;
+          return {
+            error: {
+              message: `음성 전사 중 연결이 어려워요. 조금 뒤 다시 시도해 주세요. (${message})`,
+            },
+          };
+        }
       }
       try {
         const form = new FormData();

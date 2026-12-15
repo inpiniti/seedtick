@@ -310,6 +310,90 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
   });
 });
 
+describe('Gemini direct audio service (mocked upstream)', () => {
+  it('generateSpeech routes gemini-* TTS models to generateContent AUDIO', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'gemini', keys: ['test-gemini-key'] },
+    ]);
+    let capturedUrl = '';
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        capturedUrl = url;
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [{ inlineData: { mimeType: 'audio/wav', data: 'AQID' } }],
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.generateSpeech({
+        model: 'gemini-3.8-flash-tts',
+        input: '안녕하세요',
+      });
+      if ('error' in result) throw new Error(result.error.message);
+      expect(capturedUrl).toContain('gemini-3.8-flash-tts:generateContent');
+      expect(capturedHeaders['x-goog-api-key']).toBe('test-gemini-key');
+      expect(JSON.stringify(capturedBody)).toContain('"responseModalities":["AUDIO"]');
+      expect(new Uint8Array(result.body)).toEqual(new Uint8Array([1, 2, 3]));
+      expect(result.contentType).toBe('audio/wav');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('transcribe routes gemini-transcribe-1 to generateContent with audio inlineData', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'gemini', keys: ['test-gemini-key'] },
+    ]);
+    let capturedBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse({
+          candidates: [{ content: { role: 'model', parts: [{ text: '안녕하세요' }] } }],
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.transcribe({
+        model: 'gemini-transcribe-1',
+        file: new File(['fake-audio'], 'memo.mp3', { type: 'audio/mpeg' }),
+        filename: 'memo.mp3',
+      });
+      if ('error' in result) throw new Error(result.error.message);
+      expect(result.text).toBe('안녕하세요');
+      const contents = capturedBody.contents as Array<{ parts: Array<Record<string, unknown>> }>;
+      expect(contents[0]?.parts).toContainEqual({
+        inlineData: { mimeType: 'audio/mpeg', data: Buffer.from('fake-audio').toString('base64') },
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
 describe('Audio routes', () => {
   it('POST /v1/audio/speech returns audio bytes with generation id', async () => {
     const spy = spyOn(proxyService, 'generateSpeech').mockResolvedValue({
@@ -422,5 +506,15 @@ describe('OpenRouter audio model catalog (live)', () => {
     });
     expect(models.some((m) => m.outputModalities?.includes('speech'))).toBe(true);
     expect(models.some((m) => m.outputModalities?.includes('transcription'))).toBe(true);
+  });
+
+  it('includes Gemini free-tier speech and transcription seeds', async () => {
+    const models = await modelService.getFreeModels({ includeAllOutputs: true });
+    const tts = models.find((m) => m.id === 'gemini-3.8-flash-tts');
+    const stt = models.find((m) => m.id === 'gemini-transcribe-1');
+    expect(tts?.outputModalities).toContain('speech');
+    expect(tts?.isSpeechGenerationModel).toBe(true);
+    expect(stt?.outputModalities).toContain('transcription');
+    expect(stt?.isTranscriptionModel).toBe(true);
   });
 });

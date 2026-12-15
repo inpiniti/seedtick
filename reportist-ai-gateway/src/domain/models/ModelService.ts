@@ -532,7 +532,7 @@ const GEMINI_SEED_CREATED_DATE = '2026-06-01';
 function buildGeminiFreeModels(now: number): FreeModelMeta[] {
   const created = Math.floor(new Date(`${GEMINI_SEED_CREATED_DATE}T00:00:00Z`).getTime() / 1000);
   return GEMINI_FREE_TEXT_MODELS.map((seed) => {
-    return {
+    const base = {
       id: seed.id,
       name: seed.name,
       providerName: 'Google (Gemini)',
@@ -540,19 +540,50 @@ function buildGeminiFreeModels(now: number): FreeModelMeta[] {
       createdDate: GEMINI_SEED_CREATED_DATE,
       daysAgo: Math.max(0, Math.floor((now - created * 1000) / (24 * 60 * 60 * 1000))),
       contextLength: seed.contextLength,
-      contextLengthFormatted: '1M tokens',
-      description: `Gemini text model with tool calling and image understanding. Free tier quota: ${seed.freeRpd} RPD.`,
-      modality: 'text+image->text',
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsReasoning: true,
-      supportsTools: true,
-      supportedParameters: ['tools', 'temperature'],
       intelligenceIndex: null,
       codingIndex: null,
       agenticIndex: null,
       intelligenceTier: 'Gemini 무료 티어 (명시 선택)',
       parametersSummary: 'Gemini Flash family',
+    };
+    if (seed.kind === 'speech') {
+      return {
+        ...base,
+        contextLengthFormatted: '텍스트 → 음성',
+        description: `Gemini text-to-speech model. Free tier quota: ${seed.freeRpd} RPD.`,
+        modality: 'text->speech',
+        inputModalities: ['text'],
+        outputModalities: ['speech'],
+        isSpeechGenerationModel: true,
+        supportsReasoning: false,
+        supportsTools: false,
+        supportedParameters: ['voice', 'response_format', 'instructions'],
+      };
+    }
+    if (seed.kind === 'transcription') {
+      return {
+        ...base,
+        contextLengthFormatted: '1M tokens',
+        description: `Gemini speech-to-text model. Free tier quota: ${seed.freeRpd} RPD.`,
+        modality: 'audio->transcription',
+        inputModalities: ['audio'],
+        outputModalities: ['transcription'],
+        isTranscriptionModel: true,
+        supportsReasoning: false,
+        supportsTools: false,
+        supportedParameters: ['response_format', 'temperature', 'language', 'prompt'],
+      };
+    }
+    return {
+      ...base,
+      contextLengthFormatted: '1M tokens',
+      description: `Gemini text model with tool calling and image understanding. Free tier quota: ${seed.freeRpd} RPD.`,
+      modality: 'text+image->text',
+      inputModalities: ['text', 'image', 'audio'],
+      outputModalities: ['text'],
+      supportsReasoning: true,
+      supportsTools: true,
+      supportedParameters: ['tools', 'temperature'],
     };
   });
 }

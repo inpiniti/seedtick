@@ -1720,7 +1720,6 @@ export class ProxyService {
       requiredInputs: ['text'],
     });
     const model = request.model?.trim() || autoModel?.id;
-    const keys = this.keyStore.getKeys('openrouter');
     const attempts: GatewayAttempt[] = [];
 
     if (!model) {
@@ -1734,11 +1733,15 @@ export class ProxyService {
       } as GatewayError;
     }
 
+    // gemini-* TTS 모델은 Gemini 직통 키로, 그 외는 OpenRouter 키로 보낸다.
+    const provider: LLMProvider = model.startsWith('gemini') ? 'gemini' : 'openrouter';
+    const keys = this.keyStore.getKeys(provider);
+
     if (keys.length === 0) {
       return {
         error: {
           code: 'GATEWAY_MODEL_NOT_SUPPORTED',
-          message: '음성 합성을 위한 OpenRouter API 키가 설정되지 않았어요.',
+          message: `음성 합성을 위한 ${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API 키가 설정되지 않았어요.`,
           type: 'gateway_error',
           attempts,
         },
@@ -1749,21 +1752,24 @@ export class ProxyService {
       const apiKey = keys[(attempt - 1) % keys.length];
       const keyMasked = apiKey.length > 12 ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}` : '***';
 
-      if (this.cooldown.isCoolingDown('openrouter', model, apiKey)) continue;
+      if (this.cooldown.isCoolingDown(provider, model, apiKey)) continue;
 
       try {
         const attemptStartedAt = Date.now();
-        const result = await this.callSpeechApi(request, model, apiKey, 120_000);
+        const result =
+          provider === 'gemini'
+            ? await this.callGeminiSpeechApi(request, model, apiKey, 120_000)
+            : await this.callSpeechApi(request, model, apiKey, 120_000);
         if (result.ok && result.response) {
-          this.logSuccess('speech', 'openrouter', model, apiKey, Date.now() - attemptStartedAt);
-          console.info(`[Gateway] Speech success: [openrouter] ${model} (키: ${keyMasked})`);
+          this.logSuccess('speech', provider, model, apiKey, Date.now() - attemptStartedAt);
+          console.info(`[Gateway] Speech success: [${provider}] ${model} (키: ${keyMasked})`);
           return result.response;
         }
 
         const category = this.classifier.classify(result.status, result.errorBody);
         this.logAttempt(
           'speech',
-          'openrouter',
+          provider,
           model,
           apiKey,
           result.status,
@@ -1772,7 +1778,7 @@ export class ProxyService {
           result.errorBody
         );
         attempts.push({
-          provider: 'openrouter',
+          provider,
           modelId: model,
           apiKeyHash: apiKey.slice(-8),
           httpStatus: result.status,
@@ -1780,16 +1786,16 @@ export class ProxyService {
           errorSnippet: result.errorBody.slice(0, 200),
           attemptedAt: new Date().toISOString(),
         });
-        this.applyAudioFailureCooldown(model, apiKey, result.status);
+        this.applyAudioFailureCooldown(provider, model, apiKey, result.status);
 
         console.warn(
-          `[Gateway] 음성 합성 실패 ([openrouter], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
+          `[Gateway] 음성 합성 실패 ([${provider}], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logAttempt('speech', 'openrouter', model, apiKey, 0, 'network_error', null, msg);
+        this.logAttempt('speech', provider, model, apiKey, 0, 'network_error', null, msg);
         attempts.push({
-          provider: 'openrouter',
+          provider,
           modelId: model,
           apiKeyHash: apiKey.slice(-8),
           httpStatus: 0,
@@ -1810,15 +1816,20 @@ export class ProxyService {
     } as GatewayError;
   }
 
-  private applyAudioFailureCooldown(model: string, apiKey: string, status: number): void {
+  private applyAudioFailureCooldown(
+    provider: LLMProvider,
+    model: string,
+    apiKey: string,
+    status: number
+  ): void {
     if (status === 404) {
-      this.cooldown.setCooldown('openrouter', model, apiKey, 86_400_000, 'model_not_found');
+      this.cooldown.setCooldown(provider, model, apiKey, 86_400_000, 'model_not_found');
     } else if (status === 429) {
-      this.cooldown.setCooldown('openrouter', model, apiKey, 60_000, 'rpm_exceeded');
+      this.cooldown.setCooldown(provider, model, apiKey, 60_000, 'rpm_exceeded');
     } else if (status === 401 || status === 402 || status === 403) {
-      this.cooldown.setCooldown('openrouter', model, apiKey, 3_600_000, 'unauthorized');
+      this.cooldown.setCooldown(provider, model, apiKey, 3_600_000, 'unauthorized');
     } else if (status !== 400) {
-      this.cooldown.setCooldown('openrouter', model, apiKey, 30_000, 'server_overloaded');
+      this.cooldown.setCooldown(provider, model, apiKey, 30_000, 'server_overloaded');
     }
   }
 
@@ -1901,7 +1912,6 @@ export class ProxyService {
       requiredInputs: ['audio'],
     });
     const model = request.model?.trim() || autoModel?.id;
-    const keys = this.keyStore.getKeys('openrouter');
     const attempts: GatewayAttempt[] = [];
 
     if (!model) {
@@ -1915,11 +1925,15 @@ export class ProxyService {
       } as GatewayError;
     }
 
+    // gemini-* 전사 모델은 Gemini 직통 키로, 그 외는 OpenRouter 키로 보낸다.
+    const provider: LLMProvider = model.startsWith('gemini') ? 'gemini' : 'openrouter';
+    const keys = this.keyStore.getKeys(provider);
+
     if (keys.length === 0) {
       return {
         error: {
           code: 'GATEWAY_MODEL_NOT_SUPPORTED',
-          message: '음성 전사를 위한 OpenRouter API 키가 설정되지 않았어요.',
+          message: `음성 전사를 위한 ${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API 키가 설정되지 않았어요.`,
           type: 'gateway_error',
           attempts,
         },
@@ -1930,27 +1944,26 @@ export class ProxyService {
       const apiKey = keys[(attempt - 1) % keys.length];
       const keyMasked = apiKey.length > 12 ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}` : '***';
 
-      if (this.cooldown.isCoolingDown('openrouter', model, apiKey)) continue;
+      if (this.cooldown.isCoolingDown(provider, model, apiKey)) continue;
 
       try {
         const attemptStartedAt = Date.now();
-        const result = await this.callTranscriptionApi(request, model, apiKey, 120_000);
+        const result =
+          provider === 'gemini'
+            ? await this.callGeminiTranscriptionApi(request, model, apiKey, 120_000)
+            : await this.callTranscriptionApi(request, model, apiKey, 120_000);
         if (result.ok && result.response) {
-          this.logSuccess(
-            'transcriptions',
-            'openrouter',
-            model,
-            apiKey,
-            Date.now() - attemptStartedAt
+          this.logSuccess('transcriptions', provider, model, apiKey, Date.now() - attemptStartedAt);
+          console.info(
+            `[Gateway] Transcription success: [${provider}] ${model} (키: ${keyMasked})`
           );
-          console.info(`[Gateway] Transcription success: [openrouter] ${model} (키: ${keyMasked})`);
           return result.response;
         }
 
         const category = this.classifier.classify(result.status, result.errorBody);
         this.logAttempt(
           'transcriptions',
-          'openrouter',
+          provider,
           model,
           apiKey,
           result.status,
@@ -1959,7 +1972,7 @@ export class ProxyService {
           result.errorBody
         );
         attempts.push({
-          provider: 'openrouter',
+          provider,
           modelId: model,
           apiKeyHash: apiKey.slice(-8),
           httpStatus: result.status,
@@ -1967,25 +1980,16 @@ export class ProxyService {
           errorSnippet: result.errorBody.slice(0, 200),
           attemptedAt: new Date().toISOString(),
         });
-        this.applyAudioFailureCooldown(model, apiKey, result.status);
+        this.applyAudioFailureCooldown(provider, model, apiKey, result.status);
 
         console.warn(
-          `[Gateway] 음성 전사 실패 ([openrouter], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
+          `[Gateway] 음성 전사 실패 ([${provider}], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logAttempt(
-          'transcriptions',
-          'openrouter',
-          model,
-          apiKey,
-          0,
-          'network_error',
-          null,
-          msg
-        );
+        this.logAttempt('transcriptions', provider, model, apiKey, 0, 'network_error', null, msg);
         attempts.push({
-          provider: 'openrouter',
+          provider,
           modelId: model,
           apiKeyHash: apiKey.slice(-8),
           httpStatus: 0,
@@ -2074,6 +2078,203 @@ export class ProxyService {
     } finally {
       clearTimeout(timeoutId);
     }
+  }
+
+  /** Gemini 직통 TTS (generateContent + AUDIO 응답). voice 미지정 시 기본 음성 Kore를 쓴다. */
+  private async callGeminiSpeechApi(
+    request: SpeechGenerationRequest,
+    model: string,
+    apiKey: string,
+    timeoutMs: number
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    response?: SpeechGenerationResult;
+    errorBody: string;
+  }> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: request.input }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: request.voice ?? 'Kore' },
+                },
+              },
+            },
+          }),
+        }
+      );
+
+      const text = await response.text();
+      if (!response.ok) {
+        return { ok: false, status: response.status, errorBody: text };
+      }
+
+      const raw = JSON.parse(text) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
+          };
+        }>;
+      };
+      const inline = (raw.candidates?.[0]?.content?.parts ?? []).find((p) => p.inlineData?.data);
+      if (!inline?.inlineData?.data) {
+        return {
+          ok: false,
+          status: 502,
+          errorBody: `No audio data in Gemini response: ${text.slice(0, 200)}`,
+        };
+      }
+
+      const bytes = Buffer.from(inline.inlineData.data, 'base64');
+      return {
+        ok: true,
+        status: response.status,
+        response: {
+          contentType: inline.inlineData.mimeType ?? 'audio/wav',
+          body: bytes.buffer.slice(
+            bytes.byteOffset,
+            bytes.byteOffset + bytes.byteLength
+          ) as ArrayBuffer,
+        },
+        errorBody: '',
+      };
+    } catch (error) {
+      const isTimeout = error instanceof Error && error.name === 'AbortError';
+      return {
+        ok: false,
+        status: isTimeout ? 408 : 0,
+        errorBody: isTimeout
+          ? `Timeout after ${timeoutMs}ms`
+          : error instanceof Error
+            ? error.message
+            : 'Network error',
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /** Gemini 직통 STT (generateContent에 오디오 inlineData를 실어 전사 텍스트를 받는다). */
+  private async callGeminiTranscriptionApi(
+    request: TranscriptionRequest,
+    model: string,
+    apiKey: string,
+    timeoutMs: number
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    response?: TranscriptionResponse;
+    errorBody: string;
+  }> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const bytes = new Uint8Array(await request.file.arrayBuffer());
+      const mimeType =
+        request.file.type || this.audioMimeFromFilename(request.filename ?? 'audio.mp3');
+      const instruction = request.language
+        ? `Transcribe this audio to text in language code ${request.language}.`
+        : 'Transcribe this audio to text.';
+      const promptText = request.prompt
+        ? `${instruction} Context vocabulary: ${request.prompt}`
+        : instruction;
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: promptText },
+                  { inlineData: { mimeType, data: Buffer.from(bytes).toString('base64') } },
+                ],
+              },
+            ],
+            ...(typeof request.temperature === 'number'
+              ? { generationConfig: { temperature: request.temperature } }
+              : {}),
+          }),
+        }
+      );
+
+      const text = await response.text();
+      if (!response.ok) {
+        return { ok: false, status: response.status, errorBody: text };
+      }
+
+      const raw = JSON.parse(text) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      const parts = raw.candidates?.[0]?.content?.parts ?? [];
+      const transcribed = parts.map((p) => p.text ?? '').join('');
+      if (!raw.candidates?.length) {
+        return {
+          ok: false,
+          status: 502,
+          errorBody: `No candidates in Gemini response: ${text.slice(0, 200)}`,
+        };
+      }
+      return {
+        ok: true,
+        status: response.status,
+        response: { text: transcribed },
+        errorBody: '',
+      };
+    } catch (error) {
+      const isTimeout = error instanceof Error && error.name === 'AbortError';
+      return {
+        ok: false,
+        status: isTimeout ? 408 : 0,
+        errorBody: isTimeout
+          ? `Timeout after ${timeoutMs}ms`
+          : error instanceof Error
+            ? error.message
+            : 'Network error',
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  private audioMimeFromFilename(filename: string): string {
+    const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+    const map: Record<string, string> = {
+      mp3: 'audio/mpeg',
+      wav: 'audio/wav',
+      flac: 'audio/flac',
+      m4a: 'audio/mp4',
+      ogg: 'audio/ogg',
+      webm: 'audio/webm',
+      aac: 'audio/aac',
+      aiff: 'audio/aiff',
+      opus: 'audio/opus',
+    };
+    return map[ext] ?? 'audio/mpeg';
   }
 
   // 콜드 스타트 재시도 로직 (첫 요청 타임아웃 시 한 번만 재시도)

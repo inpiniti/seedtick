@@ -9,6 +9,26 @@ interface ContentPart {
   type?: string;
   text?: string;
   image_url?: { url?: string };
+  input_audio?: { data?: string; format?: string };
+}
+
+const AUDIO_FORMAT_MIME: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  webm: 'audio/webm',
+  aac: 'audio/aac',
+  aiff: 'audio/aiff',
+  pcm16: 'audio/l16',
+  pcm24: 'audio/l24',
+};
+
+/** OpenAI input_audio.format 값을 Gemini inlineData MIME 타입으로 변환한다. */
+export function audioFormatToMime(format?: string): string {
+  const key = (format ?? '').trim().toLowerCase();
+  return AUDIO_FORMAT_MIME[key] ?? (key ? `audio/${key}` : 'audio/mpeg');
 }
 
 interface GeminiFunctionCall {
@@ -520,6 +540,13 @@ export class GeminiAdapter implements ILLMAdapter {
                 },
               });
             }
+          } else if (item?.type === 'input_audio' && typeof item.input_audio?.data === 'string') {
+            parts.push({
+              inlineData: {
+                mimeType: audioFormatToMime(item.input_audio.format),
+                data: item.input_audio.data,
+              },
+            });
           }
         }
         if (role === 'user') isFirstUser = false;
