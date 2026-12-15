@@ -593,6 +593,8 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .key-row:hover{background:var(--hover)}
 .key-row.sel{background:var(--sel);border-color:var(--border2)}
 .key-action{width:28px;height:28px;padding:0;flex-shrink:0;font-size:12.5px}
+.key-action svg{display:block}
+.key-action.copied{color:var(--green)}
 .dot{width:7px;height:7px;border-radius:999px;flex-shrink:0;background:#4a4a52}
 .dot.ok{background:var(--green)}
 .dot.bad{background:var(--red)}
@@ -758,6 +760,8 @@ var PROVIDERS = [
 ];
 var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: '중간', high: '높음', xhigh: '아주 높음', extra: '엑스트라', max: '최대' };
 var SEND_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+var COPY_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+var CHECK_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
   keys: [],
@@ -822,6 +826,49 @@ function displayKey(key) {
   // 시크릿을 입력한 경우에만 전체 키를 보여준다. 평소에는 마스킹을 쓴다.
   return key.apiKey && state.secret ? key.apiKey : key.masked;
 }
+function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+  return new Promise(function (resolve, reject) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    try {
+      if (document.execCommand('copy')) resolve();
+      else reject(new Error('copy failed'));
+    } catch (e) {
+      reject(e);
+    }
+    document.body.removeChild(ta);
+  });
+}
+function copyKey(key, btn) {
+  if (!key || !key.apiKey) {
+    toast('전체 키를 복사할 수 없어요. 시크릿을 입력한 뒤 다시 시도해 주세요.', true);
+    return;
+  }
+  copyTextToClipboard(key.apiKey).then(function () {
+    toast('키를 복사했어요');
+    if (!btn) return;
+    btn.innerHTML = CHECK_ICON;
+    btn.classList.add('copied');
+    btn.title = '복사했어요';
+    btn.setAttribute('aria-label', '키를 복사했어요');
+    clearTimeout(btn._copyHide);
+    btn._copyHide = setTimeout(function () {
+      btn.innerHTML = COPY_ICON;
+      btn.classList.remove('copied');
+      btn.title = '키 복사하기';
+      btn.setAttribute('aria-label', '키 복사하기');
+    }, 1600);
+  }).catch(function () {
+    toast('키 복사에 실패했어요. 키를 직접 선택해서 복사해 주세요.', true);
+  });
+}
 function focusEditInput(id) {
   var host = el('providerList');
   var input = host.querySelector('[data-edit-alias="' + id + '"]');
@@ -858,6 +905,7 @@ function renderProviders() {
       html += '<span class="key-alias">' + esc(key.alias || displayKey(key)) + '</span>';
       if (key.alias) html += '<span class="key-full">' + esc(displayKey(key)) + '</span>';
       html += '</button>';
+      html += '<button type="button" class="btn oghost key-action" data-copy-key-provider="' + esc(key.provider) + '" data-copy-key-hash="' + esc(key.hash) + '" data-copy-key-masked="' + esc(key.masked) + '" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>';
       if (key.id) {
         html += '<button type="button" class="btn oghost key-action" data-edit-key="' + key.id + '" title="키·별칭 수정하기" aria-label="키·별칭 수정하기">✎</button>';
         html += '<button type="button" class="btn oghost key-action" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
@@ -894,6 +942,12 @@ function renderProviders() {
   host.querySelectorAll('[data-key-provider]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       selectKey(btn.getAttribute('data-key-provider'), btn.getAttribute('data-key-hash'), btn.getAttribute('data-key-masked'));
+    });
+  });
+  host.querySelectorAll('[data-copy-key-provider]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      copyKey(findKey(btn.getAttribute('data-copy-key-provider'), btn.getAttribute('data-copy-key-hash'), btn.getAttribute('data-copy-key-masked')), btn);
     });
   });
   host.querySelectorAll('[data-del-key]').forEach(function (btn) {
@@ -971,7 +1025,12 @@ function renderContext() {
     '<span class="badge secondary">' + esc(providerLabel(key.provider)) + '</span>' +
     '<strong>' + esc(keyTitle(key)) + '</strong>' +
     '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>' +
+    '<button type="button" class="btn oghost key-action" data-context-copy="1" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>' +
     (key.id ? '<button type="button" class="btn secondary small" data-context-edit="1">키·별칭 수정하기</button>' : '');
+  var copyBtn = host.querySelector('[data-context-copy]');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', function () { copyKey(state.selectedKey, copyBtn); });
+  }
   var editBtn = host.querySelector('[data-context-edit]');
   if (editBtn) {
     editBtn.addEventListener('click', function () { openKeyEdit(state.selectedKey); });

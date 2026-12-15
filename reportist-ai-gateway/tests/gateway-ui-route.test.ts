@@ -40,6 +40,10 @@ describe('Gateway UI route', () => {
     expect(html).toContain('키·별칭 수정하기');
     expect(html).toContain('새 API 키 (바꿀 때만 입력해 주세요)');
     expect(html).toContain('function saveKeyEdit(id)');
+    expect(html).toContain('function copyKey(key, btn)');
+    expect(html).toContain('data-copy-key-provider');
+    expect(html).toContain('data-context-copy');
+    expect(html).toContain('키 복사하기');
   });
 
   test('GET /gateway/keys 는 시크릿 없이 401을 반환한다', async () => {
