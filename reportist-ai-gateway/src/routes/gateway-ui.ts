@@ -649,6 +649,32 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .chip button:hover{color:var(--red)}
 .hint{font-size:12px;color:var(--faint)}
 #paneLogs{flex:1;min-height:0;flex-direction:column}
+#paneApi{flex:1;min-height:0;flex-direction:column}
+.api-layout{flex:1;min-height:0;display:flex}
+.api-list{width:304px;flex-shrink:0;border-right:1px solid var(--border);background:var(--panel);overflow-y:auto;padding:10px}
+.api-group{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--faint);text-transform:uppercase;margin:12px 4px 6px}
+.api-ep{width:100%;display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;border:1px solid transparent;background:none;color:var(--text);cursor:pointer;text-align:left;font-size:12.5px}
+.api-ep:hover{background:var(--hover)}
+.api-ep.sel{background:var(--sel);border-color:var(--border2)}
+.api-ep .path{font-family:var(--code-font,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m-badge{flex-shrink:0;font-size:10px;font-weight:800;letter-spacing:.04em;border-radius:5px;padding:2px 6px;border:1px solid}
+.m-get{color:#3ecf8e;border-color:rgba(62,207,142,.45);background:rgba(47,191,113,.1)}
+.m-post{color:#f5c451;border-color:rgba(245,196,81,.45);background:rgba(245,196,81,.1)}
+.api-main{flex:1;min-width:0;min-height:0;overflow-y:auto;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
+.api-head{display:flex;align-items:flex-start;gap:10px}
+.api-title{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.api-route{font-family:var(--code-font,monospace);font-size:13px;color:var(--muted)}
+.api-params{display:flex;flex-direction:column;gap:8px}
+.api-param{display:flex;align-items:center;gap:10px}
+.api-param label{width:150px;flex-shrink:0;font-size:12.5px;color:var(--muted)}
+.api-param label .kind{color:var(--faint);font-size:11px}
+.api-param .input{flex:1;min-width:0}
+.api-subhead{display:flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.api-body{width:100%;font-family:var(--code-font,monospace);font-size:12.5px;line-height:1.55;resize:vertical}
+.api-actions{display:flex;align-items:center;gap:8px}
+.api-resp{flex:1;min-height:180px;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:var(--code-font,monospace);font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--text)}
+.api-resp-meta{font-size:12px;font-weight:600}
+@media(max-width:900px){.api-layout{flex-direction:column}.api-list{width:100%;max-height:30vh;border-right:none;border-bottom:1px solid var(--border)}}
 .filters{flex-shrink:0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:14px 20px;border-bottom:1px solid var(--border);background:var(--panel)}
 .filters select.input{width:auto}
 .filters .input[type="search"]{width:260px}
@@ -692,6 +718,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <div class="tabs" role="tablist">
       <button id="tabTest" class="tab" role="tab" aria-selected="true" type="button">키·모델 테스트</button>
       <button id="tabLogs" class="tab" role="tab" aria-selected="false" type="button">요청 로그</button>
+      <button id="tabApi" class="tab" role="tab" aria-selected="false" type="button">API 테스트</button>
     </div>
     <div class="spacer"></div>
     <div class="secret">
@@ -770,6 +797,42 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
       <div id="logEmpty" class="empty" style="padding:28px">아직 기록된 로그가 없어요. 요청을 보내면 여기에 나타나요.</div>
     </div>
   </section>
+  <section id="paneApi" style="display:none">
+    <div class="api-layout">
+      <aside class="api-list" id="apiEndpointList"></aside>
+      <main class="api-main">
+        <div class="api-head">
+          <div style="flex:1;min-width:0">
+            <div class="api-title" id="apiTitle"></div>
+            <div class="hint" id="apiDesc" style="margin-top:4px"></div>
+          </div>
+          <span class="badge" id="apiAuthBadge"></span>
+        </div>
+        <div class="api-params" id="apiParams"></div>
+        <div id="apiBodyWrap">
+          <div class="api-subhead">
+            <span>요청 본문 (JSON)</span>
+            <span class="hint" id="apiBodyState"></span>
+            <span style="flex:1"></span>
+            <button id="apiBodyReset" class="btn oghost" type="button">템플릿으로 초기화</button>
+          </div>
+          <textarea id="apiBody" class="input api-body" rows="10" spellcheck="false"></textarea>
+        </div>
+        <div class="api-actions">
+          <button id="apiSend" class="btn blue" type="button">보내기</button>
+          <button id="apiCurl" class="btn secondary" type="button">cURL 복사</button>
+          <span class="hint" id="apiSendHint"></span>
+        </div>
+        <div class="api-subhead">
+          <span>응답</span>
+          <span class="api-resp-meta" id="apiRespMeta"></span>
+          <span style="flex:1"></span>
+          <button id="apiRespCopy" class="btn oghost" type="button" style="display:none">응답 복사</button>
+        </div>
+        <pre id="apiResponse" class="api-resp">엔드포인트를 고르고 보내기를 누르면 응답이 여기에 표시돼요.</pre>
+      </main>
+    </div>
+  </section>
 </div>
 <div id="toast" class="toast"></div>
 
@@ -796,6 +859,8 @@ var state = {
   attachments: [],
   messages: [],
   sending: false,
+  apiEpId: 'chat',
+  apiSending: false,
   logTimer: null,
   openProviders: { opencode: true },
   editingKeyId: null
@@ -1506,13 +1571,194 @@ function loadLogs() {
   }).catch(function (e) { toast(e.message, true); });
 }
 
+var API_ENDPOINTS = [
+  { id: 'chat', group: '인증 필요', method: 'POST', path: '/v1/chat/completions', title: '채팅 완성', desc: 'OpenAI 호환 채팅 완성 API예요. tools와 stream도 본문에서 바로 테스트할 수 있어요.', auth: true, params: [], body: { model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', content: '안녕이라고 답해줘' }], stream: false } },
+  { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
+  { id: 'models', group: '공개 API', method: 'GET', path: '/v1/models', title: '모델 목록', desc: '게이트웨이가 노출하는 모델 목록을 반환해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
+  { id: 'models-status', group: '공개 API', method: 'GET', path: '/v1/models/status', title: '모델 상태', desc: '모델 정책·모달리티 집계예요. scope=all이면 전체 출력을 포함해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }, { name: 'scope', kind: 'query', label: 'scope', placeholder: 'all', def: '' }] },
+  { id: 'models-key-matrix', group: '공개 API', method: 'GET', path: '/v1/models/key-matrix', title: '키×모델 상태', desc: '제공자별 키가 각 모델을 지금 쓸 수 있는지 보여줘요.', auth: false, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|cline|kilo|opencode|gemini', def: 'gemini' }, { name: 'modelLimit', kind: 'query', label: 'modelLimit', placeholder: '12', def: '12' }] },
+  { id: 'opencode-config', group: '공개 API', method: 'GET', path: '/v1/models/opencode-config', title: 'OpenCode 설정 생성', desc: 'opencode.json에 병합할 providers 조각을 만들어줘요.', auth: false, params: [{ name: 'baseUrl', kind: 'query', label: 'baseUrl', placeholder: '비워두면 현재 주소 사용', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
+  { id: 'vscode-config', group: '공개 API', method: 'GET', path: '/v1/models/vscode-config', title: 'VS Code 설정 생성', desc: 'chatLanguageModels.json용 Custom Endpoint 배열을 만들어줘요.', auth: false, params: [{ name: 'baseUrl', kind: 'query', label: 'baseUrl', placeholder: '비워두면 현재 주소 사용', def: '' }, { name: 'apiKeyInput', kind: 'query', label: 'apiKeyInput', placeholder: 'chat.lm.secret.기존ID', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
+  { id: 'trends', group: '공개 API', method: 'GET', path: '/v1/trends', title: '트렌드', desc: '실시간 트렌드 주제를 반환해요.', auth: false, params: [{ name: 'exclude', kind: 'query', label: 'exclude', placeholder: '제외 키워드 (쉼표 구분)', def: '' }] },
+  { id: 'yahoo', group: '공개 API', method: 'GET', path: '/v1/yahoo/quote-summary/:ticker', title: '야후 시세 요약', desc: '티커의 야후 quoteSummary를 그대로 반환해요.', auth: false, params: [{ name: 'ticker', kind: 'path', label: 'ticker', placeholder: 'AAPL', def: 'AAPL' }] },
+  { id: 'images', group: '인증 필요', method: 'POST', path: '/v1/images', title: '이미지 생성', desc: '텍스트→이미지 생성 API예요. 결과는 data URL로 반환돼요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', aspect_ratio: '1:1', n: 1 } },
+  { id: 'discussions', group: '인증 필요', method: 'POST', path: '/v1/discussions/prepare', title: '토론 자료 준비', desc: '토론 주제에 대한 배경 브리핑을 준비해 캐시해요.', auth: true, params: [], body: { topic: '한국은행 기준금리 동결 영향' } },
+  { id: 'decisions', group: '인증 필요', method: 'POST', path: '/v1/decisions', title: '의사결정 프록시', desc: 'OpenRouter Decisions API로 그대로 전달해요. state와 questions를 채워 주세요.', auth: true, params: [], body: { state: {}, questions: [] } },
+  { id: 'debug-keys', group: '인증 필요', method: 'GET', path: '/debug/keys', title: '키 인플라이트 현황', desc: '각 제공사 키별 처리 중인 요청 수를 보여줘요.', auth: true, params: [] },
+  { id: 'debug-cooldown', group: '인증 필요', method: 'GET', path: '/debug/cooldown', title: '쿨다운 현황', desc: '지금 쿨다운 중인 키와 모델을 보여줘요.', auth: true, params: [] },
+  { id: 'debug-quota', group: '인증 필요', method: 'GET', path: '/debug/quota', title: '일일 소진 현황', desc: '일일 한도가 소진된 키를 보여줘요.', auth: true, params: [] },
+  { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 전체(마스킹 포함)를 반환해요.', auth: true, params: [] },
+  { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
+  { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
+  { id: 'gw-test', group: '게이트웨이 관리', method: 'POST', path: '/gateway/test', title: '키·모델 테스트', desc: '키 테스트 탭이 내부적으로 쓰는 API예요. keyId나 keyHash를 본문에 채워 주세요.', auth: true, params: [], body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', keyId: '', keyHash: '', messages: [{ role: 'user', content: '안녕' }] } },
+  { id: 'swing-specialists', group: '인증 필요', method: 'GET', path: '/v1/swing/specialists', title: '스윙 전문가 목록', desc: 'AI 스윙 위원회 전문가 명세를 반환해요.', auth: true, params: [] },
+  { id: 'swing-latest', group: '인증 필요', method: 'GET', path: '/v1/swing/plans/latest', title: '최신 스윙 플랜', desc: '저장된 최신 스윙 플랜을 반환해요.', auth: true, params: [] },
+  { id: 'stock-specialists', group: '인증 필요', method: 'GET', path: '/v1/stock-stage/specialists', title: '종목 전문가 목록', desc: '종목 스테이지 전문가 목록을 반환해요.', auth: true, params: [] },
+  { id: 'stock-movers', group: '인증 필요', method: 'GET', path: '/v1/stock-stage/movers', title: '주도주 후보', desc: '시장별 주도주 후보와 추천 종목을 반환해요.', auth: true, params: [{ name: 'market', kind: 'query', label: 'market', placeholder: 'AUTO|KR|US', def: 'AUTO' }] }
+];
+
+function apiEpById(id) {
+  for (var i = 0; i < API_ENDPOINTS.length; i++) if (API_ENDPOINTS[i].id === id) return API_ENDPOINTS[i];
+  return API_ENDPOINTS[0];
+}
+
+function renderApiEndpoints() {
+  var host = el('apiEndpointList');
+  if (!host) return;
+  var html = '';
+  var lastGroup = '';
+  API_ENDPOINTS.forEach(function (ep) {
+    if (ep.group !== lastGroup) {
+      lastGroup = ep.group;
+      html += '<div class="api-group">' + esc(ep.group) + '</div>';
+    }
+    html += '<button type="button" class="api-ep' + (ep.id === state.apiEpId ? ' sel' : '') + '" data-api-ep="' + esc(ep.id) + '">'
+      + '<span class="m-badge ' + (ep.method === 'GET' ? 'm-get' : 'm-post') + '">' + esc(ep.method) + '</span>'
+      + '<span class="path">' + esc(ep.path) + '</span></button>';
+  });
+  host.innerHTML = html;
+  host.querySelectorAll('[data-api-ep]').forEach(function (btn) {
+    btn.addEventListener('click', function () { selectApiEndpoint(this.getAttribute('data-api-ep')); });
+  });
+}
+
+function apiParamValue(ep, name) {
+  var input = el('api-param-' + name);
+  return input ? input.value.trim() : '';
+}
+
+function buildApiPath(ep) {
+  var path = ep.path;
+  (ep.params || []).forEach(function (p) {
+    if (p.kind !== 'path') return;
+    var v = apiParamValue(ep, p.name) || p.def || '';
+    path = path.replace(':' + p.name, encodeURIComponent(v));
+  });
+  var qs = [];
+  (ep.params || []).forEach(function (p) {
+    if (p.kind !== 'query') return;
+    var v = apiParamValue(ep, p.name);
+    if (v !== '') qs.push(encodeURIComponent(p.name) + '=' + encodeURIComponent(v));
+  });
+  return qs.length ? path + '?' + qs.join('&') : path;
+}
+
+function updateApiBodyState() {
+  var ep = apiEpById(state.apiEpId);
+  var stateEl = el('apiBodyState');
+  if (!stateEl) return;
+  if (ep.method === 'GET') { stateEl.textContent = ''; return; }
+  var text = el('apiBody').value.trim();
+  if (!text) { stateEl.textContent = '본문이 비어 있어요'; stateEl.style.color = 'var(--red)'; return; }
+  try {
+    JSON.parse(text);
+    stateEl.textContent = 'JSON 형식이 맞아요';
+    stateEl.style.color = 'var(--green)';
+  } catch (e) {
+    stateEl.textContent = 'JSON 형식이 맞지 않아요: ' + e.message;
+    stateEl.style.color = 'var(--red)';
+  }
+}
+
+function selectApiEndpoint(id) {
+  state.apiEpId = id;
+  var ep = apiEpById(id);
+  renderApiEndpoints();
+  el('apiTitle').innerHTML = '<span class="m-badge ' + (ep.method === 'GET' ? 'm-get' : 'm-post') + '">' + esc(ep.method) + '</span>'
+    + '<span class="api-route">' + esc(ep.path) + '</span>'
+    + '<span style="font-size:14px">' + esc(ep.title) + '</span>';
+  el('apiDesc').textContent = ep.desc || '';
+  var badge = el('apiAuthBadge');
+  badge.textContent = ep.auth ? 'Bearer 자동 첨부' : '인증 불필요';
+  badge.className = 'badge ' + (ep.auth ? 'blue' : 'green');
+  var paramsHost = el('apiParams');
+  var html = '';
+  (ep.params || []).forEach(function (p) {
+    html += '<div class="api-param"><label>' + esc(p.label) + ' <span class="kind">' + (p.kind === 'path' ? '경로' : '쿼리') + '</span></label>'
+      + '<input id="api-param-' + esc(p.name) + '" class="input" type="text" value="' + esc(p.def || '') + '" placeholder="' + esc(p.placeholder || '') + '" /></div>';
+  });
+  paramsHost.innerHTML = html;
+  paramsHost.style.display = (ep.params && ep.params.length) ? 'flex' : 'none';
+  el('apiBodyWrap').style.display = ep.method === 'POST' ? '' : 'none';
+  el('apiBody').value = ep.body ? JSON.stringify(ep.body, null, 2) : '';
+  updateApiBodyState();
+  el('apiSendHint').textContent = ep.auth && !state.secret ? '인증이 필요한 엔드포인트예요. 상단에 게이트웨이 시크릿을 입력하고 저장한 뒤 보내 주세요.' : '';
+  el('apiRespMeta').textContent = '';
+  el('apiRespCopy').style.display = 'none';
+}
+
+function buildApiCurl(ep) {
+  var url = window.location.origin + buildApiPath(ep);
+  var lines = ["curl -s -X " + ep.method + " '" + url.replace(/'/g, "'\\''") + "'"];
+  if (ep.auth) lines.push("-H 'Authorization: Bearer " + (state.secret || 'GATEWAY_SECRET') + "'");
+  if (ep.method === 'POST') {
+    lines.push("-H 'Content-Type: application/json'");
+    lines.push("-d '" + el('apiBody').value.trim().replace(/'/g, "'\\''") + "'");
+  }
+  return lines.join(' \\' + String.fromCharCode(10) + '  ');
+}
+
+function sendApiRequest() {
+  if (state.apiSending) return;
+  var ep = apiEpById(state.apiEpId);
+  var bodyText = '';
+  if (ep.method === 'POST') {
+    bodyText = el('apiBody').value.trim();
+    try { JSON.parse(bodyText); } catch (e) {
+      toast('요청 본문 JSON 형식이 맞지 않아요', true);
+      updateApiBodyState();
+      return;
+    }
+  }
+  state.apiSending = true;
+  var sendBtn = el('apiSend');
+  sendBtn.disabled = true;
+  sendBtn.textContent = '보내는 중…';
+  el('apiRespMeta').textContent = '요청 중…';
+  el('apiRespMeta').style.color = 'var(--muted)';
+  el('apiResponse').textContent = '요청을 보내고 있어요. 모델 호출이 포함된 엔드포인트는 시간이 걸릴 수 있어요.';
+  var headers = {};
+  if (state.secret) headers['Authorization'] = 'Bearer ' + state.secret;
+  if (ep.method === 'POST') headers['Content-Type'] = 'application/json';
+  var startedAt = Date.now();
+  fetch(buildApiPath(ep), { method: ep.method, headers: headers, body: ep.method === 'POST' ? bodyText : undefined })
+    .then(function (res) {
+      return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text }; });
+    })
+    .then(function (out) {
+      var ms = Date.now() - startedAt;
+      var display = out.text;
+      try { display = JSON.stringify(JSON.parse(out.text), null, 2); } catch (e) {}
+      el('apiResponse').textContent = display || '(빈 응답)';
+      var meta = el('apiRespMeta');
+      meta.textContent = out.status + ' · ' + ms + 'ms · ' + out.text.length + '자';
+      meta.style.color = out.ok ? 'var(--green)' : 'var(--red)';
+      el('apiRespCopy').style.display = '';
+    })
+    .catch(function (e) {
+      el('apiResponse').textContent = '네트워크 오류: ' + e.message;
+      el('apiRespMeta').textContent = '네트워크 오류';
+      el('apiRespMeta').style.color = 'var(--red)';
+    })
+    .finally(function () {
+      state.apiSending = false;
+      sendBtn.disabled = false;
+      sendBtn.textContent = '보내기';
+    });
+}
+
 function setTab(tab) {
   var isTest = tab === 'test';
+  var isLogs = tab === 'logs';
+  var isApi = tab === 'api';
   el('tabTest').setAttribute('aria-selected', isTest ? 'true' : 'false');
-  el('tabLogs').setAttribute('aria-selected', isTest ? 'false' : 'true');
+  el('tabLogs').setAttribute('aria-selected', isLogs ? 'true' : 'false');
+  el('tabApi').setAttribute('aria-selected', isApi ? 'true' : 'false');
   el('paneTest').style.display = isTest ? 'flex' : 'none';
-  el('paneLogs').style.display = isTest ? 'none' : 'flex';
-  if (!isTest) {
+  el('paneLogs').style.display = isLogs ? 'flex' : 'none';
+  el('paneApi').style.display = isApi ? 'flex' : 'none';
+  if (isApi && !el('apiEndpointList').children.length) selectApiEndpoint(state.apiEpId);
+  if (isLogs) {
     loadLogs();
     if (state.logTimer) { clearInterval(state.logTimer); state.logTimer = null; }
     if (el('logAuto').checked) {
@@ -1534,6 +1780,24 @@ function init() {
   });
   el('tabTest').addEventListener('click', function () { setTab('test'); });
   el('tabLogs').addEventListener('click', function () { setTab('logs'); });
+  el('tabApi').addEventListener('click', function () { setTab('api'); });
+  el('apiSend').addEventListener('click', sendApiRequest);
+  el('apiBody').addEventListener('input', updateApiBodyState);
+  el('apiBodyReset').addEventListener('click', function () {
+    var ep = apiEpById(state.apiEpId);
+    el('apiBody').value = ep.body ? JSON.stringify(ep.body, null, 2) : '';
+    updateApiBodyState();
+  });
+  el('apiCurl').addEventListener('click', function () {
+    copyTextToClipboard(buildApiCurl(apiEpById(state.apiEpId)))
+      .then(function () { toast('cURL을 복사했어요'); })
+      .catch(function () { toast('복사에 실패했어요', true); });
+  });
+  el('apiRespCopy').addEventListener('click', function () {
+    copyTextToClipboard(el('apiResponse').textContent)
+      .then(function () { toast('응답을 복사했어요'); })
+      .catch(function () { toast('복사에 실패했어요', true); });
+  });
   el('modelSelect').addEventListener('change', function () {
     state.modelId = this.value || null;
     renderModelMeta();

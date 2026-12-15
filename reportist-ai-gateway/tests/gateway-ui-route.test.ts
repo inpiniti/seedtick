@@ -44,6 +44,16 @@ describe('Gateway UI route', () => {
     // 해당 제공사 키를 UI에서 등록할 수 있다 (서버 UI_PROVIDERS와 동일 집합).
     expect(html).toContain("{ id: 'gemini', label: 'Gemini' }");
     expect(html).toContain("{ id: 'cline', label: 'Cline' }");
+    // 세 번째 탭(API 테스트): 엔드포인트 목록·전송·cURL 복사가 페이지에 포함돼야 한다.
+    expect(html).toContain('id="tabApi"');
+    expect(html).toContain('API 테스트');
+    expect(html).toContain('id="paneApi"');
+    expect(html).toContain("'/v1/chat/completions'");
+    expect(html).toContain("'/debug/keys'");
+    expect(html).toContain("'/v1/models/key-matrix'");
+    expect(html).toContain('function sendApiRequest()');
+    expect(html).toContain('function buildApiCurl(ep)');
+    expect(html).toContain('id="apiSend"');
     expect(html).toContain('function copyKey(key, btn)');
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
