@@ -5,6 +5,8 @@
 // - Kilo: 자체 게이트웨이 카탈로그에서 isFree=true인 모델만 무료로 호출된다.
 //   토큰 가격이 0으로 기재돼도 isFree=false인 유료 쌍둥이 변형(scaledown/toolcall 등)이 있어
 //   pricing만으로는 크레딧을 요구하는 모델이 섞인다.
+//   isFree=true인 toolcall:free 변형도 tools 배열이 필수라 텍스트 채팅으로 호출하면 400을
+//   반환하므로 listModels 공통 필터에서 제외한다.
 // - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
@@ -79,6 +81,20 @@ function dedupe(values: string[]): string[] {
   return [...new Set(values)];
 }
 
+/**
+ * tools 배열이 필수인 도구 전용 모델(scaledown/toolcall:free 등)은 텍스트만 내보내는 모델이 아니다.
+ * UI 테스트 채팅은 tools를 보내지 않으므로 선택해도 400만 반환한다.
+ * 자동 선택 후보에서 제외하는 ModelService.isGuardrailModel과 같은 판정을 쓴다.
+ */
+function isToolcallOnlyModel(id: string, name: string): boolean {
+  const haystack = `${id} ${name}`.toLowerCase();
+  return (
+    haystack.includes('toolcall') ||
+    haystack.includes('tool-call') ||
+    haystack.includes('tool call')
+  );
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -129,10 +145,11 @@ export class ProviderModelCatalog {
       models = await this.listZen(apiKey);
     }
 
-    if (models.length > 0) {
-      this.cache.set(cacheKey, { at: now, models });
+    const chatModels = models.filter((model) => !isToolcallOnlyModel(model.id, model.name));
+    if (chatModels.length > 0) {
+      this.cache.set(cacheKey, { at: now, models: chatModels });
     }
-    return models;
+    return chatModels;
   }
 
   private async listOpenRouter(forceRefresh?: boolean): Promise<CatalogModel[]> {

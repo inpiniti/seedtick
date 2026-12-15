@@ -85,7 +85,7 @@ describe('ProviderModelCatalog - OpenCode(Zen)', () => {
 });
 
 describe('ProviderModelCatalog - Kilo', () => {
-  test('isFree=true + pricing 0 + 텍스트 출력만 추린다', async () => {
+  test('isFree=true + pricing 0 + 텍스트 출력만 추리고 tools 필수 모델은 제외한다', async () => {
     const fixture = [
       {
         id: 'meta/muse-ember-1.1:free',
@@ -97,6 +97,7 @@ describe('ProviderModelCatalog - Kilo', () => {
         supported_parameters: ['tools', 'reasoning'],
         reasoning: { supported_efforts: ['none', 'high'] },
       },
+      // tools 배열이 필수인 도구 전용 모델은 텍스트 채팅으로 호출하면 400을 반환하므로 제외한다.
       {
         id: 'scaledown/toolcall:free',
         name: 'ScaleDown: Toolcall (free)',
@@ -104,6 +105,23 @@ describe('ProviderModelCatalog - Kilo', () => {
         pricing: { prompt: '0', completion: '0' },
         isFree: true,
         supported_parameters: ['tools', 'tool_choice'],
+      },
+      {
+        id: 'scaledown/toolcall-fast:free',
+        name: 'ScaleDown: Toolcall Fast (free)',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: ['tools', 'tool_choice'],
+      },
+      {
+        // 일반 채팅 모델은 일시적인 업스트림 429와 무관하게 목록에 남긴다.
+        id: 'z-ai/glm-5.3:free',
+        name: 'Z.ai: GLM 5.3 (free)',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: ['temperature', 'tools', 'tool_choice', 'reasoning'],
       },
       {
         // 토큰 가격이 0으로 기재돼도 isFree=false인 유료 쌍둥이 변형은 제외한다.
@@ -138,10 +156,7 @@ describe('ProviderModelCatalog - Kilo', () => {
         })) as unknown as typeof fetch
     );
     const models = await catalog.listModels('kilo');
-    expect(models.map((m) => m.id)).toEqual([
-      'meta/muse-ember-1.1:free',
-      'scaledown/toolcall:free',
-    ]);
+    expect(models.map((m) => m.id)).toEqual(['meta/muse-ember-1.1:free', 'z-ai/glm-5.3:free']);
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
     expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
