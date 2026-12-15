@@ -310,6 +310,9 @@ export class ProxyService {
 
   async initialize(): Promise<void> {
     await this.quota.initialize();
+    // DB 전용 모드에서는 첫 요청 전에 DB 키를 먼저 올려야 빈 풀 상태가 되지 않는다.
+    const changed = await this.keyStore.refresh();
+    if (changed) this.applyKeyPools();
   }
 
   private getTargetChain(requestedModel?: string): ModelConfig[] {

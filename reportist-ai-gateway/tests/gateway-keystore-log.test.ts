@@ -48,8 +48,8 @@ describe('SupabaseKeyStore', () => {
     expect(await store.refresh()).toBe(true);
     expect(store.getKeys('openrouter')).toEqual(['or-supabase-key1', 'or-supabase-key2']);
     expect(store.getKeys('kilo')).toEqual(['kilo-supabase-key']);
-    // Supabase에 행이 없는 제공사는 env 폴백을 유지한다.
-    expect(store.getKeys('opencode')).toEqual(['oc-env-key2222']);
+    // 활성화 상태에서는 DB에 행이 없는 제공사는 env 폴백 없이 빈 풀이다.
+    expect(store.getKeys('opencode')).toEqual([]);
     expect(store.getAlias('openrouter', 'abase-key1'.slice(-8))).toBe('메인 키');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -67,7 +67,7 @@ describe('SupabaseKeyStore', () => {
     expect(await store.refresh()).toBe(false);
   });
 
-  test('Supabase 조회 실패 시 폴백 키를 유지하고 예외를 던지지 않는다', async () => {
+  test('Supabase 조회 실패 시에도 빈 풀을 유지하고 예외를 던지지 않는다', async () => {
     const store = new SupabaseKeyStore({
       enabled: true,
       supabaseUrl: 'https://example.supabase.co',
@@ -78,7 +78,7 @@ describe('SupabaseKeyStore', () => {
       }) as unknown as typeof fetch,
     });
     expect(await store.refresh()).toBe(false);
-    expect(store.getKeys('openrouter')).toEqual(['or-env-key1111']);
+    expect(store.getKeys('openrouter')).toEqual([]);
   });
 });
 

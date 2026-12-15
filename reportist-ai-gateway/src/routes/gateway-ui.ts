@@ -128,50 +128,20 @@ export const gatewayUiRoute = new Elysia()
     () => new Response(GATEWAY_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
   )
   .get('/gateway/keys', async () => {
+    // 오로지 DB(gateway_api_keys)에 저장된 키만 내려준다. 이 엔드포인트는
+    // 게이트웨이 시크릿 인증을 거치므로 전체 키를 함께 실어 보낸다.
+    // 화면에서는 시크릿을 입력한 경우에만 전체 키를 보여주고, 평소에는 마스킹을 쓴다.
     const supabaseRows = await fetchSupabaseKeys();
-    const covered = new Set<string>();
-    const keys: Array<Record<string, unknown>> = [];
-
-    if (supabaseRows) {
-      for (const row of supabaseRows) {
-        covered.add(row.provider);
-        keys.push({
-          id: row.id,
-          provider: row.provider,
-          alias: row.alias,
-          masked: maskKey(row.api_key),
-          hash: row.key_hash,
-          enabled: row.enabled,
-          source: 'supabase',
-        });
-      }
-    }
-    // Supabase에 키가 없는 제공사는 런타임(env 폴백) 키를 그대로 보여준다.
-    for (const provider of UI_PROVIDERS) {
-      if (covered.has(provider)) continue;
-      for (const entry of proxyService.getKeyEntries(provider)) {
-        keys.push({
-          id: null,
-          provider,
-          alias: entry.alias,
-          masked: maskKey(entry.apiKey),
-          hash: entry.hash,
-          enabled: true,
-          source: 'env',
-        });
-      }
-    }
-    if (env.opencodeAllowPublic) {
-      keys.push({
-        id: null,
-        provider: 'opencode',
-        alias: '무키(public)',
-        masked: 'public',
-        hash: 'public',
-        enabled: true,
-        source: 'env',
-      });
-    }
+    const keys = (supabaseRows ?? []).map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      alias: row.alias,
+      apiKey: row.api_key,
+      masked: maskKey(row.api_key),
+      hash: row.key_hash,
+      enabled: row.enabled,
+      source: 'supabase',
+    }));
     return { supabaseConfigured: supabaseConfigured(), keys };
   })
   .post('/gateway/keys', async ({ body, set }) => {
@@ -238,6 +208,30 @@ export const gatewayUiRoute = new Elysia()
     }
     await proxyService.refreshKeysNow().catch(() => undefined);
     return { deleted: true };
+  })
+  .patch('/gateway/keys/:id', async ({ params, body, set }) => {
+    if (!supabaseConfigured()) {
+      set.status = 503;
+      return { error: { message: 'Supabase 키 저장소가 설정되지 않았어요.' } };
+    }
+    const input = body as { alias?: string };
+    const alias = input.alias?.trim() ? input.alias.trim() : null;
+    const res = await fetch(sbUrl(`gateway_api_keys?id=eq.${encodeURIComponent(params.id)}`), {
+      method: 'PATCH',
+      headers: sbHeaders('return=representation'),
+      body: JSON.stringify({ alias, updated_at: new Date().toISOString() }),
+    });
+    if (!res.ok) {
+      set.status = 502;
+      return { error: { message: `별칭 수정에 실패했어요 (HTTP ${res.status}).` } };
+    }
+    const rows = (await res.json()) as unknown[];
+    if (rows.length === 0) {
+      set.status = 404;
+      return { error: { message: '수정할 키를 찾지 못했어요. 목록을 새로고침해 주세요.' } };
+    }
+    await proxyService.refreshKeysNow().catch(() => undefined);
+    return { id: params.id, alias };
   })
   .get('/gateway/logs', async ({ query }) => {
     const limit = Math.min(
@@ -559,9 +553,9 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .dot{width:7px;height:7px;border-radius:999px;flex-shrink:0;background:#4a4a52}
 .dot.ok{background:var(--green)}
 .dot.bad{background:var(--red)}
-.key-main{min-width:0;flex:1}
-.key-alias{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:1.35}
-.key-sub{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.35}
+.key-alias{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;flex:1;min-width:0}
+.key-full{margin-left:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
+.alias-edit{height:26px;font-size:13px;padding:0 8px;flex:1;min-width:0}
 .add-form{display:none;border-top:1px dashed var(--border);padding:10px 14px 14px;flex-direction:column;gap:8px;flex-shrink:0}
 .acc-item.open .add-form{display:flex}
 .empty{color:var(--faint);font-size:13px;padding:14px 10px;text-align:center}
@@ -729,7 +723,8 @@ var state = {
   messages: [],
   sending: false,
   logTimer: null,
-  openProviders: { opencode: true }
+  openProviders: { opencode: true },
+  editingKeyId: null
 };
 
 function el(id) { return document.getElementById(id); }
@@ -776,6 +771,10 @@ function keyStatusDot(key) {
 function keyTitle(key) {
   return key.alias || key.masked;
 }
+function displayKey(key) {
+  // 시크릿을 입력한 경우에만 전체 키를 보여준다. 평소에는 마스킹을 쓴다.
+  return key.apiKey && state.secret ? key.apiKey : key.masked;
+}
 
 function renderProviders() {
   var host = el('providerList');
@@ -793,12 +792,20 @@ function renderProviders() {
     }
     keys.forEach(function (key) {
       var sel = state.selectedKey && state.selectedKey.provider === key.provider && state.selectedKey.hash === key.hash && state.selectedKey.masked === key.masked;
-      html += '<div style="display:flex;align-items:center;gap:4px">';
+      html += '<div style="display:flex;align-items:center;gap:2px">';
       html += '<button type="button" class="key-row' + (sel ? ' sel' : '') + '" data-key-provider="' + key.provider + '" data-key-hash="' + esc(key.hash) + '" data-key-masked="' + esc(key.masked) + '">';
       html += '<span class="' + keyStatusDot(key) + '"></span>';
-      html += '<span class="key-main"><span class="key-alias">' + esc(keyTitle(key)) + '</span><br/><span class="key-sub">' + esc(key.masked) + (key.source === 'env' ? ' · 서버 환경변수' : '') + '</span></span>';
+      if (state.editingKeyId && key.id === state.editingKeyId) {
+        html += '<input class="input alias-edit" data-alias-input="' + key.id + '" value="' + esc(key.alias || '') + '" placeholder="별칭을 입력해 주세요" />';
+      } else {
+        html += '<span class="key-alias">' + esc(key.alias || displayKey(key)) + '</span>';
+        if (key.alias) html += '<span class="key-full">' + esc(displayKey(key)) + '</span>';
+      }
       html += '</button>';
-      if (key.id) html += '<button type="button" class="btn oghost" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
+      if (key.id) {
+        html += '<button type="button" class="btn oghost" data-edit-key="' + key.id + '" title="별칭 수정하기" aria-label="별칭 수정하기">✎</button>';
+        html += '<button type="button" class="btn oghost" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
+      }
       html += '</div>';
     });
     html += '</div>';
@@ -830,6 +837,29 @@ function renderProviders() {
       ev.stopPropagation();
       deleteKey(btn.getAttribute('data-del-key'));
     });
+  });
+  host.querySelectorAll('[data-edit-key]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      state.editingKeyId = btn.getAttribute('data-edit-key');
+      renderProviders();
+      var input = host.querySelector('[data-alias-input]');
+      if (input) { input.focus(); input.select(); }
+    });
+  });
+  host.querySelectorAll('[data-alias-input]').forEach(function (input) {
+    var saved = false;
+    function save() {
+      if (saved) return;
+      saved = true;
+      saveAlias(input.getAttribute('data-alias-input'), input.value);
+    }
+    input.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+      if (ev.key === 'Escape') { saved = true; state.editingKeyId = null; renderProviders(); }
+    });
+    input.addEventListener('blur', save);
   });
   host.querySelectorAll('[data-add-key]').forEach(function (btn) {
     btn.addEventListener('click', function () { addKey(btn.getAttribute('data-add-key')); });
@@ -867,8 +897,7 @@ function renderContext() {
   host.innerHTML =
     '<span class="badge secondary">' + esc(providerLabel(key.provider)) + '</span>' +
     '<strong>' + esc(keyTitle(key)) + '</strong>' +
-    '<span style="color:var(--muted-foreground)">' + esc(key.masked) + '</span>' +
-    (key.source === 'env' ? '<span class="badge">서버 환경변수 키</span>' : '');
+    '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>';
 }
 
 function modelsForProvider(provider) {
@@ -1131,7 +1160,7 @@ function loadKeys() {
   return api('/gateway/keys').then(function (res) {
     state.keys = res.keys || [];
     if (!res.supabaseConfigured) {
-      toast('Supabase 키 저장소가 아직 없어요. 서버 환경변수 키로 보여드려요.', false);
+      toast('아직 DB 키 저장소가 없어요. migration SQL을 적용한 뒤 키를 등록해 주세요.', false);
     }
     if (!state.selectedKey && state.keys.length) {
       var first = state.keys[0];
@@ -1187,6 +1216,20 @@ function addKey(provider) {
       return loadKeys().then(function () { return loadMatrix(); });
     })
     .catch(function (e) { toast(e.message, true); });
+}
+
+function saveAlias(id, alias) {
+  api('/gateway/keys/' + encodeURIComponent(id), { method: 'PATCH', body: { alias: alias } })
+    .then(function () {
+      state.editingKeyId = null;
+      toast('별칭을 바꿨어요');
+      return loadKeys();
+    })
+    .catch(function (e) {
+      state.editingKeyId = null;
+      renderProviders();
+      toast(e.message, true);
+    });
 }
 
 function deleteKey(id) {

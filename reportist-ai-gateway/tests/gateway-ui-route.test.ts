@@ -40,21 +40,69 @@ describe('Gateway UI route', () => {
     expect(res.status).toBe(401);
   });
 
-  test('GET /gateway/keys 는 전체 키를 노출하지 않고 마스킹만 반환한다', async () => {
+  test('GET /gateway/keys 는 DB 미설정 시 env 키를 노출하지 않고 빈 목록을 반환한다', async () => {
     const res = await req('/gateway/keys', { headers: authHeader() });
     expect(res.status).toBe(200);
     const json = (await res.json()) as { keys?: Array<Record<string, unknown>> };
-    expect(Array.isArray(json.keys)).toBe(true);
-    for (const key of json.keys ?? []) {
-      expect(typeof key.masked).toBe('string');
-      expect(key).not.toHaveProperty('apiKey');
-      expect(key).not.toHaveProperty('api_key');
-    }
-    // 실제 env 키가 응답 어디에도 평문으로 실리지 않는다.
+    expect(json.keys).toEqual([]);
+    // 서버 환경변수 키는 목록에 절대 실리지 않는다 (DB 전용 모드).
     const raw = JSON.stringify(json);
     for (const secret of [...env.openrouterKeys, ...env.opencodeKeys, ...env.kiloKeys]) {
       if (secret) expect(raw).not.toContain(secret);
     }
+  });
+
+  test('GET /gateway/keys 는 인증된 호출에 DB 키 전체와 마스킹을 함께 반환하고 PATCH로 별칭을 바꾼다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const patchBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys') && (init?.method ?? 'GET') === 'PATCH') {
+        patchBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify([{ id: 'key-1' }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'key-1',
+              provider: 'openrouter',
+              alias: '메인 키',
+              api_key: 'or-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const listRes = await req('/gateway/keys', { headers: authHeader() });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      keys: Array<Record<string, unknown>>;
+    };
+    expect(listJson.keys).toHaveLength(1);
+    expect(listJson.keys[0]?.apiKey).toBe('or-test-key-12345678');
+    expect(listJson.keys[0]?.masked).toBe('or-t…5678');
+    expect(listJson.keys[0]?.alias).toBe('메인 키');
+
+    const patchRes = await req('/gateway/keys/key-1', {
+      method: 'PATCH',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({ alias: '새 별칭' }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as { alias?: string };
+    expect(patchJson.alias).toBe('새 별칭');
+    expect(patchBodies).toHaveLength(1);
+    expect(patchBodies[0]?.alias).toBe('새 별칭');
   });
 
   test('POST /gateway/keys 는 Supabase 미설정 시 503과 안내를 반환한다', async () => {

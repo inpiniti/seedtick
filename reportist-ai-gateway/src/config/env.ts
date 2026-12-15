@@ -62,11 +62,9 @@ export function isOpenCodeAvailable(config: EnvConfig = env): boolean {
 export function validateEnv(): string[] {
   const errors: string[] = [];
   if (!env.gatewaySecret) errors.push('GATEWAY_SECRET is required');
-  if (env.openrouterKeys.length === 0 && env.kiloKeys.length === 0) {
+  if (!env.supabaseUrl || !env.supabaseServiceKey) {
     errors.push(
-      KILO_KEYS_DISABLED
-        ? 'At least one OPENROUTER_API_KEY is required (KILO keys are temporarily disabled)'
-        : 'At least one OPENROUTER_API_KEY or KILO_API_KEY is required'
+      'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for DB-stored gateway keys (see supabase/migration_gateway_keys_logs.sql)'
     );
   }
   return errors;

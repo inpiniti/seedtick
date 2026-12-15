@@ -1,6 +1,7 @@
 // SupabaseKeyStore.ts - Supabase(gateway_api_keys)에서 제공사 키를 읽어 인메모리 캐시로 제공한다.
 // 게이트웨이 런타임은 이 스토어의 동기 캐시만 읽고, 신선도(TTL)가 만료되면 백그라운드에서 갱신한다.
-// Supabase에 해당 제공사 키가 한 건도 없으면 env 폴백 키를 그대로 쓴다 (마이그레이션 단계 호환).
+// 활성화되면 오로지 DB 행만 키로 쓴다 (env 키는 병합하거나 폴백으로 쓰지 않는다).
+// DB에 행이 없는 제공사는 빈 풀이다. 비활성화(테스트)일 때만 env 폴백을 쓴다.
 
 import { env } from '../../config/env.ts';
 import type { LLMProvider } from '../types.ts';
@@ -61,15 +62,16 @@ export class SupabaseKeyStore {
       { provider: 'opencode' as LLMProvider, keys: env.opencodeKeys },
     ];
     for (const pool of fallback) {
-      this.cache.set(
-        pool.provider,
-        pool.keys.map((apiKey) => ({
-          provider: pool.provider,
-          apiKey,
-          alias: null,
-          hash: hashOf(apiKey),
-        }))
-      );
+      // 활성화 상태에서는 DB 행만 키가 되므로 처음부터 빈 풀로 시작한다.
+      const entries = this.enabled
+        ? []
+        : pool.keys.map((apiKey) => ({
+            provider: pool.provider,
+            apiKey,
+            alias: null,
+            hash: hashOf(apiKey),
+          }));
+      this.cache.set(pool.provider, entries);
     }
   }
 
@@ -149,12 +151,18 @@ export class SupabaseKeyStore {
         if (!sameKeys(this.cache.get(provider) ?? [], entries)) changed = true;
         this.cache.set(provider, entries);
       }
+      // DB에 행이 없는 제공사는 빈 풀로 비운다 (env 폴백 없음).
+      for (const provider of this.cache.keys()) {
+        if (grouped.has(provider)) continue;
+        if ((this.cache.get(provider) ?? []).length > 0) changed = true;
+        this.cache.set(provider, []);
+      }
       return changed;
     } catch (error) {
       if (!this.warned) {
         this.warned = true;
         console.warn(
-          `[Gateway] Supabase 키 로드 실패, env 폴백 키를 사용해요: ${error instanceof Error ? error.message : String(error)}`
+          `[Gateway] Supabase 키 로드 실패, 기존 키 캐시를 유지해요: ${error instanceof Error ? error.message : String(error)}`
         );
       }
       return false;
