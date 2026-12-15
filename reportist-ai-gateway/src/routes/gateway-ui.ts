@@ -666,9 +666,22 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:999px;animation:sp .7s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (max-width:900px){
+  header.top{flex-wrap:wrap;height:auto;min-height:52px;padding:8px 12px;row-gap:8px;column-gap:10px}
+  .top .spacer{display:none}
+  .tabs{margin-left:auto}
+  .secret{flex:1 1 100%}
+  .secret .input{width:auto;flex:1;min-width:0}
+  .secret .btn{flex-shrink:0}
   .layout{flex-direction:column}
-  aside.side{width:100%;max-height:36vh;border-right:none;border-bottom:1px solid var(--border)}
-  .secret .input{width:150px}
+  aside.side{width:100%;max-height:38dvh;overflow-y:auto;border-right:none;border-bottom:1px solid var(--border)}
+  .acc-item.open{flex:none}
+  .acc-item.open .acc-panel{flex:none;overflow:visible}
+  .main-head{padding:12px}
+  .chat{padding:16px 12px}
+  .composer{padding:8px 12px 12px}
+  #modelSelect{min-width:0 !important}
+  .filters{padding:12px}
+  .filters .input[type="search"]{width:100%}
 }
 </style>
 </head>

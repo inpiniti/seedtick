@@ -48,6 +48,12 @@ describe('Gateway UI route', () => {
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
     expect(html).toContain('키 복사하기');
+    // 모바일에서는 열린 아코디언이 압축돼 다음 섹션과 겹치지 않도록 사이드바 자체가 스크롤되고
+    // 시크릿 입력은 헤더 둘째 줄에서 전체 너비를 쓴다.
+    expect(html).toContain('aside.side{width:100%;max-height:38dvh;overflow-y:auto');
+    expect(html).toContain('.acc-item.open{flex:none}');
+    expect(html).toContain('.secret{flex:1 1 100%}');
+    expect(html).toContain('header.top{flex-wrap:wrap;height:auto');
   });
 
   test('GET /gateway/keys 는 시크릿 없이 401을 반환한다', async () => {
