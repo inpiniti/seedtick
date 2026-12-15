@@ -36,6 +36,14 @@ describe('Gateway UI route', () => {
     expect(html).toContain('OpenCode');
     expect(html).toContain('id="clearChatBtn"');
     expect(html).toContain('대화 초기화하기');
+    // 마이크 녹음: 버튼·녹음 바·녹음 토글 함수가 페이지에 포함돼야 한다.
+    expect(html).toContain('id="micBtn"');
+    expect(html).toContain('음성 녹음하기');
+    expect(html).toContain('id="recBar"');
+    expect(html).toContain('function toggleMicRecording()');
+    expect(html).toContain('navigator.mediaDevices.getUserMedia');
+    expect(html).toContain('new MediaRecorder');
+    expect(html).toContain("el('micBtn').addEventListener('click', toggleMicRecording)");
     expect(html).toContain('function clearChat()');
     expect(html).toContain('키·별칭 수정하기');
     expect(html).toContain('새 API 키 (바꿀 때만 입력해 주세요)');
@@ -342,6 +350,65 @@ describe('Gateway UI route', () => {
     expect(upstreamBodies).toHaveLength(1);
     expect(upstreamBodies[0]?.zdr).toBe(false);
     expect(upstreamBodies[0]?.data_collection).toBe('allow');
+  });
+
+  test('POST /gateway/test 전사는 codecs 파라미터가 붙은 오디오 dataURL도 받는다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const upstreamBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: '00000000-0000-0000-0000-000000000002',
+              provider: 'gemini',
+              alias: 'Gemini 키',
+              api_key: 'gem-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        upstreamBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '안녕하세요' }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'gemini',
+        keyHash: '12345678',
+        model: 'gemini-transcribe-1',
+        messages: [{ role: 'user', content: '(첨부 파일)' }],
+        transcriptionOutput: true,
+        audio: {
+          dataUrl: 'data:audio/webm;codecs=opus;base64,QUJD',
+          format: 'webm',
+          name: '음성 녹음 0:03.webm',
+        },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { content?: string };
+    expect(json.content).toBe('안녕하세요');
+    expect(upstreamBodies).toHaveLength(1);
+    const contents = upstreamBodies[0]?.contents as Array<Record<string, unknown>>;
+    const parts = contents[0]?.parts as Array<Record<string, unknown>>;
+    expect(parts[1]).toEqual({ inlineData: { mimeType: 'audio/webm', data: 'QUJD' } });
   });
 
   test('GET /gateway/models 는 선택한 OpenCode 키로 Zen 실제 사용 가능 목록을 반환한다', async () => {

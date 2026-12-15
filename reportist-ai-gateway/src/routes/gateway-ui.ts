@@ -603,7 +603,7 @@ export const gatewayUiRoute = new Elysia()
     // 음성 전사 모델은 첨부 오디오를 Transcriptions API로 보낸다.
     if (input.transcriptionOutput && (provider === 'openrouter' || provider === 'gemini')) {
       const dataUrl = input.audio?.dataUrl ?? '';
-      const match = dataUrl.match(/^data:([^;,]+);base64,(.*)$/s);
+      const match = dataUrl.match(/^data:([^;,]+)(?:;[^;,]+)*;base64,(.*)$/s);
       if (!match) {
         set.status = 400;
         return { error: { message: '전사할 오디오 파일을 첨부해 주세요.' } };
@@ -951,6 +951,12 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .chip button svg{display:block}
 .chip button:hover{color:var(--red)}
 .hint{font-size:12px;color:var(--faint)}
+.rec-bar{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:12.5px;font-weight:650;color:#ff8f94}
+.rec-bar[hidden]{display:none}
+.rec-bar .rec-dot{width:8px;height:8px;border-radius:999px;background:var(--red);flex-shrink:0;animation:rec-pulse 1s ease-in-out infinite}
+.rec-bar .rec-guide{color:var(--faint);font-weight:500}
+@keyframes rec-pulse{0%,100%{opacity:1}50%{opacity:.25}}
+#micBtn.recording{background:rgba(242,85,90,.16);color:#ff8f94;border-color:rgba(242,85,90,.45)}
 #paneLogs{flex:1;min-height:0;flex-direction:column}
 #paneApi{flex:1;min-height:0;flex-direction:column}
 .api-layout{flex:1;min-height:0;display:flex}
@@ -1112,9 +1118,13 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <div class="composer-box">
           <div class="attach-chips" id="attachChips"></div>
           <textarea id="chatInput" class="input composer-input" rows="2" placeholder="메시지를 입력해 주세요"></textarea>
+          <div id="recBar" class="rec-bar" hidden><span class="rec-dot"></span><span>녹음 중</span><span id="recTime">0:00</span><span class="rec-guide">마이크 버튼을 다시 누르면 멈춰요</span></div>
           <div class="composer-row">
             <button id="attachBtn" class="btn oghost icon" type="button" title="첨부하기" aria-label="첨부하기">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <button id="micBtn" class="btn oghost icon" type="button" title="음성 녹음하기" aria-label="음성 녹음하기">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
             </button>
             <input id="fileInput" type="file" multiple style="display:none" />
             <span class="hint" id="attachHint"></span>
@@ -1711,6 +1721,7 @@ function attachKinds() {
 }
 function renderAttachState() {
   var btn = el('attachBtn');
+  var micBtn = el('micBtn');
   var hint = el('attachHint');
   var kinds = attachKinds();
   var attachable = kinds.filter(function (k) { return k !== 'text'; });
@@ -1720,8 +1731,14 @@ function renderAttachState() {
     btn.disabled = true; hint.textContent = '선택한 모델은 텍스트만 입력받아요.';
   } else {
     btn.disabled = false;
-    hint.textContent = '첨부할 수 있어요: ' + attachable.map(modalityLabel).join(', ') + ' (텍스트 파일은 내용으로 넣어드려요)';
+    hint.textContent = (kinds.indexOf('audio') !== -1
+      ? '마이크로 녹음하거나 첨부할 수 있어요: '
+      : '첨부할 수 있어요: ') + attachable.map(modalityLabel).join(', ') + ' (텍스트 파일은 내용으로 넣어드려요)';
   }
+  // 녹음 중에는 마이크 버튼만 눌러 멈출 수 있게 하고, 첨부와 전송은 막아요.
+  var canRecord = !!state.selectedKey && kinds.indexOf('audio') !== -1;
+  micBtn.disabled = micRec ? false : (!canRecord || state.sending);
+  if (micRec) btn.disabled = true;
   renderAttachChips();
 }
 function renderAttachChips() {
@@ -1779,6 +1796,145 @@ function onFilesPicked(fileList) {
   }).catch(function (e) { toast(e.message, true); });
 }
 
+var micRec = null;
+var MIC_MAX_SECONDS = 120;
+
+function micSupported() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+}
+function pickRecordingMime() {
+  var candidates = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/aac'];
+  for (var i = 0; i < candidates.length; i++) {
+    if (window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+  }
+  return '';
+}
+function recordingFormat(mime) {
+  var base = (mime || '').split(';')[0].split('/')[1] || 'mp3';
+  return base === 'mpeg' ? 'mp3' : base;
+}
+function formatRecTime(totalSeconds) {
+  var s = Math.max(0, Math.floor(totalSeconds));
+  var m = Math.floor(s / 60);
+  var rest = s % 60;
+  return m + ':' + (rest < 10 ? '0' : '') + rest;
+}
+function toggleMicRecording() {
+  if (micRec) { stopMicRecording(); return; }
+  if (state.sending) { toast('답변을 기다리는 중이에요. 끝나면 녹음할 수 있어요.', true); return; }
+  if (!micSupported()) {
+    toast(window.isSecureContext ? '이 브라우저에서는 마이크 녹음을 쓸 수 없어요. 파일을 첨부해 주세요.' : '마이크는 HTTPS 주소에서만 쓸 수 있어요. 파일을 첨부해 주세요.', true);
+    return;
+  }
+  if (!state.selectedKey) { toast('키 목록에서 먼저 키를 선택해 주세요.', true); return; }
+  if (attachKinds().indexOf('audio') === -1) { toast('선택한 모델은 음성을 입력받지 않아요. 오디오 입력 모델을 골라 주세요.', true); return; }
+  var btn = el('micBtn');
+  btn.disabled = true;
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    startMicRecording(stream);
+  }).catch(function (e) {
+    renderAttachState();
+    if (e && e.name === 'NotAllowedError') toast('마이크 권한을 허용해 주세요. 브라우저 설정에서 마이크를 켜면 녹음할 수 있어요.', true);
+    else if (e && e.name === 'NotFoundError') toast('쓸 수 있는 마이크가 없어요. 마이크를 연결한 뒤 다시 시도해 주세요.', true);
+    else toast('마이크를 열지 못했어요. 조금 뒤 다시 시도해 주세요.', true);
+  });
+}
+function startMicRecording(stream) {
+  var mime = pickRecordingMime();
+  var recorder;
+  try {
+    recorder = mime ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 128000 }) : new MediaRecorder(stream);
+  } catch (e) {
+    stream.getTracks().forEach(function (t) { t.stop(); });
+    renderAttachState();
+    toast('녹음을 시작하지 못했어요. 조금 뒤 다시 시도해 주세요.', true);
+    return;
+  }
+  var chunks = [];
+  micRec = { recorder: recorder, stream: stream, chunks: chunks, startedAt: Date.now(), timer: null, discarded: false };
+  recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+  recorder.onerror = function () {
+    if (micRec) micRec.discarded = true;
+    toast('녹음 중 문제가 생겼어요. 다시 녹음해 주세요.', true);
+    stopMicRecording();
+  };
+  recorder.onstop = function () { finishMicRecording(); };
+  try {
+    recorder.start(250);
+  } catch (e) {
+    stream.getTracks().forEach(function (t) { t.stop(); });
+    micRec = null;
+    renderAttachState();
+    toast('녹음을 시작하지 못했어요. 조금 뒤 다시 시도해 주세요.', true);
+    return;
+  }
+  var btn = el('micBtn');
+  btn.classList.add('recording');
+  btn.title = '녹음 멈추기';
+  btn.setAttribute('aria-label', '녹음 멈추기');
+  el('recBar').hidden = false;
+  el('recTime').textContent = '0:00';
+  el('sendBtn').disabled = true;
+  renderAttachState();
+  el('clearChatBtn').disabled = true;
+  micRec.timer = setInterval(function () {
+    if (!micRec) return;
+    var sec = (Date.now() - micRec.startedAt) / 1000;
+    el('recTime').textContent = formatRecTime(sec);
+    if (sec >= MIC_MAX_SECONDS) stopMicRecording();
+  }, 250);
+}
+function stopMicRecording() {
+  if (!micRec) return;
+  if (micRec.recorder.state !== 'inactive') {
+    try { micRec.recorder.stop(); } catch (e) { finishMicRecording(); }
+  } else {
+    finishMicRecording();
+  }
+}
+function finishMicRecording() {
+  if (!micRec) return;
+  var rec = micRec;
+  micRec = null;
+  clearInterval(rec.timer);
+  rec.stream.getTracks().forEach(function (t) { t.stop(); });
+  var btn = el('micBtn');
+  btn.classList.remove('recording');
+  btn.title = '음성 녹음하기';
+  btn.setAttribute('aria-label', '음성 녹음하기');
+  el('recBar').hidden = true;
+  el('sendBtn').disabled = state.sending;
+  var type = (rec.recorder.mimeType || (rec.chunks.length ? rec.chunks[0].type : '')).split(';')[0].trim();
+  var blob = new Blob(rec.chunks, { type: type });
+  if (rec.discarded) {
+    renderAttachState();
+    renderClearChatBtn();
+    return;
+  }
+  if (blob.size === 0) {
+    renderAttachState();
+    renderClearChatBtn();
+    toast('녹음된 소리가 없어요. 마이크에 대고 다시 녹음해 주세요.', true);
+    return;
+  }
+  var duration = Math.max(0, (Date.now() - rec.startedAt) / 1000);
+  var format = recordingFormat(type);
+  var name = '음성 녹음 ' + formatRecTime(duration) + '.' + format;
+  var file = blob;
+  try { file = new File([blob], name, { type: type }); } catch (e) { /* Blob 그대로 써요 */ }
+  readFileAs({ kind: 'audio', name: name, format: format, file: file })().then(function (item) {
+    state.attachments.push(item);
+    renderAttachChips();
+    if (duration >= MIC_MAX_SECONDS) toast('녹음 시간이 다 돼서 멈췄어요. 첨부했으니 보내기 버튼을 눌러 주세요.');
+    else toast('녹음을 첨부했어요. 보내기 버튼을 눌러 주세요.');
+  }).catch(function () {
+    toast('녹음을 첨부하지 못했어요. 다시 녹음해 주세요.', true);
+  }).then(function () {
+    renderAttachState();
+    renderClearChatBtn();
+  });
+}
+
 function appendMessage(role, content, images) {
   var area = el('chatArea');
   var empty = el('chatEmpty');
@@ -1807,10 +1963,11 @@ function hasChatHistory() {
   return state.messages.length > 0 || !!el('chatArea').querySelector('.msg');
 }
 function renderClearChatBtn() {
-  el('clearChatBtn').disabled = state.sending || !hasChatHistory();
+  el('clearChatBtn').disabled = state.sending || !!micRec || !hasChatHistory();
 }
 function clearChat() {
   if (state.sending) return;
+  if (micRec) { toast('녹음이 진행 중이에요. 마이크를 다시 눌러 멈춘 뒤 초기화해 주세요.', true); return; }
   if (!hasChatHistory()) { toast('지울 대화 내역이 없어요'); return; }
   if (!confirm('지금까지의 대화를 모두 지울까요?')) return;
   state.messages = [];
@@ -1839,6 +1996,7 @@ function buildUserContent(text) {
 
 function sendChat() {
   if (state.sending) return;
+  if (micRec) { toast('녹음이 진행 중이에요. 마이크를 다시 눌러 멈춘 뒤 보내 주세요.', true); return; }
   var key = state.selectedKey;
   var model = currentModel();
   var text = el('chatInput').value.trim();
@@ -1853,7 +2011,7 @@ function sendChat() {
     for (var ai = 0; ai < state.attachments.length; ai++) {
       if (state.attachments[ai].kind === 'audio') { audioAttachment = state.attachments[ai]; break; }
     }
-    if (!audioAttachment) { toast('전사할 오디오 파일을 첨부해 주세요.', true); return; }
+    if (!audioAttachment) { toast('전사할 음성을 마이크로 녹음하거나 오디오 파일을 첨부해 주세요.', true); return; }
   }
   if (!text && state.attachments.length === 0) { toast('보낼 메시지를 입력해 주세요.', true); return; }
 
@@ -1865,6 +2023,7 @@ function sendChat() {
   state.sending = true;
   renderClearChatBtn();
   btn.disabled = true;
+  el('micBtn').disabled = true;
   btn.innerHTML = '<span class="spin"></span>';
   var pending = appendMessage('assistant', '답변을 기다리는 중이에요…');
 
@@ -1913,6 +2072,7 @@ function sendChat() {
     state.attachments = [];
     el('chatInput').value = '';
     renderAttachChips();
+    renderAttachState();
     renderClearChatBtn();
   });
 }
@@ -2363,6 +2523,7 @@ function init() {
   el('clearChatBtn').addEventListener('click', clearChat);
   renderClearChatBtn();
   el('attachBtn').addEventListener('click', function () { el('fileInput').click(); });
+  el('micBtn').addEventListener('click', toggleMicRecording);
   el('fileInput').addEventListener('change', function () {
     onFilesPicked(this.files);
     this.value = '';
