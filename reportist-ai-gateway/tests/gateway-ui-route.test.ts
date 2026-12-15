@@ -124,6 +124,20 @@ describe('Gateway UI route', () => {
     expect(html).toContain('id="modelSheet"');
     expect(html).toContain('function pickModel(');
     expect(html).toContain('function renderModelSheetList(');
+    // 모델 선택 시트는 검색창에 자동 포커스하지 않는다. 모바일에서 키보드가 딸려 올라와
+    // 목록이 가려지므로, 검색이 필요할 때만 사용자가 직접 입력창을 탭해 포커스한다.
+    const openSheetFn = html.slice(
+      html.indexOf('function openModelSheet()'),
+      html.indexOf('function closeModelSheet()')
+    );
+    expect(openSheetFn).toContain("el('modelSheet').classList.add('open')");
+    expect(openSheetFn).not.toContain('.focus()');
+    // 시트를 닫으면 검색창 포커스를 풀어 키보드를 내린다.
+    const closeSheetFn = html.slice(
+      html.indexOf('function closeModelSheet()'),
+      html.indexOf('function syncKeyPickerLabel(')
+    );
+    expect(closeSheetFn).toContain('.blur()');
     // 모델을 바꾸면 이전 모델과의 대화가 새 모델로 이어지지 않도록 자동 초기화해야 한다.
     const pickFn = html.slice(
       html.indexOf('function pickModel('),

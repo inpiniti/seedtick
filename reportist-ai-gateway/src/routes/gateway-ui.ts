@@ -1795,12 +1795,15 @@ function openModelSheet() {
   search.value = '';
   renderModelSheetList('');
   el('modelSheet').classList.add('open');
-  search.focus();
+  // 검색창에 자동 포커스를 주지 않는다. 모바일에서 키보드가 딸려 올라와 목록이 가려지므로,
+  // 검색이 필요할 때만 사용자가 직접 입력창을 탭해 포커스한다.
 }
 
 function closeModelSheet() {
   var sheet = el('modelSheet');
   if (sheet) sheet.classList.remove('open');
+  var search = el('modelSearch');
+  if (search && document.activeElement === search) search.blur();
 }
 
 function syncKeyPickerLabel(key) {
