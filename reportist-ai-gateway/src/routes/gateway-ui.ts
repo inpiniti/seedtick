@@ -218,24 +218,47 @@ export const gatewayUiRoute = new Elysia()
       set.status = 503;
       return { error: { message: 'Supabase 키 저장소가 설정되지 않았어요.' } };
     }
-    const input = body as { alias?: string };
-    const alias = input.alias?.trim() ? input.alias.trim() : null;
+    const input = (body ?? {}) as { alias?: string; apiKey?: string };
+    const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    if (apiKey && apiKey.length < 8) {
+      set.status = 400;
+      return { error: { message: '키가 너무 짧아요. 전체 키를 붙여넣어 주세요.' } };
+    }
+    const hasAlias = typeof input.alias === 'string';
+    if (!hasAlias && !apiKey) {
+      set.status = 400;
+      return { error: { message: '수정할 내용이 없어요. 별칭이나 새 키를 입력해 주세요.' } };
+    }
+    const alias = hasAlias && input.alias?.trim() ? input.alias.trim() : null;
+    const patchBody: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    // 별칭 필드가 왔을 때만 건드린다. 키만 바꿀 때 별칭이 지워지지 않게 한다.
+    if (hasAlias) patchBody.alias = alias;
+    if (apiKey) {
+      patchBody.api_key = apiKey;
+      patchBody.key_hash = hashOf(apiKey);
+    }
     const res = await fetch(sbUrl(`gateway_api_keys?id=eq.${encodeURIComponent(params.id)}`), {
       method: 'PATCH',
       headers: sbHeaders('return=representation'),
-      body: JSON.stringify({ alias, updated_at: new Date().toISOString() }),
+      body: JSON.stringify(patchBody),
     });
     if (!res.ok) {
       set.status = 502;
-      return { error: { message: `별칭 수정에 실패했어요 (HTTP ${res.status}).` } };
+      return { error: { message: `키 수정에 실패했어요 (HTTP ${res.status}).` } };
     }
-    const rows = (await res.json()) as unknown[];
+    const rows = (await res.json()) as Partial<SupabaseKeyRow>[];
     if (rows.length === 0) {
       set.status = 404;
       return { error: { message: '수정할 키를 찾지 못했어요. 목록을 새로고침해 주세요.' } };
     }
     await proxyService.refreshKeysNow().catch(() => undefined);
-    return { id: params.id, alias };
+    const updated = rows[0] ?? {};
+    return {
+      id: params.id,
+      alias: hasAlias ? (updated.alias ?? alias) : (updated.alias ?? null),
+      masked: updated.api_key ? maskKey(updated.api_key) : apiKey ? maskKey(apiKey) : undefined,
+      hash: updated.key_hash ?? (apiKey ? hashOf(apiKey) : undefined),
+    };
   })
   .get('/gateway/logs', async ({ query }) => {
     const limit = Math.min(
@@ -565,15 +588,20 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .badge.blue{border-color:rgba(110,168,255,.45);color:#6ea8ff;background:rgba(47,111,237,.13)}
 .badge.green{border-color:rgba(62,207,142,.4);color:var(--green);background:rgba(47,191,113,.1)}
 .badge.red{border-color:rgba(242,85,90,.45);color:#ff8f94;background:rgba(242,85,90,.1)}
-.key-row{display:flex;align-items:center;gap:8px;width:100%;padding:4px 9px;border-radius:7px;border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--text);min-height:30px}
+.key-row-wrap{display:flex;align-items:center;gap:2px;min-width:0}
+.key-row{display:flex;align-items:center;gap:8px;flex:1;min-width:0;width:auto;padding:4px 9px;border-radius:7px;border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--text);min-height:30px}
 .key-row:hover{background:var(--hover)}
 .key-row.sel{background:var(--sel);border-color:var(--border2)}
+.key-action{width:28px;height:28px;padding:0;flex-shrink:0;font-size:12.5px}
 .dot{width:7px;height:7px;border-radius:999px;flex-shrink:0;background:#4a4a52}
 .dot.ok{background:var(--green)}
 .dot.bad{background:var(--red)}
 .key-alias{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;flex:1;min-width:0}
-.key-full{margin-left:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
-.alias-edit{height:26px;font-size:13px;padding:0 8px;flex:1;min-width:0}
+.key-full{margin-left:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%}
+.key-edit{margin:4px 2px 8px;padding:10px;border:1px solid var(--border2);border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;gap:8px}
+.key-edit .input{height:32px;font-size:13px}
+.key-edit-actions{display:flex;gap:8px;align-items:center}
+.btn.small{height:30px;padding:0 12px;font-size:12.5px}
 .add-form{display:none;border-top:1px dashed var(--border);padding:10px 14px 14px;flex-direction:column;gap:8px;flex-shrink:0}
 .acc-item.open .add-form{display:flex}
 .empty{color:var(--faint);font-size:13px;padding:14px 10px;text-align:center}
@@ -794,6 +822,19 @@ function displayKey(key) {
   // 시크릿을 입력한 경우에만 전체 키를 보여준다. 평소에는 마스킹을 쓴다.
   return key.apiKey && state.secret ? key.apiKey : key.masked;
 }
+function focusEditInput(id) {
+  var host = el('providerList');
+  var input = host.querySelector('[data-edit-alias="' + id + '"]');
+  if (input) { input.focus(); input.select(); input.scrollIntoView({ block: 'nearest' }); }
+}
+function openKeyEdit(key) {
+  if (!key || !key.id) return;
+  state.openProviders = {};
+  state.openProviders[key.provider] = true;
+  state.editingKeyId = key.id;
+  renderProviders();
+  focusEditInput(key.id);
+}
 
 function renderProviders() {
   var host = el('providerList');
@@ -811,21 +852,25 @@ function renderProviders() {
     }
     keys.forEach(function (key) {
       var sel = state.selectedKey && state.selectedKey.provider === key.provider && state.selectedKey.hash === key.hash && state.selectedKey.masked === key.masked;
-      html += '<div style="display:flex;align-items:center;gap:2px">';
+      html += '<div class="key-row-wrap">';
       html += '<button type="button" class="key-row' + (sel ? ' sel' : '') + '" data-key-provider="' + key.provider + '" data-key-hash="' + esc(key.hash) + '" data-key-masked="' + esc(key.masked) + '">';
       html += '<span class="' + keyStatusDot(key) + '"></span>';
-      if (state.editingKeyId && key.id === state.editingKeyId) {
-        html += '<input class="input alias-edit" data-alias-input="' + key.id + '" value="' + esc(key.alias || '') + '" placeholder="별칭을 입력해 주세요" />';
-      } else {
-        html += '<span class="key-alias">' + esc(key.alias || displayKey(key)) + '</span>';
-        if (key.alias) html += '<span class="key-full">' + esc(displayKey(key)) + '</span>';
-      }
+      html += '<span class="key-alias">' + esc(key.alias || displayKey(key)) + '</span>';
+      if (key.alias) html += '<span class="key-full">' + esc(displayKey(key)) + '</span>';
       html += '</button>';
       if (key.id) {
-        html += '<button type="button" class="btn oghost" data-edit-key="' + key.id + '" title="별칭 수정하기" aria-label="별칭 수정하기">✎</button>';
-        html += '<button type="button" class="btn oghost" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
+        html += '<button type="button" class="btn oghost key-action" data-edit-key="' + key.id + '" title="키·별칭 수정하기" aria-label="키·별칭 수정하기">✎</button>';
+        html += '<button type="button" class="btn oghost key-action" data-del-key="' + key.id + '" title="키 삭제하기" aria-label="키 삭제하기">✕</button>';
       }
       html += '</div>';
+      if (key.id && state.editingKeyId === key.id) {
+        html += '<div class="key-edit">';
+        html += '<input class="input" data-edit-alias="' + key.id + '" value="' + esc(key.alias || '') + '" placeholder="별칭을 입력해 주세요" aria-label="키 별칭" />';
+        html += '<input class="input" type="password" data-edit-apikey="' + key.id + '" placeholder="새 API 키 (바꿀 때만 입력해 주세요)" aria-label="새 API 키" autocomplete="off" />';
+        html += '<div class="key-edit-actions"><button type="button" class="btn blue small" data-edit-save="' + key.id + '">저장하기</button><button type="button" class="btn secondary small" data-edit-cancel="' + key.id + '">취소하기</button></div>';
+        html += '<div class="hint">새 키를 입력하지 않으면 기존 키를 그대로 써요.</div>';
+        html += '</div>';
+      }
     });
     html += '</div>';
     html += '<div class="add-form">';
@@ -860,25 +905,32 @@ function renderProviders() {
   host.querySelectorAll('[data-edit-key]').forEach(function (btn) {
     btn.addEventListener('click', function (ev) {
       ev.stopPropagation();
-      state.editingKeyId = btn.getAttribute('data-edit-key');
+      var id = btn.getAttribute('data-edit-key');
+      state.editingKeyId = state.editingKeyId === id ? null : id;
       renderProviders();
-      var input = host.querySelector('[data-alias-input]');
-      if (input) { input.focus(); input.select(); }
+      if (state.editingKeyId) focusEditInput(id);
     });
   });
-  host.querySelectorAll('[data-alias-input]').forEach(function (input) {
-    var saved = false;
-    function save() {
-      if (saved) return;
-      saved = true;
-      saveAlias(input.getAttribute('data-alias-input'), input.value);
-    }
+  host.querySelectorAll('[data-edit-save]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      saveKeyEdit(btn.getAttribute('data-edit-save'));
+    });
+  });
+  host.querySelectorAll('[data-edit-cancel]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      state.editingKeyId = null;
+      renderProviders();
+    });
+  });
+  host.querySelectorAll('[data-edit-alias], [data-edit-apikey]').forEach(function (input) {
+    var id = input.getAttribute('data-edit-alias') || input.getAttribute('data-edit-apikey');
     input.addEventListener('click', function (ev) { ev.stopPropagation(); });
     input.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Enter') { ev.preventDefault(); save(); }
-      if (ev.key === 'Escape') { saved = true; state.editingKeyId = null; renderProviders(); }
+      if (ev.key === 'Enter') { ev.preventDefault(); saveKeyEdit(id); }
+      if (ev.key === 'Escape') { state.editingKeyId = null; renderProviders(); }
     });
-    input.addEventListener('blur', save);
   });
   host.querySelectorAll('[data-add-key]').forEach(function (btn) {
     btn.addEventListener('click', function () { addKey(btn.getAttribute('data-add-key')); });
@@ -918,7 +970,12 @@ function renderContext() {
   host.innerHTML =
     '<span class="badge secondary">' + esc(providerLabel(key.provider)) + '</span>' +
     '<strong>' + esc(keyTitle(key)) + '</strong>' +
-    '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>';
+    '<span style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>' +
+    (key.id ? '<button type="button" class="btn secondary small" data-context-edit="1">키·별칭 수정하기</button>' : '');
+  var editBtn = host.querySelector('[data-context-edit]');
+  if (editBtn) {
+    editBtn.addEventListener('click', function () { openKeyEdit(state.selectedKey); });
+  }
 }
 
 function currentModel() {
@@ -1205,7 +1262,14 @@ function loadKeys() {
       var first = state.keys[0];
       state.selectedKey = first;
     } else if (state.selectedKey) {
-      var found = findKey(state.selectedKey.provider, state.selectedKey.hash, state.selectedKey.masked);
+      // 키 값을 바꾼 경우 해시·마스킹이 달라지므로 id를 먼저 보고, 없으면 해시로 찾는다.
+      var byId = null;
+      if (state.selectedKey.id) {
+        for (var i = 0; i < state.keys.length; i++) {
+          if (state.keys[i].id === state.selectedKey.id) { byId = state.keys[i]; break; }
+        }
+      }
+      var found = byId || findKey(state.selectedKey.provider, state.selectedKey.hash, state.selectedKey.masked);
       state.selectedKey = found || state.keys[0] || null;
     }
     renderProviders();
@@ -1271,16 +1335,27 @@ function addKey(provider) {
     .catch(function (e) { toast(e.message, true); });
 }
 
-function saveAlias(id, alias) {
-  api('/gateway/keys/' + encodeURIComponent(id), { method: 'PATCH', body: { alias: alias } })
+function saveKeyEdit(id) {
+  var host = el('providerList');
+  var aliasInput = host.querySelector('[data-edit-alias="' + id + '"]');
+  var apiKeyInput = host.querySelector('[data-edit-apikey="' + id + '"]');
+  if (!aliasInput) return;
+  var alias = aliasInput.value;
+  var apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
+  if (apiKey && apiKey.length < 8) {
+    toast('새 키가 너무 짧아요. 전체 키를 붙여넣어 주세요.', true);
+    return;
+  }
+  var body = { alias: alias };
+  if (apiKey) body.apiKey = apiKey;
+  api('/gateway/keys/' + encodeURIComponent(id), { method: 'PATCH', body: body })
     .then(function () {
       state.editingKeyId = null;
-      toast('별칭을 바꿨어요');
-      return loadKeys();
+      toast(apiKey ? '키와 별칭을 바꿨어요' : '별칭을 바꿨어요');
+      return loadKeys().then(function () { return loadMatrix(); });
     })
     .catch(function (e) {
-      state.editingKeyId = null;
-      renderProviders();
+      // 입력 패널은 그대로 열어 두고 메시지만 띄워서 다시 고칠 수 있게 한다.
       toast(e.message, true);
     });
 }

@@ -36,6 +36,9 @@ describe('Gateway UI route', () => {
     expect(html).toContain('id="clearChatBtn"');
     expect(html).toContain('대화 초기화하기');
     expect(html).toContain('function clearChat()');
+    expect(html).toContain('키·별칭 수정하기');
+    expect(html).toContain('새 API 키 (바꿀 때만 입력해 주세요)');
+    expect(html).toContain('function saveKeyEdit(id)');
   });
 
   test('GET /gateway/keys 는 시크릿 없이 401을 반환한다', async () => {
@@ -106,6 +109,69 @@ describe('Gateway UI route', () => {
     expect(patchJson.alias).toBe('새 별칭');
     expect(patchBodies).toHaveLength(1);
     expect(patchBodies[0]?.alias).toBe('새 별칭');
+  });
+
+  test('PATCH /gateway/keys/:id 는 새 키값과 해시를 저장하고 별칭을 건드리지 않는다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const patchBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys') && (init?.method ?? 'GET') === 'PATCH') {
+        patchBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify([{ id: 'key-1', alias: '메인 키', api_key: 'oc-new-key-87654321', key_hash: '87654321' }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'key-1',
+              provider: 'opencode',
+              alias: '메인 키',
+              api_key: 'oc_old_key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const patchRes = await req('/gateway/keys/key-1', {
+      method: 'PATCH',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'oc-new-key-87654321' }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as { alias?: string; masked?: string; hash?: string };
+    expect(patchJson.alias).toBe('메인 키');
+    expect(patchJson.hash).toBe('87654321');
+    expect(patchJson.masked).toBe('oc-n…4321');
+    expect(patchBodies).toHaveLength(1);
+    expect(patchBodies[0]?.api_key).toBe('oc-new-key-87654321');
+    expect(patchBodies[0]?.key_hash).toBe('87654321');
+    expect(patchBodies[0]).not.toHaveProperty('alias');
+
+    const shortRes = await req('/gateway/keys/key-1', {
+      method: 'PATCH',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'short' }),
+    });
+    expect(shortRes.status).toBe(400);
+    expect(patchBodies).toHaveLength(1);
+
+    const emptyRes = await req('/gateway/keys/key-1', {
+      method: 'PATCH',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(emptyRes.status).toBe(400);
+    expect(patchBodies).toHaveLength(1);
   });
 
   test('POST /gateway/keys 는 Supabase 미설정 시 503과 안내를 반환한다', async () => {
