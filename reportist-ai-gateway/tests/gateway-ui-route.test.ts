@@ -51,6 +51,10 @@ describe('Gateway UI route', () => {
     expect(html).toContain("'/v1/chat/completions'");
     expect(html).toContain("'/debug/keys'");
     expect(html).toContain("'/v1/models/key-matrix'");
+    // API 테스트 탭은 게이트웨이 성격의 엔드포인트만 노출한다 (주식·트렌드 계열 제외).
+    expect(html).not.toContain('/v1/swing/specialists');
+    expect(html).not.toContain('/v1/stock-stage/movers');
+    expect(html).not.toContain('/v1/yahoo/quote-summary/:ticker');
     expect(html).toContain('function sendApiRequest()');
     expect(html).toContain('function buildApiCurl(ep)');
     expect(html).toContain('id="apiSend"');
