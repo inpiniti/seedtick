@@ -32,6 +32,9 @@ ENV/
 htmlcov/
 .ruff_cache/
 
+# Timing model data/model artifacts (대용량, 로컬 전용)
+data/timing_model/
+
 # Token caches
 .*_token_cache*.json
 *.token_cache*.json
