@@ -11,6 +11,7 @@ import {
   BackgroundVariant,
   Controls,
   MiniMap,
+  Panel,
   ReactFlow,
   useEdgesState,
   useNodesState,
@@ -573,7 +574,7 @@ export default function App() {
   const onFormSubmit = (event: FormEvent) => event.preventDefault();
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex h-screen flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-3 border-b bg-card px-4 py-3">
         <div className="flex items-center gap-2">
           <Workflow className="size-5" />
@@ -621,7 +622,7 @@ export default function App() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-card p-3">
           <div>
             <h2 className="mb-2 text-sm font-semibold">잡 추가하기</h2>
@@ -728,21 +729,22 @@ export default function App() {
                 return '#a3a3a3';
               }}
             />
+            {nodes.length === 0 && (
+              <Panel position="top-center">
+                <Card className="w-80 max-w-[80vw] py-5">
+                  <CardHeader>
+                    <CardTitle>아직 노드가 없어요 📭</CardTitle>
+                    <CardDescription>
+                      왼쪽에서 잡을 추가한 뒤 노드 오른쪽 핸들을 끌어 연결해 보세요. 연결하면 앞 노드 결과가 다음 노드
+                      입력으로 넘어가요.
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              </Panel>
+            )}
           </ReactFlow>
 
-          {nodes.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
-              <Card className="max-w-sm py-5">
-                <CardHeader>
-                  <CardTitle>아직 노드가 없어요 📭</CardTitle>
-                  <CardDescription>
-                    왼쪽에서 잡을 추가한 뒤 노드 오른쪽 핸들을 끌어 연결해 보세요. 연결하면 앞 노드 결과가 다음 노드
-                    입력으로 넘어가요.
-                  </CardDescription>
-                </CardHeader>
-              </Card>
-            </div>
-          )}
+          {/* 빈 캔버스 안내는 아래 ReactFlow Panel로 표시해요 */}
         </main>
 
         <aside className="w-80 shrink-0 space-y-4 overflow-y-auto border-l bg-card p-4">
