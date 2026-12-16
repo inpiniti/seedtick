@@ -15,7 +15,6 @@ import {
 } from './services/gatewayClient.ts';
 import { enrichModelMetrics, pickDefaultModel } from './services/modelMetrics.ts';
 import { isByokActive } from './services/userApiKeyService.ts';
-import { cancelVideoAnalysisJob } from './services/analyzerQueueService.ts';
 import { extractVideoMetadata as extractVideoVisualDimensions, extractVideoFramesForAnalysis, getAnalysisFrameBudget } from './services/videoCompressor.ts';
 import {
   extractVideoMetadata as extractMediaMetadata,
@@ -222,8 +221,6 @@ export function App() {
 
   // 취소용 AbortController
   const abortControllerRef = useRef<AbortController | null>(null);
-  // 진행 중인 자체 분석 대기열(reportist-analyzer) 작업 ID 집합 (병렬 작업 전부 취소)
-  const activeQueueJobIdsRef = useRef<Set<string>>(new Set());
 
   // 4. 출력 방향(가로 16:9 / 세로 9:16)과 세로 플랫폼 프리셋
   const [currentOrientation, setCurrentOrientation] = useState<VideoOrientation>('landscape');
@@ -960,12 +957,10 @@ export function App() {
 
     // 200ms 단일 집계 타이머: 영상 수와 무관하게 setProgress는 이 곳에서만 호출된다.
     const flushAggregateProgress = () => {
-      const activeTasks = videoTasks.filter((t) => activeStage(t.stage));
-      const allQueued = activeTasks.length > 0 && activeTasks.every((t) => t.stage === 'queued');
       const focusIdx = pickFocusedIndex();
       const focused = focusIdx >= 0 ? videoTasks[focusIdx] : undefined;
       const currentPhase: ProcessingProgress['currentPhase'] = videoTasks.some(
-        (t) => t.stage === 'queued' || t.stage === 'analyzing'
+        (t) => t.stage === 'analyzing'
       )
         ? 'analyze'
         : 'extract';
@@ -978,10 +973,10 @@ export function App() {
         totalVideos,
         progressPercent: Math.min(99, Math.floor(getOverallPct())),
         statusMessage: aggregateStatusMessage(),
-        isQueued: allQueued,
-        queuePosition: allQueued ? focused?.queuePosition : undefined,
-        estimatedWaitSec: allQueued ? focused?.estimatedWaitSec : undefined,
-        jobId: allQueued ? prev.jobId : undefined,
+        isQueued: false,
+        queuePosition: undefined,
+        estimatedWaitSec: undefined,
+        jobId: undefined,
         liveReasoning: focused?.liveText || '',
         liveContent: '',
         videoTasks: videoTasks.map((task) => ({ ...task })),
@@ -1011,20 +1006,6 @@ export function App() {
         const publish = (patch?: Partial<VideoTaskProgress>) => {
           commitVideoProgress(i, videoLocalPct);
           setTask(i, { progressPercent: videoLocalPct, ...patch });
-        };
-
-        // 자체 인메모리 큐(reportist-analyzer) 대기 상태 (영상별 독립)
-        let queueInfo: {
-          isQueued: boolean;
-          position?: number;
-          etaSec?: number;
-          jobId?: string;
-        } = { isQueued: false };
-        let queueLoggedStatus: string | null = null;
-        const resetQueueState = () => {
-          if (queueInfo.jobId) activeQueueJobIdsRef.current.delete(queueInfo.jobId);
-          queueInfo = { isQueued: false };
-          queueLoggedStatus = null;
         };
 
         let liveReasoning = '';
@@ -1114,15 +1095,6 @@ export function App() {
         const updateAnalyzeProgress = (bonus = 0) => {
           if (signal.aborted) return;
 
-          if (queueInfo.isQueued) {
-            setTask(i, {
-              stage: 'queued',
-              queuePosition: queueInfo.position,
-              estimatedWaitSec: queueInfo.etaSec,
-            });
-            return;
-          }
-
           const elapsedSec = (Date.now() - analyzeStartTime) / 1000;
           const remainingToMax = Math.max(0, 99 - videoLocalPct);
           const adaptiveStep = Math.max(0.02, remainingToMax * 0.0035);
@@ -1156,8 +1128,7 @@ export function App() {
           for (let attempt = 0; attempt < maxVideoAttempts && !videoSuccess; attempt++) {
             if (signal.aborted) break;
 
-            // 재시도 시 이전 시도의 대기열 순번/작업 ID 및 잔여 추론 텍스트가 남지 않도록 초기화
-            resetQueueState();
+            // 재시도 시 이전 시도의 잔여 추론 텍스트가 남지 않도록 초기화
             if (attempt > 0) {
               resetLiveStream();
               setProgress((prev) => ({
@@ -1222,61 +1193,6 @@ export function App() {
                 onActivity: () => {
                   lastActivityTimestamp = Date.now();
                 },
-                onQueueUpdate: (info) => {
-                  lastActivityTimestamp = Date.now();
-
-                  // 자체 대기열 워커가 흘려보내는 실시간 추론 미리보기를
-                  // 진행 로그 영역에 그대로 노출한다. (추론 시작 즉시 표시)
-                  const reasoningPreview = (info.reasoningPreview || '').trim();
-                  if (reasoningPreview && reasoningPreview !== liveReasoning) {
-                    if (!liveReasoning) {
-                      addLog(interpolate(dict.logs.reasoningStarted, { name: currentVideo.name }));
-                    }
-                    liveReasoning = reasoningPreview;
-                    syncLiveText();
-                  }
-
-                  queueInfo = {
-                    isQueued: info.status === 'queued',
-                    position: info.queuePosition,
-                    etaSec: info.estimatedWaitSec,
-                    jobId: info.jobId,
-                  };
-                  if (info.jobId) activeQueueJobIdsRef.current.add(info.jobId);
-
-                  if (info.status !== queueLoggedStatus) {
-                    queueLoggedStatus = info.status;
-                    if (info.status === 'queued') {
-                      const position = Math.max(0, info.queuePosition ?? 0);
-                      const etaSec = Math.max(0, Math.round(info.estimatedWaitSec ?? 0));
-                      addLog(ui('⏳ [{name}] 대기열에 등록되었습니다. 내 앞 대기자 {position}명 · 예상 대기 {eta}초', {
-                        name: currentVideo.name,
-                        position,
-                        eta: etaSec,
-                      }));
-                    } else if (info.status === 'processing') {
-                      addLog(ui('🚀 [{name}] 대기열 순서가 되어 분석을 시작합니다.', {
-                        name: currentVideo.name,
-                      }));
-                    }
-                  }
-
-                  updateAnalyzeProgress(0);
-                },
-                onQueueFallback: (reason) => {
-                  lastActivityTimestamp = Date.now();
-                  // 폴링 도중 실패한 경우 서버에 남은 작업을 정리해 중복 분석을 막는다.
-                  if (queueInfo.jobId) {
-                    void cancelVideoAnalysisJob(queueInfo.jobId);
-                  }
-                  if (queueInfo.jobId) activeQueueJobIdsRef.current.delete(queueInfo.jobId);
-                  queueInfo = { isQueued: false };
-                  console.warn(`[Video] Queue fallback (${currentVideo.name}):`, reason);
-                  addLog(ui('ℹ️ [{name}] 대기열을 사용할 수 없어 기존 AI 게이트웨이로 연결합니다.', {
-                    name: currentVideo.name,
-                  }));
-                  updateAnalyzeProgress(0);
-                },
               });
 
               if (segments && segments.length > 0) {
@@ -1286,12 +1202,6 @@ export function App() {
               if (signal.aborted) throw vidErr;
               const errMsg = vidErr instanceof Error ? vidErr.message : String(vidErr);
               console.warn(`[Video] Video ${currentVideo.name} attempt ${attempt + 1} failed:`, errMsg);
-
-              // 실패한 시도의 대기열 작업이 서버에 남아 있으면 정리한다.
-              if (queueInfo.jobId) {
-                void cancelVideoAnalysisJob(queueInfo.jobId);
-              }
-              resetQueueState();
 
               if (attempt < maxVideoAttempts - 1) {
                 addLog(`🔄 [${currentVideo.name}] 백그라운드 지연/연결 정체 감지로 자동 재개합니다 (${attempt + 2}/${maxVideoAttempts})`);
@@ -1314,7 +1224,6 @@ export function App() {
                   locationName: currentVideo.locationName,
                   locale,
                   highlightMode,
-                  useQueue: false,
                 });
                 videoSuccess = true;
               }
@@ -1342,9 +1251,6 @@ export function App() {
             highlightMode
           );
         }
-
-        // 분석이 끝난 뒤에는 대기열 상태를 즉시 지워 다음 영상/모달에 남지 않게 한다.
-        resetQueueState();
 
         // 해당 영상 분석 성공 완료 시: 자기 슬롯을 완료로 표시 (집계기가 완료 수를 계산한다)
         // 전체 진행률 상한은 flushAggregateProgress의 Math.min(99, ...)가 담당하므로
@@ -1926,12 +1832,6 @@ export function App() {
 
   // 취소 핸들러
   const handleCancel = () => {
-    // 병렬로 등록된 대기열 작업을 모두 취소해 순번을 반환한다.
-    for (const queueJobId of activeQueueJobIdsRef.current) {
-      void cancelVideoAnalysisJob(queueJobId);
-    }
-    activeQueueJobIdsRef.current.clear();
-
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }

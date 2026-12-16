@@ -78,7 +78,6 @@ import {
   normalizeHighlightMode,
   setStoredHighlightMode,
 } from '../../services/highlightModeStorage.ts';
-import { QueueStatusCard, getQueueCopy } from '../queue/QueueStatusCard.tsx';
 import type {
   FinalVideoResult,
   HighlightMode,
@@ -522,7 +521,6 @@ export const ProStudioView: React.FC<ProStudioViewProps> = ({
   const thumbHeight = isPortraitOutput ? 1280 : 720;
   const thumbSpecLabel = isPortraitOutput ? '(720x1280)' : '(1280x720 HD)';
   const thumbDownloadTitle = `${dict.thumbnail?.downloadBtn || '썸네일 다운로드'} ${thumbSpecLabel}`;
-  const queueCopy = useMemo(() => getQueueCopy(locale), [locale]);
   const ioDict = dict.introOutroModal;
   const secUnit = ioDict?.secUnit || 's';
 
@@ -9611,11 +9609,9 @@ export const ProStudioView: React.FC<ProStudioViewProps> = ({
 
             <h3 className="toss-modal-title">
               <ShinyText theme="light" speed={2.5}>
-                {progress.isQueued
-                  ? queueCopy.waitingTitle
-                  : progress.currentPhase === 'stitch'
-                    ? (dict.processingModal.titleStitching || '하이라이트 영상을 병합하고 있어요')
-                    : dict.processingModal.title}
+                {progress.currentPhase === 'stitch'
+                  ? (dict.processingModal.titleStitching || '하이라이트 영상을 병합하고 있어요')
+                  : dict.processingModal.title}
               </ShinyText>
             </h3>
             <p className="toss-modal-desc">
@@ -9627,15 +9623,6 @@ export const ProStudioView: React.FC<ProStudioViewProps> = ({
                   })
                 : (progress.statusMessage || dict.processingModal.defaultDesc)}
             </p>
-
-            {/* 대기열 순번/예상 대기 시간 */}
-            {progress.isQueued && (
-              <QueueStatusCard
-                locale={locale}
-                position={progress.queuePosition}
-                estimatedWaitSec={progress.estimatedWaitSec}
-              />
-            )}
 
             {/* 진행률 바 */}
             <div className="toss-modal-progress-bar">
@@ -9730,7 +9717,7 @@ export const ProStudioView: React.FC<ProStudioViewProps> = ({
               className="toss-modal-cancel-btn"
               onClick={onCancelProcessing}
             >
-              {progress.isQueued ? queueCopy.cancel : dict.common.cancel}
+              {dict.common.cancel}
             </button>
           </div>
         </div>

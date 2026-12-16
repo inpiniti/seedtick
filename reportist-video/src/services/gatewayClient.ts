@@ -7,29 +7,22 @@ import {
   type ModelPerfMetric,
 } from './modelMetrics.ts';
 import { getStoredUserApiKeyConfig, isByokActive } from './userApiKeyService.ts';
-import {
-  enqueueVideoToAnalyzerQueue,
-  isAnalyzerQueueEnabled,
-  pollVideoAnalysisFromQueue,
-  type QueueJobUpdate,
-} from './analyzerQueueService.ts';
 
-// 같은 도메인의 /v1 리라이트(Vercel) 또는 개발 프록시(Vite)를 통해 게이트웨이를 호출한다.
-// 크로스오리진 직접 호출은 프리플라이트마다 CORS 헤더가 맞는지에 따라 실패할 수 있어 기본값을 상대 경로로 둔다.
-// 다른 호스트에 배포할 때는 VITE_GATEWAY_URL로 절대 URL을 지정하면 된다.
+// 게이트웨이는 Hugging Face Space(롱런 Bun 서버)에서 서빙한다.
+// 크로스오리진 직접 호출이 기본이며, 게이트웨이가 CORS를 허용한다.
+// 다른 호스트로 바꿀 때는 VITE_GATEWAY_URL로 절대 URL을 지정하면 된다.
 const configuredGatewayUrl = (import.meta.env.VITE_GATEWAY_URL as string | undefined)?.trim();
 export const DEFAULT_GATEWAY_URL = configuredGatewayUrl
   ? configuredGatewayUrl.replace(/\/+$/, '')
-  : '';
+  : 'https://younginpiniti-ai-gateway.hf.space';
 
 /**
  * 공용 무료 게이트웨이 시크릿.
  *
  * 주의: 이 값은 클라이언트 번들에 포함되므로 브라우저에서 추출할 수 있다.
  * 배포 시 VITE_GATEWAY_SECRET으로 자체 게이트웨이 시크릿을 주입해 교체할 수 있다.
- * 근본적인 해결은 서버 프록시(/v1 리라이트에서 시크릿 주입) + 게이트웨이侧
- * Origin/Turnstile·레이트 리밋 제한이며, 스트리밍 분석이 30초 이상 걸려
- * 에지 함수_timeout 제한에 걸릴 수 있어 현재는 문서화된 후속 과제로 남긴다.
+ * (env가 있으면 폴백보다 우선하므로, 잘못된 오래된 env가 남아 있으면 401이 난다.)
+ * 근본적인 해결은 서버 프록시에서 시크릿을 주입하는 방식이며 후속 과제로 남긴다.
  */
 export const DEFAULT_GATEWAY_SECRET =
   (import.meta.env.VITE_GATEWAY_SECRET as string | undefined)?.trim() ||
@@ -39,10 +32,6 @@ export const DEFAULT_CONFIG: GatewayConfig = {
   baseUrl: DEFAULT_GATEWAY_URL,
   gatewaySecret: DEFAULT_GATEWAY_SECRET,
 };
-
-// 대기열 서버가 잠들어 있거나 아직 배포되지 않은 경우,
-// 매 영상마다 12초씩 기다리지 않도록 실패 후 60초간 직접 호출로 동작한다.
-let queueCooldownUntil = 0;
 
 // 다중 프레임 시각 분석을 공식 지원하는 고성능 모델 목록 (비상시 폴백, 지능 지수순)
 export const FALLBACK_VIDEO_MODELS: FreeModelMeta[] = [
@@ -215,11 +204,24 @@ export async function fetchVideoCapableModels(config: GatewayConfig = DEFAULT_CO
     (async () => {
       try {
         const url = `${config.baseUrl.replace(/\/+$/, '')}/v1/models`;
-        const res = await fetch(url, {
-          headers: {
-            Authorization: `Bearer ${config.gatewaySecret}`,
-          },
-        });
+        // HF Space 콜드 웨이크를 고려해 여유를 두되, 무한 대기는 막는다.
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30_000);
+        let res: Response;
+        try {
+          res = await fetch(url, {
+            headers: {
+              Authorization: `Bearer ${config.gatewaySecret}`,
+            },
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (!res.ok) {
+          console.warn(`[GatewayClient] 모델 목록 조회 실패 (HTTP ${res.status}), 기본 폴백 목록 사용`);
+        }
 
         if (res.ok) {
           const json = await res.json();
@@ -272,10 +274,6 @@ export interface VideoAnalysisStreamCallbacks {
   onFallback?: (reason: string) => void;
   /** 스트림/요청 활성 데이터 수신 시 호출 (백그라운드 복귀 및 와치독 검사용) */
   onActivity?: () => void;
-  /** 자체 분석 대기열의 순번/진행률이 갱신될 때 호출 */
-  onQueueUpdate?: (info: QueueJobUpdate) => void;
-  /** 대기열을 사용할 수 없어 기존 게이트웨이 직접 호출로 전환할 때 호출 */
-  onQueueFallback?: (reason: string) => void;
 }
 
 export interface AnalyzeVideoParams extends VideoAnalysisStreamCallbacks {
@@ -293,11 +291,6 @@ export interface AnalyzeVideoParams extends VideoAnalysisStreamCallbacks {
   locationName?: string;
   locale?: string;
   userApiKeyConfig?: UserApiKeyConfig | null;
-  /**
-   * 자체 분석 대기열(reportist-analyzer)을 사용할지 여부.
-   * 기본값 true. 대기열이 응답하지 않으면 자동으로 기존 게이트웨이 직접 호출로 폴백한다.
-   */
-  useQueue?: boolean;
   /** 하이라이트 생성 방식 (기본: story - 기존 감성 하이라이트) */
   highlightMode?: HighlightMode;
 }
@@ -376,7 +369,7 @@ async function requestAnalysisStream(
 ): Promise<{ content: string; reasoning: string }> {
   // 백그라운드 탭 전환 시 소켓이 끊기거나 응답이 영구 정체(Stall)되는 것을 방지하기 위한 워치독 타임아웃
   const CHUNK_INACTIVITY_TIMEOUT_MS = 25000; // 청크 미수신 최대 허용 시간 (25초)
-  const TOTAL_STREAM_TIMEOUT_MS = 85000; // 단일 스트림 전체 최대 허용 시간 (85초)
+  const TOTAL_STREAM_TIMEOUT_MS = 300000; // 단일 스트림 전체 최대 허용 시간 (300초, HF 롱런 게이트웨이)
 
   // 스트림 전체 타임아웃 컨트롤러
   const streamAbortController = new AbortController();
@@ -387,7 +380,7 @@ async function requestAnalysisStream(
   }
 
   const totalTimer = setTimeout(() => {
-    streamAbortController.abort(new Error('AI Gateway 스트림 응답 전체 시간 초과(85초)'));
+    streamAbortController.abort(new Error('AI Gateway 스트림 응답 전체 시간 초과(300초)'));
   }, TOTAL_STREAM_TIMEOUT_MS);
 
   let response: Response;
@@ -549,7 +542,7 @@ async function requestAnalysisNonStreaming(
   signal: AbortSignal | undefined,
   customHeaders: Record<string, string> = {}
 ): Promise<string> {
-  const NON_STREAM_TIMEOUT_MS = 45000;
+  const NON_STREAM_TIMEOUT_MS = 120000;
   const timeoutController = new AbortController();
   const onParentAbort = () => timeoutController.abort();
   if (signal) {
@@ -558,7 +551,7 @@ async function requestAnalysisNonStreaming(
   }
 
   const timer = setTimeout(() => {
-    timeoutController.abort(new Error('AI Gateway 비스트리밍 요청 시간 초과(45초)'));
+    timeoutController.abort(new Error('AI Gateway 비스트리밍 요청 시간 초과(120초)'));
   }, NON_STREAM_TIMEOUT_MS);
 
   try {
@@ -618,9 +611,6 @@ export async function analyzeVideoHighlights({
   onContentDelta,
   onFallback,
   onActivity,
-  onQueueUpdate,
-  onQueueFallback,
-  useQueue = true,
   highlightMode = 'story',
 }: AnalyzeVideoParams): Promise<HighlightSegment[]> {
   const rawDuration =
@@ -835,77 +825,6 @@ Format:
   const effectiveModel = hasUserKey
     ? (activeUserKeyConfig?.model?.trim() || model || 'gpt-4o-mini')
     : (model || defaultModelId);
-
-  // ── 자체 분석 대기열(reportist-analyzer) 우선 시도 ──
-  // BYOK 사용자는 본인 키로 직접 호출해야 하므로 대기열을 건너뛴다.
-  if (useQueue && !hasUserKey && isAnalyzerQueueEnabled() && Date.now() >= queueCooldownUntil) {
-    let enqueuedJobId: string | null = null;
-    try {
-      const enqueued = await enqueueVideoToAnalyzerQueue({
-        videoName,
-        videoDuration: roundedDuration,
-        frames,
-        locale,
-        model: effectiveModel,
-        prompt,
-        reasoningEffort,
-        priority: 10,
-        signal,
-      });
-      enqueuedJobId = enqueued.job_id;
-
-      onQueueUpdate?.({
-        jobId: enqueued.job_id,
-        status: enqueued.status,
-        queuePosition: enqueued.queue_position,
-        estimatedWaitSec: enqueued.estimated_wait_sec,
-        progress: enqueued.progress || 0,
-        message: enqueued.progress_message,
-      });
-
-      const { analysis } = await pollVideoAnalysisFromQueue({
-        jobId: enqueued.job_id,
-        signal,
-        onActivity,
-        onQueueUpdate,
-      });
-
-      const hasUsableAnalysis =
-        Boolean(analysis) &&
-        (Boolean(analysis?.rawText) ||
-          (Array.isArray(analysis?.segments) && analysis!.segments!.length > 0));
-      if (!hasUsableAnalysis) {
-        throw new Error('대기열 응답에 사용할 수 있는 분석 결과가 없습니다.');
-      }
-
-      const rawQueueContent = analysis?.rawText
-        ? analysis.rawText
-        : JSON.stringify(analysis);
-
-      return parseAndValidateSegments(
-        rawQueueContent,
-        roundedDuration,
-        videoId,
-        videoName,
-        metadataDate,
-        latitude,
-        longitude,
-        locationName,
-        highlightMode
-      );
-    } catch (queueErr: unknown) {
-      if (signal?.aborted) throw queueErr;
-
-      // 등록 자체가 실패한 경우(서버 슬립/미배포/네트워크)에만 잠시 대기열을 비활성화한다.
-      if (!enqueuedJobId) {
-        queueCooldownUntil = Date.now() + 60_000;
-      }
-
-      const reason = queueErr instanceof Error ? queueErr.message : String(queueErr);
-      console.warn('[GatewayClient] 분석 대기열 사용 불가, 게이트웨이 직접 호출로 전환:', reason);
-      onQueueFallback?.(reason);
-    }
-  }
 
   if (hasUserKey && activeUserKeyConfig) {
     customHeaders['X-User-Api-Key'] = activeUserKeyConfig.apiKey.trim();

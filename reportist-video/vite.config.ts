@@ -61,11 +61,11 @@ export default defineConfig({
     port: 5175,
     proxy: {
       '/v1': {
-        target: 'https://seedtick-ai-gateway.vercel.app',
+        target: 'https://younginpiniti-ai-gateway.hf.space',
         changeOrigin: true,
       },
       '/health': {
-        target: 'https://seedtick-ai-gateway.vercel.app',
+        target: 'https://younginpiniti-ai-gateway.hf.space',
         changeOrigin: true,
       },
     },

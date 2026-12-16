@@ -190,11 +190,11 @@
   "rewrites": [
     {
       "source": "/v1/:path*",
-      "destination": "https://seedtick-ai-gateway.vercel.app/v1/:path*"
+      "destination": "https://younginpiniti-ai-gateway.hf.space/v1/:path*"
     },
     {
       "source": "/health",
-      "destination": "https://seedtick-ai-gateway.vercel.app/health"
+      "destination": "https://younginpiniti-ai-gateway.hf.space/health"
     },
     {
       "source": "/studio",
