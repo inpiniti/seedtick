@@ -416,7 +416,11 @@ describe('ModelService & Models Route', () => {
       expect(json.providers.opencode.package).toBe('@opencode/ai/providers/openai-compatible');
       expect(json.providers.opencode.settings.baseURL).toBe('http://gateway.test/v1');
       expect(json.providers.opencode.settings.apiKey).toBe('{env:GATEWAY_SECRET}');
-      expect(json.model).toBe('opencode/hy4-flash-free');
+      // 기본 모델은 최신 출시 시드(muse-ember-1.1-free, 2026-12-08)가 된다.
+      expect(json.model).toBe('opencode/muse-ember-1.1-free');
+
+      const muse = json.providers.opencode.models['muse-ember-1.1-free'];
+      expect(muse?.modelID).toBe('opencode/muse-ember-1.1-free');
 
       const hy4 = json.providers.opencode.models['hy4-flash-free'];
       expect(hy4?.modelID).toBe('opencode/hy4-flash-free');

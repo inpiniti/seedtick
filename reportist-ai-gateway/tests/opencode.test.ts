@@ -475,9 +475,14 @@ describe('OpenCode bridge provider', () => {
 
     expect(ids).toContain('opencode/hy4-flash-free');
     expect(ids).toContain('opencode/deepseek-v4.1-flash-free');
-    expect(ids).toContain('opencode/beam-free');
+    expect(ids).toContain('opencode/muse-ember-1.1-free');
+    expect(ids).toContain('opencode/subq-savant-1.4-free');
+    expect(ids).toContain('opencode/flint-v1.1-free');
+    // Zen 실시간 목록에서 빠진 구 모델은 시드에도 두지 않는다.
+    expect(ids).not.toContain('opencode/beam-free');
+    expect(ids).not.toContain('opencode/flint-40b-free');
     expect(ids).not.toContain('opencode/tidepool-alpha-free');
-    expect(ids.filter((id) => id.startsWith('opencode/')).length).toBe(9);
+    expect(ids.filter((id) => id.startsWith('opencode/')).length).toBe(10);
   });
 
   test('OpenCode 모델은 실제 입력 모달리티와 capability를 노출한다', () => {
@@ -502,7 +507,69 @@ describe('OpenCode bridge provider', () => {
     expect(deepseek?.supportsTools).toBe(true);
     expect(deepseek?.reasoningToggle).toBe(true);
 
-    const beam = byId.get('opencode/beam-free');
-    expect(beam?.inputModalities).toEqual(['text']);
+    const muse = byId.get('opencode/muse-ember-1.1-free');
+    expect(muse?.inputModalities).toEqual(['text', 'image', 'video']);
+    expect(muse?.supportedEfforts).toContain('max');
+
+    const flint = byId.get('opencode/flint-v1.1-free');
+    expect(flint?.inputModalities).toEqual(['text']);
+  });
+
+  test('Zen 실시간 목록에서 무료 채팅 텍스트 모델만 골라 메타로 변환한다', async () => {
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'muse-ember-1.1-free',
+                name: 'Muse Ember 1.1 Free',
+                type: 'chat',
+                release_date: '2026-12-08',
+                description: 'Meta reasoning model',
+                modalities: {
+                  input: ['text', 'image/png', 'video/mp4', 'application/pdf'],
+                  output: ['text'],
+                },
+                capabilities: {
+                  tools: { supported: true },
+                  reasoning: { supported: true, effort: ['low', 'high', 'max'] },
+                  structured_output: true,
+                },
+                limit: { context: 1048576 },
+                cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+              },
+              {
+                id: 'paid-chat',
+                name: 'Paid Chat',
+                type: 'chat',
+                modalities: { input: ['text'], output: ['text'] },
+                cost: { text: { input: { price: 0.1 }, output: { price: 0.5 } } },
+              },
+              {
+                id: 'voice-free',
+                name: 'Voice Free',
+                type: 'chat',
+                modalities: { input: ['text'], output: ['audio'] },
+                cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+    ) as unknown as typeof fetch;
+
+    const service = new ModelService();
+    const models = await service.fetchOpenCodeLiveModels();
+
+    expect(models.map((m) => m.id)).toEqual(['opencode/muse-ember-1.1-free']);
+    expect(models[0]?.name).toBe('OpenCode: Muse Ember 1.1 Free');
+    expect(models[0]?.createdDate).toBe('2026-12-08');
+    expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
+    expect(models[0]?.supportsTools).toBe(true);
+    expect(models[0]?.supportsStructuredOutput).toBe(true);
+    expect(models[0]?.supportedEfforts).toEqual(['low', 'high', 'max']);
+    expect(models[0]?.inputModalities).toContain('image');
+    expect(models[0]?.inputModalities).toContain('video');
   });
 });
