@@ -161,6 +161,15 @@ async function execute(
 }
 
 describe('catalog and health', () => {
+  test('root route returns service summary instead of 404', async () => {
+    const { app } = makeApp();
+    const response = await app.handle(new Request('http://localhost/'));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { service: string; jobs: string[] };
+    expect(body.service).toBe('api-gateway');
+    expect(body.jobs).toHaveLength(8);
+  });
+
   test('lists all jobs without exposing secrets', async () => {
     const { app } = makeApp();
     const health = await app.handle(new Request('http://localhost/health'));
