@@ -54,6 +54,8 @@ interface ArenaWorkspaceProps {
   beatKey: number;
   chartCardRef: RefObject<HTMLElement | null>;
   chartBridgeRef: MutableRefObject<ChartBridge | null>;
+  aiEnabled: boolean;
+  onToggleAi: () => void;
   onDecide: (action: UserAction) => void;
   onAdvance: () => void;
   onTogglePause: () => void;
@@ -89,6 +91,8 @@ export function ArenaWorkspace({
   beatKey,
   chartCardRef,
   chartBridgeRef,
+  aiEnabled,
+  onToggleAi,
   onDecide,
   onAdvance,
   onTogglePause,
@@ -437,6 +441,10 @@ export function ArenaWorkspace({
               paused={paused}
               slippagePct={slippagePct}
               mode={round.mode}
+              aiEnabled={aiEnabled}
+              aiProbProfit20d={view?.ai_prob_profit_20d ?? null}
+              aiExpectedRet20dNet={view?.ai_expected_ret_20d_net ?? null}
+              onToggleAi={onToggleAi}
               onDecide={stableDecide}
               onAdvance={stableAdvance}
             />

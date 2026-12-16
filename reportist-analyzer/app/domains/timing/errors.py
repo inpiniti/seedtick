@@ -45,6 +45,14 @@ class RoundCreationError(TimingError):
     default_message = "라운드를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요."
 
 
+class AiModelUnavailableError(TimingError):
+    """AI 플레이어 모델(pickle/의존성)이 서버에 준비되지 않았다."""
+
+    status_code = 503
+    code = "AI_MODEL_UNAVAILABLE"
+    default_message = "AI 모델이 아직 서버에 준비되지 않았어요. 직접 플레이해 주세요."
+
+
 class GameSessionExpiredError(TimingError):
     status_code = 400
     code = "SESSION_EXPIRED"

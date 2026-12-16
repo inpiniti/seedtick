@@ -72,10 +72,15 @@ AUC 0.557은 "완전 랜덤보다 유의미하게 낫지만 결정적이지는 �
 중앙값이 음수라는 것은 다수 거래의 기대값이 완만히 깎이고 소수 큰 상승이 평균을 끌어올리는
 정형적인 주식 분포이며, 모델이 다음 구간을 정확히 맞히는 수준은 아니다.
 
-## timing-drill 연동 지점 (추후)
+## timing-drill 연동 (구현됨)
 
-`player.py`의 `predict_action(model, bars, holding)`가 연동 인터페이스다.
-analyzer의 TimingService가 라운드에서 보이는 봉(과거분)만 넘기면
-`{action: buy|sell|hold|pass, prob_profit_20d, expected_ret_20d_net}`를 반환한다.
-모델 pickle은 `data/timing_model/model/timing_lgbm.pkl`이며,
-프로덕션 런타임 의존성(pyproject)과 분리해 로컬/오프라인에서만 로드하는 것을 전제한다.
+서버 쪽 `app/domains/timing/ai_player.py`가 이 모델을 로드해
+`POST /api/timing/rounds/{round_id}/ai-step` 엔드포인트를 제공한다.
+보이는 봉만으로 점수를 계산해 BUY/SELL/WAIT를 정하고, 체결은 기존 decide 경로를 타므로
+슬리피지·정산 규칙이 사람 플레이와 동일하다. 수동 모드에서는 봉 한 개 전진 후 판단한다.
+프론트는 DecisionBar의 "AI에게 맡기기" 토글로 이 엔드포인트를 폴링 주기에 맞춰 호출한다.
+
+- 모델 경로: 환경변수 `TIMING_MODEL_PATH` 우선, 기본값 `data/timing_model/model/timing_lgbm.pkl`
+- 모델/의존성(pandas, lightgbm)이 없으면 503(AI_MODEL_UNAVAILABLE)을 돌려주고 프론트는 AI를 끈다.
+  즉 배포 서버에 pickle을 두지 않는 한 AI 버튼은 안전하게 비활성으로 동작한다.
+- 일봉 라운드 전용이다. 오프라인 대량 시뮬레이션은 `player.py`를 그대로 쓴다.

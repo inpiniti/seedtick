@@ -119,6 +119,10 @@ class ViewResponse(BaseModel):
     paused: bool = False
     # 유효한 게임 세션 토큰을 넘겼으면 갱신된 상태와 토큰을 함께 돌려준다.
     game: GameSession | None = None
+    # AI 플레이어(ai-step)가 방금 내린 판단. 일반 폴링 응답에서는 비어 있다.
+    ai_action: str | None = None
+    ai_prob_profit_20d: float | None = None
+    ai_expected_ret_20d_net: float | None = None
 
 
 class PauseRequest(BaseModel):

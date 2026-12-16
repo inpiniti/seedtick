@@ -160,6 +160,20 @@ async def decide_round(round_id: str, request: DecisionRequest) -> ViewResponse:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+@router.post(
+    "/rounds/{round_id}/ai-step",
+    response_model=ViewResponse,
+    summary="AI 플레이어 한 걸음 (모델이 매수·매도·대기 판단, 일봉 전용)",
+)
+async def ai_step_round(round_id: str) -> ViewResponse:
+    try:
+        return await timing_service.ai_step(round_id)
+    except TimingError as exc:
+        return _timing_error(exc)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 @router.post("/records", response_model=RecordResponse, summary="완주 기록 등록 (승·패 모두, 자동)")
 async def create_record(request: RecordCreateRequest) -> RecordResponse:
     try:

@@ -114,6 +114,10 @@ const en = {
   "decision.buy": "Buy",
   "decision.sell": "Sell",
   "decision.pass": "Pass",
+  "decision.aiPlay": "Let AI play",
+  "decision.aiStop": "I'll take over",
+  "decision.aiHint": "AI is playing · 20-day win prob {prob} · expected {exp}",
+  "decision.aiWaiting": "AI is watching for an entry…",
 
   "hud.noPositionAria": "No open position",
   "hud.position": "Position",
@@ -718,6 +722,10 @@ const ko: Record<MessageKey, string> = {
   "decision.buy": "매수",
   "decision.sell": "매도",
   "decision.pass": "패스",
+  "decision.aiPlay": "AI에게 맡기기",
+  "decision.aiStop": "제가 할게요",
+  "decision.aiHint": "AI가 플레이 중이에요 · 20일 상승 확률 {prob} · 기대 {exp}",
+  "decision.aiWaiting": "AI가 진입 신호를 기다리고 있어요…",
 
   "hud.noPositionAria": "보유 중인 포지션 없음",
   "hud.position": "포지션",

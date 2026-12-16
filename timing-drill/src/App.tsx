@@ -746,6 +746,8 @@ export default function App() {
                           beatKey={session.beatKey}
                           chartCardRef={chartCardRef}
                           chartBridgeRef={chartBridgeRef}
+                          aiEnabled={session.aiEnabled}
+                          onToggleAi={session.onToggleAi}
                           onDecide={(action) => void session.handleDecide(action)}
                           onAdvance={() => void session.handleAdvance()}
                           onTogglePause={() => void session.handleTogglePause()}

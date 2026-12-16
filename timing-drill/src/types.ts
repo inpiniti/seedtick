@@ -135,6 +135,10 @@ export interface ViewResponse {
   week52_high?: number | null;
   game?: GameSession | null;
   result: DecisionResult | null;
+  /** AI 플레이어(ai-step)가 방금 내린 판단. 일반 폴링 응답에서는 없을 수 있다. */
+  ai_action?: string | null;
+  ai_prob_profit_20d?: number | null;
+  ai_expected_ret_20d_net?: number | null;
 }
 
 /** 라운드 확정 1건. 처분 효과·자산 곡선·공유 카드가 모두 이 기록에서 계산된다. */

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
 import {
   advanceRound,
+  aiStep,
+  ApiError,
   createRound,
   decide,
   fetchBenchmarks,
@@ -130,7 +132,10 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.game?.cumulative_days === next.game?.cumulative_days &&
     previous.game?.rounds_played === next.game?.rounds_played &&
     previous.game?.trades_count === next.game?.trades_count &&
-    previous.game?.win_trades_count === next.game?.win_trades_count
+    previous.game?.win_trades_count === next.game?.win_trades_count &&
+    previous.ai_action === next.ai_action &&
+    previous.ai_prob_profit_20d === next.ai_prob_profit_20d &&
+    previous.ai_expected_ret_20d_net === next.ai_expected_ret_20d_net
   );
 }
 
@@ -209,6 +214,10 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const [busy, setBusy] = useState(false);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const aiEnabledRef = useRef(false);
+  aiEnabledRef.current = aiEnabled;
+  const toggleAi = useCallback(() => setAiEnabled((value) => !value), []);
   const [error, setError] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<Recovery>(null);
 
@@ -521,7 +530,8 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       if (inFlight >= MAX_IN_FLIGHT) return;
       inFlight += 1;
       const seq = decisionSeqRef.current;
-      void viewRound(roundId)
+      // AI 모드에서는 폴링 대신 서버 AI의 한 걸음을 같은 주기로 요청한다.
+      void (aiEnabledRef.current ? aiStep(roundId) : viewRound(roundId))
         .then((res) => {
           if (stopped) return;
           if (cancelled || decisionSeqRef.current !== seq) {
@@ -543,6 +553,13 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         })
         .catch((err: unknown) => {
           if (cancelled || stopped || decisionSeqRef.current !== seq) return;
+          if (aiEnabledRef.current && err instanceof ApiError && err.status === 503) {
+            // 서버에 모델이 없으면 AI를 끄고 사유를 보여준다. 폴링은 일반 모드로 복귀한다.
+            stopped = true;
+            setAiEnabled(false);
+            setError(messageOf(err));
+            return;
+          }
           if (isRoundLost(err)) {
             stopped = true;
             setRecovery("round-lost");
@@ -594,6 +611,42 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       window.clearTimeout(timer);
     };
   }, [phase, recovery, paused, round?.round_id, round?.mode, round?.speed_ms, activePage, applyView]);
+
+  // 수동 모드는 폴링이 없어 AI가 직접 봉을 넘기며 플레이한다 (서버 ai-step이 1봉 전진 후 판단).
+  useEffect(() => {
+    if (!aiEnabled || !round || round.mode !== "manual") return;
+    if (phase !== "playing" && phase !== "long") return;
+    if (paused || recovery !== null || activePage !== "game") return;
+    const roundId = round.round_id;
+    let cancelled = false;
+    let inFlight = false;
+    const step = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await aiStep(roundId);
+        if (cancelled) return;
+        if (res.new_bars.length > 0) {
+          setBars((previous) => mergeBars(previous, res.new_bars));
+        }
+        applyView(res);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 503) {
+          setAiEnabled(false);
+          setError(messageOf(err));
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void step();
+    const timer = window.setInterval(() => void step(), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [aiEnabled, phase, paused, recovery, activePage, round?.round_id, round?.mode, applyView]);
 
   const result = view?.result ?? null;
   const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;
@@ -693,7 +746,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
 
   const handleDecide = useCallback(
     async (action: UserAction) => {
-      if (!round || busy || paused) return;
+      if (!round || busy || paused || aiEnabledRef.current) return;
       const seq = ++decisionSeqRef.current;
       setBusy(true);
       setError(null);
@@ -824,7 +877,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   );
 
   const handleAdvance = useCallback(async () => {
-    if (!round || round.mode !== "manual" || busy) return;
+    if (!round || round.mode !== "manual" || busy || aiEnabledRef.current) return;
     const seq = decisionSeqRef.current;
     setBusy(true);
     setError(null);
@@ -1134,6 +1187,8 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     goHome,
     handleDecide,
     handleAdvance,
+    aiEnabled,
+    onToggleAi: toggleAi,
     handleTogglePause,
     handlePatchNickname,
     retrySaveRecord: () => {

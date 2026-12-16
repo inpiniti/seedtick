@@ -14,6 +14,10 @@ interface DecisionBarProps {
   mode: TimingMode;
   onDecide: (action: UserAction) => void;
   onAdvance: () => void;
+  aiEnabled?: boolean;
+  aiProbProfit20d?: number | null;
+  aiExpectedRet20dNet?: number | null;
+  onToggleAi?: () => void;
 }
 
 export const DecisionBar = memo(function DecisionBar({
@@ -25,11 +29,15 @@ export const DecisionBar = memo(function DecisionBar({
   mode,
   onDecide,
   onAdvance,
+  aiEnabled = false,
+  aiProbProfit20d = null,
+  aiExpectedRet20dNet = null,
+  onToggleAi,
 }: DecisionBarProps) {
   useLocale();
   const { palette } = useTheme();
   const holding = status === "long";
-  const blocked = busy || disabled || paused;
+  const blocked = busy || disabled || paused || aiEnabled;
   const manual = mode === "manual";
   const sellBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevHoldingRef = useRef(holding);
@@ -57,17 +65,36 @@ export const DecisionBar = memo(function DecisionBar({
     spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
   };
 
+  const aiStatusText =
+    aiProbProfit20d !== null && aiExpectedRet20dNet !== null
+      ? t("decision.aiHint", {
+          prob: `${Math.round(aiProbProfit20d * 100)}%`,
+          exp: `${aiExpectedRet20dNet >= 0 ? "+" : ""}${(aiExpectedRet20dNet * 100).toFixed(1)}%`,
+        })
+      : t("decision.aiWaiting");
   const hint = paused
     ? t("decision.pausedHint")
-    : manual
-      ? t("decision.manualHint", { slippage: slippagePct })
-      : holding
-        ? t("decision.sellHint", { slippage: slippagePct })
-        : t("decision.buyHint", { slippage: slippagePct });
+    : aiEnabled
+      ? aiStatusText
+      : manual
+        ? t("decision.manualHint", { slippage: slippagePct })
+        : holding
+          ? t("decision.sellHint", { slippage: slippagePct })
+          : t("decision.buyHint", { slippage: slippagePct });
 
   return (
     <section className="decision" aria-label={t("decision.aria")}>
       <p className={`decision-hint ${paused ? "paused" : ""}`}>{hint}</p>
+      <div className="ai-toggle-row">
+        <button
+          type="button"
+          className={`action-button ${aiEnabled ? "primary" : "secondary"}`}
+          onClick={onToggleAi}
+          aria-pressed={aiEnabled}
+        >
+          {aiEnabled ? t("decision.aiStop") : t("decision.aiPlay")}
+        </button>
+      </div>
       {manual && (
         <div className="advance-row">
           <button

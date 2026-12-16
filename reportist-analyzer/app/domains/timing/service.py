@@ -18,6 +18,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from app.domains.screener.chart_service import ChartService
+from app.domains.timing import ai_player
 from app.domains.timing.errors import (
     GameSessionExpiredError,
     RoundAlreadyEndedError,
@@ -1586,6 +1587,77 @@ class TimingService:
             self._finalize(state, "PASS", exec_idx)
 
         return self._response(state, catchup)
+
+    @staticmethod
+    def _attach_ai(resp: ViewResponse, action: str, prob: float | None, exp_ret: float | None) -> ViewResponse:
+        resp.ai_action = action
+        resp.ai_prob_profit_20d = round(prob, 4) if prob is not None else None
+        resp.ai_expected_ret_20d_net = round(exp_ret, 4) if exp_ret is not None else None
+        return resp
+
+    async def ai_step(self, round_id: str, now: float | None = None) -> ViewResponse:
+        """AI 플레이어 한 번의 판단. 보이는 봉만으로 모델이 매수/매도/대기를 정한다.
+
+        자동 모드에서는 서버 시계 기준으로 커서를 전진시킨 뒤 판단하고,
+        수동 모드에서는 봉 한 개를 넘긴 뒤 판단한다. 실제 체결은 기존 decide 경로를
+        그대로 타므로 슬리피지와 정산 규칙이 사람 플레이와 동일하다.
+        """
+        state = await self._get_round(round_id)
+        if state.status == "revealed":
+            return self._attach_ai(self._response(state, []), "REVEALED", None, None)
+        if state.paused:
+            raise RoundStateError("일시정지 중에는 AI도 매매할 수 없어요. 이어서 보기를 눌러 주세요.")
+        if state.interval != "1d":
+            raise RoundStateError("AI 플레이어는 일봉 라운드에서만 사용할 수 있어요.")
+        bundle = ai_player.ensure_available()
+
+        current_now = now if now is not None else time.monotonic()
+        catchup: list[TimingBar] = []
+        if state.is_manual:
+            start = state.cursor + 1
+            if start > state.end_idx:
+                self._close_if_finished(state, state.cursor)
+                resp = self._response(state, [])
+                action = state.result.action if state.result else "WAIT"
+                return self._attach_ai(resp, action, None, None)
+            catchup = mask_bars(state.bars[start : start + 1], start, state.decision_idx)
+            state.cursor = start
+            self._close_if_finished(state, start)
+        else:
+            allowed = self._allowed_idx(state, current_now)
+            start = state.cursor + 1
+            catchup = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
+            state.cursor = allowed
+            self._close_if_finished(state, allowed)
+
+        if state.status == "revealed":
+            resp = self._response(state, catchup)
+            action = state.result.action if state.result else "REVEALED"
+            return self._attach_ai(resp, action, None, None)
+
+        holding = state.status == "long"
+        current_close = state.bars[state.cursor].close
+        pnl_pct: float | None = None
+        held_bars = 0
+        if holding and state.entry_price and state.entry_idx is not None:
+            pnl_pct = (current_close / state.entry_price - 1.0) * 100.0
+            held_bars = state.cursor - state.entry_idx
+
+        visible = state.bars[: state.cursor + 1]
+        cache_key = f"{round_id}:{state.cursor}:{state.entry_idx}"
+        prob, exp_ret = await asyncio.to_thread(ai_player.scores_for_bars, visible, cache_key)
+        action = ai_player.policy_action(
+            prob,
+            exp_ret,
+            holding=holding,
+            pnl_pct=pnl_pct,
+            held_bars=held_bars,
+            buy_prob_threshold=bundle.buy_prob_threshold,
+        )
+        if action in ("BUY", "SELL"):
+            resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
+            return self._attach_ai(resp, action, prob, exp_ret)
+        return self._attach_ai(self._response(state, catchup), "WAIT", prob, exp_ret)
 
 
     # ── 무로그인 기록 / 리더보드 ────────────────────────────────────

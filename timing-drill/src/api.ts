@@ -244,6 +244,16 @@ export function decide(
   }, { timeoutMs: 12_000 });
 }
 
+/**
+ * AI 플레이어 한 걸음: 서버 모델이 보이는 봉만으로 매수·매도·대기를 판단해 체결까지 처리한다.
+ * 결정성 요청이라 자동 재시도하지 않는다 (서버 상태로 중복 매수가 막히긴 하지만 이중 실행 방지).
+ */
+export function aiStep(roundId: string): Promise<ViewResponse> {
+  return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/ai-step`, {
+    method: "POST",
+  }, { timeoutMs: 12_000 });
+}
+
 /** 완주 기록 자동 등록. 승·패 모두 저장되고 서명된 토큰만 인정된다. */
 export function saveRecord(gameToken: string, nickname: string): Promise<RecordResponse> {
   return request<RecordResponse>(
