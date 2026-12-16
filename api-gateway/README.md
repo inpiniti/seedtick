@@ -12,12 +12,26 @@ pinned: false
 
 Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래핑해 실행하는 서버입니다.
 모든 잡은 동일한 계약(`{ id, inputSchema, outputSchema, run(input) }`)을 따르며,
-`GET /jobs` 카탈로그의 스키마만으로 호출하거나 이후 워크플로 UI(React Flow)에서 연결할 수 있습니다.
+`GET /jobs` 카탈로그의 스키마만으로 호출하거나 루트의 React Flow 에디터에서 연결할 수 있습니다.
+
+## 잡 에디터 화면 (React Flow)
+
+`GET /`가 `@xyflow/react` 기반 에디터를 서빙합니다 (`web/` 빌드 산출물, shadcn 스타일 컴포넌트).
+
+- 왼쪽 팔레트에서 잡을 클릭해 노드를 추가합니다.
+- 노드 오른쪽 핸들을 끌어 연결하면 앞 노드 출력이 다음 노드 입력으로 넘어갑니다.
+- 노드를 클릭하면 잡 스키마로 만든 입력 폼에서 값을 설정합니다.
+- 연결을 클릭하면 출처 필드(`text`, `$.text` 등)와 대상 필드(`prompt` 등)를 매핑합니다.
+- 저장한 워크플로는 다시 불러오거나 **그룹 노드**로 추가해 재귀적으로 실행할 수 있습니다.
+- 실행은 브라우저가 위상 순서대로 노드를 실행합니다 (레벨별 병렬).
+  워크플로 정의는 브라우저 `localStorage`에 저장합니다.
+  서버 영속 실행기(run 이력 포함)는 후속 단계입니다.
 
 ## 실행 API
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
+| GET | `/` | React Flow 잡 에디터 UI (빌드 없을 때 JSON 요약 폴백) |
 | GET | `/health` | 상태 확인 (공개) |
 | GET | `/jobs` | 잡 카탈로그 (공개, 시크릿 미포함) |
 | GET | `/jobs/:jobId` | 잡 1개 상세 스키마 |
@@ -86,22 +100,25 @@ curl -s -X POST https://<api-gateway>/jobs/supabase.crud/execute \
 
 ```bash
 bun install
-bun run dev        # http://localhost:7860
+bun run dev        # http://localhost:7860 (UI는 web 빌드 후 서빙)
 bun run typecheck && bun test
 bunx biome check ./src ./tests
+bun run build:web  # web/ 설치 + 빌드 → web/dist 생성
+cd web && bun run dev   # http://localhost:5173 (API 프록시 → 7860)
 ```
 
 ## 배포 (Hugging Face Space)
 
 대상 Space: `younginpiniti/api-gateway` (Docker SDK, 포트 7860).
-이 폴더의 내용(`Dockerfile`, `src/`, `package.json`, `bun.lock`, 이 README)을
-Space 저장소 루트에 push하면 배포됩니다. 이 폴더를 seedtick `main`에 push하는 것만으로는
+이 폴더의 내용(`Dockerfile`, `src/`, `web/`, `package.json`, `bun.lock`, 이 README)을
+Space 저장소 루트에 push하면 배포됩니다 (Docker가 `web/`를 빌드해 UI를 포함합니다).
+이 폴더를 seedtick `main`에 push하는 것만으로는
 HF Space에 자동 배포되지 않습니다 (별도 HF 저장소).
 
 ## 로드맵
 
-1. **그룹 잡 실행기**: 그래프(nodes/edges/매핑)를 저장하고 노드별 재시도/취소/이력을 남기는
-   `workflows`/`runs` API와 React Flow 에디터 연결.
+1. **서버 영속 실행기**: 그래프(nodes/edges/매핑)를 서버에 저장하고 노드별 재시도/취소/이력을 남기는
+   `workflows`/`runs` API. 현재 에디터 실행은 브라우저 오케스트레이션입니다.
 2. **reportist-video 위임**: 현재 video 화면이 게이트웨이를 직접 호출하는 잡다한 로직
    (모델 선택, 프롬프트 조립, 크롭 사진 첨부, 스트리밍 파싱, TTS/자막 변환)을
    이 서버의 잡/그룹 잡으로 옮기고, 화면은 크롭한 사진(`imageBase64`)만 던지는 형태로 단순화.

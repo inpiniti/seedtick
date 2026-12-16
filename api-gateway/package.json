@@ -11,7 +11,8 @@
     "lint": "biome check ./src ./tests",
     "lint:fix": "biome check --write ./src ./tests",
     "format": "biome format --write ./src ./tests",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:web": "cd web && bun install --frozen-lockfile && bun run build"
   },
   "dependencies": {
     "elysia": "^1.1.0"

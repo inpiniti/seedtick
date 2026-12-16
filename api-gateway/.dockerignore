@@ -1,6 +1,8 @@
 node_modules
+web/node_modules
+web/dist
 .env*
+!.env.example
 .git
-dist
 coverage
 *.log

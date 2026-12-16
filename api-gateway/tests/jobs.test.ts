@@ -137,7 +137,11 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
 
 function makeApp(fetchImpl?: typeof fetch) {
   const calls: RecordedCall[] = [];
-  const app = createApp({ env: testEnv, fetchImpl: fetchImpl ?? createFakeFetch(calls) });
+  const app = createApp({
+    env: testEnv,
+    fetchImpl: fetchImpl ?? createFakeFetch(calls),
+    webDistDir: 'C:\\nonexistent-api-gateway-dist',
+  });
   return { app, calls };
 }
 

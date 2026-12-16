@@ -3,10 +3,12 @@ import { type ApiGatewayEnv, loadEnv } from './config/env.ts';
 import { createJobRegistry } from './domain/jobs/registry.ts';
 import { createHealthRoute } from './routes/health.ts';
 import { createJobsRoute } from './routes/jobs.ts';
+import { DEFAULT_WEB_DIST_DIR, createUiRoute } from './routes/ui.ts';
 
 export interface CreateAppOptions {
   env?: ApiGatewayEnv;
   fetchImpl?: typeof fetch;
+  webDistDir?: string;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -24,7 +26,13 @@ export function createApp(options: CreateAppOptions = {}) {
       return '';
     })
     .use(createHealthRoute(env, registry))
-    .use(createJobsRoute(env, registry));
+    .use(createJobsRoute(env, registry))
+    .use(
+      createUiRoute(
+        options.webDistDir ?? DEFAULT_WEB_DIST_DIR,
+        registry.list().map((job) => job.id)
+      )
+    );
 }
 
 export const app = createApp();
