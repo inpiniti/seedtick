@@ -845,11 +845,9 @@ Format:
     onActivity,
   };
 
-  // 모델 후보군 구성: 사용자 키인 경우 해당 모델 1개만 시도, 게이트웨이 무료인 경우 폴백 모델 순환
-  const fallbackModelIds = FALLBACK_VIDEO_MODELS.map((m) => m.id);
-  const candidateModels = hasUserKey
-    ? [effectiveModel]
-    : Array.from(new Set([effectiveModel, ...fallbackModelIds])).slice(0, 3);
+  // 사용자가 선택한 모델 하나로만 분석한다 (게이트웨이도 명시 모델만 응답한다).
+  // 이전에는 실패 시 다른 모델로 순회했는데, 선택과 다른 모델이 조용히 쓰였다.
+  const candidateModels = [effectiveModel];
 
   let rawContent = '';
   let streamedReasoning = '';
@@ -859,16 +857,6 @@ Format:
     if (signal?.aborted) break;
 
     const currentModel = candidateModels[mIdx];
-    const isRetry = mIdx > 0;
-    if (isRetry) {
-      const nextModelName = currentModel.replace(':free', '');
-      onFallback?.(
-        `AI 게이트웨이 일시 과부하/지연 감지로 대체 모델(${nextModelName})로 자동 전환합니다.`
-      );
-      // 짧은 지수 백오프
-      await new Promise((r) => setTimeout(r, 600));
-      if (signal?.aborted) break;
-    }
 
     const requestBody: Record<string, unknown> = {
       model: currentModel,
@@ -933,7 +921,7 @@ Format:
         errMsg.includes('timeout')
       ) {
         isServerUnavailable = true;
-        console.warn(`[GatewayClient] 모델 ${currentModel} 서버 과부하/네트워크 지연 감지 -> 다음 대체 모델로 전환 시도`);
+        console.warn(`[GatewayClient] 지정 모델 ${currentModel} 서버 과부하/네트워크 지연 감지 -> 로컬 폴백으로 전환`);
         continue;
       }
 
@@ -958,7 +946,7 @@ Format:
     }
   }
 
-  // 3) 모든 AI 모델 시도 실패 시: 영상 제작 파이프라인 중단 방지를 위한 스마트 로컬 폴백 자동 적용
+  // 3) 지정 모델 시도 실패 시: 영상 제작 파이프라인 중단 방지를 위한 스마트 로컬 폴백 자동 적용
   const finalRawSegments = extractSegmentArray(rawContent);
   if (!rawContent.trim() || !Array.isArray(finalRawSegments) || finalRawSegments.length === 0) {
     console.warn(
