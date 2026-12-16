@@ -1,0 +1,211 @@
+{
+  "format": "mlp_relu_v1",
+  "feature_columns": [
+    "ret_1d",
+    "ret_5d",
+    "ret_20d",
+    "ret_60d",
+    "ret_120d",
+    "ma5_gap",
+    "ma20_gap",
+    "ma60_gap",
+    "ma120_gap",
+    "vol_20d",
+    "vol_60d",
+    "dist_52w_high",
+    "dist_52w_low",
+    "rsi14",
+    "volume_ratio_20",
+    "log_volume",
+    "seg_direction",
+    "seg_days",
+    "seg_cum_pct",
+    "seg_speed_pct",
+    "seg_last_day_pct",
+    "seg_max_abs_pct",
+    "prev_seg_days",
+    "prev_seg_cum_pct",
+    "prev_seg_speed_pct",
+    "prev_seg_last_day_pct",
+    "prev2_seg_days",
+    "prev2_seg_cum_pct",
+    "prev2_seg_speed_pct",
+    "seg_speed_accel",
+    "signed_run_days"
+  ],
+  "buy_prob_threshold": 0.4755,
+  "eval": {
+    "teacher": {
+      "seeds": [
+        {
+          "seed": 0,
+          "final_capital_x": 0.9456,
+          "return_pct": -5.44,
+          "spy_span_return_pct": 14.21,
+          "alpha_pct_vs_span_spy": -17.21,
+          "trades": 85,
+          "win_rate": 0.4,
+          "days": 2504
+        },
+        {
+          "seed": 1,
+          "final_capital_x": 0.224,
+          "return_pct": -77.6,
+          "spy_span_return_pct": 33.23,
+          "alpha_pct_vs_span_spy": -83.19,
+          "trades": 86,
+          "win_rate": 0.36,
+          "days": 2524
+        },
+        {
+          "seed": 2,
+          "final_capital_x": 1.6462,
+          "return_pct": 64.62,
+          "spy_span_return_pct": -5.21,
+          "alpha_pct_vs_span_spy": 73.66,
+          "trades": 80,
+          "win_rate": 0.438,
+          "days": 2500
+        },
+        {
+          "seed": 3,
+          "final_capital_x": 0.3166,
+          "return_pct": -68.34,
+          "spy_span_return_pct": 26.29,
+          "alpha_pct_vs_span_spy": -74.93,
+          "trades": 75,
+          "win_rate": 0.36,
+          "days": 2502
+        },
+        {
+          "seed": 4,
+          "final_capital_x": 1.1463,
+          "return_pct": 14.63,
+          "spy_span_return_pct": 48.07,
+          "alpha_pct_vs_span_spy": -22.58,
+          "trades": 72,
+          "win_rate": 0.458,
+          "days": 2531
+        }
+      ],
+      "mean_final_capital_x": 0.8557,
+      "median_final_capital_x": 0.9456,
+      "mean_return_pct": -14.43
+    },
+    "rl": {
+      "seeds": [
+        {
+          "seed": 0,
+          "final_capital_x": 0.1675,
+          "return_pct": -83.25,
+          "spy_span_return_pct": -6.62,
+          "alpha_pct_vs_span_spy": -82.06,
+          "trades": 66,
+          "win_rate": 0.409,
+          "days": 2507
+        },
+        {
+          "seed": 1,
+          "final_capital_x": 0.3323,
+          "return_pct": -66.77,
+          "spy_span_return_pct": 33.84,
+          "alpha_pct_vs_span_spy": -75.17,
+          "trades": 60,
+          "win_rate": 0.383,
+          "days": 2544
+        },
+        {
+          "seed": 2,
+          "final_capital_x": 1.1567,
+          "return_pct": 15.67,
+          "spy_span_return_pct": 16.5,
+          "alpha_pct_vs_span_spy": -0.71,
+          "trades": 55,
+          "win_rate": 0.473,
+          "days": 2517
+        },
+        {
+          "seed": 3,
+          "final_capital_x": 5.3599,
+          "return_pct": 435.99,
+          "spy_span_return_pct": -12.53,
+          "alpha_pct_vs_span_spy": 512.8,
+          "trades": 55,
+          "win_rate": 0.4,
+          "days": 2505
+        },
+        {
+          "seed": 4,
+          "final_capital_x": 2.8736,
+          "return_pct": 187.36,
+          "spy_span_return_pct": 16.43,
+          "alpha_pct_vs_span_spy": 146.8,
+          "trades": 57,
+          "win_rate": 0.491,
+          "days": 2519
+        }
+      ],
+      "mean_final_capital_x": 1.978,
+      "median_final_capital_x": 1.1567,
+      "mean_return_pct": 97.8
+    },
+    "always_pass": {
+      "seeds": [
+        {
+          "seed": 0,
+          "final_capital_x": 1.0,
+          "return_pct": 0.0,
+          "spy_span_return_pct": 11.49,
+          "alpha_pct_vs_span_spy": -10.31,
+          "trades": 0,
+          "win_rate": 0.0,
+          "days": 2500
+        },
+        {
+          "seed": 1,
+          "final_capital_x": 1.0,
+          "return_pct": 0.0,
+          "spy_span_return_pct": 0.0,
+          "alpha_pct_vs_span_spy": 0.0,
+          "trades": 0,
+          "win_rate": 0.0,
+          "days": 2500
+        },
+        {
+          "seed": 2,
+          "final_capital_x": 1.0,
+          "return_pct": 0.0,
+          "spy_span_return_pct": 15.5,
+          "alpha_pct_vs_span_spy": -13.42,
+          "trades": 0,
+          "win_rate": 0.0,
+          "days": 2500
+        },
+        {
+          "seed": 3,
+          "final_capital_x": 1.0,
+          "return_pct": 0.0,
+          "spy_span_return_pct": -6.39,
+          "alpha_pct_vs_span_spy": 6.82,
+          "trades": 0,
+          "win_rate": 0.0,
+          "days": 2500
+        },
+        {
+          "seed": 4,
+          "final_capital_x": 1.0,
+          "return_pct": 0.0,
+          "spy_span_return_pct": 45.5,
+          "alpha_pct_vs_span_spy": -31.27,
+          "trades": 0,
+          "win_rate": 0.0,
+          "days": 2500
+        }
+      ],
+      "mean_final_capital_x": 1.0,
+      "median_final_capital_x": 1.0,
+      "mean_return_pct": 0.0
+    },
+    "cutoff": "2023-11-19"
+  }
+}

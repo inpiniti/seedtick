@@ -40,6 +40,12 @@ class AiModelBundle:
     buy_prob_threshold: float
     booster_clf: object | None = None
     booster_reg: object | None = None
+    kind: str = "lgbm"
+    rl_weights: dict | None = None
+
+
+_rl_bundle: AiModelBundle | None = None
+_rl_cache: dict[str, tuple[int, str, float]] = {}
 
 
 _bundle: AiModelBundle | None = None
@@ -62,9 +68,109 @@ def model_dir() -> Path:
 
 
 def reset_cache_for_tests() -> None:
-    global _bundle
+    global _bundle, _rl_bundle
     _bundle = None
+    _rl_bundle = None
     _score_cache.clear()
+    _rl_cache.clear()
+
+
+def load_rl_policy() -> AiModelBundle | None:
+    """TIMING_AI_POLICY=rl 일 때만 RL 정책 가중치를 로드한다 (기본 OFF)."""
+    global _rl_bundle
+    if _rl_bundle is not None:
+        return _rl_bundle
+    if os.environ.get("TIMING_AI_POLICY", "").strip() != "rl":
+        return None
+    directory = model_dir()
+    weights_path = directory / "rl_policy.npz"
+    meta_path = directory / "rl_meta.json"
+    if not (weights_path.exists() and meta_path.exists()):
+        return None
+    try:
+        import numpy as np
+
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        loaded = np.load(weights_path)
+        weights = {k: loaded[k] for k in loaded.files}
+        _rl_bundle = AiModelBundle(
+            classifier=None,
+            regressor=None,
+            feature_columns=list(meta["feature_columns"]),
+            buy_prob_threshold=float(meta.get("buy_prob_threshold", 0.4755)),
+            kind="rl",
+            rl_weights=weights,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception("RL 정책 로딩 실패")
+        return None
+    return _rl_bundle
+
+
+def _rl_forward(weights: dict, obs):
+    import numpy as np
+
+    h = np.maximum(obs @ weights["fc1_w"].T + weights["fc1_b"], 0.0)
+    h = np.maximum(h @ weights["fc2_w"].T + weights["fc2_b"], 0.0)
+    logits = h @ weights["pi_w"].T + weights["pi_b"]
+    return logits
+
+
+def rl_action_for_bars(
+    rl_bundle: AiModelBundle,
+    bars: list,
+    *,
+    holding: bool,
+    entry_price: float,
+    held_bars: int,
+    elapsed_bars: int,
+    cache_key: str,
+) -> tuple[str, float]:
+    """RL 정책으로 행동을 정한다. 반환: (BUY/SELL/PASS/WAIT, 매수 행동 확률)."""
+    cached = _rl_cache.get(cache_key)
+    if cached is not None and cached[0] == len(bars):
+        return cached[1], cached[2]
+    import numpy as np
+    import pandas as pd
+
+    build_features = _import_build_features()
+    frame = pd.DataFrame(
+        {
+            "date": [bar.label for bar in bars],
+            "open": [bar.open for bar in bars],
+            "high": [bar.high for bar in bars],
+            "low": [bar.low for bar in bars],
+            "close": [bar.close for bar in bars],
+            "adj_close": [bar.close for bar in bars],
+            "volume": [bar.volume for bar in bars],
+        }
+    )
+    feat = build_features(frame)
+    if feat.empty:
+        raise AiModelUnavailableError()
+    weights = rl_bundle.rl_weights or {}
+    row = feat.iloc[-1]
+    raw = row[rl_bundle.feature_columns].to_numpy(dtype=float)
+    raw = np.where(np.isnan(raw), 0.0, raw)
+    norm = np.clip((raw - weights["obs_mean"]) / weights["obs_std"], -8.0, 8.0)
+    current = float(bars[-1].close)
+    unreal = float(np.log(current / entry_price)) if holding and entry_price > 0 else 0.0
+    extra = np.array(
+        [1.0 if holding else 0.0, unreal, held_bars / 60.0, elapsed_bars / 120.0], dtype=float
+    )
+    obs = np.concatenate([norm, extra])
+    logits = _rl_forward(weights, obs)
+    mask = np.array([True, True, False, True]) if not holding else np.array([False, True, True, False])
+    masked = np.where(mask, logits, -1e9)
+    action_idx = int(np.argmax(masked))
+    exp_shift = np.exp(masked - masked.max())
+    probs = exp_shift / exp_shift.sum()
+    action = {0: "BUY", 1: "WAIT", 2: "SELL", 3: "PASS"}[action_idx]
+    buy_prob = float(probs[0])
+    if len(_rl_cache) > 64:
+        _rl_cache.clear()
+    _rl_cache[cache_key] = (len(bars), action, buy_prob)
+    return action, buy_prob
 
 
 def _load_native_bundle(directory: Path) -> AiModelBundle | None:

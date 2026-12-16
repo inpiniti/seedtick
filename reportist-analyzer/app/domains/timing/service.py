@@ -1655,6 +1655,19 @@ class TimingService:
             elapsed_bars=state.cursor - state.decision_idx,
             buy_prob_threshold=bundle.buy_prob_threshold,
         )
+        # RL 정책이 활성화(TIMING_AI_POLICY=rl)되어 있으면 규칙 대신 RL 행동을 쓴다.
+        rl_bundle = ai_player.load_rl_policy()
+        if rl_bundle is not None:
+            action, _rl_buy_prob = await asyncio.to_thread(
+                ai_player.rl_action_for_bars,
+                rl_bundle,
+                visible,
+                holding=holding,
+                entry_price=float(state.entry_price or 0.0),
+                held_bars=held_bars,
+                elapsed_bars=state.cursor - state.decision_idx,
+                cache_key=cache_key,
+            )
         if action in ("BUY", "SELL", "PASS"):
             resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
             return self._attach_ai(resp, action, prob, exp_ret)
