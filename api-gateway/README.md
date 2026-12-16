@@ -113,10 +113,13 @@ cd web && bun run dev   # http://localhost:5173 (API 프록시 → 7860)
 ## 배포 (Hugging Face Space)
 
 대상 Space: `younginpiniti/api-gateway` (Docker SDK, 포트 7860).
-이 폴더의 내용(`Dockerfile`, `src/`, `web/`, `package.json`, `bun.lock`, 이 README)을
-Space 저장소 루트에 push하면 배포됩니다 (Docker가 `web/`를 빌드해 UI를 포함합니다).
-이 폴더를 seedtick `main`에 push하는 것만으로는
-HF Space에 자동 배포되지 않습니다 (별도 HF 저장소).
+seedtick `main`에 `api-gateway/**` 변경이 push되면 GitHub Actions
+(`.github/workflows/deploy-api-gateway-hf.yml`, analyzer 배포와 같은 패턴)가
+타입체크·테스트·웹 빌드를 검증한 뒤 이 폴더 내용을 Space 저장소 루트로 동기화해 푸시합니다.
+푸시하면 HF가 Dockerfile을 다시 빌드해 배포합니다 (Docker가 `web/`를 빌드해 UI를 포함합니다).
+수동 배포가 필요하면 Actions 탭에서 워크플로를 `workflow_dispatch`로 실행하세요.
+필요한 시크릿은 analyzer 배포와 공용인 `HF_TOKEN`(Space 쓰기 권한) 하나이며,
+`API_GATEWAY_SECRET` 등 앱 시크릿은 Space 환경변수에 그대로 둡니다.
 
 ## 로드맵
 

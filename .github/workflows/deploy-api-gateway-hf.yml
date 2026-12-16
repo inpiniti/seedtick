@@ -1,0 +1,71 @@
+name: Deploy API Gateway to Hugging Face Spaces
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'api-gateway/**'
+      - '.github/workflows/deploy-api-gateway-hf.yml'
+  workflow_dispatch:
+
+# 같은 스페이스에 대한 배포가 겹치지 않게 직렬화한다.
+concurrency:
+  group: deploy-api-gateway-hf
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      # 배포 전에 검증한다. 깨진 코드가 스페이스로 나가지 않게 한다.
+      - name: Verify api-gateway
+        working-directory: api-gateway
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun test
+          bun run build:web
+
+      - name: Deploy to Hugging Face Spaces
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::HF_TOKEN secret is not set!"
+            exit 1
+          fi
+
+          git config --global user.email "grmictsol@gmail.com"
+          git config --global user.name "younginpiniti"
+
+          # 1. Hugging Face Space 저장소 클론
+          git clone https://younginpiniti:$HF_TOKEN@huggingface.co/spaces/younginpiniti/api-gateway hf_space
+
+          # 2. api-gateway 내용을 hf_space 루트로 동기화 (Dockerfile가 web/dist를 직접 빌드하므로 산출물·의존성은 제외)
+          rsync -av --delete \
+            --exclude='.git' \
+            --include='.env.example' \
+            --exclude='.env*' \
+            --exclude='node_modules' \
+            --exclude='web/node_modules' \
+            --exclude='web/dist' \
+            --exclude='coverage' \
+            --exclude='*.log' \
+            api-gateway/ hf_space/
+
+          # 3. 변경사항 커밋 및 푸시 (스페이스 main에 푸시하면 HF가 Docker를 다시 빌드한다)
+          cd hf_space
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No changes to deploy."
+          else
+            git commit -m "Deploy from GitHub Actions (${GITHUB_SHA::7})"
+            git push origin main
+          fi
