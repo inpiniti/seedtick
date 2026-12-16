@@ -14,6 +14,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote as urlquote
+
 import httpx
 
 try:
@@ -638,20 +639,25 @@ class DataPackBuilder:
             "summaryDetail", "defaultKeyStatistics", "financialData",
             "assetProfile", "recommendationTrend", "calendarEvents",
         ]
-        # 1. AI-Gateway (Vercel) 프록시 우선 시도 (HuggingFace IP 차단 완벽 우회)
+        # 1. AI-Gateway 프록시 우선 시도 (HuggingFace IP 차단 완벽 우회)
+        # 게이트웨이 주소는 AI_GATEWAY_URL에서만 파생한다 (하드코딩 폴백 없음).
         from urllib.parse import urlparse
         gw_raw = getattr(settings, "AI_GATEWAY_URL", "")
-        origin = "https://seedtick-ai-gateway.vercel.app"
+        origin = ""
         if gw_raw:
             p = urlparse(gw_raw)
             if p.scheme and p.netloc and "localhost" not in p.netloc:
                 origin = f"{p.scheme}://{p.netloc}"
 
         yahoo_ticker = normalize_yahoo_ticker(ticker)
-        target_gw_urls = [
-            f"{origin}/v1/yahoo/quote-summary/{ticker}",
-            f"{origin}/v1/yahoo/quote-summary/{yahoo_ticker}",
-        ]
+        target_gw_urls = (
+            [
+                f"{origin}/v1/yahoo/quote-summary/{ticker}",
+                f"{origin}/v1/yahoo/quote-summary/{yahoo_ticker}",
+            ]
+            if origin
+            else []
+        )
 
         for gw_url in dict.fromkeys(target_gw_urls):
             try:
@@ -662,7 +668,7 @@ class DataPackBuilder:
                 if gw_res.status_code == 200:
                     data = gw_res.json()
                     if self._is_valid_quotesummary(data):
-                        logger.info(f"[{ticker}] AI-Gateway(Vercel) QuoteSummary 수신 성공")
+                        logger.info(f"[{ticker}] AI-Gateway QuoteSummary 수신 성공")
                         return data
                     qs_res = (data.get("quoteSummary", {}).get("result") or [{}])[0]
                     logger.warning(

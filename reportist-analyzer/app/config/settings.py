@@ -18,35 +18,12 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     DRY_RUN: bool = True  # 안전을 위해 기본값 True
 
-    # AI-Gateway 연동
+    # AI-Gateway 연동 (LLM 전송은 전부 reportist-ai-gateway가 소유한다)
     AI_GATEWAY_URL: str = "http://localhost:3000"
     AI_GATEWAY_MODEL: str = "nvidia/nemotron-3.5-super-vl:free"
-    # 모델 순위 체인 (쉼표 구분, 앞쪽이 1순위).
-    # 1순위가 트래픽 과부하(OpenRouter 200 내부 error code=503 등)로 실패하면 자동으로
-    # 다음 순위로 내려가며, 매일 KST 00:00에 1순위로 초기화된다.
-    # 미설정 시 AI_GATEWAY_MODEL 단일 값으로 1단계 체인이 구성된다(하위 호환).
-    AI_MODEL_CHAIN: str = (
-        "nvidia/nemotron-3.5-super-vl:free,"
-        "thinkingmachines/inkling-small:free,"
-        "thinkingmachines/inkling:free,"
-        "nvidia/nemotron-3-ultra-550b-a55b:free,"
-        "poolside/laguna-s-2.1:free,"
-        "inclusionai/ling-3.0-flash-sante:free,"
-        "google/gemma-4-31b-it:free,"
-        "google/gemma-4-26b-a4b-it:free,"
-        "nvidia/nemotron-3.5-lightning:free,"
-        "nvidia/nemotron-3-super-120b-a12b:free,"
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,"
-        "cohere/north-mini-code:free,"
-        "liquid/lfm-2.5-2.6b:free,"
-        "dots-studio/dots-3-note-preview:free,"
-        "apodex/apodex-1.1-mini:free,"
-        "poolside/laguna-xs-2.1:free,"
-        "nvidia/nemotron-3.5-content-safety:free"
-    )
     # 보고서 판단값은 한 실행 안에서 모델이 섞이지 않도록 단일 모델을 고정한다.
-    # 비우면 AI_GATEWAY_MODEL을 사용한다. 장애 시 다른 모델로 조용히 갈아타지 않고
-    # 해당 모델의 키/슬롯 재시도 후 실패 처리한다.
+    # 비우면 AI_GATEWAY_MODEL을 사용한다. 게이트웨이에 명시 모델로 전달되며,
+    # 장애 시 다른 모델로 조용히 갈아타지 않고 게이트웨이 재시도 후 실패 처리한다.
     AI_REPORT_MODEL: str = ""
     AI_REPORT_TEMPERATURE: float = 0.0
     AI_GATEWAY_TIMEOUT: float = 300.0  # 긴 32K 응답 수용을 위해 300초로 상향
@@ -73,23 +50,6 @@ class Settings(BaseSettings):
 
     MAX_ANALYZE_COUNT: int = 0  # 1일 최대 리포트 분석 종목 수 (0: 스크리너 전체 무제한)
     REPORT_TICKER_CONCURRENCY: int = 2  # 종목 단위 동시 분석 수 (기본 2: 2개 종목 병렬 파이프라인 실행)
-    # AI 프로바이더 직접 호출 (게이트웨이 우회 시 사용, 쉼표 구분 멀티키 지원)
-    OPENROUTER_API_KEYS: str = ""
-    OPENROUTER_API_KEY: str = ""
-    CLINE_API_KEYS: str = ""
-    CLINE_API_KEY: str = ""
-    KILO_API_KEYS: str = ""
-    KILO_API_KEY: str = ""
-
-    # OpenCode 무료 모델 브릿지: Vercel 게이트웨이 → analyzer → 로컬 Bun 사이드카
-    OPENCODE_SHIM_ENABLED: bool = True
-    OPENCODE_SHIM_URL: str = "http://127.0.0.1:4096"
-    OPENCODE_SHIM_PORT: int = 4096
-    OPENCODE_SHIM_COMMAND: str = "bun"
-    OPENCODE_SHIM_STARTUP_TIMEOUT_SEC: float = 90.0
-    # 사이드카 부트스트랩용 키 (요청별 키는 게이트웨이가 x-opencode-api-key로 전달)
-    OPENCODE_API_KEYS: str = ""
-
     # Supabase 연동
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
@@ -110,9 +70,6 @@ class Settings(BaseSettings):
     TIMING_FEEDBACK_TO_EMAIL: str = "younginpiniti@gmail.com"
     TIMING_FEEDBACK_FROM_EMAIL: str = "onboarding@resend.dev"
 
-    # BTC-AI Backend Toss Screener URL (토스 WTS 비공개 API 직접 호출로 전환됨)
-    BTC_AI_TOSS_URL: str = "https://younginpiniti-bitcoin-ai-backend.hf.space/toss"
-
     # X (Twitter) API 연동
     TWITTER_API_KEY: str = ""
     TWITTER_API_SECRET: str = ""
@@ -120,13 +77,6 @@ class Settings(BaseSettings):
     TWITTER_ACCESS_TOKEN_SECRET: str = ""
     TWITTER_CLIENT_ID: str = ""
     TWITTER_CLIENT_SECRET: str = ""
-
-    # 자체 큐 / 워커 설정
-    # 영상 하이라이트 분석은 프론트에서 4개를 병렬 요청하므로 워커도 그 이상을 처리해야
-    # 대기열에서 병목이 생기지 않는다. (전역 AI_CONCURRENCY=13 범위 내)
-    QUEUE_CONCURRENCY: int = 6
-    QUEUE_MAX_JOBS: int = 500
-    QUEUE_JOB_TTL_SEC: int = 3600
 
 
 settings = Settings()

@@ -11,9 +11,6 @@ MIN_ORDER_AMOUNT_KRW = 10_000        # 최소 주문 금액: 1만원
 DEFAULT_SCREENER_GURU = "공통"
 DEFAULT_SCREENER_NATION = "us"
 DEFAULT_SCREENER_SIZE = 200
-# 스크리너 엔드포인트 (토스 WTS 비공개 API 직접 호출로 전환, 이전 프록시 하위호환용 보존)
-BTC_AI_TOSS_URL = "https://younginpiniti-bitcoin-ai-backend.hf.space/toss"
-
 # 보고서의 단일 권위 roster. 각 항목은 (표시명, persona key)이며
 # g1~g13 집계와 AI 요약 생성에서 반드시 같은 목록을 사용한다.
 # '뉴욕주민'은 레거시/카탈로그 persona로 남기고, 공식 13인 목록의 찰리 멍거와 중복 집계하지 않는다.

@@ -3,8 +3,9 @@ API 엔드포인트 테스트 (Health, Screener, Scheduler)
 """
 import pytest
 from httpx import ASGITransport, AsyncClient
-from app.main import app
+
 from app.api.deps import require_admin
+from app.main import app
 
 
 @pytest.fixture
@@ -82,6 +83,7 @@ async def test_scheduler_outcomes_route(monkeypatch, admin_override):
 @pytest.mark.asyncio
 async def test_scheduler_trigger_route(monkeypatch, admin_override):
     from unittest.mock import MagicMock
+
     from app.domains.scheduler.service import scheduler_service
 
     mock_trigger = MagicMock(
@@ -118,8 +120,8 @@ async def test_scheduler_progress_route(admin_override):
 @pytest.mark.asyncio
 async def test_roma_screener_route(monkeypatch):
     """두번째 스크리너(/api/screener/roma) 응답 검증 (외부 네트워크 mock)"""
-    from app.domains.screener.roma_service import RomaScreenerService
     from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
+    from app.domains.screener.roma_service import RomaScreenerService
 
     async def mock_get_stock_list(self, min_holders=10, size=0):
         assert min_holders == 10
@@ -266,20 +268,11 @@ async def test_scheduler_endpoints_reject_unauthenticated():
 
 
 @pytest.mark.asyncio
-async def test_debug_ai_endpoints_reject_unauthenticated():
-    """AI 상태/리셋 포함 /debug/* 전체가 관리자 전용이다."""
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        res = await ac.get("/debug/ai-model")
-        assert res.status_code in (401, 403, 503)
-        res = await ac.post("/debug/ai-model/reset")
-        assert res.status_code in (401, 403, 503)
-
-
-@pytest.mark.asyncio
 async def test_require_admin_forbidden_for_non_admin(monkeypatch):
     """is_admin=false 유저는 403. (Supabase Auth + DB 조회 모킹)"""
-    import app.api.deps as deps
     from fastapi import HTTPException
+
+    import app.api.deps as deps
 
     monkeypatch.setattr(deps.settings, "SUPABASE_URL", "https://test.supabase.co")
     monkeypatch.setattr(deps.settings, "SUPABASE_ANON_KEY", "test-anon-key")
@@ -371,8 +364,9 @@ async def test_require_admin_allows_admin(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_current_user_missing_token(monkeypatch):
     """Bearer 토큰 없으면 401."""
-    import app.api.deps as deps
     from fastapi import HTTPException
+
+    import app.api.deps as deps
 
     monkeypatch.setattr(deps.settings, "SUPABASE_URL", "https://test.supabase.co")
     monkeypatch.setattr(deps.settings, "SUPABASE_ANON_KEY", "test-anon-key")

@@ -4,11 +4,11 @@ Scheduler Service & Timezone 단위 테스트
 import asyncio
 import zoneinfo
 from datetime import datetime
-from apscheduler.triggers.cron import CronTrigger
-from app.domains.scheduler.service import SchedulerService
-
 
 import pytest
+from apscheduler.triggers.cron import CronTrigger
+
+from app.domains.scheduler.service import SchedulerService
 
 
 @pytest.mark.asyncio
@@ -18,7 +18,6 @@ async def test_scheduler_jobs_registration():
     try:
         jobs = {job.id: job for job in service._scheduler.get_jobs()}
         assert set(jobs) == {
-            "reset_model_rotation",
             "daily_curator",
             "cleanup_old_logs",
         }
@@ -30,15 +29,6 @@ async def test_scheduler_jobs_registration():
         assert "execute_pending_orders" not in jobs
 
         test_dt = datetime(2026, 9, 30, 0, 0, tzinfo=zoneinfo.ZoneInfo("Asia/Seoul"))
-
-        # 0. 모델 초기화 트리거가 00:01 KST에 실행되는지 검증
-        model_trigger = jobs["reset_model_rotation"].trigger
-        assert isinstance(model_trigger, CronTrigger)
-        next_model = model_trigger.get_next_fire_time(None, test_dt)
-        assert next_model is not None
-        next_model_kst = next_model.astimezone(zoneinfo.ZoneInfo("Asia/Seoul"))
-        assert next_model_kst.hour == 0
-        assert next_model_kst.minute == 1
 
         # 0-1. 뉴스 큐레이터 트리거가 00:05 KST에 실행되는지 검증
         curator_trigger = jobs["daily_curator"].trigger
@@ -86,11 +76,11 @@ async def test_cleanup_old_logs_job_mock(monkeypatch):
 @pytest.mark.asyncio
 async def test_daily_pipeline_skip_already_reported(monkeypatch):
     """오늘 이미 리포트가 등록된 종목은 제외하고 분석하는지 검증"""
+    from app.domains.report.service import GuruReportService
     from app.domains.scheduler.jobs import daily_pipeline_job
     from app.domains.scheduler.market_guard import MarketCalendarGuard
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
     from app.domains.screener.service import ScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
     from app.infrastructure.supabase_repo import supabase_repo
 
     # 1. 휴장일 가드: 개장 상태
@@ -156,13 +146,13 @@ async def test_daily_pipeline_merges_roma_tickers(monkeypatch):
     - 토스 통과 종목 + roma 전용 종목이 중복 없이 하나의 분석 대상으로 합쳐짐
     - 토스/roma 양쪽에 모두 있는 종목은 screeners 라벨만 'roma'로 병합
     """
+    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.report.service import GuruReportService
     from app.domains.scheduler.jobs import daily_pipeline_job
     from app.domains.scheduler.market_guard import MarketCalendarGuard
-    from app.domains.screener.service import ScreenerService
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
     from app.domains.screener.roma_service import RomaScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
-    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.screener.service import ScreenerService
     from app.infrastructure.supabase_repo import supabase_repo
 
     monkeypatch.setattr(MarketCalendarGuard, "is_market_open", lambda self, d: (True, "정규장"))
@@ -236,13 +226,13 @@ async def test_daily_pipeline_merges_roma_tickers(monkeypatch):
 @pytest.mark.asyncio
 async def test_daily_pipeline_survives_roma_failure(monkeypatch):
     """DataRoma 조회 실패 시에도 토스 스크리닝만으로 파이프라인이 정상 완료되는지 검증"""
+    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.report.service import GuruReportService
     from app.domains.scheduler.jobs import daily_pipeline_job
     from app.domains.scheduler.market_guard import MarketCalendarGuard
-    from app.domains.screener.service import ScreenerService
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
     from app.domains.screener.roma_service import RomaScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
-    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.screener.service import ScreenerService
     from app.infrastructure.supabase_repo import supabase_repo
 
     monkeypatch.setattr(MarketCalendarGuard, "is_market_open", lambda self, d: (True, "정규장"))
@@ -290,13 +280,13 @@ async def test_us_and_kr_pipelines_separate(monkeypatch):
     """
     미국 파이프라인(us)과 한국 파이프라인(kr)이 각각 독립적인 스크리너와 종목만 분석하는지 검증
     """
-    from app.domains.scheduler.jobs import us_daily_pipeline_job, kr_daily_pipeline_job
-    from app.domains.scheduler.market_guard import MarketCalendarGuard
-    from app.domains.screener.service import ScreenerService
-    from app.domains.screener.roma_service import RomaScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
     from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.report.service import GuruReportService
+    from app.domains.scheduler.jobs import kr_daily_pipeline_job, us_daily_pipeline_job
+    from app.domains.scheduler.market_guard import MarketCalendarGuard
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
+    from app.domains.screener.roma_service import RomaScreenerService
+    from app.domains.screener.service import ScreenerService
     from app.infrastructure.supabase_repo import supabase_repo
 
     monkeypatch.setattr(MarketCalendarGuard, "is_us_market_open", lambda self, d: (True, "정규장"))
@@ -350,15 +340,15 @@ async def test_daily_pipeline_concurrent_ticker_execution(monkeypatch):
     - 4개 종목을 처리할 때 REPORT_TICKER_CONCURRENCY(기본 2) 한도 내에서
       동시에 여러 종목이 병렬 실행되는지 검증
     """
+    from app.config.settings import settings
+    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.report.service import GuruReportService
     from app.domains.scheduler.jobs import daily_pipeline_job
     from app.domains.scheduler.market_guard import MarketCalendarGuard
-    from app.domains.screener.service import ScreenerService
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
     from app.domains.screener.roma_service import RomaScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
-    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.screener.service import ScreenerService
     from app.infrastructure.supabase_repo import supabase_repo
-    from app.config.settings import settings
 
     monkeypatch.setattr(MarketCalendarGuard, "is_us_market_open", lambda self, d: (True, "정규장"))
     monkeypatch.setattr(MarketCalendarGuard, "is_kr_market_open", lambda self, d: (False, "휴장"))
@@ -421,13 +411,13 @@ async def test_kr_pipeline_waits_for_us_pipeline_to_complete(monkeypatch):
     미장(US) 파이프라인이 아직 실행 중일 때 국장(KR) 파이프라인이 시작되면,
     스킵되지 않고 미장 완료를 대기한 후 순차적으로 정상 실행되는지 검증
     """
-    from app.domains.scheduler.jobs import us_daily_pipeline_job, kr_daily_pipeline_job
-    from app.domains.scheduler.market_guard import MarketCalendarGuard
-    from app.domains.screener.service import ScreenerService
-    from app.domains.screener.roma_service import RomaScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
     from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.report.service import GuruReportService
+    from app.domains.scheduler.jobs import kr_daily_pipeline_job, us_daily_pipeline_job
+    from app.domains.scheduler.market_guard import MarketCalendarGuard
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
+    from app.domains.screener.roma_service import RomaScreenerService
+    from app.domains.screener.service import ScreenerService
     from app.infrastructure.supabase_repo import supabase_repo
 
     monkeypatch.setattr(MarketCalendarGuard, "is_us_market_open", lambda self, d: (True, "정규장"))
@@ -496,13 +486,13 @@ async def test_duplicate_same_market_pipeline_is_skipped(monkeypatch):
     동일한 시장(US)이 이미 실행 중일 때 또 다른 US 파이프라인이 인입되면
     대기열에 중복 진입하지 않고 즉시 스킵되는지 검증
     """
+    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.report.service import GuruReportService
     from app.domains.scheduler.jobs import us_daily_pipeline_job
     from app.domains.scheduler.market_guard import MarketCalendarGuard
-    from app.domains.screener.service import ScreenerService
+    from app.domains.screener.models import ScreenCriteria, ScreenResult, TossStockItem
     from app.domains.screener.roma_service import RomaScreenerService
-    from app.domains.screener.models import ScreenResult, TossStockItem, ScreenCriteria
-    from app.domains.report.service import GuruReportService
-    from app.domains.error_log.notifiers.discord import DiscordNotifier
+    from app.domains.screener.service import ScreenerService
     from app.infrastructure.supabase_repo import supabase_repo
 
     monkeypatch.setattr(MarketCalendarGuard, "is_us_market_open", lambda self, d: (True, "정규장"))

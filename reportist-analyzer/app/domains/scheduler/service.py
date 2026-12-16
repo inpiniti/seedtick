@@ -3,17 +3,16 @@ SchedulerService: APScheduler 기반 일일 배치 등록 및 수동 트리거 �
 """
 import asyncio
 import logging
+
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app.domains.report.pipeline_progress import pipeline_progress
 from app.domains.scheduler.jobs import (
-    daily_pipeline_job,
     cleanup_old_logs_job,
-    reset_model_rotation_job,
-    daily_outcome_tracking_job,
-    daily_tweet_job,
     daily_curator_job,
+    daily_outcome_tracking_job,
+    daily_pipeline_job,
 )
 
 logger = logging.getLogger("scheduler_service")
@@ -26,23 +25,11 @@ class SchedulerService:
         self._background_tasks: set[asyncio.Task] = set()
 
     def start(self):
-        """스케줄러 시작: 00:01 모델초기화, 00:05 뉴스큐레이터, 08:00 로그정리 잡 등록
+        """스케줄러 시작: 00:05 뉴스큐레이터, 08:00 로그정리 잡 등록
 
         보고서 생성(미장/국장)과 성과 추적은 자동 스케줄에서 제외한다.
         필요 시 수동 트리거 API(/api/scheduler/trigger, /api/scheduler/outcomes)로만 실행한다.
         """
-        # 0. AI 모델 순위 초기화 잡: 매일 00:01 KST
-        # 1순위 모델의 프로바이더 과부하는 자정 지나면 자연 복구되므로 1순위로 되돌린다.
-        # 정각(00:00)과 겹치지 않도록 1분 뒤로 두어 야간 배치 준비를 방해하지 않는다.
-        model_reset_trigger = CronTrigger(hour=0, minute=1, timezone="Asia/Seoul")
-        self._scheduler.add_job(
-            reset_model_rotation_job,
-            trigger=model_reset_trigger,
-            id="reset_model_rotation",
-            name="AI 모델 순위 1순위 초기화 (매일 00:01 KST)",
-            replace_existing=True,
-        )
-
         # 0-1. 일일 커뮤니티 & 24시간 뉴스 큐레이터 잡: 매일 00:05 KST
         curator_trigger = CronTrigger(hour=0, minute=5, timezone="Asia/Seoul")
         self._scheduler.add_job(
@@ -68,7 +55,7 @@ class SchedulerService:
 
         self._scheduler.start()
         logger.info(
-            "[Scheduler] APScheduler 시작 완료 (00:01 모델초기화, 00:05 뉴스큐레이터, 08:00 로그정리)"
+            "[Scheduler] APScheduler 시작 완료 (00:05 뉴스큐레이터, 08:00 로그정리)"
         )
 
     def shutdown(self):
@@ -139,11 +126,6 @@ class SchedulerService:
         """만료 시스템 로그 수동 즉시 정리 트리거"""
         logger.info(f"[Scheduler] 수동 로그 정리 트리거 (hours={hours})")
         return await cleanup_old_logs_job(hours=hours)
-
-    async def trigger_model_rotation_reset(self) -> dict:
-        """AI 모델 순위 1순위 초기화 수동 트리거"""
-        logger.info("[Scheduler] 수동 모델 순위 초기화 트리거")
-        return await reset_model_rotation_job()
 
     async def trigger_outcome_tracking(
         self,

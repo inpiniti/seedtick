@@ -7,11 +7,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes.debug_ai import router as debug_ai_router
 from app.api.routes.debug_yahoo import router as debug_yahoo_router
 from app.api.routes.health import router as health_router
-from app.api.routes.opencode import router as opencode_router
-from app.api.routes.queue import router as queue_router
 from app.api.routes.report import router as report_router
 from app.api.routes.scheduler import router as scheduler_router
 from app.api.routes.screener import router as screener_router
@@ -20,8 +17,6 @@ from app.api.routes.swing_tools import router as swing_tools_router
 from app.api.routes.timing import router as timing_router
 from app.config.settings import settings
 from app.domains.error_log.handlers import SupabaseLogHandler
-from app.domains.opencode.sidecar import opencode_sidecar
-from app.domains.queue.worker import queue_worker
 from app.domains.scheduler.service import scheduler_service
 from app.domains.screener.logo_warmup_service import logo_warmup_service
 
@@ -51,14 +46,10 @@ async def lifespan(app: FastAPI):
     logger.info("🚀 Reportist Analyzer 시작 중...")
     scheduler_service.start()
     await logo_warmup_service.start()
-    await queue_worker.start()
-    await opencode_sidecar.start()
     yield
     logger.info("🛑 Reportist Analyzer 종료 중...")
-    await opencode_sidecar.stop()
     scheduler_service.shutdown()
     await logo_warmup_service.stop()
-    await queue_worker.stop()
     supabase_log_handler.close()
 
 
@@ -86,10 +77,7 @@ app.include_router(timing_router)
 app.include_router(swing_tools_router)
 app.include_router(report_router)
 app.include_router(scheduler_router)
-app.include_router(debug_ai_router)
 app.include_router(debug_yahoo_router)
-app.include_router(queue_router)
-app.include_router(opencode_router)
 
 
 
