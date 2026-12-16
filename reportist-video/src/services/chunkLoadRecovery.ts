@@ -2,6 +2,14 @@
 // Vite는 동적 import/프리로드가 실패하면 vite:preloadError를 발생시키고, 일반 브라우저는
 // "Failed to fetch dynamically imported module" 형태의 TypeError를 unhandled rejection으로 남긴다.
 // 이때 새 배포의 HTML·청크를 다시 받도록 한 번만 새로고침해 흰 화면으로 남는 것을 막는다.
+// 주의: 자동 새로고침은 "버튼을 눌렀더니 새로고침됐다"로 오인되기 쉽다. reload() 전에
+// 원인(오류 메시지 + 마지막 클릭)을 reloadDiagnostics에 반드시 남긴다 (이전에는 무로그).
+
+import {
+  describeDiagnosticError,
+  recordChunkReloadDiagnostic,
+  recordDiagnostic,
+} from './reloadDiagnostics.ts';
 
 const RELOAD_STORAGE_KEY = 'penguincut_chunk_reload_at';
 const ATTEMPT_STORAGE_KEY = 'penguincut_chunk_reload_count';
@@ -28,7 +36,7 @@ export function isChunkLoadError(error: unknown): boolean {
 }
 
 /** 실제로 새로고침을 예약했을 때만 true를 반환한다. */
-function reloadOnceForFreshChunks(): boolean {
+function reloadOnceForFreshChunks(error: unknown): boolean {
   if (reloadScheduled) return false;
   try {
     const attempts = Number(window.sessionStorage.getItem(ATTEMPT_STORAGE_KEY) || 0);
@@ -47,6 +55,13 @@ function reloadOnceForFreshChunks(): boolean {
     return false;
   }
   reloadScheduled = true;
+  // 새로고침하면 콘솔이 비워지므로, 원인을 진단 로그(localStorage)에 먼저 남긴다.
+  // 다음 부팅 때 installReloadDiagnostics가 이 기록을 콘솔에 재생한다.
+  recordChunkReloadDiagnostic(error);
+  console.warn(
+    '[chunk-recovery] 배포 후 만료된 청크를 감지해 최신 버전을 받기 위해 새로고침합니다. 원인은 진단 로그(__penguincutDiagnostics)에 저장됐습니다:',
+    error
+  );
   window.location.reload();
   return true;
 }
@@ -57,7 +72,16 @@ function reloadOnceForFreshChunks(): boolean {
  */
 export function recoverFromChunkLoadError(error: unknown): boolean {
   if (!isChunkLoadError(error)) return false;
-  return reloadOnceForFreshChunks();
+  const scheduled = reloadOnceForFreshChunks(error);
+  if (!scheduled) {
+    // 자동 새로고침 횟수를 소진한 경우에도 원인을 남긴다 (이전에는 무로그로 묻혔다).
+    recordDiagnostic('chunk-load-exhausted', describeDiagnosticError(error));
+    console.warn(
+      '[chunk-recovery] 청크 로드 실패를 감지했지만 자동 새로고침 횟수를 소진했습니다. 수동 새로고침이 필요합니다:',
+      error
+    );
+  }
+  return scheduled;
 }
 
 /** 앱 부트스트랩 전에 한 번 호출해 동적 import 실패를 전역에서 감지한다. */

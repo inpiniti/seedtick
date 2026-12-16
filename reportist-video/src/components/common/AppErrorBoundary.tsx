@@ -9,6 +9,10 @@ import {
   isChunkLoadError,
   recoverFromChunkLoadError,
 } from '../../services/chunkLoadRecovery.ts';
+import {
+  describeDiagnosticError,
+  recordDiagnostic,
+} from '../../services/reloadDiagnostics.ts';
 
 interface ErrorCopy {
   title: string;
@@ -209,14 +213,17 @@ export class AppErrorBoundary extends React.Component<
 
   componentDidCatch(error: unknown, info: React.ErrorInfo): void {
     if (recoverFromChunkLoadError(error)) {
-      // 새로고침이 예약됐으면 콘솔 에러도 남기지 않는다.
+      // 새로고침이 예약됐다. 원인은 chunkLoadRecovery가 진단 로그와 콘솔에 남긴다
+      // (이전에는 의도적으로 무로그였다가 "클릭했더니 새로고침됐다"로만 보였다).
       return;
     }
     if (isChunkLoadError(error)) {
       // 이미 복구 기회를 썼다면 수동 새로고침이 가능한 크래시 화면으로 전환한다.
+      // 이때도 원인은 recoverFromChunkLoadError가 진단 로그에 남겨 둔다.
       this.setState({ hasError: true, recovering: false });
       return;
     }
+    recordDiagnostic('render-error', describeDiagnosticError(error));
     console.error('[AppErrorBoundary] Uncaught render error:', error, info.componentStack);
   }
 
