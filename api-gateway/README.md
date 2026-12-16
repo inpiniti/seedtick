@@ -20,7 +20,8 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 
 - 왼쪽 팔레트에서 잡을 클릭해 노드를 추가합니다.
 - 노드 오른쪽 핸들을 끌어 연결하면 앞 노드 출력이 다음 노드 입력으로 넘어갑니다.
-- 노드를 클릭하면 잡 스키마로 만든 입력 폼에서 값을 설정합니다.
+- 노드를 클릭하면 잡 스키마로 만든 입력 폼에서 값을 설정합니다. 노드 안 폼은 스크롤 없이 내용만큼 커집니다.
+- boolean 입력은 Switch, 노력도는 RadioGroup, 모델은 유형(텍스트 전용/이미지 입력 등)을 먼저 고른 뒤 검색해 고르는 Combobox로 설정합니다. 선택한 모델이 지원하는 노력도 단계·도구 호출·이미지 입력에 맞춰 폼 항목이 달라집니다.
 - 연결을 클릭하면 출처 필드(`text`, `$.text` 등)와 대상 필드(`prompt` 등)를 매핑합니다.
 - 저장한 워크플로는 다시 불러오거나 **그룹 노드**로 추가해 재귀적으로 실행할 수 있습니다.
 - 실행은 브라우저가 위상 순서대로 노드를 실행합니다 (레벨별 병렬).
@@ -34,6 +35,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | GET | `/` | React Flow 잡 에디터 UI (빌드 없을 때 JSON 요약 폴백) |
 | GET | `/health` | 상태 확인 (공개) |
 | GET | `/jobs` | 잡 카탈로그 (공개, 시크릿 미포함) |
+| GET | `/models` | 게이트웨이 모델 목록 프록시 (공개, 에디터 모델 선택기용) |
 | GET | `/jobs/:jobId` | 잡 1개 상세 스키마 |
 | POST | `/jobs/:jobId/execute` | 잡 실행 `{ "input": { ... } }` |
 | POST | `/jobs/execute` | 잡 실행 `{ "jobId": "...", "input": { ... } }` |
@@ -52,6 +54,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `llm.speech` | `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `responseFormat`, `speed` |
 | `llm.speechModels` | `GET /v1/audio/speech/models` | `model` |
 | `llm.transcriptions` | `POST /v1/audio/transcriptions` | `fileBase64` 또는 `fileUrl`, `language`, `responseFormat` |
+| `llm.models` | `GET /v1/models` | `refresh` (선택) → 정규화된 모델 목록 `{ data, total }` |
 | `supabase.crud` | PostgREST `/rest/v1/:table` | `operation`(select/insert/upsert/update/delete), `table`, `rows`/`values`, `filters` |
 
 입력 필드는 camelCase가 기본이고 snake_case 별칭(`max_tokens`, `reasoning_effort` 등)도 받습니다.

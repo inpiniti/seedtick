@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import type { GatewayClient } from '../clients/GatewayClient.ts';
 import { JobError } from '../errors.ts';
+import { normalizeGatewayModels } from '../modelCatalog.ts';
 import type { JobContext, JobDefinition } from '../types.ts';
 import {
   type InputRecord,
@@ -20,9 +21,11 @@ import {
 
 const REASONING_EFFORTS = [
   'none',
+  'minimal',
   'low',
   'medium',
   'high',
+  'xhigh',
   'extra',
   'max',
   '낮음',
@@ -285,22 +288,35 @@ export function createLlmJobs(
       imageBase64: strProp('첨부 이미지 base64 (data URL도 허용)'),
       imageMimeType: strProp('imageBase64의 MIME 타입, 기본 image/png'),
       images: { type: 'array', items: { type: 'string' }, description: '첨부 이미지 URL 목록' },
-      model: strProp('모델 ID (미지정 시 게이트웨이 자동 선택)'),
-      temperature: numProp('샘플링 온도'),
+      model: strProp('모델 ID (미지정 시 게이트웨이가 자동 선택해요. 목록은 GET /models 참고)'),
+      temperature: numProp('샘플링 온도 (0~2, 높을수록 다양해요)'),
       maxTokens: { type: 'integer', description: '최대 출력 토큰 (max_tokens 별칭 허용)' },
       reasoningEffort: {
         type: 'string',
         enum: [...REASONING_EFFORTS],
-        description: '추론 노력도',
+        description:
+          '추론(thinking) 노력도예요. none이면 추론 없이 바로 답하고, 높을수록 오래 생각해요. 선택한 모델이 지원하는 단계만 고르게 보여줘요.',
       },
-      stream: boolProp('true면 스트리밍 응답을 합산해 반환'),
-      tools: { type: 'array', description: 'OpenAI 호환 tools 정의' },
-      toolChoice: { description: 'tool_choice' },
-      dataCollection: { type: 'string', enum: ['allow', 'deny'] },
-      zdr: boolProp('Zero Data Retention 요청'),
+      stream: boolProp('켜면 스트리밍 응답을 끝까지 합산해 text로 반환해요'),
+      tools: {
+        type: 'array',
+        description:
+          '모델이 호출할 수 있는 도구(function) 정의예요. 선택한 모델이 도구 호출을 지원할 때만 쓸 수 있어요.',
+      },
+      toolChoice: { description: 'tool_choice (auto/none/required 또는 특정 도구 지정)' },
+      dataCollection: {
+        type: 'string',
+        enum: ['allow', 'deny'],
+        description:
+          '제공자(OpenRouter 등)가 내 요청·응답을 학습/보관해도 되는지예요. allow=허용, deny=거부(거부 시 쓸 수 없는 모델이 생길 수 있어요). 비워 두면 게이트웨이 기본값을 써요.',
+      },
+      zdr: boolProp(
+        'ZDR(Zero Data Retention)이에요. 켜면 제공사에 요청·응답을 보관하지 말라고 요청해요'
+      ),
       extra: {
         type: 'object',
-        description: '업스트림에 병합할 추가 필드 (핵심 필드는 덮어쓰지 않음)',
+        description:
+          '업스트림 요청 본문에 그대로 병합할 추가 JSON이에요 (예: provider 라우팅). prompt/messages/model 등 핵심 필드는 덮어쓰지 않아요.',
       },
     }),
     outputSchema: objSchema({
@@ -559,6 +575,30 @@ export function createLlmJobs(
     },
   };
 
+  const models: JobDefinition = {
+    id: 'llm.models',
+    name: 'Models',
+    description:
+      'GET /v1/models 래핑. 게이트웨이가 노출하는 모델 목록(모달리티·추론 노력도·도구 지원 메타)을 정규화해 반환합니다.',
+    version: 1,
+    inputSchema: objSchema({
+      refresh: boolProp('켜면 모델 캐시를 새로 불러와요'),
+    }),
+    outputSchema: objSchema({
+      data: { type: 'array', description: '정규화된 모델 목록' },
+      total: { type: 'integer', description: '모델 개수' },
+    }),
+    async run(input, ctx) {
+      const raw = await client.getJson(
+        '/v1/models',
+        { refresh: optBoolean(input, 'refresh') ? '1' : undefined },
+        ctx.signal
+      );
+      const data = normalizeGatewayModels(raw);
+      return { object: 'list', data, total: data.length };
+    },
+  };
+
   const speechModels: JobDefinition = {
     id: 'llm.speechModels',
     name: 'Speech Models/Voices',
@@ -663,5 +703,6 @@ export function createLlmJobs(
     speech,
     speechModels,
     transcriptions,
+    models,
   ];
 }

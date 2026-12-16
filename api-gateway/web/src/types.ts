@@ -19,6 +19,28 @@ export interface JobCatalogEntry {
   outputSchema: Record<string, unknown>;
 }
 
+/** 게이트웨이 GET /models 정규화 모델 (api-gateway 서버가 프록시해 준다). */
+export interface GatewayModel {
+  id: string;
+  name: string;
+  providerName?: string;
+  modality?: string;
+  inputModalities: string[];
+  outputModalities: string[];
+  isImageGenerationModel?: boolean;
+  isSpeechGenerationModel?: boolean;
+  isTranscriptionModel?: boolean;
+  supportedEfforts?: string[];
+  defaultEffort?: string;
+  reasoningMandatory?: boolean;
+  supportsReasoning?: boolean;
+  supportsTools?: boolean;
+  supportsStructuredOutput?: boolean;
+  reasoningToggle?: boolean;
+  supportedParameters?: string[];
+  contextLength?: number;
+}
+
 export type NodeKind = 'job' | 'group';
 export type RunStatus = 'idle' | 'running' | 'success' | 'error';
 

@@ -1,4 +1,4 @@
-import type { JobCatalogEntry } from './types';
+import type { GatewayModel, JobCatalogEntry } from './types';
 
 export interface HealthBody {
   ok: boolean;
@@ -32,6 +32,21 @@ export async function fetchCatalog(signal?: AbortSignal): Promise<JobCatalogEntr
   if (!response.ok) throw new Error(`catalog failed (${response.status})`);
   const body = (await response.json()) as { data: JobCatalogEntry[] };
   return body.data;
+}
+
+/** 게이트웨이 모델 목록을 api-gateway 서버 프록시(GET /models)에서 가져온다. */
+export async function fetchModels(signal?: AbortSignal): Promise<GatewayModel[]> {
+  const response = await fetch('/models', { signal });
+  if (!response.ok) throw new Error(`models failed (${response.status})`);
+  const body = (await response.json()) as { data?: GatewayModel[] } | GatewayModel[];
+  const data = Array.isArray(body) ? body : body.data;
+  if (!Array.isArray(data)) throw new Error('models response has no data list');
+  return data.filter(
+    (model): model is GatewayModel =>
+      typeof model === 'object' &&
+      model !== null &&
+      typeof (model as GatewayModel).id === 'string'
+  );
 }
 
 /** 잡 1개를 서버에서 실행하고 envelope의 output만 돌려준다. */

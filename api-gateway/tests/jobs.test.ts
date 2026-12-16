@@ -127,6 +127,35 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       return jsonResponse({ text: '전사 결과', language: 'ko' });
     }
 
+    if (parsed.pathname === '/v1/models') {
+      return jsonResponse({
+        object: 'list',
+        total: 2,
+        data: [
+          {
+            id: 'vendor/text-pro:free',
+            name: 'Text Pro (free)',
+            providerName: 'Vendor',
+            modality: 'text+image->text',
+            inputModalities: ['text', 'image'],
+            outputModalities: ['text'],
+            supportedEfforts: ['low', 'medium', 'high'],
+            defaultEffort: 'medium',
+            supportsReasoning: true,
+            supportsTools: true,
+            supportedParameters: ['reasoning', 'temperature', 'tools'],
+            contextLength: 128000,
+          },
+          {
+            id: 'vendor/img-gen:free',
+            name: 'Image Gen (free)',
+            modality: 'text->image',
+            supportedParameters: [],
+          },
+        ],
+      });
+    }
+
     if (parsed.pathname.startsWith('/rest/v1/')) {
       return jsonResponse([{ id: 1 }], 200, { 'content-range': '0-0/1' });
     }
@@ -171,7 +200,7 @@ describe('catalog and health', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { service: string; jobs: string[] };
     expect(body.service).toBe('api-gateway');
-    expect(body.jobs).toHaveLength(8);
+    expect(body.jobs).toHaveLength(9);
   });
 
   test('lists all jobs without exposing secrets', async () => {
@@ -179,7 +208,7 @@ describe('catalog and health', () => {
     const health = await app.handle(new Request('http://localhost/health'));
     expect(health.status).toBe(200);
     const healthBody = (await health.json()) as Record<string, unknown>;
-    expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 8 });
+    expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 9 });
 
     const response = await app.handle(new Request('http://localhost/jobs'));
     const body = (await response.json()) as { data: Array<{ id: string }> };
@@ -191,6 +220,7 @@ describe('catalog and health', () => {
       'llm.speech',
       'llm.speechModels',
       'llm.transcriptions',
+      'llm.models',
       'supabase.crud',
     ]);
   });
@@ -421,6 +451,61 @@ describe('execution guards', () => {
     const { app } = makeApp();
     expect((await execute(app, 'llm.unknown', {})).status).toBe(404);
     expect((await execute(app, 'llm.chatCompletions', {})).status).toBe(400);
+  });
+
+  test('GET /models proxies and normalizes the gateway model list without a token', async () => {
+    const { app, calls } = makeApp();
+    const response = await app.handle(new Request('http://localhost/models'));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      object: string;
+      total: number;
+      data: Array<Record<string, unknown>>;
+    };
+    expect(body.object).toBe('list');
+    expect(body.total).toBe(2);
+    expect(body.data[0]).toMatchObject({
+      id: 'vendor/text-pro:free',
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      supportsTools: true,
+      supportedEfforts: ['low', 'medium', 'high'],
+    });
+    // modality 문자열에서 유도한 이미지 생성 모델
+    expect(body.data[1]).toMatchObject({
+      id: 'vendor/img-gen:free',
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      isImageGenerationModel: true,
+      supportsTools: false,
+    });
+    expect(calls.some((call) => call.url === 'http://gateway.test/v1/models')).toBe(true);
+  });
+
+  test('llm.models job returns the normalized list as its output', async () => {
+    const { app } = makeApp();
+    const { status, body } = await execute(app, 'llm.models', { refresh: true });
+    expect(status).toBe(200);
+    const output = body.output as {
+      total: number;
+      data: Array<{ id: string; supportsTools?: boolean }>;
+    };
+    expect(output.total).toBe(2);
+    expect(output.data[0]?.id).toBe('vendor/text-pro:free');
+  });
+
+  test('chatCompletions accepts minimal/xhigh reasoning efforts from model metadata', async () => {
+    const { app, calls } = makeApp();
+    const { status } = await execute(app, 'llm.chatCompletions', {
+      prompt: 'hi',
+      reasoningEffort: 'xhigh',
+    });
+    expect(status).toBe(200);
+    const sent = JSON.parse(String((calls[0] as RecordedCall).init.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(sent.reasoning_effort).toBe('xhigh');
   });
 
   test('upstream failure maps to 502 UPSTREAM_ERROR', async () => {

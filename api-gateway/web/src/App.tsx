@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from 'react';
 import {
   Background,
@@ -20,7 +19,14 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import { ArrowRight, Loader2, Play, Plus, Save, Square, Trash2, Workflow } from 'lucide-react';
-import { describeExecuteError, executeJob, fetchCatalog, fetchHealth } from './api';
+import {
+  describeExecuteError,
+  executeJob,
+  fetchCatalog,
+  fetchHealth,
+  fetchModels,
+} from './api';
+import { JobConfigForm, ModelCatalogContext } from './components/JobConfigForm';
 import { JobNode } from './components/JobNode';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
@@ -33,21 +39,17 @@ import { cn } from './lib/utils';
 import type {
   FlowEdge,
   FlowNode,
+  GatewayModel,
   GraphEdge,
   JobCatalogEntry,
   RunStatus,
   SavedWorkflow,
-  SchemaProp,
   WorkflowGraph,
 } from './types';
 
 const TOKEN_KEY = 'api-gateway-secret';
 const SAVED_KEY = 'api-gateway-workflows-v1';
-const LONG_FIELDS = ['prompt', 'system', 'text', 'instructions', 'input'];
 const nodeTypes: NodeTypes = { jobNode: JobNode };
-
-const SELECT_CLASS =
-  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50';
 
 function makeId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`;
@@ -124,104 +126,6 @@ function loadSavedWorkflows(): SavedWorkflow[] {
   } catch {
     return [];
   }
-}
-
-function fieldKind(name: string, prop: SchemaProp): 'enum' | 'boolean' | 'number' | 'json' | 'long' | 'text' {
-  if (Array.isArray(prop.enum) && prop.enum.length > 0) return 'enum';
-  if (prop.type === 'boolean') return 'boolean';
-  if (prop.type === 'number' || prop.type === 'integer') return 'number';
-  if (prop.type === 'array' || prop.type === 'object') return 'json';
-  if (LONG_FIELDS.includes(name)) return 'long';
-  return 'text';
-}
-
-function SchemaField({
-  name,
-  prop,
-  required,
-  value,
-  onChange,
-}: {
-  name: string;
-  prop: SchemaProp;
-  required: boolean;
-  value: unknown;
-  onChange: (value: unknown) => void;
-}) {
-  const kind = fieldKind(name, prop);
-  const id = `field-${name}`;
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>
-        {name}
-        {required && <span className="text-destructive">*</span>}
-      </Label>
-      {prop.description && <p className="text-xs text-muted-foreground">{prop.description}</p>}
-      {kind === 'enum' && (
-        <select
-          id={id}
-          className={SELECT_CLASS}
-          value={value == null ? '' : String(value)}
-          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-        >
-          <option value="">선택 안 함</option>
-          {(prop.enum ?? []).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      )}
-      {kind === 'boolean' && (
-        <select
-          id={id}
-          className={SELECT_CLASS}
-          value={value === true ? 'true' : value === false ? 'false' : ''}
-          onChange={(e) =>
-            onChange(e.target.value === '' ? undefined : e.target.value === 'true')
-          }
-        >
-          <option value="">선택 안 함</option>
-          <option value="true">켜기</option>
-          <option value="false">끄기</option>
-        </select>
-      )}
-      {kind === 'number' && (
-        <Input
-          id={id}
-          type="number"
-          step={prop.type === 'integer' ? '1' : 'any'}
-          value={value == null ? '' : String(value)}
-          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-        />
-      )}
-      {kind === 'json' && (
-        <Textarea
-          id={id}
-          rows={4}
-          className="font-mono text-xs"
-          placeholder={prop.type === 'array' ? 'JSON 배열을 입력해요' : 'JSON 객체를 입력해요'}
-          value={typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value, null, 2)}
-          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-        />
-      )}
-      {kind === 'long' && (
-        <Textarea
-          id={id}
-          rows={4}
-          value={value == null ? '' : String(value)}
-          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-        />
-      )}
-      {kind === 'text' && (
-        <Input
-          id={id}
-          value={value == null ? '' : String(value)}
-          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-        />
-      )}
-    </div>
-  );
 }
 
 function GroupConfigEditor({
@@ -302,6 +206,8 @@ export default function App() {
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>([]);
   const [catalog, setCatalog] = useState<JobCatalogEntry[]>([]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [gatewayModels, setGatewayModels] = useState<GatewayModel[]>([]);
+  const [modelsStatus, setModelsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) ?? '');
   const [workflowName, setWorkflowName] = useState('새 워크플로');
@@ -355,6 +261,12 @@ export default function App() {
     fetchHealth()
       .then(() => setHealthOk(true))
       .catch(() => setHealthOk(false));
+    fetchModels()
+      .then((models) => {
+        setGatewayModels(models);
+        setModelsStatus('ready');
+      })
+      .catch(() => setModelsStatus('error'));
   }, [loadCatalog]);
 
   const handleTokenChange = (value: string) => {
@@ -433,6 +345,23 @@ export default function App() {
         prev.map((node) =>
           node.id === nodeId ? { ...node, data: { ...node.data, config } } : node
         )
+      );
+    },
+    [setNodes]
+  );
+
+  const patchNodeConfig = useCallback(
+    (nodeId: string, patch: Record<string, unknown>) => {
+      setNodes((prev) =>
+        prev.map((node) => {
+          if (node.id !== nodeId) return node;
+          const config = { ...node.data.config };
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === undefined) delete config[key];
+            else config[key] = value;
+          }
+          return { ...node, data: { ...node.data, config } };
+        })
       );
     },
     [setNodes]
@@ -587,9 +516,8 @@ export default function App() {
       ? catalogById.get(selectedNode.data.jobId ?? '')
       : undefined;
 
-  const onFormSubmit = (event: FormEvent) => event.preventDefault();
-
   return (
+    <ModelCatalogContext.Provider value={{ models: gatewayModels, status: modelsStatus }}>
     <div className="flex h-screen flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-3 border-b bg-card px-4 py-3">
         <div className="flex items-center gap-2">
@@ -825,28 +753,16 @@ export default function App() {
                     onChange={(config) => updateNodeConfig(selectedNode.id, config)}
                   />
                 ) : selectedCatalog ? (
-                  <form onSubmit={onFormSubmit} className="space-y-4">
-                    {Object.entries(selectedCatalog.inputSchema.properties ?? {}).map(
-                      ([name, prop]) => (
-                        <SchemaField
-                          key={name}
-                          name={name}
-                          prop={prop}
-                          required={(selectedCatalog.inputSchema.required ?? []).includes(name)}
-                          value={selectedNode.data.config[name]}
-                          onChange={(value) => {
-                            const next = { ...selectedNode.data.config };
-                            if (value === undefined) delete next[name];
-                            else next[name] = value;
-                            updateNodeConfig(selectedNode.id, next);
-                          }}
-                        />
-                      )
-                    )}
-                    {Object.keys(selectedCatalog.inputSchema.properties ?? {}).length === 0 && (
-                      <p className="text-sm text-muted-foreground">입력 항목이 없는 잡이에요.</p>
-                    )}
-                  </form>
+                  <JobConfigForm
+                    jobId={selectedNode.data.jobId}
+                    inputSchema={selectedCatalog.inputSchema}
+                    config={selectedNode.data.config}
+                    onFieldChange={(name, value) =>
+                      patchNodeConfig(selectedNode.id, { [name]: value })
+                    }
+                    onPatch={(patch) => patchNodeConfig(selectedNode.id, patch)}
+                    variant="panel"
+                  />
                 ) : (
                   <p className="text-sm text-muted-foreground">잡 목록에서 이 잡을 찾을 수 없어요.</p>
                 )}
@@ -970,5 +886,6 @@ export default function App() {
         </aside>
       </div>
     </div>
+    </ModelCatalogContext.Provider>
   );
 }

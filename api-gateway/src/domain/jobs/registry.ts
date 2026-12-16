@@ -1,6 +1,7 @@
 import type { ApiGatewayEnv } from '../../config/env.ts';
 import { GatewayClient } from '../clients/GatewayClient.ts';
 import { SupabaseClient } from '../clients/SupabaseClient.ts';
+import { type GatewayModel, normalizeGatewayModels } from '../modelCatalog.ts';
 import type { JobDefinition } from '../types.ts';
 import { type JobCatalogEntry, toCatalogEntry } from '../types.ts';
 import { createLlmJobs } from './llmJobs.ts';
@@ -13,9 +14,18 @@ export interface RegistryDeps {
 
 export class JobRegistry {
   private readonly jobs = new Map<string, JobDefinition>();
+  private readonly gateway: GatewayClient | undefined;
 
-  constructor(jobs: JobDefinition[]) {
+  constructor(jobs: JobDefinition[], gateway?: GatewayClient) {
     for (const job of jobs) this.jobs.set(job.id, job);
+    this.gateway = gateway;
+  }
+
+  /** 업스트림 게이트웨이 모델 목록(GET /v1/models)을 정규화해 반환한다. */
+  async listModels(signal?: AbortSignal): Promise<GatewayModel[]> {
+    if (!this.gateway) return [];
+    const raw = await this.gateway.getJson('/v1/models', {}, signal);
+    return normalizeGatewayModels(raw);
   }
 
   get(id: string): JobDefinition | undefined {
@@ -43,8 +53,8 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
     fetchImpl,
   });
   const supabase = new SupabaseClient({ fetchImpl });
-  return new JobRegistry([
-    ...createLlmJobs(gateway, fetchImpl),
-    createSupabaseJob(supabase, deps.env),
-  ]);
+  return new JobRegistry(
+    [...createLlmJobs(gateway, fetchImpl), createSupabaseJob(supabase, deps.env)],
+    gateway
+  );
 }

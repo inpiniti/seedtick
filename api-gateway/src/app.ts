@@ -3,6 +3,7 @@ import { type ApiGatewayEnv, loadEnv } from './config/env.ts';
 import { createJobRegistry } from './domain/jobs/registry.ts';
 import { createHealthRoute } from './routes/health.ts';
 import { createJobsRoute } from './routes/jobs.ts';
+import { createModelsRoute } from './routes/models.ts';
 import { DEFAULT_WEB_DIST_DIR, createUiRoute } from './routes/ui.ts';
 
 export interface CreateAppOptions {
@@ -27,6 +28,7 @@ export function createApp(options: CreateAppOptions = {}) {
     })
     .use(createHealthRoute(env, registry))
     .use(createJobsRoute(env, registry))
+    .use(createModelsRoute(registry))
     .use(
       createUiRoute(
         options.webDistDir ?? DEFAULT_WEB_DIST_DIR,
