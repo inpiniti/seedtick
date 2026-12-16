@@ -10,6 +10,7 @@ After modifying code in any service, run its verification commands yourself and 
 | :--- | :--- | :--- |
 | `reportist-admin/` | Next.js 16, React 19, TS, Vitest | `npm run typecheck && npm test` (+ `npx eslint <changed-files>`) |
 | `reportist-ai-gateway/` | Bun, Elysia, TS, Biome | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
+| `api-gateway/` | Bun, Elysia, TS, Biome (HF Space Docker, 잡 실행 서버) | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `reportist-analyzer/` | Python 3.11+, FastAPI, pytest, Ruff | `pytest -q` (+ `ruff check <changed-files>`) |
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |

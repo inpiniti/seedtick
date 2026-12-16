@@ -1,0 +1,30 @@
+import { Elysia } from 'elysia';
+import { type ApiGatewayEnv, loadEnv } from './config/env.ts';
+import { createJobRegistry } from './domain/jobs/registry.ts';
+import { createHealthRoute } from './routes/health.ts';
+import { createJobsRoute } from './routes/jobs.ts';
+
+export interface CreateAppOptions {
+  env?: ApiGatewayEnv;
+  fetchImpl?: typeof fetch;
+}
+
+export function createApp(options: CreateAppOptions = {}) {
+  const env = options.env ?? loadEnv();
+  const registry = createJobRegistry({ env, fetchImpl: options.fetchImpl });
+  return new Elysia()
+    .onRequest(({ set }) => {
+      set.headers['access-control-allow-origin'] = '*';
+      set.headers['access-control-allow-methods'] = 'GET, POST, OPTIONS';
+      set.headers['access-control-max-age'] = '600';
+      set.headers['access-control-allow-headers'] = 'Content-Type, Authorization';
+    })
+    .options('/*', ({ set }) => {
+      set.status = 204;
+      return '';
+    })
+    .use(createHealthRoute(env, registry))
+    .use(createJobsRoute(env, registry));
+}
+
+export const app = createApp();

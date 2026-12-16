@@ -1,0 +1,109 @@
+---
+title: Reportist API Gateway
+emoji: 🧩
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+# Reportist API Gateway
+
+Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래핑해 실행하는 서버입니다.
+모든 잡은 동일한 계약(`{ id, inputSchema, outputSchema, run(input) }`)을 따르며,
+`GET /jobs` 카탈로그의 스키마만으로 호출하거나 이후 워크플로 UI(React Flow)에서 연결할 수 있습니다.
+
+## 실행 API
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/health` | 상태 확인 (공개) |
+| GET | `/jobs` | 잡 카탈로그 (공개, 시크릿 미포함) |
+| GET | `/jobs/:jobId` | 잡 1개 상세 스키마 |
+| POST | `/jobs/:jobId/execute` | 잡 실행 `{ "input": { ... } }` |
+| POST | `/jobs/execute` | 잡 실행 `{ "jobId": "...", "input": { ... } }` |
+
+실행 엔드포인트는 `Authorization: Bearer <API_GATEWAY_SECRET>` 인증이 필요합니다.
+`NODE_ENV=production`에서 시크릿이 없으면 503으로 차단됩니다 (로컬 개발에서만 무인증 허용).
+
+## 잡 목록
+
+| 잡 ID | 업스트림 | 핵심 입력 |
+|---|---|---|
+| `llm.chatCompletions` | `POST /v1/chat/completions` | `prompt`/`messages`, `system`, `model`, `reasoningEffort`, `stream`, `tools`, 이미지 첨부(`imageUrl`/`imageBase64`/`images`) |
+| `llm.messages` | `POST /v1/messages` | Anthropic `messages`, `system`, `model`, `maxTokens`, `tools`, `stream` |
+| `llm.imageGenerations` | `POST /v1/images/generations` | `prompt`, `model`, `n`, `aspectRatio`/`size`, `responseFormat` |
+| `llm.imagesLegacy` | `POST /v1/images` | 위와 동일, 응답은 data URL |
+| `llm.speech` | `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `responseFormat`, `speed` |
+| `llm.speechModels` | `GET /v1/audio/speech/models` | `model` |
+| `llm.transcriptions` | `POST /v1/audio/transcriptions` | `fileBase64` 또는 `fileUrl`, `language`, `responseFormat` |
+| `supabase.crud` | PostgREST `/rest/v1/:table` | `operation`(select/insert/upsert/update/delete), `table`, `rows`/`values`, `filters` |
+
+입력 필드는 camelCase가 기본이고 snake_case 별칭(`max_tokens`, `reasoning_effort` 등)도 받습니다.
+
+### 출력 규약
+
+- `llm.chatCompletions`: `{ text, model, finishReason, message, usage?, raw }`로 정규화합니다.
+  `stream: true`면 SSE를 끝까지 읽어 합산한 `{ streamed: true, text, toolCalls?, finishReason, chunkCount }`를 반환합니다
+  (워크플로 하위 노드가 최종 텍스트를 받기 위한 기본값).
+- `llm.messages`: 텍스트 블록을 합친 `text`와 원본을 함께 반환합니다. 스트림도 합산합니다.
+- `llm.speech`: 바이너리 음성은 `{ audioBase64, mimeType, format, bytes }`로 반환합니다.
+  `outputDelivery: "url"` 등 JSON 응답이면 `{ url?, raw }`입니다.
+- `llm.transcriptions`: JSON이면 `{ text, raw }`, `text`/`srt`/`vtt` 형식이면 본문을 `text`로 반환합니다.
+  파일은 base64(최대 32MB) 또는 공개 URL(`fileUrl`)로 받으며, 사설망(localhost 등) URL은 SSRF 방지로 거부합니다.
+- `supabase.crud`: `{ operation, table, status, count?, data }`를 반환합니다.
+  `filters`는 동등(eq) 조건이며 `null`은 `is.null`입니다.
+
+### Supabase 접속 정보
+
+`url`/`key`를 잡 입력에 넣으면 그 프로젝트를 사용하고, 없으면 서버 환경변수
+`SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`를 사용합니다.
+입력이 우선이라는 뜻은 호출자가 자격증명을 직접 전달할 수 있다는 것이므로,
+저장되는 워크플로에서는 env 기본값을 쓰는 것을 권장하며 입력한 키는 응답에 되돌리지 않습니다.
+
+## 사용 예
+
+```bash
+curl -s -X POST https://<api-gateway>/jobs/llm.chatCompletions/execute \
+  -H "Authorization: Bearer $API_GATEWAY_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d '{"input":{"prompt":"이 사진 설명해줘","imageBase64":"<base64>","model":"<model>","reasoningEffort":"high","stream":true}}'
+
+curl -s -X POST https://<api-gateway>/jobs/supabase.crud/execute \
+  -H "Authorization: Bearer $API_GATEWAY_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d '{"input":{"operation":"upsert","table":"tickers","rows":[{"ticker":"NVDA"}],"onConflict":"ticker"}}'
+```
+
+## 환경 변수
+
+`.env.example` 참고. HF Spaces Secrets에 `API_GATEWAY_SECRET`,
+`REPORTIST_AI_GATEWAY_SECRET`(또는 `GATEWAY_SECRET`), 필요 시 `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`를 설정합니다.
+
+## 개발 / 검증
+
+```bash
+bun install
+bun run dev        # http://localhost:7860
+bun run typecheck && bun test
+bunx biome check ./src ./tests
+```
+
+## 배포 (Hugging Face Space)
+
+대상 Space: `younginpiniti/api-gateway` (Docker SDK, 포트 7860).
+이 폴더의 내용(`Dockerfile`, `src/`, `package.json`, `bun.lock`, 이 README)을
+Space 저장소 루트에 push하면 배포됩니다. 이 폴더를 seedtick `main`에 push하는 것만으로는
+HF Space에 자동 배포되지 않습니다 (별도 HF 저장소).
+
+## 로드맵
+
+1. **그룹 잡 실행기**: 그래프(nodes/edges/매핑)를 저장하고 노드별 재시도/취소/이력을 남기는
+   `workflows`/`runs` API와 React Flow 에디터 연결.
+2. **reportist-video 위임**: 현재 video 화면이 게이트웨이를 직접 호출하는 잡다한 로직
+   (모델 선택, 프롬프트 조립, 크롭 사진 첨부, 스트리밍 파싱, TTS/자막 변환)을
+   이 서버의 잡/그룹 잡으로 옮기고, 화면은 크롭한 사진(`imageBase64`)만 던지는 형태로 단순화.
+3. **analyzer 래핑 잡**: screener/datapack/report 단계와 stock·swing 도구를 잡으로 등록해
+   동일한 계약으로 연결.
