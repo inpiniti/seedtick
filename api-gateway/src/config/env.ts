@@ -1,6 +1,8 @@
 export interface ApiGatewayEnv {
   port: number;
   nodeEnv: string;
+  /** NODE_ENV=production 이거나 HF Space(SPACE_ID 자동 주입)면 true */
+  isProduction: boolean;
   /** 본 서비스 실행 엔드포인트 인증 시크릿 (API_GATEWAY_SECRET) */
   apiGatewaySecret: string;
   /** Reportist AI Gateway 루트 URL (/v1 미포함) */
@@ -16,9 +18,11 @@ export const DEFAULT_UPSTREAM_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): ApiGatewayEnv {
   const parsedPort = source.PORT ? Number.parseInt(source.PORT, 10) : 7860;
+  const nodeEnv = source.NODE_ENV?.trim() ?? '';
   return {
     port: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 7860,
-    nodeEnv: source.NODE_ENV?.trim() ?? '',
+    nodeEnv,
+    isProduction: nodeEnv === 'production' || Boolean(source.SPACE_ID?.trim()),
     apiGatewaySecret: source.API_GATEWAY_SECRET?.trim() ?? '',
     upstreamGatewayUrl:
       source.REPORTIST_AI_GATEWAY_URL?.trim().replace(/\/+$/, '') || DEFAULT_UPSTREAM_GATEWAY_URL,

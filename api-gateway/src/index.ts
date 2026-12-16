@@ -1,7 +1,7 @@
 import { app } from './app.ts';
 import { env } from './config/env.ts';
 
-if (!env.apiGatewaySecret && env.nodeEnv === 'production') {
+if (!env.apiGatewaySecret && env.isProduction) {
   console.warn('[api-gateway] API_GATEWAY_SECRET is not set; execute endpoints will return 503');
 }
 if (!env.upstreamGatewaySecret) {

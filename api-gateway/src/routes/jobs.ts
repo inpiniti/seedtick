@@ -17,7 +17,7 @@ function extractInput(body: unknown): Record<string, unknown> {
 
 function isAuthorized(headers: Record<string, string | undefined>, env: ApiGatewayEnv): boolean {
   if (!env.apiGatewaySecret) {
-    return env.nodeEnv !== 'production';
+    return !env.isProduction;
   }
   const authorization = headers.authorization ?? '';
   const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
@@ -42,7 +42,7 @@ export function createJobsRoute(env: ApiGatewayEnv, registry: JobRegistry) {
     headers: Record<string, string | undefined>,
     signal?: AbortSignal
   ) => {
-    if (!env.apiGatewaySecret && env.nodeEnv === 'production') {
+    if (!env.apiGatewaySecret && env.isProduction) {
       throw JobError.configMissing('API_GATEWAY_SECRET is required in production');
     }
     if (!isAuthorized(headers, env)) {

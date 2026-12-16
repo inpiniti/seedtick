@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { createApp } from '../src/app.ts';
-import type { ApiGatewayEnv } from '../src/config/env.ts';
+import { type ApiGatewayEnv, loadEnv } from '../src/config/env.ts';
 
 const testEnv: ApiGatewayEnv = {
   port: 7860,
   nodeEnv: 'test',
+  isProduction: false,
   apiGatewaySecret: 'test-secret',
   upstreamGatewayUrl: 'http://gateway.test',
   upstreamGatewaySecret: 'upstream-secret',
@@ -380,6 +381,22 @@ describe('supabase.crud', () => {
 });
 
 describe('execution guards', () => {
+  test('HF Space environment (SPACE_ID) counts as production', () => {
+    expect(loadEnv({ SPACE_ID: 'younginpiniti/api-gateway' }).isProduction).toBe(true);
+    expect(loadEnv({ NODE_ENV: 'production' }).isProduction).toBe(true);
+    expect(loadEnv({}).isProduction).toBe(false);
+  });
+
+  test('production without secret blocks execute with 503', async () => {
+    const app = createApp({
+      env: { ...testEnv, isProduction: true, apiGatewaySecret: '' },
+      fetchImpl: createFakeFetch([]),
+    });
+    const { status, body } = await execute(app, 'llm.chatCompletions', { prompt: 'hi' });
+    expect(status).toBe(503);
+    expect((body.error as Record<string, unknown>).code).toBe('CONFIG_MISSING');
+  });
+
   test('execute requires the configured secret', async () => {
     const { app } = makeApp();
     const { status, body } = await execute(app, 'llm.chatCompletions', { prompt: 'hi' }, null);
