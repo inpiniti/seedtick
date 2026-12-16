@@ -329,6 +329,8 @@ export function JobConfigForm({
   const required = inputSchema.required ?? [];
   const isCompact = variant === 'node';
   const compactClass = isCompact ? 'h-8 text-xs' : undefined;
+  // 노드 안 긴 글 입력칸은 줌아웃해도 읽히도록 키우지 않고 글자 크기만 확보한다.
+  const textareaClass = isCompact ? 'text-sm leading-5' : undefined;
 
   const currentModelId = typeof config.model === 'string' ? config.model : undefined;
   const selectedModel = currentModelId
@@ -407,7 +409,7 @@ export function JobConfigForm({
         <div className="space-y-1.5">
           <Textarea
             rows={isCompact ? 2 : 3}
-            className={cn('font-mono', compactClass)}
+            className={cn('font-mono', textareaClass)}
             placeholder="JSON 배열 (tools 정의)"
             value={jsonText(value)}
             onChange={(e) => onFieldChange(name, e.target.value === '' ? undefined : e.target.value)}
@@ -489,7 +491,7 @@ export function JobConfigForm({
       control = (
         <Textarea
           rows={isCompact ? 2 : 3}
-          className={cn('font-mono', compactClass)}
+          className={cn('font-mono', textareaClass)}
           placeholder={prop.type === 'array' ? 'JSON 배열' : 'JSON 객체'}
           value={jsonText(value)}
           onChange={(e) => onFieldChange(name, e.target.value === '' ? undefined : e.target.value)}
@@ -499,7 +501,7 @@ export function JobConfigForm({
       control = (
         <Textarea
           rows={isCompact ? 2 : 4}
-          className={compactClass}
+          className={textareaClass}
           value={value == null ? '' : String(value)}
           onChange={(e) => onFieldChange(name, e.target.value === '' ? undefined : e.target.value)}
         />
