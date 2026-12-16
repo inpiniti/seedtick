@@ -125,7 +125,7 @@ def simulate_round(model: ModelBundle, frame: pd.DataFrame, start_idx: int) -> d
                 result["entry_idx"] = int(idx)
                 continue
             # 서버 정책과 동일: 오래 기다려도 신호가 약하면 일찍 패스한다.
-            if idx - start_idx >= 60 and prob < 0.45:
+            if idx - start_idx >= 5 and prob < 0.45:
                 return result
             continue
         held = idx - entry_idx

@@ -123,9 +123,9 @@ def ensure_available() -> AiModelBundle:
     return load_bundle()
 
 
-PASS_AFTER_BARS = 60  # 이만큼 기다려도 신호가 없으면 기회비용을 줄이기 위해 패스
+PASS_AFTER_BARS = 5  # 판단 창: 5봉 안에 신호가 없으면 패스하고 다음 라운드로 넘어간다
 PASS_PROB_THRESHOLD = 0.45
-PASS_FORCE_AFTER_BARS = 100
+PASS_FORCE_AFTER_BARS = 5
 
 
 def policy_action(
