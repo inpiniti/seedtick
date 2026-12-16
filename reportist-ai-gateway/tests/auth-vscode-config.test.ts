@@ -2,6 +2,7 @@
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { app } from '../src/app.ts';
 import { modelService } from '../src/domain/models/ModelService.ts';
+import { requestLogService } from '../src/domain/request-log/RequestLogService.ts';
 import { authHeader } from './test-auth.ts';
 
 const FIXTURE = [
@@ -88,6 +89,25 @@ describe('전역 인증 미들웨어', () => {
     expect(response.status).toBe(401);
     const json = (await response.json()) as { error: { code: string } };
     expect(json.error.code).toBe('INVALID_TOKEN');
+  });
+
+  it('인증 실패(401)도 요청 로그에 남는다', async () => {
+    await app.handle(
+      new Request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'x', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+    );
+    const entry = requestLogService
+      .listRecent(10)
+      .find(
+        (e) => e.source === 'auth' && e.httpStatus === 401 && e.modelId === '/v1/chat/completions'
+      );
+    expect(entry).toBeDefined();
+    expect(entry?.provider).toBe('gateway-auth');
+    expect(entry?.modelId).toBe('/v1/chat/completions');
+    expect(entry?.status).toBe('failure');
   });
 
   it('올바른 게이트웨이 시크릿은 통과한다', async () => {
