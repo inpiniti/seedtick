@@ -1,12 +1,16 @@
 """AI 플레이어 — 오프라인 학습 모델(scripts/timing_model)로 타이밍 드릴을 플레이한다.
 
-모델 산출물(pickle)은 용량 때문에 git에 올리지 않으며 환경변수 TIMING_MODEL_PATH로 찾는다.
-기본 경로는 reportist-analyzer/data/timing_model/model/timing_lgbm.pkl 이고,
+기본 로딩은 LightGBM 네이티브 부스터 파일(clf_model.txt/reg_model.txt + model_meta.json)이다.
+pickle(sklearn 래퍼)은 버전이 바뀌면 깨지기 쉬워 로컬 폴백으로만 쓴다.
+모델 위치: 환경변수 TIMING_MODEL_DIR(폴더) 또는 TIMING_MODEL_PATH(폴더/파일) 우선,
+기본값은 reportist-analyzer/data/timing_model/model 이다.
+네이티브 파일 3종은 배포(HF Space rsync)에 포함되도록 git에 커밋해 둔다.
 없거나 의존성(pandas/lightgbm)이 없으면 AiModelUnavailableError(503)로 우아하게 실패한다.
 프론트/브라우저에서는 모델을 실행하지 않고, 서버가 보이는 봉만으로 판단해 결정한다.
 """
 from __future__ import annotations
 
+import json
 import os
 import pickle
 import sys
@@ -17,7 +21,8 @@ from app.domains.timing.errors import AiModelUnavailableError
 
 ANALYZER_ROOT = Path(__file__).resolve().parents[3]
 _FEATURES_DIR = ANALYZER_ROOT / "scripts" / "timing_model"
-DEFAULT_MODEL_PATH = ANALYZER_ROOT / "data" / "timing_model" / "model" / "timing_lgbm.pkl"
+DEFAULT_MODEL_DIR = ANALYZER_ROOT / "data" / "timing_model" / "model"
+DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "timing_lgbm.pkl"
 
 SELL_PROB_THRESHOLD = 0.42
 SELL_EXPECTED_RET_THRESHOLD = -0.02
@@ -32,6 +37,8 @@ class AiModelBundle:
     regressor: object
     feature_columns: list[str]
     buy_prob_threshold: float
+    booster_clf: object | None = None
+    booster_reg: object | None = None
 
 
 _bundle: AiModelBundle | None = None
@@ -43,23 +50,57 @@ def model_path() -> Path:
     return Path(override) if override else DEFAULT_MODEL_PATH
 
 
+def model_dir() -> Path:
+    dir_override = os.environ.get("TIMING_MODEL_DIR", "").strip()
+    if dir_override:
+        return Path(dir_override)
+    path_override = os.environ.get("TIMING_MODEL_PATH", "").strip()
+    if path_override:
+        return Path(path_override).parent
+    return DEFAULT_MODEL_DIR
+
+
 def reset_cache_for_tests() -> None:
     global _bundle
     _bundle = None
     _score_cache.clear()
 
 
+def _load_native_bundle(directory: Path) -> AiModelBundle | None:
+    clf_path = directory / "clf_model.txt"
+    reg_path = directory / "reg_model.txt"
+    meta_path = directory / "model_meta.json"
+    if not (clf_path.exists() and reg_path.exists() and meta_path.exists()):
+        return None
+    import lightgbm as lgb
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    return AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=list(meta["feature_columns"]),
+        buy_prob_threshold=float(meta.get("buy_prob_threshold", 0.52)),
+        booster_clf=lgb.Booster(model_file=str(clf_path)),
+        booster_reg=lgb.Booster(model_file=str(reg_path)),
+    )
+
+
 def load_bundle() -> AiModelBundle:
     global _bundle
     if _bundle is not None:
         return _bundle
-    path = model_path()
-    if not path.exists():
-        raise AiModelUnavailableError()
     try:
-        import lightgbm  # noqa: F401  (pickle 언패킹에 필요)
+        import lightgbm  # noqa: F401  (네이티브/피클 로딩 공통)
         import pandas  # noqa: F401
 
+        native = _load_native_bundle(model_dir())
+        if native is not None:
+            _bundle = native
+            return _bundle
+
+        path = model_path()
+        if not path.exists():
+            raise AiModelUnavailableError()
         with path.open("rb") as fh:
             artifact = pickle.load(fh)
         _bundle = AiModelBundle(
@@ -112,6 +153,18 @@ def _import_build_features():
     return build_features
 
 
+def _predict_scores(bundle: AiModelBundle, row) -> tuple[float, float]:
+    """네이티브 부스터가 있으면 numpy 배열로, 없으면 sklearn 래퍼(DataFrame)로 예측한다."""
+    if bundle.booster_clf is not None and bundle.booster_reg is not None:
+        x = row[bundle.feature_columns].to_numpy(dtype=float)
+        prob = float(bundle.booster_clf.predict(x)[0])  # type: ignore[attr-defined]
+        expected = float(bundle.booster_reg.predict(x)[0])  # type: ignore[attr-defined]
+        return prob, expected
+    prob = float(bundle.classifier.predict_proba(row)[0, 1])  # type: ignore[attr-defined]
+    expected = float(bundle.regressor.predict(row)[0])  # type: ignore[attr-defined]
+    return prob, expected
+
+
 def scores_for_bars(bars: list, cache_key: str) -> tuple[float, float]:
     """보이는 봉 전체로 마지막 봉 기준 (20일 플러스 확률, 기대 순수익률)을 반환한다.
 
@@ -141,8 +194,7 @@ def scores_for_bars(bars: list, cache_key: str) -> tuple[float, float]:
     if feat.empty:
         raise AiModelUnavailableError()
     row = feat.iloc[[-1]].reindex(columns=bundle.feature_columns, fill_value=float("nan"))
-    prob = float(bundle.classifier.predict_proba(row)[0, 1])  # type: ignore[attr-defined]
-    expected = float(bundle.regressor.predict(row)[0])  # type: ignore[attr-defined]
+    prob, expected = _predict_scores(bundle, row)
     if len(_score_cache) > 64:
         _score_cache.clear()
     _score_cache[cache_key] = (len(bars), prob, expected)

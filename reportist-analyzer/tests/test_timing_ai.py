@@ -21,6 +21,31 @@ def test_policy_buy_wait_sell():
     assert ai_player.policy_action(0.6, 0.03, holding=True, pnl_pct=2.0, held_bars=60) == "SELL"
 
 
+def test_predict_scores_uses_native_boosters():
+    import pandas as pd
+
+    class FakeBooster:
+        def __init__(self, value):
+            self.value = value
+            self.seen_shape = None
+
+        def predict(self, x):
+            self.seen_shape = x.shape
+            return x[:, 0] * 0 + self.value
+
+    bundle = ai_player.AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=["a", "b"],
+        buy_prob_threshold=0.52,
+        booster_clf=FakeBooster(0.7),
+        booster_reg=FakeBooster(-0.01),
+    )
+    prob, exp = ai_player._predict_scores(bundle, pd.DataFrame({"a": [1.0], "b": [2.0]}))
+    assert prob == 0.7
+    assert exp == -0.01
+
+
 def test_model_unavailable_without_pickle(monkeypatch):
     ai_player.reset_cache_for_tests()
     monkeypatch.setenv("TIMING_MODEL_PATH", "Z:/nonexistent/timing_lgbm.pkl")

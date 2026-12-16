@@ -130,6 +130,22 @@ def main() -> int:
     }
     with (model_dir / "timing_lgbm.pkl").open("wb") as fh:
         pickle.dump(artifact, fh)
+    # 배포용 네이티브 부스터 파일: pickle은 sklearn/lightgbm 버전이 바뀌면 깨지기 쉬워
+    # HF 서버(app/domains/timing/ai_player.py)는 이쪽을 우선 로드한다.
+    clf.booster_.save_model(model_dir / "clf_model.txt")
+    reg.booster_.save_model(model_dir / "reg_model.txt")
+    (model_dir / "model_meta.json").write_text(
+        json.dumps(
+            {
+                "feature_columns": feature_cols,
+                "buy_prob_threshold": max(threshold, 0.52),
+                "metrics": metrics,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     (model_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(metrics, indent=2, ensure_ascii=False))
     print(f"모델 저장: {model_dir / 'timing_lgbm.pkl'}")

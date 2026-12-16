@@ -33,7 +33,13 @@ htmlcov/
 .ruff_cache/
 
 # Timing model data/model artifacts (대용량, 로컬 전용)
-data/timing_model/
+# 단, 배포용 네이티브 부스터 3종만 커밋한다 (HF Space rsync로 서버에 올라간다).
+data/timing_model/*
+!data/timing_model/model/
+data/timing_model/model/*
+!data/timing_model/model/clf_model.txt
+!data/timing_model/model/reg_model.txt
+!data/timing_model/model/model_meta.json
 
 # Token caches
 .*_token_cache*.json
