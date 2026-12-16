@@ -1652,9 +1652,10 @@ class TimingService:
             holding=holding,
             pnl_pct=pnl_pct,
             held_bars=held_bars,
+            elapsed_bars=state.cursor - state.decision_idx,
             buy_prob_threshold=bundle.buy_prob_threshold,
         )
-        if action in ("BUY", "SELL"):
+        if action in ("BUY", "SELL", "PASS"):
             resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
             return self._attach_ai(resp, action, prob, exp_ret)
         return self._attach_ai(self._response(state, catchup), "WAIT", prob, exp_ret)

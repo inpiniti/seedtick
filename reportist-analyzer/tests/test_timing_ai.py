@@ -12,8 +12,13 @@ from app.domains.timing.service import RoundState, TimingService
 
 def test_policy_buy_wait_sell():
     assert ai_player.policy_action(0.6, 0.03, holding=False) == "BUY"
-    assert ai_player.policy_action(0.6, -0.01, holding=False) == "WAIT"
+    # 검증 규칙(확률 상위 20%)과 동일하게 확률만으로 매수한다. 기대값 음수여도 확률이 높으면 매수.
+    assert ai_player.policy_action(0.6, -0.01, holding=False) == "BUY"
     assert ai_player.policy_action(0.4, 0.03, holding=False) == "WAIT"
+    # 오래 기다렸는데 신호가 약하면 패스한다. 창 끝부분은 확률과 무관하게 패스.
+    assert ai_player.policy_action(0.4, 0.03, holding=False, elapsed_bars=60) == "PASS"
+    assert ai_player.policy_action(0.47, 0.03, holding=False, elapsed_bars=100) == "PASS"
+    assert ai_player.policy_action(0.5, 0.03, holding=False, elapsed_bars=100) == "BUY"
     assert ai_player.policy_action(0.6, 0.03, holding=True, pnl_pct=2.0, held_bars=10) == "WAIT"
     assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0) == "SELL"
     assert ai_player.policy_action(0.6, 0.03, holding=True, pnl_pct=-9.0) == "SELL"

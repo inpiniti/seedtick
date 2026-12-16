@@ -32,7 +32,7 @@
     "seg_speed_accel",
     "signed_run_days"
   ],
-  "buy_prob_threshold": 0.52,
+  "buy_prob_threshold": 0.4755,
   "metrics": {
     "train_rows": 7166829,
     "test_rows": 4571971,

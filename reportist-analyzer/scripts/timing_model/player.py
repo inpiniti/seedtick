@@ -79,7 +79,7 @@ def predict_action(model: ModelBundle, bars: pd.DataFrame | list[dict], holding:
     if holding:
         action = "sell" if prob < 0.42 or exp_ret < -0.02 else "hold"
     else:
-        action = "buy" if prob >= model.buy_prob_threshold and exp_ret > 0 else "pass"
+        action = "buy" if prob >= model.buy_prob_threshold else "pass"
     return {"action": action, "prob_profit_20d": prob, "expected_ret_20d_net": exp_ret}
 
 
@@ -119,10 +119,14 @@ def simulate_round(model: ModelBundle, frame: pd.DataFrame, start_idx: int) -> d
             break
         prob, exp_ret = _scores_at(model, feat.iloc[[idx]])
         if entry_idx is None:
-            if prob >= model.buy_prob_threshold and exp_ret > 0:
+            if prob >= model.buy_prob_threshold:
                 entry_idx = idx
                 entry_price = closes[idx] * (1.0 + SLIPPAGE)
                 result["entry_idx"] = int(idx)
+                continue
+            # 서버 정책과 동일: 오래 기다려도 신호가 약하면 일찍 패스한다.
+            if idx - start_idx >= 60 and prob < 0.45:
+                return result
             continue
         held = idx - entry_idx
         pnl_pct = (closes[idx] / entry_price - 1.0) * 100.0

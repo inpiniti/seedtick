@@ -126,7 +126,7 @@ def main() -> int:
         "regressor": reg,
         "feature_columns": feature_cols,
         "metrics": metrics,
-        "buy_prob_threshold": max(threshold, 0.52),
+        "buy_prob_threshold": threshold,
     }
     with (model_dir / "timing_lgbm.pkl").open("wb") as fh:
         pickle.dump(artifact, fh)
@@ -138,7 +138,7 @@ def main() -> int:
         json.dumps(
             {
                 "feature_columns": feature_cols,
-                "buy_prob_threshold": max(threshold, 0.52),
+                "buy_prob_threshold": threshold,
                 "metrics": metrics,
             },
             indent=2,

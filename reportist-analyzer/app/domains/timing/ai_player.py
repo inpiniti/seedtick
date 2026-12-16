@@ -123,6 +123,11 @@ def ensure_available() -> AiModelBundle:
     return load_bundle()
 
 
+PASS_AFTER_BARS = 60  # 이만큼 기다려도 신호가 없으면 기회비용을 줄이기 위해 패스
+PASS_PROB_THRESHOLD = 0.45
+PASS_FORCE_AFTER_BARS = 100
+
+
 def policy_action(
     prob: float,
     expected_ret: float,
@@ -130,9 +135,14 @@ def policy_action(
     holding: bool,
     pnl_pct: float | None = None,
     held_bars: int = 0,
-    buy_prob_threshold: float = 0.52,
+    elapsed_bars: int = 0,
+    buy_prob_threshold: float = 0.4755,
 ) -> str:
-    """모델 점수 + 고정 규칙으로 BUY/SELL/WAIT를 정한다 (순수 함수, 단위 테스트 대상)."""
+    """모델 점수 + 고정 규칙으로 BUY/SELL/PASS/WAIT를 정한다 (순수 함수, 단위 테스트 대상).
+
+    매수 조건은 검증 때 쓴 확률 상위 20% 규칙과 동일하게 확률만으로 정한다.
+    회귀 기대값 동시조건은 분류기와 신호가 어긋나는 봉에서 매수를 과도하게 막았다.
+    """
     if holding:
         if (
             prob < SELL_PROB_THRESHOLD
@@ -143,8 +153,12 @@ def policy_action(
         ):
             return "SELL"
         return "WAIT"
-    if prob >= buy_prob_threshold and expected_ret > 0:
+    if prob >= buy_prob_threshold:
         return "BUY"
+    if elapsed_bars >= PASS_FORCE_AFTER_BARS:
+        return "PASS"
+    if elapsed_bars >= PASS_AFTER_BARS and prob < PASS_PROB_THRESHOLD:
+        return "PASS"
     return "WAIT"
 
 
