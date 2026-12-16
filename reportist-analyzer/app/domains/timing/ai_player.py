@@ -11,6 +11,7 @@ pickle(sklearn 래퍼)은 버전이 바뀌면 깨지기 쉬워 로컬 폴백으�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pickle
 import sys
@@ -112,6 +113,8 @@ def load_bundle() -> AiModelBundle:
     except AiModelUnavailableError:
         raise
     except Exception as exc:
+        # 배포 환경(HF)에서 원인을 로그로 확인할 수 있게 남긴다. 응답은 기존 503 메시지를 유지.
+        logging.getLogger(__name__).exception("AI 모델 로딩 실패 (native_dir=%s, pickle=%s)", model_dir(), model_path())
         raise AiModelUnavailableError() from exc
     return _bundle
 
