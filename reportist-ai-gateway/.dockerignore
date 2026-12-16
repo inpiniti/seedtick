@@ -1,0 +1,8 @@
+node_modules
+opencode-shim/node_modules
+.env*
+.git
+api
+dist
+coverage
+*.log

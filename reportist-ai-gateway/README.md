@@ -1,3 +1,13 @@
+---
+title: Reportist AI Gateway
+emoji: 🤖
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Reportist AI-Gateway
 
 OpenRouter 기반 고성능 무료 LLM 통합 게이트웨이입니다.
@@ -25,7 +35,7 @@ OpenRouter 기반 고성능 무료 LLM 통합 게이트웨이입니다.
 - **Runtime**: Bun
 - **Framework**: Elysia.js
 - **State**: In-memory (쿨다운/일일 소진)
-- **Deployment**: Vercel Serverless Function
+- **Deployment**: Hugging Face Space (Docker, `bun run src/index.ts` 롱런 모드 + OpenCode shim 동거 프로세스). Vercel 번들(`api/index.js`)은 레거시 폴백으로 유지
 
 ## 환경 변수 설정 (`.env.local`)
 
