@@ -1,6 +1,7 @@
 import { Handle, Position, useReactFlow, type NodeProps } from '@xyflow/react';
 import { Loader2 } from 'lucide-react';
 import type { FlowEdge, FlowNode, RunStatus } from '../types';
+import { ExternalNodeForm } from './ExternalNodeForm';
 import { JobConfigForm } from './JobConfigForm';
 import { Badge } from './ui/badge';
 import { cn } from '../lib/utils';
@@ -12,11 +13,28 @@ const STATUS_LABEL: Record<RunStatus, string> = {
   error: '실패',
 };
 
+const KIND_LABEL: Record<string, string> = {
+  job: '잡',
+  group: '그룹',
+  input: '외부 입력',
+  output: '외부 출력',
+};
+
 export function JobNode({ id, data, selected }: NodeProps<FlowNode>) {
   const { setNodes } = useReactFlow<FlowNode, FlowEdge>();
   const status: RunStatus = data.status ?? 'idle';
   const configCount = Object.keys(data.config ?? {}).length;
   const isGroup = data.kind === 'group';
+  const isExternal = data.kind === 'input' || data.kind === 'output';
+  const fieldName =
+    typeof data.config.fieldName === 'string' && data.config.fieldName !== ''
+      ? data.config.fieldName
+      : data.kind === 'input'
+        ? 'value'
+        : 'output';
+  const subtitle = isExternal
+    ? `${fieldName} · ${typeof data.config.dataType === 'string' ? data.config.dataType : 'text'}`
+    : (data.jobId ?? data.workflowId);
 
   const patchConfig = (patch: Record<string, unknown>) => {
     setNodes((prev) =>
@@ -37,21 +55,24 @@ export function JobNode({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <div
       className={cn(
-        'w-[220px] rounded-xl border bg-card p-3 shadow-sm',
-        selected && 'w-[320px] ring-2 ring-ring ring-offset-1'
+        'rounded-xl border bg-card p-3 shadow-sm',
+        isGroup ? 'w-[220px]' : 'w-[320px]',
+        selected && 'ring-2 ring-ring ring-offset-1'
       )}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        style={{ width: 10, height: 10, background: '#171717' }}
-      />
+      {data.kind !== 'input' && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          style={{ width: 10, height: 10, background: '#171717' }}
+        />
+      )}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold">{data.title}</div>
-          <div className="truncate text-xs text-muted-foreground">{data.jobId ?? data.workflowId}</div>
+          <div className="truncate text-xs text-muted-foreground">{subtitle}</div>
         </div>
-        <Badge variant={isGroup ? 'default' : 'secondary'}>{isGroup ? '그룹' : '잡'}</Badge>
+        <Badge variant={isGroup ? 'default' : 'secondary'}>{KIND_LABEL[data.kind] ?? '잡'}</Badge>
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-2">
@@ -70,28 +91,37 @@ export function JobNode({ id, data, selected }: NodeProps<FlowNode>) {
         </Badge>
       </div>
 
-      {selected && isGroup && (
+      {isGroup && selected && (
         <p className="mt-3 border-t pt-3 text-xs text-muted-foreground">
           그룹 입력값은 오른쪽 패널에서 설정해요.
         </p>
       )}
 
-      {selected && !isGroup && (
+      {!isGroup && (
         <div className="mt-3 border-t pt-3">
           <h3 className="mb-2 text-xs font-semibold">입력</h3>
-          {data.inputSchema ? (
-            <JobConfigForm
-              jobId={data.jobId}
-              inputSchema={data.inputSchema}
+          {data.kind === 'job' ? (
+            data.inputSchema ? (
+              <JobConfigForm
+                jobId={data.jobId}
+                inputSchema={data.inputSchema}
+                config={data.config}
+                onFieldChange={setConfigValue}
+                onPatch={patchConfig}
+                variant="node"
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                잡 목록을 불러온 뒤 다시 선택해 주세요.
+              </p>
+            )
+          ) : (
+            <ExternalNodeForm
+              kind={data.kind as 'input' | 'output'}
               config={data.config}
               onFieldChange={setConfigValue}
-              onPatch={patchConfig}
               variant="node"
             />
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              잡 목록을 불러온 뒤 다시 선택해 주세요.
-            </p>
           )}
         </div>
       )}
@@ -109,11 +139,13 @@ export function JobNode({ id, data, selected }: NodeProps<FlowNode>) {
         )}
       </div>
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        style={{ width: 10, height: 10, background: '#171717' }}
-      />
+      {data.kind !== 'output' && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          style={{ width: 10, height: 10, background: '#171717' }}
+        />
+      )}
     </div>
   );
 }

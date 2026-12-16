@@ -41,7 +41,10 @@ export interface GatewayModel {
   contextLength?: number;
 }
 
-export type NodeKind = 'job' | 'group';
+export type NodeKind = 'job' | 'group' | 'input' | 'output';
+
+/** 외부 입/출력 노드가 주고받는 값의 종류 */
+export type ExternalDataType = 'text' | 'image' | 'video' | 'audio' | 'json';
 export type RunStatus = 'idle' | 'running' | 'success' | 'error';
 
 export interface JobNodeData {

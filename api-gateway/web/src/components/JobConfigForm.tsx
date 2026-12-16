@@ -1,4 +1,12 @@
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   effortLabel,
   matchesInputType,
@@ -269,14 +277,14 @@ function EffortField({
       : '추론(thinking) 노력도예요. 높을수록 오래 생각하지만 느려요.';
 
   return (
-    <div className="space-y-1.5">
+    <div className={cn('space-y-1.5', !modelSupportsReasoning(model) && 'opacity-60')}>
       <span className={variant === 'node' ? 'text-xs font-medium' : 'text-sm font-medium'}>
         노력도{required && <span className="text-destructive"> *</span>}
       </span>
       <p className="text-xs text-muted-foreground">{help}</p>
       {!modelSupportsReasoning(model) ? (
         <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground">
-          이 모델은 추론(thinking)을 지원하지 않아요.
+          이 모델은 추론(thinking)을 지원하지 않아요. (비활성화됨)
         </p>
       ) : (
         <div className="space-y-1.5">
@@ -339,15 +347,23 @@ export function JobConfigForm({
   const supportsTools = modelSupportsTools(selectedModel);
   const modelInputs = selectedModel ? modelInputModalities(selectedModel) : undefined;
 
+  // 저장된 설정에 모델이 못 받는 값이 남아 있으면 한 번 정리해 비활성화 상태와 맞춘다.
+  useEffect(() => {
+    if (!currentModelId) return;
+    const model = models.find((m) => m.id === currentModelId);
+    if (!model) return;
+    const patch = patchForModelChange(config, model);
+    if (Object.keys(patch).length > 0) onPatch(patch);
+  }, [currentModelId, models, config, onPatch]);
+
   const isImageField = (name: string) =>
     name === 'imageUrl' || name === 'imageBase64' || name === 'imageMimeType' || name === 'images';
 
   const renderField = (name: string, prop: SchemaProp) => {
     const value = config[name];
     const isRequired = required.includes(name);
-    // 노드 안에서는 핵심 필드 도움말만 보여주고, 패널에서는 스키마 설명을 함께 보여준다.
-    const help =
-      variant === 'panel' ? (prop.description ?? FIELD_HELP[name]) : FIELD_HELP[name];
+    // 모든 필드에 설명을 보여준다. 핵심 필드는 짧은 도움말을, 나머지는 스키마 설명을 쓴다.
+    const help = FIELD_HELP[name] ?? prop.description;
 
     const label = (
       <span className={isCompact ? 'text-xs font-medium' : 'text-sm font-medium'}>
@@ -376,9 +392,30 @@ export function JobConfigForm({
       );
     }
 
-    // 이미지 필드는 선택한 모델이 이미지를 입력으로 받을 때만 보여준다.
+    // 이미지 필드는 선택한 모델이 이미지를 못 받으면 숨기지 않고 비활성화로 보여준다.
     if (isImageField(name) && modelInputs && !modelInputs.includes('image')) {
-      return null;
+      return (
+        <div key={name} className="space-y-1.5 opacity-60">
+          {label}
+          <p className="text-xs text-muted-foreground">
+            이 모델은 이미지 입력을 지원하지 않아요. (비활성화됨)
+          </p>
+          {name === 'images' ? (
+            <Textarea
+              disabled
+              rows={isCompact ? 2 : 3}
+              className={cn('font-mono', textareaClass)}
+              value={jsonText(value)}
+            />
+          ) : (
+            <Input
+              disabled
+              className={compactClass}
+              value={value == null ? '' : String(value)}
+            />
+          )}
+        </div>
+      );
     }
 
     let control: ReactNode = null;
@@ -386,11 +423,18 @@ export function JobConfigForm({
     if (name === 'tools') {
       if (!supportsTools) {
         return (
-          <div key={name} className="space-y-1.5">
+          <div key={name} className="space-y-1.5 opacity-60">
             {label}
-            <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground">
-              이 모델은 도구 호출을 지원하지 않아요.
+            <p className="text-xs text-muted-foreground">
+              이 모델은 도구 호출을 지원하지 않아요. (비활성화됨)
             </p>
+            <Textarea
+              disabled
+              rows={isCompact ? 2 : 3}
+              className={cn('font-mono', textareaClass)}
+              placeholder="JSON 배열 (tools 정의)"
+              value={jsonText(value)}
+            />
             {(value !== undefined && value !== '') || config.toolChoice !== undefined ? (
               <Button
                 type="button"

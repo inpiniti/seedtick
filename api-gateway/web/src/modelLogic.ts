@@ -253,3 +253,22 @@ export function patchForModelChange(
 
   return patch;
 }
+
+/**
+ * 실행 입력에서 선택 모델이 지원하지 않는 필드를 제거한 새 객체를 만든다.
+ * 폼에서 비활성화된 필드가 워크플로 입력/연결로 새어 들어가지 않게 실행 시에도 적용한다.
+ */
+export function stripUnsupportedFields(
+  input: Record<string, unknown>,
+  model: GatewayModel | undefined
+): Record<string, unknown> {
+  if (!model) return input;
+  const patch = patchForModelChange(input, model);
+  if (Object.keys(patch).length === 0) return input;
+  const next = { ...input };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  return next;
+}

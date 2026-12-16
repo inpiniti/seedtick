@@ -20,9 +20,10 @@ const catalog = new Map([
 
 function makeCtx(
   saved: RunContext['saved'],
-  executeAtomic: RunContext['executeAtomic']
+  executeAtomic: RunContext['executeAtomic'],
+  models?: RunContext['models']
 ): RunContext {
-  return { catalog, saved, executeAtomic, onStatus: () => undefined };
+  return { catalog, saved, models, executeAtomic, onStatus: () => undefined };
 }
 
 describe('resolvePath', () => {
@@ -84,6 +85,96 @@ describe('runGraph', () => {
     const ctx = makeCtx(saved, async () => ({ text: 'inner-out' }));
     const result = await runGraph(outer, { prompt: 'seed' }, ctx);
     expect(result.primaryOutput).toEqual({ text: 'inner-out' });
+  });
+
+  test('external input node feeds a job by field name, external output wraps the result', async () => {
+    const seen: Array<{ jobId: string; input: Record<string, unknown> }> = [];
+    const graph: WorkflowGraph = {
+      nodes: [
+        {
+          id: 'in1',
+          kind: 'input',
+          title: '외부 입력',
+          config: { fieldName: 'question', dataType: 'text', value: '기본 질문' },
+          position: { x: 0, y: 0 },
+        },
+        { id: 'n1', kind: 'job', jobId: 'a.first', title: 'First', config: {}, position: { x: 200, y: 0 } },
+        {
+          id: 'out1',
+          kind: 'output',
+          title: '외부 출력',
+          config: { fieldName: 'answer', dataType: 'text' },
+          position: { x: 400, y: 0 },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'in1', target: 'n1', sourceField: 'question', targetField: 'prompt' },
+        { id: 'e2', source: 'n1', target: 'out1', sourceField: 'text' },
+      ],
+    };
+    const ctx = makeCtx(new Map(), async (jobId, input) => {
+      seen.push({ jobId, input });
+      return { text: `echo:${String(input.prompt)}` };
+    });
+
+    // 실행 입력에 같은 필드명이 있으면 그 값을 쓰고
+    const withInput = await runGraph(graph, { question: '실행 입력 질문' }, ctx);
+    expect(seen[0]?.input.prompt).toBe('실행 입력 질문');
+    expect(withInput.primaryOutput).toEqual({ answer: 'echo:실행 입력 질문' });
+
+    // 없으면 노드의 기본값을 쓴다
+    seen.length = 0;
+    const withDefault = await runGraph(graph, {}, ctx);
+    expect(seen[0]?.input.prompt).toBe('기본 질문');
+    expect(withDefault.primaryOutput).toEqual({ answer: 'echo:기본 질문' });
+  });
+
+  test('strips fields the selected model does not support from job input', async () => {
+    const seen: Array<{ jobId: string; input: Record<string, unknown> }> = [];
+    const graph: WorkflowGraph = {
+      nodes: [
+        {
+          id: 'n1',
+          kind: 'job',
+          jobId: 'a.first',
+          title: 'First',
+          config: {
+            prompt: 'hi',
+            model: 'vendor/text-only',
+            tools: [{ type: 'function' }],
+            imageUrl: 'https://example.com/a.png',
+            reasoningEffort: 'xhigh',
+          },
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+    };
+    const ctx = makeCtx(
+      new Map(),
+      async (jobId, input) => {
+        seen.push({ jobId, input });
+        return { text: 'ok' };
+      },
+      [
+        {
+          id: 'vendor/text-only',
+          name: 'Text Only',
+          inputModalities: ['text'],
+          outputModalities: ['text'],
+          supportedEfforts: ['low', 'high'],
+          defaultEffort: 'low',
+          supportsTools: false,
+        },
+      ]
+    );
+    await runGraph(graph, { imageBase64: 'abc' }, ctx);
+    const input = seen[0]?.input ?? {};
+    expect(input.prompt).toBe('hi');
+    expect('tools' in input).toBe(false);
+    expect('imageUrl' in input).toBe(false);
+    expect('imageBase64' in input).toBe(false);
+    expect(input.reasoningEffort).toBe('low');
   });
 
   test('cycle in edges throws a clear error', async () => {

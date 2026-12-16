@@ -1,4 +1,6 @@
+import { stripUnsupportedFields } from './modelLogic';
 import type {
+  GatewayModel,
   GraphEdge,
   GraphNode,
   JobCatalogEntry,
@@ -10,6 +12,8 @@ import type {
 export interface RunContext {
   catalog: Map<string, JobCatalogEntry>;
   saved: Map<string, SavedWorkflow>;
+  /** 선택 모델별 지원 범위(비활성 필드 실행 제외)에 쓰는 게이트웨이 모델 목록 */
+  models?: GatewayModel[];
   executeAtomic: (jobId: string, input: Record<string, unknown>) => Promise<unknown>;
   onStatus: (nodeId: string, status: RunStatus, output?: unknown, error?: string) => void;
 }
@@ -136,7 +140,66 @@ function buildNodeInput(
       input[edge.source] = value;
     }
   }
+  // 선택한 모델이 지원하지 않는 필드(도구/이미지/노력도)는 실행 입력에서 제외한다.
+  if (node.kind === 'job' && ctx.models && ctx.models.length > 0) {
+    const modelId = typeof input.model === 'string' ? input.model : undefined;
+    const model = modelId ? ctx.models.find((m) => m.id === modelId) : undefined;
+    return stripUnsupportedFields(input, model);
+  }
   return input;
+}
+
+function configString(node: GraphNode, key: string): string | undefined {
+  const value = node.config[key];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+/** 외부 입력 노드: 워크플로 입력의 필드명을 먼저 보고, 없으면 노드에 적어 둔 값을 쓴다. */
+function runInputNode(
+  node: GraphNode,
+  workflowInput: Record<string, unknown>
+): Record<string, unknown> {
+  const fieldName = configString(node, 'fieldName') ?? 'value';
+  const dataType = configString(node, 'dataType') ?? 'text';
+  let value: unknown;
+  if (fieldName in workflowInput) {
+    value = workflowInput[fieldName];
+  } else {
+    const raw = node.config.value;
+    value = dataType === 'json' ? parseMaybeJson(raw) : raw;
+  }
+  return { [fieldName]: value, value, dataType };
+}
+
+/** 외부 출력 노드: 들어온 값을 지정한 필드명으로 최종 결과에 담는다. */
+function runOutputNode(
+  node: GraphNode,
+  edges: GraphEdge[],
+  outputs: Record<string, unknown>,
+  nodeInput: Record<string, unknown>
+): Record<string, unknown> {
+  const fieldName = configString(node, 'fieldName') ?? 'output';
+  const incoming = edges.filter((edge) => edge.target === node.id);
+  let value: unknown;
+  if (incoming.length === 1) {
+    const edge = incoming[0] as GraphEdge;
+    value = resolvePath(outputs[edge.source], edge.sourceField);
+  } else if (incoming.length > 1) {
+    const merged: Record<string, unknown> = {};
+    for (const edge of incoming) {
+      const mapped = resolvePath(outputs[edge.source], edge.sourceField);
+      if (edge.targetField) merged[edge.targetField] = mapped;
+      else if (isRecord(mapped)) Object.assign(merged, mapped);
+      else if (mapped !== undefined) merged[edge.source] = mapped;
+    }
+    value = merged;
+  } else {
+    const rest = { ...nodeInput };
+    delete rest.fieldName;
+    delete rest.dataType;
+    value = Object.keys(rest).length > 0 ? rest : undefined;
+  }
+  return { [fieldName]: value };
 }
 
 export async function runGraph(
@@ -159,7 +222,11 @@ export async function runGraph(
         try {
           const nodeInput = buildNodeInput(node, input, outputs, graph.edges, ctx);
           let output: unknown;
-          if (node.kind === 'job') {
+          if (node.kind === 'input') {
+            output = runInputNode(node, input);
+          } else if (node.kind === 'output') {
+            output = runOutputNode(node, graph.edges, outputs, nodeInput);
+          } else if (node.kind === 'job') {
             if (!node.jobId) throw new Error('잡이 지정되지 않았어요.');
             if (!ctx.catalog.has(node.jobId)) {
               throw new Error(`잡을 찾을 수 없어요: ${node.jobId}`);

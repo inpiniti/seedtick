@@ -26,6 +26,7 @@ import {
   fetchHealth,
   fetchModels,
 } from './api';
+import { ExternalNodeForm } from './components/ExternalNodeForm';
 import { JobConfigForm, ModelCatalogContext } from './components/JobConfigForm';
 import { JobNode } from './components/JobNode';
 import { Badge } from './components/ui/badge';
@@ -320,6 +321,26 @@ export default function App() {
     setSelectedEdgeId(null);
   };
 
+  const addExternalNode = (kind: 'input' | 'output') => {
+    const node: FlowNode = {
+      id: makeId('node'),
+      type: 'jobNode',
+      position: nextPosition(),
+      data: {
+        kind,
+        title: kind === 'input' ? '외부 입력' : '외부 출력',
+        config:
+          kind === 'input'
+            ? { fieldName: 'prompt', dataType: 'text' }
+            : { fieldName: 'output', dataType: 'text' },
+        status: 'idle',
+      },
+    };
+    setNodes((prev) => [...prev, node]);
+    setSelectedNodeId(node.id);
+    setSelectedEdgeId(null);
+  };
+
   const handleConnect = useCallback(
     (connection: Connection) => {
       if (!connection.source || !connection.target || connection.source === connection.target) {
@@ -480,6 +501,7 @@ export default function App() {
         workflowInput,
         {
           catalog: catalogById,
+          models: gatewayModels,
           saved: new Map(savedWorkflows.map((item) => [item.id, item])),
           executeAtomic: (jobId, input) =>
             executeJob(jobId, input, token.trim(), controller.signal).catch((error: unknown) => {
@@ -598,6 +620,38 @@ export default function App() {
                   </span>
                 </Button>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <h2 className="mb-2 text-sm font-semibold">외부 입출력</h2>
+            <div className="space-y-1.5">
+              <Button
+                variant="outline"
+                className="h-auto w-full justify-start px-3 py-2 text-left"
+                onClick={() => addExternalNode('input')}
+              >
+                <Plus className="shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">외부 입력</span>
+                  <span className="block truncate text-xs font-normal text-muted-foreground">
+                    실행 입력이나 직접 입력한 값을 필드명으로 넘겨요
+                  </span>
+                </span>
+              </Button>
+              <Button
+                variant="outline"
+                className="h-auto w-full justify-start px-3 py-2 text-left"
+                onClick={() => addExternalNode('output')}
+              >
+                <Plus className="shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">외부 출력</span>
+                  <span className="block truncate text-xs font-normal text-muted-foreground">
+                    들어온 값을 필드명으로 최종 결과에 담아요
+                  </span>
+                </span>
+              </Button>
             </div>
           </div>
 
@@ -737,13 +791,23 @@ export default function App() {
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle>{selectedNode.data.title}</CardTitle>
                   <Badge variant={selectedNode.data.kind === 'group' ? 'default' : 'secondary'}>
-                    {selectedNode.data.kind === 'group' ? '그룹' : '잡'}
+                    {selectedNode.data.kind === 'group'
+                      ? '그룹'
+                      : selectedNode.data.kind === 'input'
+                        ? '외부 입력'
+                        : selectedNode.data.kind === 'output'
+                          ? '외부 출력'
+                          : '잡'}
                   </Badge>
                 </div>
                 <CardDescription>
                   {selectedNode.data.kind === 'group'
                     ? '그룹 노드 입력값이에요'
-                    : (selectedCatalog?.description ?? '잡 설명을 불러오지 못했어요')}
+                    : selectedNode.data.kind === 'input'
+                      ? '외부에서 들어올 입력값이에요'
+                      : selectedNode.data.kind === 'output'
+                        ? '외부로 나갈 출력값이에요'
+                        : (selectedCatalog?.description ?? '잡 설명을 불러오지 못했어요')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 px-4">
@@ -751,6 +815,15 @@ export default function App() {
                   <GroupConfigEditor
                     config={selectedNode.data.config}
                     onChange={(config) => updateNodeConfig(selectedNode.id, config)}
+                  />
+                ) : selectedNode.data.kind === 'input' || selectedNode.data.kind === 'output' ? (
+                  <ExternalNodeForm
+                    kind={selectedNode.data.kind}
+                    config={selectedNode.data.config}
+                    onFieldChange={(name, value) =>
+                      patchNodeConfig(selectedNode.id, { [name]: value })
+                    }
+                    variant="panel"
                   />
                 ) : selectedCatalog ? (
                   <JobConfigForm
