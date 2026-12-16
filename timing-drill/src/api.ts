@@ -8,6 +8,7 @@ import type {
   GameSession,
   Interval,
   LeaderboardPeriod,
+  LivePaperStatus,
   LeaderboardResponse,
   MyProfileResponse,
   NicknameCheckResponse,
@@ -252,6 +253,14 @@ export function aiStep(roundId: string): Promise<ViewResponse> {
   return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/ai-step`, {
     method: "POST",
   }, { timeoutMs: 12_000 });
+}
+
+/** 실전 데이터 섀도 모의투자 상태(가상자본·포지션·최근 매매). */
+export function fetchLivePaperStatus(): Promise<LivePaperStatus> {
+  return request<LivePaperStatus>("/api/livepaper/status", undefined, {
+    retries: 1,
+    timeoutMs: 8_000,
+  });
 }
 
 /** 완주 기록 자동 등록. 승·패 모두 저장되고 서명된 토큰만 인정된다. */

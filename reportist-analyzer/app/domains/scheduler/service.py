@@ -3,6 +3,7 @@ SchedulerService: APScheduler 기반 일일 배치 등록 및 수동 트리거 �
 """
 import asyncio
 import logging
+import os
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -52,6 +53,22 @@ class SchedulerService:
             name="일일 만료 INFO 시스템 로그 정리 (매일 오전 08:00)",
             replace_existing=True,
         )
+
+        # 실전 데이터 섀도 모의투자: LIVE_PAPER_ENABLED=1 일 때만 등록 (미국 마감 30분 전 = 15:00 ET)
+        if os.environ.get("LIVE_PAPER_ENABLED", "").strip() == "1":
+            from app.domains.livepaper.service import livepaper_daily_job
+
+            livepaper_trigger = CronTrigger(
+                hour=15, minute=0, day_of_week="mon-fri", timezone="America/New_York"
+            )
+            self._scheduler.add_job(
+                livepaper_daily_job,
+                trigger=livepaper_trigger,
+                id="livepaper_daily",
+                name="섀도 모의투자 일일 판단 (평일 15:00 ET)",
+                replace_existing=True,
+            )
+            logger.info("[Scheduler] 라이브페이퍼 잡 등록됨 (평일 15:00 ET)")
 
         self._scheduler.start()
         logger.info(

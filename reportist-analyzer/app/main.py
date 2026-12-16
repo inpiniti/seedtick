@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.debug_yahoo import router as debug_yahoo_router
 from app.api.routes.health import router as health_router
+from app.api.routes.livepaper import router as livepaper_router
 from app.api.routes.report import router as report_router
 from app.api.routes.scheduler import router as scheduler_router
 from app.api.routes.screener import router as screener_router
@@ -74,6 +75,7 @@ app.include_router(health_router)
 app.include_router(screener_router)
 app.include_router(stock_tools_router)
 app.include_router(timing_router)
+app.include_router(livepaper_router)
 app.include_router(swing_tools_router)
 app.include_router(report_router)
 app.include_router(scheduler_router)

@@ -182,6 +182,16 @@ def _predict_scores(bundle: AiModelBundle, row) -> tuple[float, float]:
     return prob, expected
 
 
+def scores_for_frame(bundle: AiModelBundle, frame, feat=None) -> tuple[float, float]:
+    """일봉 DataFrame(또는 미리 계산한 피처)에서 마지막 봉 점수를 반환한다."""
+    if feat is None:
+        feat = _import_build_features()(frame)
+    if feat.empty:
+        raise AiModelUnavailableError()
+    row = feat.iloc[[-1]].reindex(columns=bundle.feature_columns, fill_value=float("nan"))
+    return _predict_scores(bundle, row)
+
+
 def scores_for_bars(bars: list, cache_key: str) -> tuple[float, float]:
     """보이는 봉 전체로 마지막 봉 기준 (20일 플러스 확률, 기대 순수익률)을 반환한다.
 
@@ -210,8 +220,7 @@ def scores_for_bars(bars: list, cache_key: str) -> tuple[float, float]:
     feat = build_features(frame)
     if feat.empty:
         raise AiModelUnavailableError()
-    row = feat.iloc[[-1]].reindex(columns=bundle.feature_columns, fill_value=float("nan"))
-    prob, expected = _predict_scores(bundle, row)
+    prob, expected = scores_for_frame(bundle, frame, feat)
     if len(_score_cache) > 64:
         _score_cache.clear()
     _score_cache[cache_key] = (len(bars), prob, expected)

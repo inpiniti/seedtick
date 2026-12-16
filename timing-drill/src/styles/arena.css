@@ -815,6 +815,49 @@
   white-space: nowrap;
 }
 
+/* ── 실전 데이터 섀도 모의투자 패널 ── */
+.livepaper-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.livepaper-subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.livepaper-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.livepaper-refresh {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.livepaper-refresh:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.livepaper-refresh:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 /* ── 세션 진행 기록 (헤어라인 리스트) ── */
 .session-tracker {
   display: flex;

@@ -32,6 +32,9 @@ ENV/
 htmlcov/
 .ruff_cache/
 
+# 라이브페이퍼 상태 (로컬 전용)
+data/livepaper/
+
 # Timing model data/model artifacts (대용량, 로컬 전용)
 # 단, 배포용 네이티브 부스터 3종만 커밋한다 (HF Space rsync로 서버에 올라간다).
 data/timing_model/*

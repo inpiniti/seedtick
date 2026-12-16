@@ -141,6 +141,37 @@ export interface ViewResponse {
   ai_expected_ret_20d_net?: number | null;
 }
 
+export interface LivePaperTrade {
+  date: string;
+  symbol: string;
+  action: "BUY" | "SELL";
+  price_usd: number;
+  units: number;
+  prob: number;
+  exp_ret: number;
+  pnl_pct?: number;
+}
+
+export interface LivePaperStatus {
+  running: boolean;
+  progress: string;
+  cash_krw: number;
+  equity_krw: number;
+  total_return_pct: number;
+  position: {
+    symbol: string;
+    entry_price_usd: number;
+    units: number;
+    entry_date: string;
+    entry_prob: number;
+    runs_held: number;
+  } | null;
+  trades_count: number;
+  recent_trades: LivePaperTrade[];
+  last_run_at: string | null;
+  model_available: boolean;
+}
+
 /** 라운드 확정 1건. 처분 효과·자산 곡선·공유 카드가 모두 이 기록에서 계산된다. */
 export interface RoundSummary {
   gameId: string;

@@ -23,6 +23,7 @@ import { ChartFxOverlay } from "./ChartFxOverlay";
 import { DecisionBar } from "./DecisionBar";
 import { LiveHud } from "./LiveHud";
 import { RevealPanel } from "./RevealPanel";
+import { LivePaperPanel } from "./LivePaperPanel";
 import { SessionTracker } from "./SessionTracker";
 import { Week52Gauge } from "./Week52Gauge";
 
@@ -450,6 +451,7 @@ export function ArenaWorkspace({
             />
           </>
         )}
+        <LivePaperPanel />
         <SessionTracker
           equityCurve={equityCurve}
           history={gameHistory}
