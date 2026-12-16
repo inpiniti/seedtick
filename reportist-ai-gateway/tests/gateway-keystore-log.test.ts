@@ -12,21 +12,33 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('SupabaseKeyStore', () => {
-  const fallback = [
-    { provider: 'openrouter' as const, keys: ['or-env-key1111'] },
-    { provider: 'opencode' as const, keys: ['oc-env-key2222'] },
+  const initialKeys = [
+    { provider: 'openrouter' as const, keys: ['or-seed-key1111'] },
+    { provider: 'opencode' as const, keys: ['oc-seed-key2222'] },
   ];
 
-  test('비활성화 시 env 폴백 키만 반환하고 fetch를 호출하지 않는다', async () => {
+  test('비활성화 시 시드 키만 반환하고 fetch를 호출하지 않는다', async () => {
     const fetchSpy = vi.fn(async () => jsonResponse([]));
     const store = new SupabaseKeyStore({
       enabled: false,
-      fallback,
+      initialKeys,
       fetchImpl: fetchSpy as unknown as typeof fetch,
     });
-    expect(store.getKeys('openrouter')).toEqual(['or-env-key1111']);
+    expect(store.getKeys('openrouter')).toEqual(['or-seed-key1111']);
     expect(await store.refresh()).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test('기본값으로는 키가 비어 있다 (env 폴백 없음)', () => {
+    const store = new SupabaseKeyStore({
+      enabled: true,
+      supabaseUrl: 'https://example.supabase.co',
+      supabaseServiceKey: 'service-role-key',
+      fetchImpl: (async () => jsonResponse([])) as unknown as typeof fetch,
+    });
+    expect(store.getKeys('openrouter')).toEqual([]);
+    expect(store.getKeys('kilo')).toEqual([]);
+    expect(store.getProviders()).toContain('opencode');
   });
 
   test('Supabase 키를 제공사별로 로드하고 별칭을 해시로 조회한다', async () => {
@@ -41,14 +53,14 @@ describe('SupabaseKeyStore', () => {
       enabled: true,
       supabaseUrl: 'https://example.supabase.co',
       supabaseServiceKey: 'service-role-key',
-      fallback,
+      initialKeys,
       fetchImpl: fetchSpy as unknown as typeof fetch,
     });
 
     expect(await store.refresh()).toBe(true);
     expect(store.getKeys('openrouter')).toEqual(['or-supabase-key1', 'or-supabase-key2']);
     expect(store.getKeys('kilo')).toEqual(['kilo-supabase-key']);
-    // 활성화 상태에서는 DB에 행이 없는 제공사는 env 폴백 없이 빈 풀이다.
+    // DB에 행이 없는 제공사는 시드가 있어도 빈 풀이 된다 (refresh가 DB 행으로 교체).
     expect(store.getKeys('opencode')).toEqual([]);
     expect(store.getAlias('openrouter', 'abase-key1'.slice(-8))).toBe('메인 키');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -60,7 +72,7 @@ describe('SupabaseKeyStore', () => {
       enabled: true,
       supabaseUrl: 'https://example.supabase.co',
       supabaseServiceKey: 'service-role-key',
-      fallback,
+      initialKeys,
       fetchImpl: (async () => jsonResponse(rows)) as unknown as typeof fetch,
     });
     expect(await store.refresh()).toBe(true);
@@ -72,7 +84,7 @@ describe('SupabaseKeyStore', () => {
       enabled: true,
       supabaseUrl: 'https://example.supabase.co',
       supabaseServiceKey: 'service-role-key',
-      fallback,
+      initialKeys,
       fetchImpl: (async () => {
         throw new Error('네트워크 오류');
       }) as unknown as typeof fetch,

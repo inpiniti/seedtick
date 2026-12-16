@@ -1,7 +1,6 @@
 // tests/auth-vscode-config.test.ts - 전역 인증 및 VS Code 설정 생성 엔드포인트
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { app } from '../src/app.ts';
-import { env } from '../src/config/env.ts';
 import { modelService } from '../src/domain/models/ModelService.ts';
 import { authHeader } from './test-auth.ts';
 
@@ -100,10 +99,8 @@ describe('전역 인증 미들웨어', () => {
 });
 
 describe('GET /v1/models/vscode-config', () => {
-  const originalKeys = env.opencodeKeys;
-
   beforeEach(() => {
-    env.opencodeKeys = ['oc_sk_vscode_test'];
+    // OpenCode 시드는 키 유무와 무관하게 항상 노출된다.
     resetModelCache();
     const mockFetch = (async (input: Parameters<typeof fetch>[0]) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -123,7 +120,6 @@ describe('GET /v1/models/vscode-config', () => {
 
   afterAll(() => {
     fetchSpy?.mockRestore();
-    env.opencodeKeys = originalKeys;
     // 이 파일의 픽스처 캐시가 다른 테스트 파일에 새지 않도록 초기화한다.
     resetModelCache();
   });

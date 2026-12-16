@@ -233,14 +233,20 @@ describe('Gateway UI route', () => {
   });
 
   test('GET /gateway/keys 는 DB 미설정 시 env 키를 노출하지 않고 빈 목록을 반환한다', async () => {
-    const res = await req('/gateway/keys', { headers: authHeader() });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { keys?: Array<Record<string, unknown>> };
-    expect(json.keys).toEqual([]);
-    // 서버 환경변수 키는 목록에 절대 실리지 않는다 (DB 전용 모드).
-    const raw = JSON.stringify(json);
-    for (const secret of [...env.openrouterKeys, ...env.opencodeKeys, ...env.kiloKeys]) {
-      if (secret) expect(raw).not.toContain(secret);
+    // 서버 환경변수에 키가 있어도 목록에 절대 실리지 않는다 (DB 전용 모드).
+    const sentinel = 'or-env-secret-must-not-leak';
+    const envKey = 'OPENROUTER_API_KEY';
+    const original = process.env[envKey];
+    process.env[envKey] = sentinel;
+    try {
+      const res = await req('/gateway/keys', { headers: authHeader() });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as { keys?: Array<Record<string, unknown>> };
+      expect(json.keys).toEqual([]);
+      expect(JSON.stringify(json)).not.toContain(sentinel);
+    } finally {
+      if (original === undefined) delete process.env[envKey];
+      else process.env[envKey] = original;
     }
   });
 

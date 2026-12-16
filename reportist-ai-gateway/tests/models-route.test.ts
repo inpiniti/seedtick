@@ -6,7 +6,6 @@
 
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { app } from '../src/app.ts';
-import { env } from '../src/config/env.ts';
 import { modelService } from '../src/domain/models/ModelService.ts';
 import { proxyService } from '../src/domain/proxy/ProxyService.ts';
 
@@ -393,8 +392,7 @@ describe('ModelService & Models Route', () => {
   });
 
   it('GET /v1/models/opencode-config should map opencode/openrouter provider IDs to gateway model IDs', async () => {
-    const originalKeys = env.opencodeKeys;
-    env.opencodeKeys = ['oc_sk_config_test'];
+    // OpenCode 시드는 키 유무와 무관하게 항상 노출된다 (DB 키가 없어도 목록은 제공).
     resetModelCache();
     try {
       const response = await app.handle(
@@ -429,7 +427,7 @@ describe('ModelService & Models Route', () => {
       expect(fixture).toBeDefined();
       expect(fixture?.modelID).toBeUndefined();
     } finally {
-      env.opencodeKeys = originalKeys;
+      resetModelCache();
     }
   });
 

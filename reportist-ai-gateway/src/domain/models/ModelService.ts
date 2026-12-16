@@ -1,6 +1,5 @@
 // ModelService.ts - OpenRouter 무료 모델 목록 및 메타데이터 서비스
 
-import { isOpenCodeAvailable } from '../../config/env.ts';
 import type { FreeModelMeta } from '../types.ts';
 import { GEMINI_FREE_TEXT_MODELS } from './GeminiModels.ts';
 
@@ -358,7 +357,8 @@ const FALLBACK_FREE_MODELS: FreeModelMeta[] = [
 // 이미지 생성 모델 시드는 두지 않는다. OpenRouter 무료 이미지 모델이 카탈로그에서 사라져
 // 자동 선택할 기본 모델이 없고, /v1/images 껍데기는 model을 명시한 경우에만 업스트림으로 넘긴다.
 
-// OpenCode Console 무료 채팅 모델 전체 (브릿지가 설정된 경우 노출).
+// OpenCode Console 무료 채팅 모델 전체. 키 유무와 무관하게 항상 노출한다 (Gemini 시드와 같은 정책) —
+// DB에 opencode 키가 없거나 브릿지가 닿지 않으면 명시 요청이 소진 에러로 끝날 뿐, 목록은 클라이언트 발견을 위해 유지한다.
 // 스펙은 models.dev/api.json(opencode/opencode-go 프로바이더) 기준이다.
 // 예전에는 전부 text->text로 하드코딩해 하이브리드 모델이 "텍스트 전용"으로
 // 표시되고 비전 모델 셀렉터에서 제외되는 문제가 있었다.
@@ -1075,10 +1075,8 @@ export class ModelService {
   private withImageModels(models: FreeModelMeta[]): FreeModelMeta[] {
     const byId = new Map<string, FreeModelMeta>();
     for (const model of models) byId.set(model.id, model);
-    if (isOpenCodeAvailable()) {
-      for (const model of buildOpenCodeFreeModels(Date.now())) {
-        if (!byId.has(model.id)) byId.set(model.id, model);
-      }
+    for (const model of buildOpenCodeFreeModels(Date.now())) {
+      if (!byId.has(model.id)) byId.set(model.id, model);
     }
     // Gemini 시드는 키 유무와 무관하게 항상 노출한다(OpenRouter 무료 카탈로그와 같은 방식).
     // 키는 Supabase 게이트웨이 UI에서 provider=gemini로 등록하며,

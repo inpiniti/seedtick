@@ -33,9 +33,13 @@ OpenRouter 기반 고성능 무료 LLM 통합 게이트웨이입니다.
 # AI Gateway Secret (인증 헤더: Authorization: Bearer {GATEWAY_SECRET})
 GATEWAY_SECRET=your-gateway-secret
 
-# OpenRouter 다중 API 키 (콤마 구분으로 5개~10개 이상 등록)
-OPENROUTER_API_KEY=sk-or-v1-key1,sk-or-v1-key2,sk-or-v1-key3,sk-or-v1-key4,sk-or-v1-key5
+# Supabase (제공자 키 스토어 + 로그 영속화, 필수)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
+
+제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode)는 env로 넣지 않습니다. 키의 유일한 출처는
+Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트
 
@@ -185,7 +189,7 @@ Gemini API 키는 Consumer 웹앱(gemini.google.com)이 아니라 **Google AI St
 (aistudio.google.com/apikey)** 에서 발급받는다. 웹앱 구독으로는 API 키가 나오지 않는다.
 
 1. AI Studio에서 발급받은 키를 게이트웨이 관리 UI(`/gateway`)에서 제공자 `Gemini`로 등록한다.
-   Supabase 키 스토어가 켜져 있으면 `.env`의 `GEMINI_API_KEY`는 읽지 않으므로(DB 행만 유효),
+   키는 DB 행만 유효하며 `.env`의 제공자 키는 읽지 않으므로,
    반드시 UI 또는 `gateway_api_keys(provider='gemini')` 행으로 등록해야 한다.
 2. `GET /v1/models/opencode-config` 출력의 `providers.gemini` 블록을 `opencode.jsonc`에 병합한다.
    무료 쿼터가 있는 텍스트 모델(`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`,

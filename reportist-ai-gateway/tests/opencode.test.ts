@@ -40,16 +40,19 @@ type ProxyInternals = {
   getCooldownMap(): Map<string, { expiresAt: number | null; reason: string }>;
 };
 
+const DEFAULT_OPENCODE_KEYS = ['oc_sk_key111111', 'oc_sk_key222222'];
+
+/** DB에서 로드된 opencode 키를 시뮬레이션해 ProxyService를 만든다. */
+function createService(keys: string[] = DEFAULT_OPENCODE_KEYS): ProxyService {
+  return new ProxyService(logger, [{ provider: 'opencode', keys }]);
+}
+
 describe('OpenCode bridge provider', () => {
   beforeEach(() => {
-    env.opencodeKeys = ['oc_sk_key111111', 'oc_sk_key222222'];
     env.opencodeBaseUrl = 'http://bridge.test/v1/chat/completions';
     env.opencodeBridgeConfigured = false;
     env.opencodeAllowPublic = true;
     env.gatewaySecret = 'gateway-secret';
-    env.geminiKeys = [];
-    env.openrouterKeys = [];
-    env.kiloKeys = [];
     criticalMock.mockClear();
     warningMock.mockClear();
   });
@@ -68,7 +71,7 @@ describe('OpenCode bridge provider', () => {
     );
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request, 'oc_sk_override');
 
     expect('error' in result).toBe(false);
@@ -94,7 +97,7 @@ describe('OpenCode bridge provider', () => {
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request);
 
     expect('error' in result).toBe(false);
@@ -111,7 +114,7 @@ describe('OpenCode bridge provider', () => {
         new Response(JSON.stringify({ error: { message: 'rate limited' } }), { status: 429 })
     ) as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request);
 
     expect('error' in result).toBe(true);
@@ -134,13 +137,13 @@ describe('OpenCode bridge provider', () => {
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     await (service as unknown as ProxyInternals).handleError(
       'daily_exhausted',
       'opencode',
       'opencode/hy4-flash-free',
       exhaustedKey,
-      env.opencodeKeys
+      DEFAULT_OPENCODE_KEYS
     );
 
     const result = await service.chat(request);
@@ -167,7 +170,7 @@ describe('OpenCode bridge provider', () => {
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request);
 
     expect('error' in result).toBe(false);
@@ -177,8 +180,12 @@ describe('OpenCode bridge provider', () => {
     expect(usedKeys).toEqual(['oc_sk_key111111', 'oc_sk_key222222', 'public']);
 
     const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
-    expect(cooldown.get(`opencode:*:${env.opencodeKeys[0].slice(-8)}`)?.reason).toBe('forbidden');
-    expect(cooldown.get(`opencode:*:${env.opencodeKeys[1].slice(-8)}`)?.reason).toBe('forbidden');
+    expect(cooldown.get(`opencode:*:${DEFAULT_OPENCODE_KEYS[0].slice(-8)}`)?.reason).toBe(
+      'forbidden'
+    );
+    expect(cooldown.get(`opencode:*:${DEFAULT_OPENCODE_KEYS[1].slice(-8)}`)?.reason).toBe(
+      'forbidden'
+    );
 
     // 다음 요청은 차단된 sk 키를 건너뛰고 바로 public으로 간다.
     const second = await service.chat(request);
@@ -197,7 +204,7 @@ describe('OpenCode bridge provider', () => {
         )
     ) as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request);
 
     expect('error' in result).toBe(true);
@@ -208,7 +215,7 @@ describe('OpenCode bridge provider', () => {
     }
     expect(globalThis.fetch).toHaveBeenCalledTimes(3);
     const cooldown = (service as unknown as ProxyInternals).getCooldownMap();
-    const blocked = cooldown.get(`opencode:*:${env.opencodeKeys[0].slice(-8)}`);
+    const blocked = cooldown.get(`opencode:*:${DEFAULT_OPENCODE_KEYS[0].slice(-8)}`);
     expect(blocked?.reason).toBe('forbidden');
     // 브리지 일시 장애 한 번으로 전 키를 반나절씩 죽이지 않도록 30분으로 짧게 잡는다.
     expect(blocked?.expiresAt).toBeGreaterThan(Date.now() + 29 * 60_000);
@@ -224,7 +231,6 @@ describe('OpenCode bridge provider', () => {
       'oc_sk_key444444',
       'oc_sk_key555555',
     ];
-    env.opencodeKeys = keys;
     const spy = vi.fn(async (_input: unknown, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       if (headers['X-OpenCode-Api-Key'] === 'public') {
@@ -240,7 +246,7 @@ describe('OpenCode bridge provider', () => {
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService(keys);
     const result = await service.chat(request);
 
     expect('error' in result).toBe(false);
@@ -264,7 +270,6 @@ describe('OpenCode bridge provider', () => {
       'oc_sk_key444444',
       'oc_sk_key555555',
     ];
-    env.opencodeKeys = keys;
     globalThis.fetch = vi.fn(
       async () =>
         new Response(
@@ -273,7 +278,7 @@ describe('OpenCode bridge provider', () => {
         )
     ) as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService(keys);
     const result = await service.chat(request);
 
     expect('error' in result).toBe(true);
@@ -301,7 +306,6 @@ describe('OpenCode bridge provider', () => {
       'oc_sk_key444444',
       'oc_sk_key555555',
     ];
-    env.opencodeKeys = keys;
     const spy = vi.fn(async (_input: unknown, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       if (headers['X-OpenCode-Api-Key'] === 'public') {
@@ -317,7 +321,7 @@ describe('OpenCode bridge provider', () => {
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService(keys);
     const first = await service.chat(request);
     expect('error' in first).toBe(false);
 
@@ -355,7 +359,7 @@ describe('OpenCode bridge provider', () => {
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request);
     expect('error' in result).toBe(false);
 
@@ -384,7 +388,7 @@ describe('OpenCode bridge provider', () => {
 
     const controller = new AbortController();
     controller.abort();
-    const service = new ProxyService(logger);
+    const service = createService();
     const result = await service.chat(request, undefined, {
       signal: controller.signal,
       deadlineMs: 1000,
@@ -395,8 +399,7 @@ describe('OpenCode bridge provider', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  test('OPENCODE_API_KEYS가 비어 있어도 브릿지가 설정되면 public 슬롯으로 호출한다', async () => {
-    env.opencodeKeys = [];
+  test('DB에 opencode 키가 비어 있어도 브릿지가 설정되면 public 슬롯으로 호출한다', async () => {
     env.opencodeBridgeConfigured = true;
     const spy = vi.fn(
       async (_input: unknown, _init?: RequestInit) =>
@@ -407,7 +410,7 @@ describe('OpenCode bridge provider', () => {
     );
     globalThis.fetch = spy as unknown as typeof fetch;
 
-    const service = new ProxyService(logger);
+    const service = createService([]);
     const result = await service.chat(request);
 
     expect('error' in result).toBe(false);
@@ -417,13 +420,13 @@ describe('OpenCode bridge provider', () => {
   });
 
   test('provider.no-route로 분류된 opencode 모델은 카탈로그에서 제외되지 않는다', async () => {
-    const service = new ProxyService(logger) as unknown as ProxyInternals;
+    const service = createService() as unknown as ProxyInternals;
     await service.handleError(
       'model_not_found',
       'opencode',
       'opencode/hy4-flash-free',
       'oc_sk_key111111',
-      env.opencodeKeys
+      DEFAULT_OPENCODE_KEYS
     );
 
     expect(modelService.isModelUnavailable('opencode/hy4-flash-free')).toBe(false);
@@ -431,12 +434,18 @@ describe('OpenCode bridge provider', () => {
   });
 
   test('모든 키가 막힌 모델은 자동 후보에서 제외된다', async () => {
-    const service = new ProxyService(logger) as unknown as ProxyInternals;
+    const service = createService() as unknown as ProxyInternals;
     const blockedModel = 'opencode/nemotron-3.5-lightning-free';
 
     expect(service.isModelFullyBlocked(blockedModel)).toBe(false);
-    for (const key of [...env.opencodeKeys, 'public']) {
-      await service.handleError('daily_exhausted', 'opencode', blockedModel, key, env.opencodeKeys);
+    for (const key of [...DEFAULT_OPENCODE_KEYS, 'public']) {
+      await service.handleError(
+        'daily_exhausted',
+        'opencode',
+        blockedModel,
+        key,
+        DEFAULT_OPENCODE_KEYS
+      );
     }
     expect(service.isModelFullyBlocked(blockedModel)).toBe(true);
     expect(service.isModelFullyBlocked('opencode/hy4-flash-free')).toBe(false);

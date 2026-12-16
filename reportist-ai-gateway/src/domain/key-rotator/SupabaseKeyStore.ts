@@ -1,7 +1,7 @@
 // SupabaseKeyStore.ts - Supabase(gateway_api_keys)에서 제공사 키를 읽어 인메모리 캐시로 제공한다.
 // 게이트웨이 런타임은 이 스토어의 동기 캐시만 읽고, 신선도(TTL)가 만료되면 백그라운드에서 갱신한다.
-// 활성화되면 오로지 DB 행만 키로 쓴다 (env 키는 병합하거나 폴백으로 쓰지 않는다).
-// DB에 행이 없는 제공사는 빈 풀이다. 비활성화(테스트)일 때만 env 폴백을 쓴다.
+// 키의 출처는 DB뿐이다 (env 폴백은 없다). DB에 행이 없는 제공사는 빈 풀이다.
+// 테스트는 enabled:false + initialKeys로 DB 행을 시뮬레이션하며, 운영 환경에서는 항상 DB를 읽는다.
 
 import { env } from '../../config/env.ts';
 import type { LLMProvider } from '../types.ts';
@@ -13,12 +13,15 @@ export interface StoredKeyEntry {
   hash: string;
 }
 
+const ALL_PROVIDERS: LLMProvider[] = ['openrouter', 'kilo', 'cline', 'gemini', 'opencode'];
+
 export interface KeyStoreOptions {
   supabaseUrl?: string;
   supabaseServiceKey?: string;
   fetchImpl?: typeof fetch;
-  fallback?: Array<{ provider: LLMProvider; keys: string[] }>;
-  /** 명시하지 않으면 Supabase 설정 + 테스트 환경 아님으로 판정한다. */
+  /** 테스트 전용 시드 (DB에서 이미 로드된 행을 시뮬레이션). 운영에서는 쓰지 않는다. */
+  initialKeys?: Array<{ provider: LLMProvider; keys: string[] }>;
+  /** 명시하지 않으면 Supabase 설정 유무로 판정한다 (테스트 환경에서는 실제 DB를 치지 않도록 끈다). */
   enabled?: boolean;
   ttlMs?: number;
 }
@@ -54,24 +57,21 @@ export class SupabaseKeyStore {
       options.enabled ??
       (Boolean(this.baseUrl && this.serviceKey) && process.env.NODE_ENV !== 'test');
 
-    const fallback = options.fallback ?? [
-      { provider: 'openrouter' as LLMProvider, keys: env.openrouterKeys },
-      { provider: 'kilo' as LLMProvider, keys: env.kiloKeys },
-      { provider: 'cline' as LLMProvider, keys: env.clineKeys },
-      { provider: 'gemini' as LLMProvider, keys: env.geminiKeys },
-      { provider: 'opencode' as LLMProvider, keys: env.opencodeKeys },
-    ];
-    for (const pool of fallback) {
-      // 활성화 상태에서는 DB 행만 키가 되므로 처음부터 빈 풀로 시작한다.
-      const entries = this.enabled
-        ? []
-        : pool.keys.map((apiKey) => ({
-            provider: pool.provider,
-            apiKey,
-            alias: null,
-            hash: hashOf(apiKey),
-          }));
-      this.cache.set(pool.provider, entries);
+    // 출처는 DB뿐이므로 처음에는 전 제공사가 빈 풀이다.
+    // initialKeys는 비활성화(테스트 시뮬레이션)일 때만 시드로 쓴다. 활성화 상태에서는 무시하고 DB 행으로만 채운다.
+    for (const provider of ALL_PROVIDERS) {
+      this.cache.set(provider, []);
+    }
+    for (const pool of this.enabled ? [] : (options.initialKeys ?? [])) {
+      this.cache.set(
+        pool.provider,
+        pool.keys.map((apiKey) => ({
+          provider: pool.provider,
+          apiKey,
+          alias: null,
+          hash: hashOf(apiKey),
+        }))
+      );
     }
   }
 

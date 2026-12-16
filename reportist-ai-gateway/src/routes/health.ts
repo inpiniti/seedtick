@@ -1,7 +1,7 @@
 // health.ts - GET /health
 
 import { Elysia, t } from 'elysia';
-import { env } from '../config/env.ts';
+import { proxyService } from '../domain/proxy/ProxyService.ts';
 
 export const healthRoute = new Elysia().get(
   '/health',
@@ -9,10 +9,10 @@ export const healthRoute = new Elysia().get(
     status: 'ok' as const,
     timestamp: new Date().toISOString(),
     providers: {
-      cline: env.clineKeys.length > 0,
-      kilo: env.kiloKeys.length > 0,
-      openrouter: env.openrouterKeys.length > 0,
-      gemini: env.geminiKeys.length > 0,
+      cline: proxyService.getKeyEntries('cline').length > 0,
+      kilo: proxyService.getKeyEntries('kilo').length > 0,
+      openrouter: proxyService.getKeyEntries('openrouter').length > 0,
+      gemini: proxyService.getKeyEntries('gemini').length > 0,
     },
   }),
   {

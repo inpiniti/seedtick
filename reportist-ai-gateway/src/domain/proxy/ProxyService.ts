@@ -1,6 +1,6 @@
 // ProxyService.ts - LLM 요청 프록시 핵심 엔진
 
-import { env, isOpenCodeAvailable } from '../../config/env.ts';
+import { env } from '../../config/env.ts';
 import { type ErrorLogService, errorLogService } from '../error-log/ErrorLogService.ts';
 import { CooldownManager } from '../key-rotator/CooldownManager.ts';
 import { ErrorClassifier } from '../key-rotator/ErrorClassifier.ts';
@@ -93,7 +93,7 @@ export class ProxyService {
   private readonly quota: QuotaManager;
   private readonly errorLogger: ErrorLogService;
   private readonly adapters: Map<LLMProvider, ILLMAdapter>;
-  // Supabase 키 스토어 (env 폴백 포함). 런타임에 키 목록이 바뀌면 refreshKeyPools가 큐/슬롯을 교체한다.
+  // Supabase 키 스토어 (키의 유일한 출처는 DB). 런타임에 키 목록이 바뀌면 refreshKeyPools가 큐/슬롯을 교체한다.
   private readonly keyStore: SupabaseKeyStore;
   // 교차(Interleaving) 통합 슬롯 풀
   private slots: KeySlot[];
@@ -111,16 +111,10 @@ export class ProxyService {
     customProviders?: Array<{ provider: LLMProvider; keys: string[] }>
   ) {
     this.errorLogger = errorLogger ?? errorLogService;
-    // 커스텀 제공사(테스트)가 주어지면 Supabase 갱신을 끄고 그 풀을 그대로 쓴다.
+    // 키는 DB에서만 가져온다. 시드 제공사(테스트)가 주어진 경우에만 DB 갱신을 끄고 그 풀을 그대로 쓴다.
     this.keyStore = new SupabaseKeyStore({
       enabled: customProviders ? false : undefined,
-      fallback: customProviders ?? [
-        { provider: 'openrouter', keys: env.openrouterKeys },
-        { provider: 'kilo', keys: env.kiloKeys },
-        { provider: 'cline', keys: env.clineKeys },
-        { provider: 'gemini', keys: env.geminiKeys },
-        { provider: 'opencode', keys: env.opencodeKeys },
-      ],
+      initialKeys: customProviders,
     });
     this.rotator = new KeyRotator([
       { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
@@ -144,10 +138,13 @@ export class ProxyService {
   private buildInterleavedSlots(
     customProviders?: Array<{ provider: LLMProvider; keys: string[] }>
   ): KeySlot[] {
-    const providers: Array<{ provider: LLMProvider; keys: string[] }> = customProviders ?? [
-      { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
-      { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
-    ];
+    // 통합 슬롯 풀은 OpenRouter/Kilo만 포함한다 (시드에 다른 제공사가 있어도 슬롯에는 넣지 않는다).
+    const providers: Array<{ provider: LLMProvider; keys: string[] }> = (
+      customProviders ?? [
+        { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
+        { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
+      ]
+    ).filter((p) => p.provider === 'openrouter' || p.provider === 'kilo');
     const filtered = providers.filter((p) => p.keys.length > 0);
 
     if (filtered.length === 0) return [];
@@ -288,19 +285,19 @@ export class ProxyService {
     );
 
     // OpenCode 무료 모델 브릿지 (Vercel → Analyzer → Bun 사이드카)
-    if (isOpenCodeAvailable() || this.keyStore.getKeys('opencode').length > 0) {
-      this.adapters.set(
-        'opencode',
-        new OpenAICompatAdapter({
-          baseUrl: env.opencodeBaseUrl,
-          apiKeys: this.getOpenCodeKeys(),
-          keyHeaderName: 'X-OpenCode-Api-Key',
-          defaultHeaders: env.gatewaySecret
-            ? { Authorization: `Bearer ${env.gatewaySecret}` }
-            : undefined,
-        })
-      );
-    }
+    // 어댑터는 항상 만들어 둔다: DB 키는 initialize() 이후에야 로드되므로 생성 시점 조건으로 막으면 안 된다.
+    // 실제 호출 여부는 호출 시점의 getOpenCodeKeys()(DB 키 + public 정책)로 판정한다.
+    this.adapters.set(
+      'opencode',
+      new OpenAICompatAdapter({
+        baseUrl: env.opencodeBaseUrl,
+        apiKeys: this.getOpenCodeKeys(),
+        keyHeaderName: 'X-OpenCode-Api-Key',
+        defaultHeaders: env.gatewaySecret
+          ? { Authorization: `Bearer ${env.gatewaySecret}` }
+          : undefined,
+      })
+    );
 
     this.adapters.set(
       'gemini',
@@ -336,9 +333,17 @@ export class ProxyService {
     return chain;
   }
 
+  /** OpenCode 브릿지 호출 가능 여부: DB에 opencode 키가 있거나, 브릿지+public 정책이 켜져 있다. */
+  private hasOpenCodeRoute(): boolean {
+    return (
+      this.keyStore.getKeys('opencode').length > 0 ||
+      (env.opencodeBridgeConfigured && env.opencodeAllowPublic)
+    );
+  }
+
   private getOpenCodeKeys(keyOverride?: string): string[] {
     if (keyOverride?.trim()) return [keyOverride.trim()];
-    if (!isOpenCodeAvailable() && this.keyStore.getKeys('opencode').length === 0) return [];
+    if (!this.hasOpenCodeRoute()) return [];
     const keys = [...this.keyStore.getKeys('opencode')];
     if (env.opencodeAllowPublic && !keys.includes(OPENCODE_PUBLIC_KEY)) {
       keys.push(OPENCODE_PUBLIC_KEY);
