@@ -7,9 +7,10 @@ import { getStoredUserApiKeyConfig, isByokActive } from './userApiKeyService.ts'
 export const SUBTITLE_TONE_STORAGE_KEY = 'reportist_video_subtitle_tone';
 export const DEFAULT_SUBTITLE_TONE: SubtitleTone = 'vlog';
 
-// 자막 다듬기 시간 상한: 요청당 20초, 전체 180초(컷이 많으면 청크별로 나눠 호출한다)
-const REFINE_REQUEST_TIMEOUT_MS = 20_000;
-const REFINE_TOTAL_BUDGET_MS = 180_000;
+// 자막 다듬기 시간 상한: 요청당 120초, 전체 300초(컷이 많으면 청크별로 나눠 호출한다)
+// 추론형 무료 모델은 비스트리밍 18초 게이트웨이 deadline을 쉽게 초과하므로 스트리밍으로 호출한다.
+const REFINE_REQUEST_TIMEOUT_MS = 120_000;
+const REFINE_TOTAL_BUDGET_MS = 300_000;
 // 한 번의 요청에 보내는 컷 수. 100개가 넘는 프로젝트에서 거대한 JSON이 잘려
 // 파싱에 실패하고 영어 원문이 그대로 남던 문제를 막는다.
 const REFINE_CHUNK_SIZE = 20;
@@ -295,6 +296,70 @@ ${
 }
 
 /**
+ * 스트리밍(SSE) 응답에서 content만 누적해 반환한다.
+ * 비스트리밍 JSON으로 돌아오는 제공사(message.content)를 대비한 폴백도 포함한다.
+ */
+async function consumeRefineStream(response: Response): Promise<string> {
+  if (!response.body) {
+    const data = await response.json().catch(() => null);
+    const content = data?.choices?.[0]?.message?.content;
+    return typeof content === 'string' ? content : '';
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+
+  const appendDelta = (delta: any) => {
+    if (typeof delta?.content === 'string') content += delta.content;
+    else if (Array.isArray(delta?.content)) {
+      for (const part of delta.content) {
+        if (typeof part?.text === 'string') content += part.text;
+      }
+    }
+  };
+
+  const handleLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let chunk: any;
+    try {
+      chunk = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (chunk?.error) {
+      throw new Error(`Subtitle refine stream error: ${chunk.error?.message || JSON.stringify(chunk.error)}`);
+    }
+    const choice = chunk?.choices?.[0];
+    if (choice?.delta) appendDelta(choice.delta);
+    else if (choice?.message) appendDelta(choice.message);
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) handleLine(line);
+    }
+    if (buffer.trim()) handleLine(buffer);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  return content;
+}
+
+/**
  * 전체 하이라이트 세그먼트의 시간 흐름과 맥락을 파악하여 브이로그 톤으로 일괄 정제
  *
  * 컷이 많을 때(예: 135개) 한 번에 보내면 타임아웃/출력 토큰 한도로 JSON이 잘려
@@ -326,6 +391,7 @@ export async function refineSubtitlesWithContext({
   const hasUserKey = Boolean(activeUserKeyConfig?.apiKey?.trim());
   const customHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
     Authorization: `Bearer ${config.gatewaySecret}`,
   };
   if (hasUserKey && activeUserKeyConfig) {
@@ -343,17 +409,9 @@ export async function refineSubtitlesWithContext({
     ? (activeUserKeyConfig?.model?.trim() || model || 'gpt-4o-mini')
     : (model || FALLBACK_VIDEO_MODELS[0]?.id || 'thinkingmachines/inkling-small:free');
 
-  // BYOK 사용자는 본인 키로 지정한 모델 1개만 시도하고, 무료 게이트웨이는 폴백 모델을 순회한다.
-  const candidateModels = hasUserKey
-    ? [configuredModel]
-    : [
-        model,
-        'thinkingmachines/inkling-small:free',
-        'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-        'nvidia/nemotron-3.5-super-vl:free',
-      ].filter(Boolean) as string[];
-
-  const uniqueModels = Array.from(new Set(candidateModels));
+  // 사용자가 선택한 모델 하나로만 다듬는다. 이전에는 실패 시 다른 모델을 순회했는데,
+  // 선택한 모델과 다른 모델이 조용히 쓰이고 후보마다 타임아웃을 쌓는 문제가 있었다.
+  const targetModel = configuredModel;
   const url = `${config.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`;
   const deadline = Date.now() + REFINE_TOTAL_BUDGET_MS;
 
@@ -393,11 +451,10 @@ export async function refineSubtitlesWithContext({
 
     let chunkResult: Record<string, string> | null = null;
 
-    for (const candModel of uniqueModels) {
-      if (signal?.aborted) break;
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) break;
-
+    // 지정 모델 하나로만 시도한다. 스트리밍으로 호출해 게이트웨이 비스트리밍
+    // deadline(18초)에 걸리지 않고, 추론형 모델의 긴 생성도 받을 수 있게 한다.
+    const remainingMs = deadline - Date.now();
+    if (!signal?.aborted && remainingMs > 0) {
       const requestController = new AbortController();
       const onParentAbort = () => requestController.abort(signal?.reason);
       signal?.addEventListener('abort', onParentAbort, { once: true });
@@ -411,24 +468,28 @@ export async function refineSubtitlesWithContext({
           method: 'POST',
           headers: customHeaders,
           body: JSON.stringify({
-            model: candModel,
+            model: targetModel,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt },
             ],
             temperature: 0.4, // 자연스러운 표현력을 위해 적당한 창의성 부여
+            max_tokens: 4096,
+            // 추론형 무료 모델의 긴 thinking이 타임아웃을 부르지 않도록 low로 제한한다.
+            // BYOK는 제공사별 파라미터 해석이 달라 생략한다.
+            ...(hasUserKey ? {} : { reasoning_effort: 'low' }),
             // P0: 본 분석과 동일하게 데이터 미보관(ZDR) 플래그를 명시한다.
             data_collection: 'deny',
             zdr: true,
+            stream: true,
           }),
           signal: requestController.signal,
         });
 
-        if (!response.ok) continue;
+        if (!response.ok) throw new Error(`Subtitle refine HTTP ${response.status}`);
 
-        const data = await response.json();
-        const rawText = data?.choices?.[0]?.message?.content;
-        if (!rawText || typeof rawText !== 'string') continue;
+        const rawText = await consumeRefineStream(response);
+        if (!rawText || !rawText.trim()) throw new Error('Subtitle refine empty stream content');
 
         // JSON 파싱 시도 (코드블록 제거 지원)
         const cleanJsonStr = rawText
@@ -451,11 +512,10 @@ export async function refineSubtitlesWithContext({
           }
           if (Object.keys(map).length > 0) {
             chunkResult = map;
-            break;
           }
         }
       } catch {
-        // 다음 후보 모델 시도 (타임아웃 포함)
+        // 지정 모델 단일 시도 실패 — 아래 룰 기반 폴백으로 떨어지고 onFallback으로 알린다.
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onParentAbort);

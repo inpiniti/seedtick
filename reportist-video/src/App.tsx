@@ -1399,6 +1399,7 @@ export function App() {
       try {
         const storedTone = getStoredSubtitleTone();
         addLog(`✨ 전체 맥락을 분석하여 브이로그 자막으로 다듬는 중... (${storedTone})`);
+        let refineFailedBatches = 0;
         const refinedMap = await refineSubtitlesWithContext({
           segments: allSegments,
           tone: storedTone,
@@ -1412,6 +1413,9 @@ export function App() {
               ...prev,
               statusMessage: ui('자막을 다듬고 있어요... ({done}/{total})', { done, total }),
             })),
+          onFallback: (info) => {
+            refineFailedBatches = info.failedBatches;
+          },
         });
 
         for (const seg of allSegments) {
@@ -1427,7 +1431,11 @@ export function App() {
           }
         }
         setVideos([...updatedVideos]);
-        addLog('✨ 전체 맥락에 어울리는 자연스러운 브이로그 자막으로 다듬었습니다.');
+        if (refineFailedBatches > 0) {
+          addLog(`⚠️ 자막 AI 다듬기에 실패한 구간이 ${refineFailedBatches}개 있어 원문 기준으로 정리했어요.`);
+        } else {
+          addLog('✨ 전체 맥락에 어울리는 자연스러운 브이로그 자막으로 다듬었습니다.');
+        }
       } catch (refineErr) {
         console.warn('[Subtitle] Contextual refine error:', refineErr);
       }
