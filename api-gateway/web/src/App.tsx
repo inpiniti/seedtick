@@ -336,10 +336,19 @@ export default function App() {
       const jobs = await fetchCatalog();
       setCatalog(jobs);
       setCatalogError(null);
+      const byId = new Map(jobs.map((job) => [job.id, job]));
+      setNodes((prev) =>
+        prev.map((node) => {
+          const jobId = node.data.jobId;
+          if (!jobId || node.data.inputSchema) return node;
+          const entry = byId.get(jobId);
+          return entry ? { ...node, data: { ...node.data, inputSchema: entry.inputSchema } } : node;
+        })
+      );
     } catch {
       setCatalogError('잡 목록을 불러오지 못했어요. 서버 연결을 확인해 주세요.');
     }
-  }, []);
+  }, [setNodes]);
 
   useEffect(() => {
     void loadCatalog();
@@ -372,6 +381,7 @@ export default function App() {
         jobId: job.id,
         title: job.name,
         config: {},
+        inputSchema: job.inputSchema,
         status: 'idle',
       },
     };
@@ -459,7 +469,13 @@ export default function App() {
 
   const loadSaved = (saved: SavedWorkflow) => {
     const graph = fromGraph(saved.graph);
-    setNodes(graph.nodes);
+    setNodes(
+      graph.nodes.map((node) => {
+        const jobId = node.data.jobId;
+        const entry = jobId ? catalogById.get(jobId) : undefined;
+        return entry ? { ...node, data: { ...node.data, inputSchema: entry.inputSchema } } : node;
+      })
+    );
     setEdges(graph.edges);
     setWorkflowName(saved.name);
     setSelectedNodeId(null);

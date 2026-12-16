@@ -29,6 +29,7 @@ export interface JobNodeData {
   workflowId?: string;
   title: string;
   config: Record<string, unknown>;
+  inputSchema?: JobCatalogEntry['inputSchema'];
   status?: RunStatus;
   outputPreview?: string;
   error?: string;
