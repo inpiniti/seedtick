@@ -161,14 +161,26 @@ function runInputNode(
 ): Record<string, unknown> {
   const fieldName = configString(node, 'fieldName') ?? 'value';
   const dataType = configString(node, 'dataType') ?? 'text';
+  const multiple = node.config.multiple === true || node.config.multiple === 'true';
   let value: unknown;
   if (fieldName in workflowInput) {
+    // 실행 입력이 배열이면(이미지 여러 장 등) 그대로 넘긴다.
     value = workflowInput[fieldName];
   } else {
     const raw = node.config.value;
-    value = dataType === 'json' ? parseMaybeJson(raw) : raw;
+    if (multiple && typeof raw === 'string') {
+      // 여러 개 받기: 한 줄에 하나씩 적은 기본값을 배열로 만든다.
+      const lines = raw
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+      value = dataType === 'json' ? lines.map((line) => parseMaybeJson(line)) : lines;
+    } else {
+      value = dataType === 'json' ? parseMaybeJson(raw) : raw;
+    }
   }
-  return { [fieldName]: value, value, dataType };
+  const values = value === undefined ? [] : Array.isArray(value) ? value : [value];
+  return { [fieldName]: value, value, values, dataType, multiple };
 }
 
 /** 외부 출력 노드: 들어온 값을 지정한 필드명으로 최종 결과에 담는다. */

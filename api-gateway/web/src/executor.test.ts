@@ -129,6 +129,50 @@ describe('runGraph', () => {
     expect(withDefault.primaryOutput).toEqual({ answer: 'echo:기본 질문' });
   });
 
+  test('multiple external input passes image URLs as an array to the target field', async () => {
+    const seen: Array<{ jobId: string; input: Record<string, unknown> }> = [];
+    const graph: WorkflowGraph = {
+      nodes: [
+        {
+          id: 'in1',
+          kind: 'input',
+          title: '외부 입력',
+          config: {
+            fieldName: 'images',
+            dataType: 'image',
+            multiple: true,
+            value: 'https://example.com/a.png\nhttps://example.com/b.png',
+          },
+          position: { x: 0, y: 0 },
+        },
+        { id: 'n1', kind: 'job', jobId: 'a.first', title: 'First', config: {}, position: { x: 200, y: 0 } },
+      ],
+      edges: [
+        { id: 'e1', source: 'in1', target: 'n1', sourceField: 'values', targetField: 'prompt' },
+      ],
+    };
+    const ctx = makeCtx(new Map(), async (jobId, input) => {
+      seen.push({ jobId, input });
+      return { text: 'ok' };
+    });
+
+    const result = await runGraph(graph, {}, ctx);
+    expect(seen[0]?.input.prompt).toEqual([
+      'https://example.com/a.png',
+      'https://example.com/b.png',
+    ]);
+    expect(result.outputs.in1).toMatchObject({
+      images: ['https://example.com/a.png', 'https://example.com/b.png'],
+      values: ['https://example.com/a.png', 'https://example.com/b.png'],
+      multiple: true,
+    });
+
+    // 실행 입력에 배열이 있으면 노드 기본값 대신 그 배열을 쓴다
+    seen.length = 0;
+    await runGraph(graph, { images: ['https://example.com/c.png'] }, ctx);
+    expect(seen[0]?.input.prompt).toEqual(['https://example.com/c.png']);
+  });
+
   test('strips fields the selected model does not support from job input', async () => {
     const seen: Array<{ jobId: string; input: Record<string, unknown> }> = [];
     const graph: WorkflowGraph = {
