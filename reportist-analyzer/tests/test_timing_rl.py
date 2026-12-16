@@ -31,6 +31,28 @@ def _series(n=600, bad_at=None):
     )
 
 
+def _series_dim(dim, n=600):
+    closes = np.linspace(100.0, 200.0, n)
+    return Series(
+        symbol="TEST31",
+        dates=(np.datetime64("2020-01-01") + np.arange(n)).astype("datetime64[D]"),
+        closes=closes,
+        features=np.zeros((n, dim), dtype=np.float32),
+        prob=np.full(n, 0.6),
+        exp_ret=np.full(n, 0.03),
+        bad=np.zeros(n, dtype=bool),
+    )
+
+
+def test_env_accepts_old31_feature_dim():
+    # 회귀 방지: FEATURE_COLUMNS가 43개로 늘어난 뒤에도 31개 시리즈로
+    # RoundEnv 를 만들고 teacher 평가(표준화 31개)를 할 수 있어야 한다.
+    env = RoundEnv([_series_dim(31)], {}, np.random.default_rng(0))
+    obs, _ = env.reset()
+    assert obs.shape[0] == 31 + 4
+    env.set_standardizer(np.zeros(31), np.ones(31))
+
+
 def test_env_buy_sell_roundtrip_with_slippage():
     env = RoundEnv([_series()], {}, np.random.default_rng(0))
     obs, _ = env.reset()

@@ -80,11 +80,24 @@ class RoundEnv:
         self.rng = rng
         self.train_end = np.datetime64(train_end) if train_end else None
         self.eval_start = np.datetime64(eval_start) if eval_start else None
-        self.mean = np.zeros(len(FEATURE_COLUMNS), dtype=np.float64)
-        self.std = np.ones(len(FEATURE_COLUMNS), dtype=np.float64)
+        # 기본 표준화 차원은 시리즈 실제 피처 차원을 따른다. reset()이 _obs()를
+        # 호출하므로, FEATURE_COLUMNS(43)와 다른 시리즈(예: OLD31 31개)로도
+        # 먼저 만들 수 있어야 한다(teacher 평가는 정책망 없이 관측만 쓴다).
+        raw_dim = len(FEATURE_COLUMNS)
+        if series_list and getattr(series_list[0], "features", None) is not None and series_list[0].features.ndim == 2:
+            raw_dim = int(series_list[0].features.shape[1])
+        self.mean = np.zeros(raw_dim, dtype=np.float64)
+        self.std = np.ones(raw_dim, dtype=np.float64)
         self.reset()
 
     def set_standardizer(self, mean: np.ndarray, std: np.ndarray) -> None:
+        mean = np.asarray(mean, dtype=np.float64)
+        std = np.asarray(std, dtype=np.float64)
+        if mean.shape != self.mean.shape or std.shape != self.std.shape:
+            raise ValueError(
+                f"standardizer shape mismatch: mean={mean.shape} std={std.shape} expected={self.mean.shape} "
+                "(시리즈 피처 차원과 표준화 차원을 맞춘다)"
+            )
         self.mean = mean
         self.std = np.where(std == 0, 1.0, std)
 

@@ -125,10 +125,12 @@ def _segment_arrays(close: np.ndarray, daily_ret: np.ndarray) -> dict[str, np.nd
     }
 
 
-def build_features(df: pd.DataFrame) -> pd.DataFrame:
+def build_features(df: pd.DataFrame, benchmark: pd.DataFrame | None = None) -> pd.DataFrame:
     """한 종목 일봉에서 피처+라벨 DataFrame을 만든다.
 
     adj_close가 있으면 그것을 종가로 쓴다(액면분할/배당 조정). 없으면 close.
+    benchmark는 {date, close} DataFrame(SPY 등). 있으면 시장 대비 상대강도 피처를 넣고,
+    없으면 해당 피처는 NaN이 된다 (LightGBM이 NaN을 처리한다).
     """
     work = df.copy()
     work["date"] = pd.to_datetime(work["date"])
@@ -176,6 +178,67 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         out["volume_ratio_20"] = np.nan
         out["log_volume"] = np.nan
 
+    # --- v2 지표: 인간이 차트에서 보는 위치/밴드/모멘텀 ---
+    sma20 = s.rolling(20).mean()
+    std20 = s.rolling(20).std()
+    out["bb_pos"] = np.where(std20.to_numpy() > 0, (close - (sma20.to_numpy() - 2 * std20.to_numpy())) / (4 * std20.to_numpy()), np.nan)
+    out["bb_width"] = np.where(sma20.to_numpy() > 0, 4 * std20.to_numpy() / sma20.to_numpy(), np.nan)
+    ema12 = s.ewm(span=12, adjust=False).mean()
+    ema26 = s.ewm(span=26, adjust=False).mean()
+    macd = ema12 - ema26
+    out["macd_hist_pct"] = (macd - macd.ewm(span=9, adjust=False).mean()).to_numpy() / np.where(close == 0, 1.0, close)
+    # 고저폭 기반 지표가 가능하면 사용하고, 종가만 있으면 NaN으로 둔다.
+    def _col(name):
+        if name in work.columns:
+            return pd.to_numeric(work[name], errors="coerce").ffill().bfill().to_numpy(dtype=float)
+        price = work[price_col].astype(float)
+        return price.ffill().bfill().to_numpy(dtype=float)
+
+    high = _col("high")
+    low = _col("low")
+    open_ = _col("open")
+    prev_close = np.concatenate([[close[0]], close[:-1]])
+    out["gap_pct"] = open_ / np.where(prev_close == 0, 1.0, prev_close) - 1.0
+    out["close_loc"] = np.where(high > low, (close - low) / np.where(high == low, 1.0, high - low), 0.5)
+    low14 = pd.Series(low).rolling(14).min().to_numpy()
+    high14 = pd.Series(high).rolling(14).max().to_numpy()
+    out["stoch_k14"] = np.where(high14 > low14, (close - low14) / np.where(high14 == low14, 1.0, high14 - low14), np.nan)
+    true_range = np.maximum(high - low, np.maximum(np.abs(high - prev_close), np.abs(low - prev_close)))
+    atr14 = pd.Series(true_range).rolling(14).mean().to_numpy()
+    out["natr_pct"] = np.where(close > 0, atr14 / close, np.nan)
+    range52 = roll_max_250 - roll_min_250
+    out["range52_pos"] = np.where(range52 > 0, (close - roll_min_250) / np.where(range52 == 0, 1.0, range52), np.nan)
+    if "volume" in work.columns:
+        vol_s = pd.Series(pd.to_numeric(work["volume"], errors="coerce").to_numpy(dtype=float))
+        out["vol_z20"] = ((vol_s - vol_s.rolling(20).mean()) / vol_s.rolling(20).std().replace(0, np.nan)).to_numpy()
+    else:
+        out["vol_z20"] = np.nan
+
+    # 시장 대비 상대강도 (benchmark가 있을 때만)
+    if benchmark is not None and len(benchmark):
+        bench = benchmark.copy()
+        bench["date"] = pd.to_datetime(bench["date"])
+        bench = bench.sort_values("date")
+        bclose = bench["close"].astype(float)
+        bench_ret20 = bclose.pct_change(20)
+        bench_ret60 = bclose.pct_change(60)
+        bench_ma120_gap = bclose / bclose.rolling(120).mean() - 1.0
+        bench_map = {
+            "rs_20d": bench_ret20.to_numpy(),
+            "rs_60d": bench_ret60.to_numpy(),
+            "mkt_ma120_gap": bench_ma120_gap.to_numpy(),
+        }
+        bdates = bench["date"].to_numpy()
+        pos = np.searchsorted(bdates, work["date"].to_numpy(), side="right") - 1
+        pos = np.clip(pos, 0, len(bdates) - 1)
+        out["rs_20d"] = out["ret_20d"] - bench_map["rs_20d"][pos]
+        out["rs_60d"] = out["ret_60d"] - bench_map["rs_60d"][pos]
+        out["mkt_ma120_gap"] = bench_map["mkt_ma120_gap"][pos]
+    else:
+        out["rs_20d"] = np.nan
+        out["rs_60d"] = np.nan
+        out["mkt_ma120_gap"] = np.nan
+
     out.update(_segment_arrays(close, daily_ret))
 
     # 속도 가속도: 현재 구간 속도 - 직전 구간 속도
@@ -193,6 +256,11 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     out["fut_ret_20d_net"] = (1.0 + gross20) * (1.0 - ROUNDTRIP_COST) - 1.0
     label = (out["fut_ret_20d_net"] > 0).astype(float)
     out["label_profit_20d"] = np.where(np.isnan(gross20), np.nan, label)
+    gross60 = out["fut_ret_60d"]
+    out["fut_ret_60d_net"] = (1.0 + gross60) * (1.0 - ROUNDTRIP_COST) - 1.0
+    out["label_profit_60d"] = np.where(
+        np.isnan(gross60), np.nan, (out["fut_ret_60d_net"] > 0).astype(float)
+    )
 
     result = pd.DataFrame(out)
     result["symbol"] = work["symbol"].iloc[0] if "symbol" in work.columns and len(work) else None
@@ -211,4 +279,8 @@ FEATURE_COLUMNS = [
     "prev_seg_days", "prev_seg_cum_pct", "prev_seg_speed_pct", "prev_seg_last_day_pct",
     "prev2_seg_days", "prev2_seg_cum_pct", "prev2_seg_speed_pct",
     "seg_speed_accel", "signed_run_days",
+    # v2 지표
+    "bb_pos", "bb_width", "macd_hist_pct", "stoch_k14", "natr_pct",
+    "range52_pos", "vol_z20", "gap_pct", "close_loc",
+    "rs_20d", "rs_60d", "mkt_ma120_gap",
 ]

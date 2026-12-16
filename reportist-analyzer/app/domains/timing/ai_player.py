@@ -145,7 +145,7 @@ def rl_action_for_bars(
             "volume": [bar.volume for bar in bars],
         }
     )
-    feat = build_features(frame)
+    feat = build_features(frame, benchmark=_load_benchmark())
     if feat.empty:
         raise AiModelUnavailableError()
     weights = rl_bundle.rl_weights or {}
@@ -268,6 +268,40 @@ def policy_action(
     return "WAIT"
 
 
+_benchmark_cache: object | None = None
+_benchmark_loaded = False
+
+
+def _load_benchmark():
+    """SPY 일봉 캐시(파일 우선, 없으면 yfinance 1회 다운로드). 실패하면 None."""
+    global _benchmark_cache, _benchmark_loaded
+    if _benchmark_loaded:
+        return _benchmark_cache
+    _benchmark_loaded = True
+    try:
+        from pathlib import Path as _P
+
+        cache = _P(__file__).resolve().parents[3] / "data" / "timing_model" / "spy_daily.parquet"
+        if cache.exists():
+            import pandas as pd
+
+            _benchmark_cache = pd.read_parquet(cache)
+            return _benchmark_cache
+        import pandas as pd
+        import yfinance as yf
+
+        raw = yf.download("SPY", period="2y", interval="1d", progress=False, auto_adjust=True, timeout=15)
+        if raw.empty:
+            return None
+        frame = raw.reset_index()
+        frame.columns = [str(c[0]) if isinstance(c, tuple) else str(c) for c in frame.columns]
+        _benchmark_cache = frame.rename(columns={"Date": "date", "Close": "close"})[["date", "close"]]
+    except Exception:
+        logging.getLogger(__name__).warning("SPY 벤치마크 로딩 실패, 상대강도 피처는 NaN으로 둡니다", exc_info=True)
+        _benchmark_cache = None
+    return _benchmark_cache
+
+
 def _import_build_features():
     if str(_FEATURES_DIR) not in sys.path:
         sys.path.insert(0, str(_FEATURES_DIR))
@@ -291,7 +325,7 @@ def _predict_scores(bundle: AiModelBundle, row) -> tuple[float, float]:
 def scores_for_frame(bundle: AiModelBundle, frame, feat=None) -> tuple[float, float]:
     """일봉 DataFrame(또는 미리 계산한 피처)에서 마지막 봉 점수를 반환한다."""
     if feat is None:
-        feat = _import_build_features()(frame)
+        feat = _import_build_features()(frame, benchmark=_load_benchmark())
     if feat.empty:
         raise AiModelUnavailableError()
     row = feat.iloc[[-1]].reindex(columns=bundle.feature_columns, fill_value=float("nan"))
@@ -323,7 +357,7 @@ def scores_for_bars(bars: list, cache_key: str) -> tuple[float, float]:
             "volume": [bar.volume for bar in bars],
         }
     )
-    feat = build_features(frame)
+    feat = build_features(frame, benchmark=_load_benchmark())
     if feat.empty:
         raise AiModelUnavailableError()
     prob, expected = scores_for_frame(bundle, frame, feat)

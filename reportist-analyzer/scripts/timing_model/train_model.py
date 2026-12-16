@@ -30,8 +30,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from features import FEATURE_COLUMNS, build_features  # noqa: E402
 
 
+def load_benchmark(data_dir: Path):
+    path = data_dir / "spy_daily.parquet"
+    return pd.read_parquet(path) if path.exists() else None
+
+
 def load_dataset(data_dir: Path, stride: int, max_symbols: int) -> pd.DataFrame:
     raw_dir = data_dir / "raw"
+    benchmark = load_benchmark(data_dir)
     frames: list[pd.DataFrame] = []
     consumed = 0
     for market_dir in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
@@ -43,7 +49,7 @@ def load_dataset(data_dir: Path, stride: int, max_symbols: int) -> pd.DataFrame:
             consumed += 1
             if max_symbols and consumed > max_symbols:
                 break
-            feat = build_features(group)
+            feat = build_features(group, benchmark=benchmark)
             if feat.empty:
                 continue
             # 게임은 최소 240봉 컨텍스트 + 52주 히스토리를 요구한다.
