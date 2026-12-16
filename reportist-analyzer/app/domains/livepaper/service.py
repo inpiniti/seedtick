@@ -2,7 +2,7 @@
 
 실제 브로커 주문은 일체 내지 않는다 (docs/rules/safety-rules.md 준수, 분석/판단 전용).
 미국 시장 마감 30분 전(15:00 ET, 평일)에 전 종목을 스코어링해
-확률 상위 1종목에 가상자본(1,000만원)을 전액 배팅하고,
+확률 상위 1종목에 가상자본의 일부(기본 25%, 켈리 근사)를 배팅하고,
 보유 중이면 같은 정책으로 매도/보유를 판단한다. 신호가 없으면 관망한다.
 
 - 상태 저장: JSON 파일 (환경변수 LIVE_PAPER_STATE_PATH, 기본 data/livepaper/state.json)
@@ -104,7 +104,13 @@ def equity_of(state: dict, prices: dict[str, float]) -> float:
     return equity
 
 
-def decide_run(state_in: dict, scores: list[dict], run_date: str, buy_threshold: float) -> tuple[dict, dict]:
+def decide_run(
+    state_in: dict,
+    scores: list[dict],
+    run_date: str,
+    buy_threshold: float,
+    bet_fraction: float = 1.0,
+) -> tuple[dict, dict]:
     """스코어 리스트로 오늘의 매수/매도/보유/관망을 결정한다. 순수 함수(테스트 대상)."""
     state = copy.deepcopy(state_in)
     by_symbol = {s["symbol"]: s for s in scores}
@@ -155,8 +161,10 @@ def decide_run(state_in: dict, scores: list[dict], run_date: str, buy_threshold:
         candidates.sort(key=lambda s: (s["prob"], s["exp_ret"]), reverse=True)
         if candidates and float(state["cash_krw"]) > 0:
             top = candidates[0]
+            frac = min(1.0, max(0.0, float(bet_fraction)))
+            stake_krw = float(state["cash_krw"]) * frac
             buy_eff = float(top["price"]) * (1.0 + SLIPPAGE)
-            units = (float(state["cash_krw"]) / USD_KRW) / buy_eff
+            units = (stake_krw / USD_KRW) / buy_eff
             state["position"] = {
                 "symbol": top["symbol"],
                 "entry_price_usd": float(top["price"]),
@@ -165,7 +173,7 @@ def decide_run(state_in: dict, scores: list[dict], run_date: str, buy_threshold:
                 "entry_prob": top["prob"],
                 "runs_held": 0,
             }
-            state["cash_krw"] = 0.0
+            state["cash_krw"] = float(state["cash_krw"]) - stake_krw
             trade = {
                 "date": run_date,
                 "symbol": top["symbol"],
@@ -174,6 +182,7 @@ def decide_run(state_in: dict, scores: list[dict], run_date: str, buy_threshold:
                 "units": units,
                 "prob": top["prob"],
                 "exp_ret": top["exp_ret"],
+                "bet_fraction": frac,
             }
             state["trades"].append(trade)
             actions.append(trade)
@@ -192,6 +201,7 @@ def decide_run(state_in: dict, scores: list[dict], run_date: str, buy_threshold:
             for s in sorted(scores, key=lambda x: x["prob"], reverse=True)[:5]
         ],
         "buy_threshold": buy_threshold,
+        "bet_fraction": bet_fraction,
     }
     state["daily_records"].append(summary)
     state["last_run_summary"] = summary
@@ -203,6 +213,15 @@ class LivePaperService:
         self._lock = asyncio.Lock()
         self._running = False
         self._progress = ""
+
+    def _bet_fraction(self) -> float:
+        """켈리 근사 베팅 비율. 실측: 이진 켈리 ~11%, 분포 켈리 ~48% → 보수적으로 25% 기본값."""
+        raw = os.environ.get("LIVE_PAPER_BET_FRACTION", "").strip()
+        try:
+            value = float(raw) if raw else 0.25
+        except ValueError:
+            value = 0.25
+        return min(1.0, max(0.01, value))
 
     def status(self) -> dict:
         state = load_state()
@@ -219,6 +238,7 @@ class LivePaperService:
             "last_run_at": state.get("last_run_at"),
             "last_run_summary": state.get("last_run_summary"),
             "model_available": self._model_available(),
+            "bet_fraction": self._bet_fraction(),
         }
 
     def _model_available(self) -> bool:
@@ -390,7 +410,7 @@ class LivePaperService:
             scores = await asyncio.to_thread(self._collect_scores)
             run_date = datetime.now(US_TZ).date().isoformat()
             state = load_state()
-            new_state, summary = decide_run(state, scores, run_date, bundle.buy_prob_threshold)
+            new_state, summary = decide_run(state, scores, run_date, bundle.buy_prob_threshold, bet_fraction=self._bet_fraction())
             new_state["last_run_at"] = datetime.now(US_TZ).isoformat()
             save_state(new_state)
             summary = {**summary, "scored": len(scores), "manual": manual}

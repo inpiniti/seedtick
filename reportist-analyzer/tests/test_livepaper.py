@@ -24,6 +24,13 @@ def test_buys_top_prob_all_in():
     assert summary["actions"][0]["action"] == "BUY"
 
 
+def test_fractional_bet_keeps_cash_reserve():
+    state, _ = decide_run(fresh_state(), _scores(), "2026-12-16", 0.4755, bet_fraction=0.25)
+    assert abs(state["cash_krw"] - lp.INITIAL_CAPITAL_KRW * 0.75) < 1.0
+    pos = state["position"]
+    assert abs(pos["units"] * pos["entry_price_usd"] * 1.005 * lp.USD_KRW - lp.INITIAL_CAPITAL_KRW * 0.25) < 1.0
+
+
 def test_no_buy_below_threshold():
     scores = [{"symbol": "AAA", "price": 100.0, "prob": 0.40, "exp_ret": 0.01}]
     state, summary = decide_run(fresh_state(), scores, "2026-12-16", 0.4755)
