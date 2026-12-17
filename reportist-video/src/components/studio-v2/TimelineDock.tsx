@@ -27,6 +27,8 @@ import { TimelineMusicTrack } from './TimelineMusicTrack.tsx';
 // 트랙 라벨(72px, 영어/프랑스어 등 긴 이름 대응) + 행 간격(8px).
 // CSS의 .sv2-track-label 폭과 반드시 일치해야 한다.
 const TRACK_LABEL_OFFSET = 80;
+// .sv2-tracks-inner의 오른쪽 여백. 레인 끝이 이만큼 패널 오른쪽 끝에서 안쪽에 멈춘다.
+const TRACK_END_INSET = 18;
 
 interface TimelineDockProps {
   segments: HighlightSegment[];
@@ -85,8 +87,12 @@ export const TimelineDock = (props: TimelineDockProps) => {
     const el = tracksRef.current;
     if (!el) return;
     const measure = () => {
-      // 트랙 라벨(72px) + 행 간격(8px), 가로 스크롤바 여유 2px를 뺀 레인 가용 폭.
-      const next = Math.max(0, Math.round(el.clientWidth - TRACK_LABEL_OFFSET - 2));
+      // 트랙 라벨(72px) + 행 간격(8px) + 오른쪽 끝 여백(18px), 가로 스크롤바 여유 2px를 뺀 레인 가용 폭.
+      // .sv2-tracks는 패널 끝까지 확장(풀블리드)되고 좌우 여백은 .sv2-tracks-inner가 담당한다.
+      const next = Math.max(
+        0,
+        Math.round(el.clientWidth - TRACK_LABEL_OFFSET - TRACK_END_INSET - 2)
+      );
       setLaneWidth((prev) => (Math.abs(prev - next) > 1 ? next : prev));
     };
     measure();
@@ -268,7 +274,10 @@ export const TimelineDock = (props: TimelineDockProps) => {
           </div>
         </div>
       ) : (
-        <div className={`sv2-tracks${fitsLane ? ' sv2-tracks--fit' : ''}`} ref={tracksRef}>
+        <div
+          className={`sv2-tracks sv2-tracks--bare${fitsLane ? ' sv2-tracks--fit' : ''}`}
+          ref={tracksRef}
+        >
           <TimelineMusicTrack
             {...props}
             bgmFitToVideo={props.overlayOptions?.bgmFitToVideo ?? false}
