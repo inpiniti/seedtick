@@ -1045,6 +1045,11 @@
   max-height: calc(100vh - var(--sv2-topbar-h) - var(--sv2-timeline-h) - 110px);
   object-fit: contain;
 }
+/* 컷 구간에서는 영상 본문 클릭이 컷 편집을 여는 동작임을 포인터로 알린다.
+   제목·자막·위치 히트박스는 각자 커서를 지정하므로 이 값을 덮지 않는다. */
+.sv2-preview-frame[data-cut-editable='true'] {
+  cursor: pointer;
+}
 /* 디코더 생활성을 유지하는 숨김 원본 <video>. 화면 밖(left:-9999)에 두면
    Chromium이 비가시 미디어로 판단해 디코딩 텍스처를 회수하므로 프레임 안에 둔다.
    캔버스가 불투명하게 덮고 opacity를 최소로 두어 화면에는 보이지 않는다. */

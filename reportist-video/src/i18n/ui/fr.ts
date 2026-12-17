@@ -700,7 +700,7 @@ export const uiFr: Record<string, string> = {
   "영상 삭제": "Supprimer la vidéo",
   "분석 중지": "Arrêter l'analyse",
   "AI 컷 분석": "Analyse des clips IA",
-  "{count}개 컷 · 제목·날짜·위치나 자막을 눌러 바로 수정할 수 있어요": "{count} clips · Appuyez sur le titre, la date, le lieu ou le sous-titre pour modifier immédiatement",
+  "{count}개 컷 · 제목·날짜·위치·자막은 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요": "{count} clips · Appuyez sur le titre, la date, le lieu ou le sous-titre pour le modifier, ou sur la vidéo pour modifier le clip",
   "영상을 추가하면 여기에 미리보기가 나타나요": "Ajoutez une vidéo pour voir l’aperçu ici",
   "직접 올린 영상": "Vidéo importée",
   "영상을 올리면 왼쪽에 파일이 나열되고, AI 컷을 누르면 타임라인에 채워져요.": "Importez une vidéo pour la voir à gauche, puis appuyez sur un clip IA pour remplir la timeline.",

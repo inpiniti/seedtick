@@ -699,7 +699,7 @@ export const uiEs: Record<string, string> = {
   "영상 삭제": "Eliminar vídeo",
   "분석 중지": "Detener análisis",
   "AI 컷 분석": "Análisis de clips con IA",
-  "{count}개 컷 · 제목·날짜·위치나 자막을 눌러 바로 수정할 수 있어요": "{count} clips · Toca el título, la fecha, el lugar o el subtítulo para editarlo al instante",
+  "{count}개 컷 · 제목·날짜·위치·자막은 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요": "{count} clips · Toca el título, la fecha, el lugar o el subtítulo para editarlo, o toca el vídeo para editar el clip",
   "영상을 추가하면 여기에 미리보기가 나타나요": "Añade un vídeo para ver la vista previa aquí",
   "직접 올린 영상": "Vídeo subido",
   "영상을 올리면 왼쪽에 파일이 나열되고, AI 컷을 누르면 타임라인에 채워져요.": "Sube un vídeo para verlo a la izquierda y pulsa un corte de IA para llenar la línea de tiempo.",

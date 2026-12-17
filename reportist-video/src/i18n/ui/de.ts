@@ -700,7 +700,7 @@ export const uiDe: Record<string, string> = {
   "영상 삭제": "Video entfernen",
   "분석 중지": "Analyse stoppen",
   "AI 컷 분석": "KI-Clip-Analyse",
-  "{count}개 컷 · 제목·날짜·위치나 자막을 눌러 바로 수정할 수 있어요": "{count} Clips · Titel, Datum, Ort oder Untertitel antippen, um sofort zu bearbeiten",
+  "{count}개 컷 · 제목·날짜·위치·자막은 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요": "{count} Clips · Titel, Datum, Ort oder Untertitel zum Bearbeiten antippen, Video zum Bearbeiten des Clips antippen",
   "영상을 추가하면 여기에 미리보기가 나타나요": "Füge ein Video hinzu, um hier die Vorschau zu sehen",
   "직접 올린 영상": "Hochgeladenes Video",
   "영상을 올리면 왼쪽에 파일이 나열되고, AI 컷을 누르면 타임라인에 채워져요.": "Video hochladen → links gelistet. KI-Clip antippen → Timeline wird gefüllt.",

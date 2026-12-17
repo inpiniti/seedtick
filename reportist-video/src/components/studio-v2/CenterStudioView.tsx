@@ -978,6 +978,17 @@ export const CenterStudioView = (props: StudioV2Props) => {
     [selectSegment]
   );
 
+  /**
+   * 미리보기 영상 본문(제목·자막·위치 히트박스 밖)을 클릭하면 현재 재생 중인 컷의
+   * 인스펙터를 연다. 타임라인 클릭(openCutInspector)과 달리 재생 위치는 옮기지 않는다.
+   */
+  const openCutFromPreview = useCallback((id: string) => {
+    setSelectedSegmentId(id);
+    setActiveInspector({ type: 'cut', segmentId: id });
+    setPreviewRange(null);
+    setIsPlaying(false);
+  }, []);
+
   /** 컷을 삭제하면 그 컷을 가리키던 인스펙터도 함께 닫는다. */
   const deleteCut = useCallback(
     (id: string) => {
@@ -1481,6 +1492,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
                 onPause={pausePreview}
                 onSeek={handlePreviewSeek}
                 onOpenLocation={openLocation}
+                onOpenCut={openCutFromPreview}
                 onUpdateSegment={updateSegment}
                 onUpdateOverlay={updateOverlay}
                 revision={settingsRevision}

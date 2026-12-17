@@ -59,6 +59,8 @@ interface CenterPreviewStageProps {
   onPause: () => void;
   onSeek: (time: number) => void;
   onOpenLocation: (segmentId: string) => void;
+  /** 영상 본문 클릭 시 현재 컷의 편집 인스펙터를 연다(제목·자막·위치 히트박스는 제외). */
+  onOpenCut: (segmentId: string) => void;
   onUpdateSegment: (id: string, patch: Partial<HighlightSegment>) => void;
   onUpdateOverlay: (patch: Partial<VideoOverlayOptions>) => void;
 }
@@ -82,6 +84,7 @@ const CenterPreviewStageImpl = ({
   onPause,
   onSeek,
   onOpenLocation,
+  onOpenCut,
   onUpdateSegment,
   onUpdateOverlay,
 }: CenterPreviewStageProps) => {
@@ -723,7 +726,7 @@ const CenterPreviewStageImpl = ({
     <>
       <div className="sv2-stage-meta">
         <div className="sv2-stage-meta-sub">
-          {ui('{count}개 컷 · 제목·날짜·위치나 자막을 눌러 바로 수정할 수 있어요', {
+          {ui('{count}개 컷 · 제목·날짜·위치·자막은 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요', {
             count: model.items.filter((i) => i.kind === 'segment').length,
           })}
         </div>
@@ -732,7 +735,15 @@ const CenterPreviewStageImpl = ({
       <div
         className="sv2-preview-frame"
         data-orientation={orientation}
+        data-cut-editable={activeSegment ? 'true' : undefined}
         style={{ aspectRatio: `${frame.width} / ${frame.height}` }}
+        onClick={(event) => {
+          if (!activeSegment) return;
+          // 제목·자막·위치 히트박스는 각자 동작(인라인 편집/위치 인스펙터)을 가지므로
+          // 영상 본문 클릭으로 삼키지 않는다.
+          if ((event.target as HTMLElement).closest('.sv2-hit')) return;
+          onOpenCut(activeSegment.id);
+        }}
       >
         <canvas
           ref={canvasRef}

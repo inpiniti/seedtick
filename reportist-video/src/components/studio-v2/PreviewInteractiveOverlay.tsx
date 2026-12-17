@@ -216,14 +216,27 @@ export const PreviewInteractiveOverlay = ({
   );
 
   // 제목·자막과 같은 규칙으로 실제 텍스트 박스에만 여유를 두고 히트 영역을 만든다.
+  // 날짜·위치는 한 묶음의 메타 문구이므로 날짜 줄까지 포함해 위치 히트 영역으로 삼는다.
+  // 그래야 영상 본문 클릭(컷 편집)이 날짜·위치 문구를 삼키지 않는다.
   const locationBoxStyle: CSSProperties | undefined = locationLine
     ? (() => {
         const padX = Math.round(9 * frame.unit);
         const padY = Math.round(5 * frame.unit);
-        const x = Math.max(0, Math.min(frame.width, locationLine.x - locationLine.width - padX));
-        const y = Math.max(0, Math.min(frame.height, locationLine.y - padY));
-        const width = Math.min(frame.width - x, locationLine.width + padX * 2);
-        const height = Math.min(frame.height - y, locationLine.height + padY * 2);
+        const dateLine = metaLayout.date;
+        const leftEdge = Math.min(
+          locationLine.x - locationLine.width,
+          dateLine ? dateLine.x - dateLine.width : Number.POSITIVE_INFINITY
+        );
+        const rightEdge = Math.max(locationLine.x, dateLine ? dateLine.x : 0);
+        const topEdge = Math.min(locationLine.y, dateLine ? dateLine.y : Number.POSITIVE_INFINITY);
+        const bottomEdge = Math.max(
+          locationLine.y + locationLine.height,
+          dateLine ? dateLine.y + dateLine.height : 0
+        );
+        const x = Math.max(0, Math.min(frame.width, leftEdge - padX));
+        const y = Math.max(0, Math.min(frame.height, topEdge - padY));
+        const width = Math.min(frame.width - x, rightEdge - leftEdge + padX * 2);
+        const height = Math.min(frame.height - y, bottomEdge - topEdge + padY * 2);
         return {
           left: `${(x / frame.width) * 100}%`,
           top: `${(y / frame.height) * 100}%`,

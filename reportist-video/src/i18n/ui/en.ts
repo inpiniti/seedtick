@@ -711,7 +711,7 @@ export const uiEn: Record<string, string> = {
   "영상 삭제": "Remove video",
   "분석 중지": "Stop analysis",
   "AI 컷 분석": "AI clip analysis",
-  "{count}개 컷 · 제목·날짜·위치나 자막을 눌러 바로 수정할 수 있어요": "{count} clips · Tap the title, date, location or caption to edit it right away",
+  "{count}개 컷 · 제목·날짜·위치·자막은 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요": "{count} clips · Tap the title, date, location or caption to edit it, or tap the video to edit the clip",
   "영상을 추가하면 여기에 미리보기가 나타나요": "Add a video to see the preview here",
   "직접 올린 영상": "Uploaded video",
   "영상을 올리면 왼쪽에 파일이 나열되고, AI 컷을 누르면 타임라인에 채워져요.": "Upload a video to list it on the left, then tap an AI cut to fill the timeline.",
