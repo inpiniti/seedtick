@@ -122,6 +122,7 @@ export class ProxyService {
       { provider: 'cline', keys: this.keyStore.getKeys('cline') },
       { provider: 'gemini', keys: this.keyStore.getKeys('gemini') },
       { provider: 'opencode', keys: this.getOpenCodeKeys() },
+      { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
     ]);
 
     this.cooldown = new CooldownManager();
@@ -131,20 +132,23 @@ export class ProxyService {
     this.adapters = new Map();
     this.initializeAdapters();
 
-    // 2개 제공사(OpenRouter, Kilo)의 키들을 교차 배치한 통합 슬롯 풀 구성 (Cline은 스트리밍 불안정으로 제외)
+    // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성 (Cline은 스트리밍 불안정으로 제외)
     this.slots = this.buildInterleavedSlots(customProviders);
   }
 
   private buildInterleavedSlots(
     customProviders?: Array<{ provider: LLMProvider; keys: string[] }>
   ): KeySlot[] {
-    // 통합 슬롯 풀은 OpenRouter/Kilo만 포함한다 (시드에 다른 제공사가 있어도 슬롯에는 넣지 않는다).
+    // 통합 슬롯 풀은 OpenRouter/Kilo/OrcaRouter만 포함한다 (시드에 다른 제공사가 있어도 슬롯에는 넣지 않는다).
     const providers: Array<{ provider: LLMProvider; keys: string[] }> = (
       customProviders ?? [
         { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
         { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
+        { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
       ]
-    ).filter((p) => p.provider === 'openrouter' || p.provider === 'kilo');
+    ).filter(
+      (p) => p.provider === 'openrouter' || p.provider === 'kilo' || p.provider === 'orcarouter'
+    );
     const filtered = providers.filter((p) => p.keys.length > 0);
 
     if (filtered.length === 0) return [];
@@ -281,6 +285,15 @@ export class ProxyService {
       new OpenAICompatAdapter({
         baseUrl: 'https://api.kilo.ai/api/gateway/chat/completions',
         apiKeys: this.keyStore.getKeys('kilo'),
+      })
+    );
+
+    // OrcaRouter(OpenRouter 호환): https://www.orcarouter.ai/api/v1/chat/completions
+    this.adapters.set(
+      'orcarouter',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://www.orcarouter.ai/api/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('orcarouter'),
       })
     );
 
@@ -2804,6 +2817,11 @@ export class ProxyService {
         // (gemma-4-31b-it:free는 공개 목록에만 있고 Cline 채팅은 404를 반환한다).
         baseUrl = baseUrl || 'https://api.cline.bot/api/v1/chat/completions';
         resolvedModel = resolvedModel || 'nvidia/nemotron-3.5-lightning';
+        break;
+      case 'orcarouter':
+        // UI 테스트 채팅의 OrcaRouter 키 직접 호출용 (BYOK 패스스루, OpenRouter 호환).
+        baseUrl = baseUrl || 'https://www.orcarouter.ai/api/v1/chat/completions';
+        resolvedModel = resolvedModel || 'z-ai/glm-5.3-flash-free';
         break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';

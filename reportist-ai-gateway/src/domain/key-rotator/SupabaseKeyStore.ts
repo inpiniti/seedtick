@@ -13,7 +13,14 @@ export interface StoredKeyEntry {
   hash: string;
 }
 
-const ALL_PROVIDERS: LLMProvider[] = ['openrouter', 'kilo', 'cline', 'gemini', 'opencode'];
+const ALL_PROVIDERS: LLMProvider[] = [
+  'openrouter',
+  'kilo',
+  'cline',
+  'gemini',
+  'opencode',
+  'orcarouter',
+];
 
 export interface KeyStoreOptions {
   supabaseUrl?: string;

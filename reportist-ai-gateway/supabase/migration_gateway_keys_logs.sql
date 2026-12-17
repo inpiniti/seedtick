@@ -10,7 +10,7 @@
 
 create table if not exists public.gateway_api_keys (
   id uuid primary key default gen_random_uuid(),
-  provider text not null check (provider in ('openrouter', 'kilo', 'opencode', 'cline', 'gemini')),
+  provider text not null check (provider in ('openrouter', 'kilo', 'opencode', 'cline', 'gemini', 'orcarouter')),
   alias text,
   api_key text not null,
   -- 게이트웨이 내부 해시 규약과 동일합니다 (apiKey.slice(-8)).

@@ -604,7 +604,7 @@ describe('Gateway UI route', () => {
 
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error?: { message?: string } };
-    expect(json.error?.message).toContain('OpenRouter 또는 Gemini 키');
+    expect(json.error?.message).toContain('OpenRouter, OrcaRouter 또는 Gemini 키');
     expect(upstreamUrls.some((url) => url.includes('kilo.ai'))).toBe(false);
   });
 

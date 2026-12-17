@@ -16,11 +16,20 @@
 // - Cline: 공개 목록(api.cline.bot/api/v1/models)은 OpenRouter 카탈로그 미러라 목록에
 //   있어도 Cline 채팅 엔드포인트가 404(model not found)를 반환하는 모델이 대부분이다.
 //   실제 키로 호출해 검증된 모델만 allowlist로 노출한다.
+// - OrcaRouter: OpenRouter 호환 공개 목록(www.orcarouter.ai/api/v1/models)을 조회하되
+//   Kilo와 같은 기준(pricing이 0인 무료 모델)으로 추린다. 유료 모델은 키 잔액이
+//   있어도 목록에서 제외해 테스트 클릭만으로 과금이 나지 않게 한다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import { modelService } from './ModelService.ts';
 
-export type CatalogProvider = 'openrouter' | 'kilo' | 'opencode' | 'gemini' | 'cline';
+export type CatalogProvider =
+  | 'openrouter'
+  | 'kilo'
+  | 'opencode'
+  | 'gemini'
+  | 'cline'
+  | 'orcarouter';
 
 export interface CatalogModel {
   id: string;
@@ -49,6 +58,7 @@ const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
 const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
+const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 
 // 실제 Cline 키(younginpiniti)로 chat/completions를 호출해 검증된 무료 모델만 노출한다.
 // - nvidia/nemotron-3.5-lightning: 호출 성공
@@ -153,6 +163,11 @@ export class ProviderModelCatalog {
     } else if (provider === 'cline') {
       const apiKey = options.resolveKey ? await options.resolveKey('cline', options.keyHash) : null;
       models = await this.listCline(apiKey);
+    } else if (provider === 'orcarouter') {
+      const apiKey = options.resolveKey
+        ? await options.resolveKey('orcarouter', options.keyHash)
+        : null;
+      models = await this.listOrcaRouter(apiKey);
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -234,6 +249,61 @@ export class ProviderModelCatalog {
           supportedEfforts: efforts.length ? efforts : undefined,
           defaultEffort:
             typeof reasoning.default_effort === 'string' ? reasoning.default_effort : undefined,
+        });
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listOrcaRouter(apiKey: string | null): Promise<CatalogModel[]> {
+    try {
+      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
+      const res = await this.doFetch(ORCAROUTER_MODELS_URL, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        const pricing = asRecord(m.pricing);
+        // Kilo와 같은 기준: 무료(pricing 0) 모델만 노출한다. 유료 모델은 테스트
+        // 클릭만으로 과금될 수 있어 목록에서 제외한다.
+        const isFree =
+          Number(pricing.prompt ?? Number.NaN) === 0 &&
+          Number(pricing.completion ?? Number.NaN) === 0;
+        if (!isFree) continue;
+        const arch = asRecord(m.architecture);
+        const inputs = dedupe(
+          (asStringArray(arch.input_modalities).length
+            ? asStringArray(arch.input_modalities)
+            : ['text']
+          ).map(normalizeModality)
+        );
+        const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
+        const supported = asStringArray(m.supported_parameters);
+        const topProvider = asRecord(m.top_provider);
+        const contextLength =
+          typeof m.context_length === 'number'
+            ? m.context_length
+            : typeof topProvider.context_length === 'number'
+              ? topProvider.context_length
+              : 0;
+        models.push({
+          id,
+          name: typeof m.name === 'string' && m.name ? m.name : id,
+          inputModalities: inputs,
+          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+          supportsReasoning:
+            supported.includes('reasoning') || supported.includes('reasoning_effort'),
         });
       }
       return models;

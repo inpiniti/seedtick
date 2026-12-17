@@ -7,7 +7,14 @@ import { buildVsCodeConfig } from '../domain/models/VsCodeConfig.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { FreeModelMeta, LLMProvider } from '../domain/types.ts';
 
-const PROVIDERS: LLMProvider[] = ['openrouter', 'cline', 'kilo', 'opencode', 'gemini'];
+const PROVIDERS: LLMProvider[] = [
+  'openrouter',
+  'cline',
+  'kilo',
+  'opencode',
+  'gemini',
+  'orcarouter',
+];
 
 type KeyMatrixCell = {
   status: 'y' | 'n';
@@ -41,6 +48,7 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
     value === 'cline' ||
     value === 'kilo' ||
     value === 'opencode' ||
+    value === 'orcarouter' ||
     value === 'gemini'
     ? value
     : 'all';
@@ -53,7 +61,12 @@ function includeAllOutputs(raw: unknown): boolean {
 function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   if (provider === 'opencode') return modelId.startsWith('opencode/');
   if (provider === 'gemini') return modelId.startsWith('gemini-');
-  if (provider === 'openrouter' || provider === 'cline' || provider === 'kilo') {
+  if (
+    provider === 'openrouter' ||
+    provider === 'cline' ||
+    provider === 'kilo' ||
+    provider === 'orcarouter'
+  ) {
     return !modelId.startsWith('opencode/') && !modelId.startsWith('gemini-');
   }
   return false;

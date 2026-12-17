@@ -48,7 +48,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode)는 env로 넣지 않습니다. 키의 유일한 출처는
+제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter)는 env로 넣지 않습니다. 키의 유일한 출처는
 Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트

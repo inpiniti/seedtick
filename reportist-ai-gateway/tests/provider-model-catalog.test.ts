@@ -286,6 +286,73 @@ describe('ProviderModelCatalog - Cline', () => {
   });
 });
 
+describe('ProviderModelCatalog - OrcaRouter', () => {
+  const orcaFixture = [
+    {
+      id: 'z-ai/glm-5.3-flash-free',
+      canonical_slug: 'z-ai/glm-5.3-flash-free',
+      name: 'Z.ai: GLM 5.3 Flash (Free)',
+      context_length: 1000000,
+      architecture: {
+        modality: 'text+image+video->text',
+        input_modalities: ['text', 'image', 'video'],
+        output_modalities: ['text'],
+      },
+      pricing: { prompt: '0', completion: '0', request: '0.000000' },
+      supported_parameters: ['tools', 'reasoning', 'temperature'],
+    },
+    {
+      // 유료 모델은 테스트 클릭 과금 방지를 위해 목록에서 제외한다.
+      id: 'openai/gpt-5',
+      name: 'OpenAI: GPT-5',
+      context_length: 400000,
+      architecture: {
+        modality: 'text+image->text',
+        input_modalities: ['text', 'image'],
+        output_modalities: ['text'],
+      },
+      pricing: { prompt: '0.0000012500', completion: '0.0000100000' },
+      supported_parameters: ['tools'],
+    },
+    {
+      id: 'some/image-gen',
+      name: 'Some: Image Gen',
+      context_length: null,
+      architecture: {
+        modality: 'text->image',
+        input_modalities: ['text'],
+        output_modalities: ['image'],
+      },
+      pricing: { prompt: '0.0000000000', completion: '0.0000000000' },
+      supported_parameters: [],
+    },
+  ];
+
+  test('pricing 0인 무료 모델만 추리고 모달리티/컨텍스트를 정규화한다', async () => {
+    const catalog = new ProviderModelCatalog(
+      (async () =>
+        new Response(JSON.stringify({ data: orcaFixture }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('orcarouter');
+    expect(models.map((m) => m.id)).toEqual(['z-ai/glm-5.3-flash-free', 'some/image-gen']);
+    expect(models[0]?.inputModalities).toEqual(['text', 'image', 'video']);
+    expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
+    expect(models[0]?.supportsTools).toBe(true);
+    expect(models[0]?.supportsReasoning).toBe(true);
+  });
+
+  test('조회 실패 시 빈 목록을 반환한다', async () => {
+    const catalog = new ProviderModelCatalog(
+      (async () => new Response('boom', { status: 502 })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('orcarouter');
+    expect(models).toEqual([]);
+  });
+});
+
 describe('ProviderModelCatalog - Gemini', () => {
   const geminiFixture = [
     {
