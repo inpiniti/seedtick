@@ -50,6 +50,7 @@ _rl_cache: dict[str, tuple[int, str, float]] = {}
 
 _bundle: AiModelBundle | None = None
 _score_cache: dict[str, tuple[int, float, float]] = {}
+_detail_cache: dict[str, tuple[int, dict]] = {}
 
 
 def model_path() -> Path:
@@ -73,6 +74,7 @@ def reset_cache_for_tests() -> None:
     _rl_bundle = None
     _score_cache.clear()
     _rl_cache.clear()
+    _detail_cache.clear()
 
 
 def load_rl_policy() -> AiModelBundle | None:
@@ -233,6 +235,12 @@ PASS_AFTER_BARS = 5  # 판단 창: 5봉 안에 신호가 없으면 패스하고 
 PASS_PROB_THRESHOLD = 0.45
 PASS_FORCE_AFTER_BARS = 5
 
+# 챌린지 검증에서 우세했던 정책 파라미터 (iterate_v3 sweep2/confirm2):
+# 기대수익 양수 게이트 + 구간 나이 3일 이상에서만 매수, 약신호 매도는 최소 보유 5봉 이후 3봉 연속일 때만.
+MIN_HOLD_BARS = 5
+SELL_STREAK_NEED = 3
+BUY_MIN_SEG_DAYS = 3
+
 
 def policy_action(
     prob: float,
@@ -243,23 +251,37 @@ def policy_action(
     held_bars: int = 0,
     elapsed_bars: int = 0,
     buy_prob_threshold: float = 0.4755,
+    seg_days: float | None = None,
+    weak_streak: int = 0,
+    min_hold_bars: int = 0,
+    sell_streak_need: int = 1,
+    buy_exp_gate: bool = False,
+    buy_min_seg_days: int = 0,
 ) -> str:
     """모델 점수 + 고정 규칙으로 BUY/SELL/PASS/WAIT를 정한다 (순수 함수, 단위 테스트 대상).
 
-    매수 조건은 검증 때 쓴 확률 상위 20% 규칙과 동일하게 확률만으로 정한다.
-    회귀 기대값 동시조건은 분류기와 신호가 어긋나는 봉에서 매수를 과도하게 막았다.
+    기본값은 기존 규칙과 동일하다(확률만으로 매수, 단일봉 약신호 매도).
+    게임 서버는 챌린지 검증 우세 파라미터(기대수익 게이트, 구간 나이 게이트,
+    약신호 3봉 연속 + 최소 보유)를 명시 인자로 넘긴다.
     """
     if holding:
-        if (
-            prob < SELL_PROB_THRESHOLD
-            or expected_ret < SELL_EXPECTED_RET_THRESHOLD
-            or (pnl_pct is not None and pnl_pct <= STOP_LOSS_PCT)
+        hard_sell = (
+            (pnl_pct is not None and pnl_pct <= STOP_LOSS_PCT)
             or (pnl_pct is not None and pnl_pct >= TAKE_PROFIT_PCT)
             or held_bars >= MAX_HOLD_BARS
-        ):
+        )
+        weak_now = prob < SELL_PROB_THRESHOLD or expected_ret < SELL_EXPECTED_RET_THRESHOLD
+        eff_streak = max(int(weak_streak), 1) if weak_now else 0
+        signal_sell = weak_now and held_bars >= min_hold_bars and eff_streak >= sell_streak_need
+        if hard_sell or signal_sell:
             return "SELL"
         return "WAIT"
-    if prob >= buy_prob_threshold:
+    buy_ok = prob >= buy_prob_threshold
+    if buy_ok and buy_exp_gate and expected_ret <= 0:
+        buy_ok = False
+    if buy_ok and seg_days is not None and seg_days < buy_min_seg_days:
+        buy_ok = False
+    if buy_ok:
         return "BUY"
     if elapsed_bars >= PASS_FORCE_AFTER_BARS:
         return "PASS"
@@ -365,3 +387,59 @@ def scores_for_bars(bars: list, cache_key: str) -> tuple[float, float]:
         _score_cache.clear()
     _score_cache[cache_key] = (len(bars), prob, expected)
     return prob, expected
+
+
+def scores_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> dict:
+    """마지막 봉 점수에 구간 나이와 약신호 연속(약세 streak, 현재 봉 포함)을 더해 반환한다.
+
+    반환 dict: {"prob", "exp_ret", "seg_days", "weak_streak"}.
+    streak는 최근 3봉까지 거슬러 올라가며 prob/기대수익이 약세 기준이면 센다.
+    """
+    cached = _detail_cache.get(cache_key)
+    if cached is not None and cached[0] == len(bars):
+        return dict(cached[1])
+
+    import pandas as pd
+
+    build_features = _import_build_features()
+    frame = pd.DataFrame(
+        {
+            "date": [bar.label for bar in bars],
+            "open": [bar.open for bar in bars],
+            "high": [bar.high for bar in bars],
+            "low": [bar.low for bar in bars],
+            "close": [bar.close for bar in bars],
+            "adj_close": [bar.close for bar in bars],
+            "volume": [bar.volume for bar in bars],
+        }
+    )
+    feat = build_features(frame, benchmark=_load_benchmark())
+    if feat.empty:
+        raise AiModelUnavailableError()
+
+    def _score_at(idx: int) -> tuple[float, float]:
+        row = feat.iloc[[idx]].reindex(columns=bundle.feature_columns, fill_value=float("nan"))
+        return _predict_scores(bundle, row)
+
+    last = len(feat) - 1
+    prob, expected = _score_at(last)
+    seg_days: float | None = None
+    if "seg_days" in feat.columns:
+        raw_seg = feat.iloc[last]["seg_days"]
+        try:
+            seg_val = float(raw_seg)
+            seg_days = seg_val if seg_val == seg_val else None  # NaN 방어
+        except (TypeError, ValueError):
+            seg_days = None
+    weak_streak = 0
+    for idx in range(last, max(-1, last - 3), -1):
+        p_i, e_i = (prob, expected) if idx == last else _score_at(idx)
+        if p_i < SELL_PROB_THRESHOLD or e_i < SELL_EXPECTED_RET_THRESHOLD:
+            weak_streak += 1
+        else:
+            break
+    detail = {"prob": prob, "exp_ret": expected, "seg_days": seg_days, "weak_streak": weak_streak}
+    if len(_detail_cache) > 64:
+        _detail_cache.clear()
+    _detail_cache[cache_key] = (len(bars), dict(detail))
+    return detail

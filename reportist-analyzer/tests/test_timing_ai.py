@@ -27,6 +27,19 @@ def test_policy_buy_wait_sell():
     assert ai_player.policy_action(0.6, 0.03, holding=True, pnl_pct=2.0, held_bars=60) == "SELL"
 
 
+def test_policy_champion_gates():
+    # 챌린지 검증 우세 정책: 기대수익 게이트 + 구간 나이 게이트로 매수 차단
+    assert ai_player.policy_action(0.6, -0.01, holding=False, buy_exp_gate=True) == "WAIT"
+    assert ai_player.policy_action(0.6, 0.03, holding=False, seg_days=2, buy_min_seg_days=3) == "WAIT"
+    assert ai_player.policy_action(0.6, 0.03, holding=False, seg_days=3, buy_min_seg_days=3) == "BUY"
+    assert ai_player.policy_action(0.6, 0.03, holding=False, seg_days=None, buy_min_seg_days=3) == "BUY"
+    # 약신호 매도는 최소 보유 이후 3봉 연속일 때만, 손절은 즉시
+    assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0, held_bars=10, weak_streak=3, min_hold_bars=5, sell_streak_need=3) == "SELL"
+    assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0, held_bars=10, weak_streak=2, min_hold_bars=5, sell_streak_need=3) == "WAIT"
+    assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0, held_bars=3, weak_streak=3, min_hold_bars=5, sell_streak_need=3) == "WAIT"
+    assert ai_player.policy_action(0.9, 0.03, holding=True, pnl_pct=-9.0, held_bars=1, weak_streak=0, min_hold_bars=5, sell_streak_need=3) == "SELL"
+
+
 def test_predict_scores_uses_native_boosters():
     import pandas as pd
 
@@ -107,7 +120,11 @@ def test_ai_step_buys_when_model_confident(monkeypatch):
     _state(service)
     bundle = ai_player.AiModelBundle(classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.52)
     monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
-    monkeypatch.setattr(ai_player, "scores_for_bars", lambda bars, key: (0.9, 0.05))
+    monkeypatch.setattr(
+        ai_player,
+        "scores_detail_for_bars",
+        lambda bundle, bars, key: {"prob": 0.9, "exp_ret": 0.05, "seg_days": 99.0, "weak_streak": 0},
+    )
 
     async def run():
         return await service.ai_step("ai-test-round")
@@ -123,7 +140,11 @@ def test_ai_step_waits_when_model_weak(monkeypatch):
     _state(service)
     bundle = ai_player.AiModelBundle(classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.52)
     monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
-    monkeypatch.setattr(ai_player, "scores_for_bars", lambda bars, key: (0.3, -0.02))
+    monkeypatch.setattr(
+        ai_player,
+        "scores_detail_for_bars",
+        lambda bundle, bars, key: {"prob": 0.3, "exp_ret": -0.02, "seg_days": 99.0, "weak_streak": 3},
+    )
 
     async def run():
         return await service.ai_step("ai-test-round")

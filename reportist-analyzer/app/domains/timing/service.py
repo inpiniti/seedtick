@@ -1645,7 +1645,8 @@ class TimingService:
 
         visible = state.bars[: state.cursor + 1]
         cache_key = f"{round_id}:{state.cursor}:{state.entry_idx}"
-        prob, exp_ret = await asyncio.to_thread(ai_player.scores_for_bars, visible, cache_key)
+        detail = await asyncio.to_thread(ai_player.scores_detail_for_bars, bundle, visible, cache_key)
+        prob, exp_ret = float(detail["prob"]), float(detail["exp_ret"])
         action = ai_player.policy_action(
             prob,
             exp_ret,
@@ -1654,6 +1655,12 @@ class TimingService:
             held_bars=held_bars,
             elapsed_bars=state.cursor - state.decision_idx,
             buy_prob_threshold=bundle.buy_prob_threshold,
+            seg_days=detail.get("seg_days"),
+            weak_streak=int(detail.get("weak_streak", 0)),
+            min_hold_bars=ai_player.MIN_HOLD_BARS,
+            sell_streak_need=ai_player.SELL_STREAK_NEED,
+            buy_exp_gate=True,
+            buy_min_seg_days=ai_player.BUY_MIN_SEG_DAYS,
         )
         # RL 정책이 활성화(TIMING_AI_POLICY=rl)되어 있으면 규칙 대신 RL 행동을 쓴다.
         rl_bundle = ai_player.load_rl_policy()
