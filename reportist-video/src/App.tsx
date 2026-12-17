@@ -9,7 +9,6 @@ import { CenterStudioView } from './components/studio-v2/CenterStudioView.tsx';
 import {
   fetchVideoCapableModels,
   analyzeVideoHighlights,
-  parseAndValidateSegments,
   FALLBACK_VIDEO_MODELS,
   DEFAULT_CONFIG,
 } from './services/gatewayClient.ts';
@@ -855,6 +854,8 @@ export function App() {
     // 병렬 분석 중인 영상별 AbortController (화면 복귀 시 정체 감지에 사용)
     const activeControllers = new Map<number, AbortController>();
     let isStallRecovering = false;
+    // 재시도 끝에 분석이 실패했을 때 전체 작업을 중단하고 원인을 보존한다.
+    let fatalAnalysisError: Error | null = null;
 
     // 화면 복귀(크롬 탭 복귀, 모바일 앱 복귀) 시 정체 감지 및 자동 재개 리스너
     const handleVisibilityOrFocus = () => {
@@ -1120,13 +1121,13 @@ export function App() {
         // Worker 하트비트: 백그라운드 탭에서도 슬롯 갱신 유지
         const unbindHeartbeat = backgroundGuard.onTick(() => updateAnalyzeProgress(0));
 
-        let segments: any[] = [];
+        let segments: HighlightSegment[] = [];
         let videoSuccess = false;
-        const maxVideoAttempts = 2; // 개별 비디오당 최대 2회 시도
+        const maxVideoAttempts = 3; // 개별 비디오당 최대 3회 시도 (모두 실패하면 전체 작업 중단)
 
         try {
           for (let attempt = 0; attempt < maxVideoAttempts && !videoSuccess; attempt++) {
-            if (signal.aborted) break;
+            if (signal.aborted) throw new Error(dict.logs.cancelledByUser);
 
             // 재시도 시 이전 시도의 잔여 추론 텍스트가 남지 않도록 초기화
             if (attempt > 0) {
@@ -1148,7 +1149,7 @@ export function App() {
             lastActivityTimestamp = Date.now();
 
             try {
-              segments = await analyzeVideoHighlights({
+              const analyzed = await analyzeVideoHighlights({
                 frames,
                 videoDuration: effectiveDuration,
                 videoId: currentVideo.id,
@@ -1195,37 +1196,39 @@ export function App() {
                 },
               });
 
-              if (segments && segments.length > 0) {
+              if (analyzed && analyzed.length > 0) {
+                segments = analyzed;
                 videoSuccess = true;
+              } else {
+                throw new Error('AI가 유효한 하이라이트 구간을 반환하지 않았어요.');
               }
             } catch (vidErr: unknown) {
               if (signal.aborted) throw vidErr;
               const errMsg = vidErr instanceof Error ? vidErr.message : String(vidErr);
-              console.warn(`[Video] Video ${currentVideo.name} attempt ${attempt + 1} failed:`, errMsg);
+              console.warn(
+                `[Video] Video ${currentVideo.name} attempt ${attempt + 1}/${maxVideoAttempts} failed:`,
+                errMsg
+              );
 
               if (attempt < maxVideoAttempts - 1) {
-                addLog(`🔄 [${currentVideo.name}] 백그라운드 지연/연결 정체 감지로 자동 재개합니다 (${attempt + 2}/${maxVideoAttempts})`);
-                await new Promise((r) => setTimeout(r, 600));
+                addLog(
+                  `🔄 [${currentVideo.name}] AI 컷 분석 실패 (${attempt + 1}/${maxVideoAttempts}) → 다시 요청합니다 (${errMsg})`
+                );
+                await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+                if (signal.aborted) throw new Error(dict.logs.cancelledByUser);
               } else {
-                // 2회 실패 시 파이프라인 전체 중단 방지를 위해 스마트 로컬 클라이맥스 자동 대체
-                addLog(`⚠️ [${currentVideo.name}] AI 응답 불가로 최적 스마트 로컬 클라이맥스 구간으로 자동 복구하여 작업을 이어갑니다.`);
-                segments = await analyzeVideoHighlights({
-                  frames,
-                  videoDuration: effectiveDuration,
-                  videoId: currentVideo.id,
-                  videoName: currentVideo.name,
-                  model: 'smart-local-fallback',
-                  reasoningEffort: 'none',
-                  config: DEFAULT_CONFIG,
-                  signal: undefined,
-                  metadataDate: currentVideo.metadataDate,
-                  latitude: currentVideo.latitude,
-                  longitude: currentVideo.longitude,
-                  locationName: currentVideo.locationName,
-                  locale,
-                  highlightMode,
-                });
-                videoSuccess = true;
+                // 모든 재시도 실패: 가짜 폴백 컷으로 완료 처리하지 않고 전체 작업을 즉시 중단한다.
+                const failureMessage = `[${currentVideo.name}] AI 컷 분석이 ${maxVideoAttempts}회 모두 실패하여 작업을 중단했어요. 다시 시도해 주세요.\n원인: ${errMsg}`;
+                addLog(`⚠️ ${failureMessage}`);
+                currentVideo.status = 'error';
+                currentVideo.statusMessage = failureMessage;
+                currentVideo.error = errMsg;
+                currentVideo.segments = [];
+                setVideos([...updatedVideos]);
+                fatalAnalysisError = new Error(failureMessage);
+                // 다른 병렬 워커와 진행 중인 요청도 즉시 중단시킨다.
+                abortControllerRef.current?.abort();
+                throw fatalAnalysisError;
               }
             } finally {
               signal.removeEventListener('abort', onParentAbort);
@@ -1237,19 +1240,8 @@ export function App() {
           unbindHeartbeat();
         }
 
-        // 어떤 경로로도 업로드된 영상이 0컷으로 누락되지 않도록 최소 1컷 불변식을 보장한다.
         if (!segments || segments.length === 0) {
-          segments = parseAndValidateSegments(
-            '',
-            effectiveDuration,
-            currentVideo.id,
-            currentVideo.name,
-            currentVideo.metadataDate,
-            currentVideo.latitude,
-            currentVideo.longitude,
-            currentVideo.locationName,
-            highlightMode
-          );
+          throw new Error(`[${currentVideo.name}] AI 하이라이트 구간이 비어 있어 분석을 완료할 수 없어요.`);
         }
 
         // 해당 영상 분석 성공 완료 시: 자기 슬롯을 완료로 표시 (집계기가 완료 수를 계산한다)
@@ -1624,7 +1616,18 @@ export function App() {
         progressPercent: 0,
         statusMessage: '',
       }));
-      if (signal.aborted) {
+      if (fatalAnalysisError) {
+        // 재시도 끝에 분석이 실패한 경우: 사용자 취소가 아니라 오류로 처리하고 전체 작업을 중단한다.
+        console.error('Processing aborted due to analysis failure:', fatalAnalysisError);
+        const analyzedCount = updatedVideos.filter(
+          (v) => v.status === 'analyzed' && v.segments && v.segments.length > 0
+        ).length;
+        const resumeNotice = analyzedCount > 0
+          ? `\n\n💡 총 ${totalVideos}개 중 ${analyzedCount}개 영상의 분석 결과가 안전하게 보존되어 있어요. 다시 시작하시면 완료된 영상은 0초 만에 건너뛰고 남은 영상부터 다시 분석해요.`
+          : '';
+        setErrorMessage(`${fatalAnalysisError.message}${resumeNotice}`);
+        setCurrentStep(finalResult ? 'result' : 'upload');
+      } else if (signal.aborted) {
         console.info('Processing cancelled by user.');
         // handleCancel이 부분 결과를 저장했을 수 있으므로 완료된 영상이 있으면 결과 화면을 유지한다.
         const anyCompleted = updatedVideos.some(

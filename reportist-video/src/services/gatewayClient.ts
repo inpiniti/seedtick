@@ -625,21 +625,6 @@ export async function analyzeVideoHighlights({
   const roundedDuration = Math.round(rawDuration * 10) / 10;
   const isQuickCut = highlightMode === 'quick-cut';
 
-  // 로컬 폴백 명시 호출 시 네트워크 요청 없이 즉시 결정론적 컷을 생성한다.
-  if (model === 'smart-local-fallback') {
-    return parseAndValidateSegments(
-      '',
-      roundedDuration,
-      videoId,
-      videoName,
-      metadataDate,
-      latitude,
-      longitude,
-      locationName,
-      highlightMode
-    );
-  }
-
   const quickCutRange = getQuickCutTargetCountRange(roundedDuration);
   const isShortStoryClip = roundedDuration <= 4.0;
   const isShortQuickClip = roundedDuration <= 2.6;
@@ -937,6 +922,7 @@ Format:
           // 비스트리밍으로 성공!
           break;
         }
+        lastError = new Error('AI 응답에 유효한 하이라이트 구간이 없어요.');
       } catch (nbErr: unknown) {
         if (signal?.aborted) throw nbErr;
         const nbMsg = nbErr instanceof Error ? nbErr.message : String(nbErr);
@@ -946,20 +932,16 @@ Format:
     }
   }
 
-  // 3) 지정 모델 시도 실패 시: 영상 제작 파이프라인 중단 방지를 위한 스마트 로컬 폴백 자동 적용
-  const finalRawSegments = extractSegmentArray(rawContent);
-  if (!rawContent.trim() || !Array.isArray(finalRawSegments) || finalRawSegments.length === 0) {
-    console.warn(
-      '[GatewayClient] AI 모델 응답 획득 실패 (503 또는 타임아웃). 최적 스마트 로컬 클라이맥스 구간으로 자동 복구합니다.',
-      lastError
-    );
-    onFallback?.(
-      'AI 게이트웨이 일시 장애(503)로 인해 최적 스마트 로컬 클라이맥스 구간으로 자동 대체 구성했습니다.'
-    );
+  // 3) 모든 요청 시도가 실패했거나 유효한 구간이 없으면 가짜 폴백 컷을 만들지 않고 실패를 그대로 알린다.
+  //    호출자(App)가 재요청을 시도하고, 끝까지 실패하면 전체 작업을 중단한다.
+  if (signal?.aborted) {
+    const abortErr = new Error('작업이 취소되었습니다.');
+    abortErr.name = 'AbortError';
+    throw abortErr;
   }
 
   // JSON 파싱 및 구간 검증
-  return parseAndValidateSegments(
+  const finalSegments = parseAndValidateSegments(
     rawContent,
     roundedDuration,
     videoId,
@@ -970,6 +952,16 @@ Format:
     locationName,
     highlightMode
   );
+  if (!finalSegments || finalSegments.length === 0) {
+    const detail = lastError?.message?.trim();
+    console.warn('[GatewayClient] AI 모델 응답에서 유효한 하이라이트 구간을 얻지 못했습니다.', lastError);
+    throw new Error(
+      detail
+        ? `AI 컷 분석에 실패했어요: 유효한 하이라이트 구간을 받지 못했습니다. (${detail})`
+        : 'AI 컷 분석에 실패했어요: 유효한 하이라이트 구간을 받지 못했습니다.'
+    );
+  }
+  return finalSegments;
 }
 
 type RawSegmentItem = {
@@ -1223,110 +1215,8 @@ export function parseAndValidateSegments(
     mergedSegments.pop();
   }
 
-  // 만약 AI가 구간을 추출하지 못했거나 너무 짧은 경우 스마트 폴백 (영상당 최소 1컷 보장)
-  if (mergedSegments.length === 0) {
-    if (isQuickCut) {
-      // 1초 컷 폴백: 영상 길이에 비례해 균등 간격의 1초 컷을 자동 생성한다.
-      const range = getQuickCutTargetCountRange(safeDuration);
-      const estimatedCount = Math.max(1, Math.ceil(safeDuration / 6));
-      const fallbackCount = Math.max(range.min, Math.min(range.max, estimatedCount));
-      const minQuickFallback = Math.min(0.5, Math.max(0.1, Math.round(safeDuration * 0.4 * 10) / 10));
-      const fallbackClipDuration = Math.min(
-        safeDuration,
-        Math.max(minQuickFallback, Math.min(1.0, Math.round(safeDuration * 0.6 * 10) / 10))
-      );
-      const step = safeDuration / fallbackCount;
-
-      for (let i = 0; i < fallbackCount; i++) {
-        const rawStart = i * step + step / 2 - fallbackClipDuration / 2;
-        const fallbackStart = Math.max(
-          0,
-          Math.min(
-            Math.max(0, safeDuration - fallbackClipDuration),
-            Math.round(rawStart * 10) / 10
-          )
-        );
-        const fallbackEnd = Math.min(
-          safeDuration,
-          Math.round((fallbackStart + fallbackClipDuration) * 10) / 10
-        );
-        if (fallbackEnd - fallbackStart < minQuickFallback) continue;
-
-        mergedSegments.push({
-          id: `${videoId}-quick-${i + 1}`,
-          sourceVideoId: videoId,
-          sourceVideoName: videoName,
-          start: fallbackStart,
-          end: fallbackEnd,
-          duration: Math.round((fallbackEnd - fallbackStart) * 10) / 10,
-          reason: 'AI 1초 컷 (자동 선정)',
-          cropOffsetYRatio: 0.2,
-          cropOffsetXRatio: 0.5,
-          subtitleDate: metadataDate || '',
-          subtitleTitle: 'AI 1초 컷 (자동 선정)',
-          locationName,
-          latitude,
-          longitude,
-        });
-      }
-    } else {
-      const minStoryFallback = Math.min(2.0, Math.max(0.2, Math.round(safeDuration * 0.6 * 10) / 10));
-      const fallbackDuration = Math.min(
-        safeDuration,
-        Math.min(4.5, Math.max(minStoryFallback, Math.round(safeDuration * 0.25 * 10) / 10))
-      );
-      const fallbackStart = Math.max(
-        0,
-        Math.min(
-          Math.max(0, safeDuration - fallbackDuration),
-          Math.round(Math.max(0, (safeDuration - fallbackDuration) * 0.4) * 10) / 10
-        )
-      );
-      const fallbackEnd = Math.min(
-        safeDuration,
-        Math.round((fallbackStart + fallbackDuration) * 10) / 10
-      );
-      if (fallbackEnd > fallbackStart) {
-        mergedSegments.push({
-          id: `${videoId}-fallback`,
-          sourceVideoId: videoId,
-          sourceVideoName: videoName,
-          start: fallbackStart,
-          end: fallbackEnd,
-          duration: Math.round((fallbackEnd - fallbackStart) * 10) / 10,
-          reason: 'AI 핵심 클라이맥스 구간 (자동 선정)',
-          cropOffsetYRatio: 0.2,
-          cropOffsetXRatio: 0.5,
-          subtitleDate: metadataDate || '',
-          subtitleTitle: 'AI 핵심 클라이맥스 구간',
-          locationName,
-          latitude,
-          longitude,
-        });
-      }
-    }
-  }
-
-  // 최종 안전망: 어떤 극단적인 영상 길이/응답에서도 업로드된 영상당 최소 1컷은 반드시 보장한다.
-  if (mergedSegments.length === 0) {
-    const guaranteedEnd = Math.max(0.1, safeDuration);
-    mergedSegments.push({
-      id: `${videoId}-guaranteed`,
-      sourceVideoId: videoId,
-      sourceVideoName: videoName,
-      start: 0,
-      end: guaranteedEnd,
-      duration: Math.round(guaranteedEnd * 10) / 10,
-      reason: isQuickCut ? 'AI 1초 컷 (자동 선정)' : 'AI 핵심 클라이맥스 구간 (자동 선정)',
-      cropOffsetYRatio: 0.2,
-      cropOffsetXRatio: 0.5,
-      subtitleDate: metadataDate || '',
-      subtitleTitle: isQuickCut ? 'AI 1초 컷 (자동 선정)' : 'AI 핵심 클라이맥스 구간',
-      locationName,
-      latitude,
-      longitude,
-    });
-  }
+  // AI가 유효한 구간을 하나도 추출하지 못한 경우 여기서 가짜 폴백 컷을 만들지 않는다.
+  // 빈 배열을 반환해 호출자가 재요청/실패 처리를 결정하도록 한다.
 
   // AI 추천 타이틀 및 썸네일 타임스탬프 메타데이터 첨부
   const resolvedTitle =
