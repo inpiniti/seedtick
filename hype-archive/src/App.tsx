@@ -14,14 +14,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  boardKey,
-  fetchPreviousRanks,
-  fetchSnapshot,
-  fetchSnapshotDates,
-  isSupabaseConfigured,
-  rankKey,
-} from './api';
+import { boardKey, fetchSnapshotBundle, fetchSnapshotDates, rankKey } from './api';
 import type { HypeBoardView, HypeEntryView, SnapshotView } from './types';
 import { thumbnailUrl, watchUrl } from './types';
 
@@ -430,6 +423,7 @@ export default function App() {
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(initialParams.get('video'));
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -438,8 +432,9 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const dates = await fetchSnapshotDates();
+        const { dates, demo } = await fetchSnapshotDates();
         if (cancelled) return;
+        setDemoMode(demo);
         setAvailableDates(new Set(dates));
         if (dates.length > 0 && !dates.includes(selectedDate)) {
           setSelectedDate(dates[0] as string);
@@ -460,13 +455,12 @@ export default function App() {
     setError(null);
     (async () => {
       try {
-        const [data, ranks] = await Promise.all([
-          fetchSnapshot(selectedDate),
-          fetchPreviousRanks(selectedDate),
-        ]);
+        const bundle = await fetchSnapshotBundle(selectedDate);
         if (cancelled) return;
+        const data = bundle.snapshot;
         setSnapshot(data);
-        setPreviousRanks(ranks);
+        setPreviousRanks(bundle.previousRanks);
+        setDemoMode(bundle.demo);
         const boards = data?.boards ?? [];
         const exists = boards.some((board) => boardKey(board) === boardKeyState);
         if (!exists && boards[0]) setBoardKeyState(boardKey(boards[0]));
@@ -530,7 +524,7 @@ export default function App() {
             </div>
           </div>
           <div className="app-header__meta">
-            {!isSupabaseConfigured && <span className="demo-chip">데모 데이터</span>}
+            {demoMode && <span className="demo-chip">데모 데이터</span>}
             {snapshot && (
               <span className="captured-chip">수집 시각 {formatCapturedAt(snapshot.capturedAt)}</span>
             )}

@@ -1,177 +1,85 @@
 import { DEMO_SNAPSHOT } from './demoData';
-import type {
-  HypeBoardView,
-  HypeEntryView,
-  SnapshotView,
-  SummarySource,
-  VideoSummary,
-} from './types';
+import type { SnapshotView } from './types';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+// 조회는 api-gateway 공개 API(/hype/*)를 통한다. Supabase 키는 클라이언트에 두지 않는다.
+// 게이트웨이가 닿지 않거나 하이프 DB가 아직 설정되지 않았으면(503) 데모 스냅샷으로 폴백한다.
 
-export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+const GATEWAY_URL = (
+  (import.meta.env.VITE_API_GATEWAY_URL as string | undefined) ??
+  'https://younginpiniti-api-gateway.hf.space'
+).replace(/\/$/, '');
 
-interface SnapshotRow {
-  id: string;
-  snapshot_date: string;
-  captured_at: string;
-  country: string;
+export const API_GATEWAY_URL = GATEWAY_URL;
+
+export interface SnapshotBundle {
+  snapshot: SnapshotView | null;
+  previousRanks: Map<string, number>;
+  demo: boolean;
 }
 
-interface VideoRow {
-  video_id: string;
-  title: string;
-  channel_id: string | null;
-  channel_name: string | null;
-  duration_text: string | null;
-  view_count_text: string | null;
-  published_time_text: string | null;
-  description: string | null;
-  summary_source: SummarySource | null;
-  summary_core: string | null;
-  summary_timeline: string[] | null;
-  summary_hype_factors: string[] | null;
-  summary_keywords: string[] | null;
-  summarized_at: string | null;
+interface GatewaySnapshotResponse extends Omit<SnapshotView, 'boards'> {
+  boards: SnapshotView['boards'];
+  previousRanks?: Record<string, number>;
 }
 
-interface EntryRow {
-  board: string;
-  topic: string | null;
-  rank: number;
-  badge_label: string | null;
-  videos: VideoRow | null;
-}
-
-async function supabaseGet<T>(path: string): Promise<T> {
-  const base = (SUPABASE_URL as string).replace(/\/$/, '');
-  const response = await fetch(`${base}/rest/v1/${path}`, {
-    headers: {
-      apikey: SUPABASE_ANON_KEY as string,
-      authorization: `Bearer ${SUPABASE_ANON_KEY as string}`,
-      accept: 'application/json',
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`Supabase 조회에 실패했어요 (${response.status})`);
+async function fetchGateway(path: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    return await fetch(`${GATEWAY_URL}${path}`, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
-  return (await response.json()) as T;
 }
 
-function toEntry(row: EntryRow): HypeEntryView | null {
-  const video = row.videos;
-  if (!video) return null;
-  const summary: VideoSummary | null = video.summary_core
-    ? {
-        source: video.summary_source ?? 'description',
-        core: video.summary_core,
-        timeline: video.summary_timeline ?? [],
-        hypeFactors: video.summary_hype_factors ?? [],
-        keywords: video.summary_keywords ?? [],
-        summarizedAt: video.summarized_at,
-      }
-    : null;
+function demoBundle(date: string): SnapshotBundle {
+  const isDemoDate = date === DEMO_SNAPSHOT.date;
   return {
-    rank: row.rank,
-    videoId: video.video_id,
-    title: video.title,
-    channelName: video.channel_name,
-    channelId: video.channel_id,
-    viewCountText: video.view_count_text,
-    publishedTimeText: video.published_time_text,
-    durationText: video.duration_text,
-    badgeLabel: row.badge_label,
-    description: video.description,
-    summary,
+    snapshot: isDemoDate ? DEMO_SNAPSHOT : null,
+    previousRanks: new Map(),
+    demo: isDemoDate,
   };
 }
 
-function toBoards(rows: EntryRow[]): HypeBoardView[] {
-  const boards = new Map<string, HypeBoardView>();
-  const sorted = [...rows].sort((a, b) => a.board.localeCompare(b.board) || a.rank - b.rank);
-  for (const row of sorted) {
-    const isOverall = row.board === 'overall';
-    const topic = isOverall ? null : (row.topic ?? '');
-    const key = `${row.board}|${topic}`;
-    let board = boards.get(key);
-    if (!board) {
-      board = {
-        board: isOverall ? 'overall' : 'topic',
-        topic,
-        title: isOverall ? 'Top 100' : (topic as string),
-        entries: [],
-      };
-      boards.set(key, board);
-    }
-    const entry = toEntry(row);
-    if (entry) board.entries.push(entry);
+/** 수집된 날짜 목록(최신순). 게이트웨이가 닿지 않으면 데모 날짜만 반환해요. */
+export async function fetchSnapshotDates(): Promise<{ dates: string[]; demo: boolean }> {
+  try {
+    const response = await fetchGateway('/hype/dates');
+    if (!response.ok) throw new Error(`gateway ${response.status}`);
+    const body = (await response.json()) as { data?: string[] };
+    const dates = Array.isArray(body.data) ? body.data : [];
+    return { dates, demo: false };
+  } catch {
+    return { dates: [DEMO_SNAPSHOT.date], demo: true };
   }
-  // 전체 보드를 맨 앞에, 주제는 이름순으로 정리해요.
-  return [...boards.values()].sort((a, b) => {
-    if (a.board !== b.board) return a.board === 'overall' ? -1 : 1;
-    return (a.topic ?? '').localeCompare(b.topic ?? '', 'ko');
-  });
 }
 
-async function fetchEntries(snapshotId: string): Promise<EntryRow[]> {
-  const select =
-    'board,topic,rank,badge_label,videos(video_id,title,channel_id,channel_name,duration_text,view_count_text,published_time_text,description,summary_source,summary_core,summary_timeline,summary_hype_factors,summary_keywords,summarized_at)';
-  const query = `snapshot_entries?select=${encodeURIComponent(select)}&snapshot_id=eq.${snapshotId}&order=board.asc,topic.asc,rank.asc&limit=1000`;
-  return supabaseGet<EntryRow[]>(query);
-}
-
-/** 수집된 날짜 목록(최신순)을 가져와요. Supabase 미설정 시 데모 날짜만 반환해요. */
-export async function fetchSnapshotDates(): Promise<string[]> {
-  if (!isSupabaseConfigured) return [DEMO_SNAPSHOT.date];
-  const rows = await supabaseGet<SnapshotRow[]>(
-    'snapshots?select=snapshot_date&order=snapshot_date.desc&limit=366'
-  );
-  return rows.map((row) => row.snapshot_date);
-}
-
-export async function fetchSnapshot(date: string): Promise<SnapshotView | null> {
-  if (!isSupabaseConfigured) {
-    return date === DEMO_SNAPSHOT.date ? DEMO_SNAPSHOT : null;
+export async function fetchSnapshotBundle(date: string): Promise<SnapshotBundle> {
+  try {
+    const response = await fetchGateway(`/hype/snapshot?date=${encodeURIComponent(date)}`);
+    // 404(해당 날짜 없음)도 데모 날짜면 폴백하고, 아니면 빈 스냅샷으로 둔다.
+    if (response.status === 404) return demoBundle(date);
+    if (!response.ok) throw new Error(`gateway ${response.status}`);
+    const body = (await response.json()) as GatewaySnapshotResponse;
+    return {
+      snapshot: {
+        date: body.date,
+        capturedAt: body.capturedAt,
+        country: body.country,
+        boards: body.boards ?? [],
+      },
+      previousRanks: new Map(Object.entries(body.previousRanks ?? {})),
+      demo: false,
+    };
+  } catch {
+    return demoBundle(date);
   }
-  const rows = await supabaseGet<SnapshotRow[]>(
-    `snapshots?select=id,snapshot_date,captured_at,country&snapshot_date=eq.${date}&limit=1`
-  );
-  const snapshot = rows[0];
-  if (!snapshot) return null;
-  const entries = await fetchEntries(snapshot.id);
-  return {
-    date: snapshot.snapshot_date,
-    capturedAt: snapshot.captured_at,
-    country: snapshot.country,
-    boards: toBoards(entries),
-  };
 }
 
-/** 전일 대비 순위 변동 계산용: 직전 스냅샷의 보드별 videoId→rank 맵을 가져와요. */
-export async function fetchPreviousRanks(
-  date: string
-): Promise<Map<string, number>> {
-  const ranks = new Map<string, number>();
-  if (!isSupabaseConfigured) return ranks;
-  const rows = await supabaseGet<SnapshotRow[]>(
-    `snapshots?select=id,snapshot_date&snapshot_date=lt.${date}&order=snapshot_date.desc&limit=1`
-  );
-  const previous = rows[0];
-  if (!previous) return ranks;
-  const entries = await fetchEntries(previous.id);
-  for (const row of entries) {
-    if (!row.videos) continue;
-    const topic = row.board === 'overall' ? '' : (row.topic ?? '');
-    ranks.set(`${row.board}|${topic}|${row.videos.video_id}`, row.rank);
-  }
-  return ranks;
-}
-
-export function boardKey(board: HypeBoardView): string {
+export function boardKey(board: SnapshotView['boards'][number]): string {
   return `${board.board}|${board.topic ?? ''}`;
 }
 
-export function rankKey(board: HypeBoardView, videoId: string): string {
+export function rankKey(board: SnapshotView['boards'][number], videoId: string): string {
   return `${board.board}|${board.topic ?? ''}|${videoId}`;
 }
