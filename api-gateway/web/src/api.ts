@@ -34,9 +34,9 @@ export async function fetchCatalog(signal?: AbortSignal): Promise<JobCatalogEntr
   return body.data;
 }
 
-/** 게이트웨이 모델 목록을 api-gateway 서버 프록시(GET /models)에서 가져온다. */
+/** 게이트웨이 모델 목록을 api-gateway 서버 프록시(GET /models)에서 가져온다. 전 제공사를 병합한다. */
 export async function fetchModels(signal?: AbortSignal): Promise<GatewayModel[]> {
-  const response = await fetch('/models', { signal });
+  const response = await fetch('/models?provider=all', { signal });
   if (!response.ok) throw new Error(`models failed (${response.status})`);
   const body = (await response.json()) as { data?: GatewayModel[] } | GatewayModel[];
   const data = Array.isArray(body) ? body : body.data;

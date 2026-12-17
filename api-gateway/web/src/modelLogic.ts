@@ -141,15 +141,44 @@ function matchesCategory(model: GatewayModel, category: ModelJobCategory): boole
   }
 }
 
-/** 잡이 요구하는 출력 유형에 맞는 모델만 남긴다. 결과가 비면 전체 목록으로 폴백한다. */
+export type LlmProviderId = 'reportist' | 'orcarouter';
+
+/** 잡 config의 provider 입력을 정규화한다 (미지정/미인식은 기본 제공사). */
+export function configProvider(config: Record<string, unknown> | undefined): LlmProviderId {
+  return config?.provider === 'orcarouter' ? 'orcarouter' : 'reportist';
+}
+
+/** 모델 ID로 모델을 찾는다. 같은 ID가 여러 제공사에 있으면 선택한 제공사 것을 우선한다. */
+export function findModel(
+  models: GatewayModel[],
+  modelId: string | undefined,
+  provider?: LlmProviderId
+): GatewayModel | undefined {
+  if (!modelId) return undefined;
+  if (provider) {
+    const matched = models.find((model) => model.id === modelId && model.provider === provider);
+    if (matched) return matched;
+  }
+  return models.find((model) => model.id === modelId);
+}
+
+/** 잡이 요구하는 출력 유형에 맞는 모델만 남긴다. 결과가 비면 전체 목록으로 폴백한다.
+ *  provider를 주면 해당 제공사 모델만 남긴다 (태그 없는 모델은 통과시킨다). */
 export function modelsForJob(
   jobId: string | undefined,
-  models: GatewayModel[]
+  models: GatewayModel[],
+  provider?: LlmProviderId
 ): GatewayModel[] {
   const category = jobCategory(jobId);
-  if (category === 'all') return models;
-  const filtered = models.filter((model) => matchesCategory(model, category));
-  return filtered.length > 0 ? filtered : models;
+  const byCategory =
+    category === 'all'
+      ? models
+      : (() => {
+          const filtered = models.filter((model) => matchesCategory(model, category));
+          return filtered.length > 0 ? filtered : models;
+        })();
+  if (!provider || !byCategory.some((model) => model.provider)) return byCategory;
+  return byCategory.filter((model) => !model.provider || model.provider === provider);
 }
 
 export type ModelInputTypeFilter = 'all' | 'text' | 'image' | 'audio' | 'video';

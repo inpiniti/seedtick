@@ -2,6 +2,11 @@ import { Buffer } from 'node:buffer';
 import type { GatewayClient } from '../clients/GatewayClient.ts';
 import { JobError } from '../errors.ts';
 import { normalizeGatewayModels } from '../modelCatalog.ts';
+import {
+  PROVIDER_IDS,
+  type LlmProviderId,
+  resolveProviderId,
+} from '../providers.ts';
 import type { JobContext, JobDefinition } from '../types.ts';
 import {
   type InputRecord,
@@ -67,6 +72,14 @@ function objSchema(
 }
 
 const strProp = (description: string): Record<string, unknown> => ({ type: 'string', description });
+
+/** 모든 llm 잡 공용 제공사 선택 필드. 비워 두면 reportist(기본 게이트웨이)를 쓴다. */
+const providerProp: Record<string, unknown> = {
+  type: 'string',
+  enum: [...PROVIDER_IDS],
+  description:
+    '업스트림 제공사예요. reportist=Reportist AI Gateway(기본), orcarouter=OrcaRouter예요. 비워 두면 reportist를 써요.',
+};
 const numProp = (description: string): Record<string, unknown> => ({ type: 'number', description });
 const boolProp = (description: string): Record<string, unknown> => ({
   type: 'boolean',
@@ -271,9 +284,18 @@ async function resolveFileBytes(
 }
 
 export function createLlmJobs(
-  client: GatewayClient,
+  clients: Record<LlmProviderId, GatewayClient>,
   fetchImpl: typeof fetch = fetch
 ): JobDefinition[] {
+  /** 입력의 provider에 맞는 제공사 클라이언트를 고른다. */
+  const clientFor = (input: InputRecord): { provider: LlmProviderId; client: GatewayClient } => {
+    const provider = resolveProviderId(input);
+    const client = clients[provider];
+    if (provider === 'orcarouter' && !client.secret) {
+      throw JobError.configMissing('ORCAROUTER_API_KEY is not configured');
+    }
+    return { provider, client };
+  };
   const chatCompletions: JobDefinition = {
     id: 'llm.chatCompletions',
     name: 'Chat Completions',
@@ -281,6 +303,7 @@ export function createLlmJobs(
       'POST /v1/chat/completions 래핑. prompt 또는 messages, system, 이미지(data URL/base64/URL), model, reasoningEffort, stream, tools를 받습니다. stream=true면 SSE를 합산해 text로 반환합니다.',
     version: 1,
     inputSchema: objSchema({
+      provider: providerProp,
       prompt: strProp('messages가 없을 때 사용하는 단일 사용자 프롬프트'),
       system: strProp('시스템 프롬프트'),
       messages: { type: 'array', description: 'OpenAI 호환 messages 배열' },
@@ -327,6 +350,7 @@ export function createLlmJobs(
       raw: { type: 'object', description: '업스트림 원본 응답 (논스트림만)' },
     }),
     async run(input, ctx) {
+      const { client } = clientFor(input);
       const extra = optRecord(input, 'extra') ?? {};
       const stream = optBoolean(input, 'stream') ?? false;
       const body: Record<string, unknown> = { ...extra };
@@ -365,6 +389,7 @@ export function createLlmJobs(
     version: 1,
     inputSchema: objSchema(
       {
+        provider: providerProp,
         messages: {
           type: 'array',
           description: 'Anthropic messages (content는 문자열 또는 블록 배열)',
@@ -388,6 +413,7 @@ export function createLlmJobs(
       raw: { type: 'object' },
     }),
     async run(input, ctx) {
+      const { client } = clientFor(input);
       const rawMessages = optArray(input, 'messages');
       if (!rawMessages || rawMessages.length === 0) {
         throw JobError.invalid('messages is required');
@@ -437,6 +463,7 @@ export function createLlmJobs(
     version: 1,
     inputSchema: objSchema(
       {
+        provider: providerProp,
         prompt: strProp('이미지 생성 프롬프트'),
         model: strProp('이미지 모델 ID (명시 필요할 수 있음)'),
         n: { type: 'integer', minimum: 1, maximum: 6, description: '생성 개수' },
@@ -454,6 +481,7 @@ export function createLlmJobs(
       data: { type: 'array', description: 'b64_json 또는 url 목록 (레거시는 data URL)' },
     }),
     async run(input, ctx) {
+      const { client } = clientFor(input);
       const body: Record<string, unknown> = { prompt: reqString(input, 'prompt') };
       setIfDefined(body, 'model', optString(input, 'model'));
       const n = optInteger(input, 'n');
@@ -498,6 +526,7 @@ export function createLlmJobs(
     version: 1,
     inputSchema: objSchema(
       {
+        provider: providerProp,
         text: strProp('읽을 텍스트 (input 별칭 허용)'),
         model: strProp('TTS 모델 ID (미지정 시 무료 TTS 자동 선택)'),
         voice: strProp('음성 ID'),
@@ -520,6 +549,7 @@ export function createLlmJobs(
       raw: { description: 'JSON/SSE 원본' },
     }),
     async run(input, ctx) {
+      const { client } = clientFor(input);
       const text = optString(input, 'text') ?? optString(input, 'input');
       if (!text) throw JobError.invalid('text is required');
       const body: Record<string, unknown> = { input: text };
@@ -582,6 +612,7 @@ export function createLlmJobs(
       'GET /v1/models 래핑. 게이트웨이가 노출하는 모델 목록(모달리티·추론 노력도·도구 지원 메타)을 정규화해 반환합니다.',
     version: 1,
     inputSchema: objSchema({
+      provider: providerProp,
       refresh: boolProp('켜면 모델 캐시를 새로 불러와요'),
     }),
     outputSchema: objSchema({
@@ -589,12 +620,13 @@ export function createLlmJobs(
       total: { type: 'integer', description: '모델 개수' },
     }),
     async run(input, ctx) {
+      const { provider, client } = clientFor(input);
       const raw = await client.getJson(
         '/v1/models',
         { refresh: optBoolean(input, 'refresh') ? '1' : undefined },
         ctx.signal
       );
-      const data = normalizeGatewayModels(raw);
+      const data = normalizeGatewayModels(raw, provider);
       return { object: 'list', data, total: data.length };
     },
   };
@@ -605,12 +637,16 @@ export function createLlmJobs(
     description:
       'GET /v1/audio/speech/models?model=... 래핑. 모델별 음성 목록 카탈로그를 반환합니다.',
     version: 1,
-    inputSchema: objSchema({ model: strProp('음성 모델 ID') }, ['model']),
+    inputSchema: objSchema(
+      { provider: providerProp, model: strProp('음성 모델 ID') },
+      ['model']
+    ),
     outputSchema: objSchema({
       model: strProp('모델 ID'),
       voices: { type: 'array' },
     }),
     async run(input, ctx) {
+      const { client } = clientFor(input);
       const model = reqString(input, 'model');
       return client.getJson('/v1/audio/speech/models', { model }, ctx.signal);
     },
@@ -623,6 +659,7 @@ export function createLlmJobs(
       'POST /v1/audio/transcriptions 래핑. 파일은 fileBase64 또는 fileUrl(공개 URL)로 받고 multipart로 전달합니다. text/srt/vtt 형식이면 본문을 text로 정규화합니다.',
     version: 1,
     inputSchema: objSchema({
+      provider: providerProp,
       fileBase64: strProp('오디오 파일 base64 (data URL 허용, 최대 32MB)'),
       fileUrl: strProp('공개 http(s) 오디오 URL (서버가 다운로드)'),
       filename: strProp('파일명, 기본 audio.wav 또는 URL 경로'),
@@ -645,6 +682,7 @@ export function createLlmJobs(
       raw: { description: 'JSON 원본 응답' },
     }),
     async run(input, ctx) {
+      const { client } = clientFor(input);
       const file = await resolveFileBytes(input, ctx, fetchImpl);
       const form = new FormData();
       form.append(

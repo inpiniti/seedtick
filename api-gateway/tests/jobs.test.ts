@@ -9,6 +9,8 @@ const testEnv: ApiGatewayEnv = {
   apiGatewaySecret: 'test-secret',
   upstreamGatewayUrl: 'http://gateway.test',
   upstreamGatewaySecret: 'upstream-secret',
+  orcarouterUrl: 'http://orca.test/api',
+  orcarouterApiKey: 'orca-secret',
   supabaseUrl: 'http://supabase.test',
   supabaseKey: 'env-service-key',
 };
@@ -43,8 +45,10 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
     const finalInit = init ?? {};
     calls.push({ url, init: finalInit });
     const parsed = new URL(url);
+    // OrcaRouter는 base가 /api라 경로가 /api/v1/... 로 온다.
+    const pathname = parsed.pathname.startsWith('/api/v1/') ? parsed.pathname.slice(4) : parsed.pathname;
 
-    if (parsed.pathname === '/v1/chat/completions') {
+    if (pathname === '/v1/chat/completions') {
       const body = JSON.parse(String(finalInit.body ?? '{}')) as Record<string, unknown>;
       if (body.stream === true) {
         return sseResponse([
@@ -86,7 +90,7 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       });
     }
 
-    if (parsed.pathname === '/v1/messages') {
+    if (pathname === '/v1/messages') {
       return jsonResponse({
         id: 'msg_1',
         model: 'test-model',
@@ -96,11 +100,11 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       });
     }
 
-    if (parsed.pathname === '/v1/images/generations' || parsed.pathname === '/v1/images') {
+    if (pathname === '/v1/images/generations' || pathname === '/v1/images') {
       return jsonResponse({ created: 123, data: [{ b64_json: 'aGVsbG8=' }] });
     }
 
-    if (parsed.pathname === '/v1/audio/speech/models') {
+    if (pathname === '/v1/audio/speech/models') {
       return jsonResponse({
         object: 'list',
         model: parsed.searchParams.get('model'),
@@ -110,13 +114,13 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       });
     }
 
-    if (parsed.pathname === '/v1/audio/speech') {
+    if (pathname === '/v1/audio/speech') {
       return new Response(new Uint8Array([1, 2, 3]), {
         headers: { 'content-type': 'audio/mpeg', 'x-generation-id': 'gen-1' },
       });
     }
 
-    if (parsed.pathname === '/v1/audio/transcriptions') {
+    if (pathname === '/v1/audio/transcriptions') {
       const form = finalInit.body as FormData;
       const format = form.get('response_format');
       if (format === 'srt') {
@@ -127,7 +131,28 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       return jsonResponse({ text: '전사 결과', language: 'ko' });
     }
 
-    if (parsed.pathname === '/v1/models') {
+    if (pathname === '/v1/models') {
+      if (parsed.host.includes('orca')) {
+        // OrcaRouter/OpenRouter 원본 형태: architecture 중첩 + snake_case 파라미터
+        return jsonResponse({
+          object: 'list',
+          data: [
+            {
+              id: 'openai/gpt-5',
+              canonical_slug: 'openai/gpt-5',
+              name: 'OpenAI: GPT-5',
+              context_length: 400000,
+              architecture: {
+                modality: 'text+image->text',
+                input_modalities: ['text', 'image'],
+                output_modalities: ['text'],
+              },
+              supported_parameters: ['tools', 'reasoning', 'temperature'],
+              pricing: { prompt: '0.00000125', completion: '0.00001' },
+            },
+          ],
+        });
+      }
       return jsonResponse({
         object: 'list',
         total: 2,
@@ -517,5 +542,108 @@ describe('execution guards', () => {
     const { status, body } = await execute(app, 'llm.chatCompletions', { prompt: 'hi' });
     expect(status).toBe(502);
     expect((body.error as Record<string, unknown>).code).toBe('UPSTREAM_ERROR');
+  });
+});
+
+describe('orcarouter provider', () => {
+  test('chatCompletions with provider=orcarouter calls OrcaRouter with its own key', async () => {
+    const { app, calls } = makeApp();
+    const { status, body } = await execute(app, 'llm.chatCompletions', {
+      provider: 'orcarouter',
+      prompt: 'hi',
+      model: 'openai/gpt-5',
+    });
+    expect(status).toBe(200);
+    expect((body.output as Record<string, unknown>).text).toBe('안녕하세요');
+    expect(calls).toHaveLength(1);
+    const call = calls[0] as RecordedCall;
+    expect(call.url).toBe('http://orca.test/api/v1/chat/completions');
+    expect((call.init.headers as Record<string, string>).Authorization).toBe(
+      'Bearer orca-secret'
+    );
+  });
+
+  test('unknown provider is a validation error without an upstream call', async () => {
+    const { app, calls } = makeApp();
+    const { status, body } = await execute(app, 'llm.chatCompletions', {
+      provider: 'bogus',
+      prompt: 'hi',
+    });
+    expect(status).toBe(400);
+    expect((body.error as Record<string, unknown>).code).toBe('VALIDATION_ERROR');
+    expect(calls).toHaveLength(0);
+  });
+
+  test('orcarouter without an API key is blocked with 503 CONFIG_MISSING', async () => {
+    const calls: RecordedCall[] = [];
+    const app = createApp({
+      env: { ...testEnv, orcarouterApiKey: '' },
+      fetchImpl: createFakeFetch(calls),
+      webDistDir: 'C:\\nonexistent-api-gateway-dist',
+    });
+    const { status, body } = await execute(app, 'llm.chatCompletions', {
+      provider: 'orcarouter',
+      prompt: 'hi',
+    });
+    expect(status).toBe(503);
+    expect((body.error as Record<string, unknown>).code).toBe('CONFIG_MISSING');
+    expect(calls).toHaveLength(0);
+  });
+
+  test('GET /models?provider=orcarouter normalizes the OrcaRouter catalog', async () => {
+    const { app, calls } = makeApp();
+    const response = await app.handle(new Request('http://localhost/models?provider=orcarouter'));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      total: number;
+      data: Array<Record<string, unknown>>;
+    };
+    expect(body.total).toBe(1);
+    expect(body.data[0]).toMatchObject({
+      id: 'openai/gpt-5',
+      provider: 'orcarouter',
+      providerName: 'OrcaRouter',
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      supportsTools: true,
+      supportsReasoning: true,
+      contextLength: 400000,
+    });
+    expect(calls.some((call) => call.url === 'http://orca.test/api/v1/models')).toBe(true);
+  });
+
+  test('GET /models?provider=all merges both catalogs and tags providers', async () => {
+    const { app } = makeApp();
+    const response = await app.handle(new Request('http://localhost/models?provider=all'));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      total: number;
+      data: Array<{ id: string; provider?: string }>;
+    };
+    expect(body.total).toBe(3);
+    expect(body.data.map((model) => model.provider)).toEqual([
+      'reportist',
+      'reportist',
+      'orcarouter',
+    ]);
+  });
+
+  test('GET /models?provider=bogus is a validation error', async () => {
+    const { app } = makeApp();
+    const response = await app.handle(new Request('http://localhost/models?provider=bogus'));
+    expect(response.status).toBe(400);
+  });
+
+  test('llm.models job with provider=orcarouter returns the OrcaRouter list', async () => {
+    const { app, calls } = makeApp();
+    const { status, body } = await execute(app, 'llm.models', { provider: 'orcarouter' });
+    expect(status).toBe(200);
+    const output = body.output as {
+      total: number;
+      data: Array<{ id: string; provider?: string }>;
+    };
+    expect(output.total).toBe(1);
+    expect(output.data[0]).toMatchObject({ id: 'openai/gpt-5', provider: 'orcarouter' });
+    expect(calls.some((call) => call.url === 'http://orca.test/api/v1/models')).toBe(true);
   });
 });

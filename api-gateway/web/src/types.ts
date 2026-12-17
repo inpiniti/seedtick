@@ -23,6 +23,8 @@ export interface JobCatalogEntry {
 export interface GatewayModel {
   id: string;
   name: string;
+  /** 업스트림 제공사 식별자 (reportist|orcarouter). 서버가 스탬프한다. */
+  provider?: string;
   providerName?: string;
   modality?: string;
   inputModalities: string[];
