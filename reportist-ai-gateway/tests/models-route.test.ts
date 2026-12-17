@@ -224,6 +224,177 @@ describe('ModelService & Models Route', () => {
     expect(['z-ai/glm-5.3-flash-free']).not.toContain(best?.id);
   });
 
+  it('Kilo 전용 무료 모델을 /v1/models에 합치고 유료 쌍둥이 행의 AA 지표를 채운다', async () => {
+    const orFixture = [
+      {
+        // 유료 쌍둥이 행에만 AA 지표가 있다 (Kilo -free 변형과 같은 모델).
+        id: 'upstage/solar-mini-4-5',
+        name: 'Upstage: Solar Mini 4.5',
+        created: 1795562304,
+        context_length: 524288,
+        description: 'Solar Mini 4.5 compact MoE',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0.00000003', completion: '0.00000012' },
+        supported_parameters: ['tools', 'temperature'],
+        benchmarks: { artificial_analysis: { intelligence_index: 24 } },
+      },
+      {
+        // :free 행 자체에는 지표가 비어 있고 유료 행에만 있다.
+        id: 'z-ai/glm-5.3:free',
+        name: 'Z.ai: GLM 5.3 (free)',
+        created: 1796000000,
+        context_length: 1000000,
+        description: 'GLM 5.3',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0', completion: '0' },
+        supported_parameters: ['tools'],
+        benchmarks: {},
+      },
+      {
+        id: 'z-ai/glm-5.3',
+        name: 'Z.ai: GLM 5.3',
+        created: 1796000000,
+        context_length: 1000000,
+        description: 'GLM 5.3 paid',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0.000001', completion: '0.000002' },
+        supported_parameters: ['tools'],
+        benchmarks: {
+          artificial_analysis: { intelligence_index: 32, coding_index: 40, agentic_index: 20 },
+        },
+      },
+    ];
+    const kiloFixture = [
+      {
+        id: 'upstage/solar-mini-4-5-free',
+        name: 'Upstage: Solar Mini 4.5 (free)',
+        created: 1756238927,
+        context_length: 524288,
+        description: 'Solar Mini 4.5 is Upstage compact MoE',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: ['tools', 'temperature'],
+      },
+      {
+        // OpenRouter 무료 목록에도 있는 모델은 Kilo에서 합쳐도 중복되지 않는다.
+        id: 'z-ai/glm-5.3:free',
+        name: 'Z.ai: GLM 5.3 (free)',
+        created: 1796000000,
+        context_length: 1000000,
+        description: 'GLM 5.3 kilo',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: ['tools'],
+      },
+      {
+        // isFree=false인 유료 쌍둥이는 합치지 않는다.
+        id: 'upstage/solar-mini-4-5',
+        name: 'Upstage: Solar Mini 4.5',
+        created: 1795562304,
+        context_length: 524288,
+        description: 'paid twin',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0.000000100000', completion: '0.000000400000' },
+        isFree: false,
+        supported_parameters: ['tools'],
+      },
+    ];
+    fetchSpy?.mockImplementation((async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/frontend/v1/models/find')) {
+        return new Response(JSON.stringify({ data: { endpoint_perf: {}, models: [] } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('kilo.ai/api/gateway/models')) {
+        return new Response(JSON.stringify({ data: kiloFixture }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('orcarouter.ai') || url.includes('opencode.ai/zen')) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('output_modalities=')) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ data: orFixture }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+    resetModelCache();
+
+    const models = await modelService.getFreeModels({ forceRefresh: true });
+    const ids = models.map((model) => model.id);
+    // Kilo 전용 -free 모델이 공개 카탈로그에 들어온다.
+    expect(ids).toContain('upstage/solar-mini-4-5-free');
+    expect(ids.filter((id) => id === 'z-ai/glm-5.3:free')).toHaveLength(1);
+    expect(modelService.isKiloFreeModel('upstage/solar-mini-4-5-free')).toBe(true);
+
+    // AA 지표는 유료 쌍둥이 행에서 채워진다.
+    const solar = models.find((model) => model.id === 'upstage/solar-mini-4-5-free');
+    expect(solar?.intelligenceIndex).toBe(24);
+    const glm = models.find((model) => model.id === 'z-ai/glm-5.3:free');
+    expect(glm?.intelligenceIndex).toBe(32);
+    expect(glm?.codingIndex).toBe(40);
+
+    // /v1/models 응답에도 지표가 실린다.
+    const response = await app.handle(new Request('http://localhost/v1/models'));
+    const json = (await response.json()) as {
+      data: Array<{ id: string; intelligenceIndex?: number | null }>;
+    };
+    expect(json.data.find((m) => m.id === 'upstage/solar-mini-4-5-free')?.intelligenceIndex).toBe(
+      24
+    );
+
+    // Kilo 전용 모델은 타 제공사 슬롯 404로 카탈로그에서 전역 제외되지 않는다.
+    modelService.markModelUnavailable('upstage/solar-mini-4-5-free');
+    expect(modelService.isModelUnavailable('upstage/solar-mini-4-5-free')).toBe(false);
+    const after = await modelService.getFreeModels();
+    expect(after.map((model) => model.id)).toContain('upstage/solar-mini-4-5-free');
+
+    // 자동 선택 후보에서는 Kilo 전용 모델을 뽑지 않는다 (명시 선택 전용).
+    const best = await modelService.selectBestModel({
+      outputModality: 'text',
+      excludeIds: after.filter((m) => m.id !== 'upstage/solar-mini-4-5-free').map((m) => m.id),
+    });
+    expect(best).toBeNull();
+  });
+
   it('GET /v1/models should return 200 and json with free models', async () => {
     const response = await app.handle(
       new Request('http://localhost/v1/models', {

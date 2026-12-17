@@ -4,7 +4,7 @@
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
-import { speechLanguageOptionForModel } from '../domain/models/ModelService.ts';
+import { modelService, speechLanguageOptionForModel } from '../domain/models/ModelService.ts';
 import {
   type CatalogProvider,
   providerModelCatalog,
@@ -369,6 +369,11 @@ export const gatewayUiRoute = new Elysia()
     ) {
       set.status = 400;
       return { error: { message: '지원하지 않는 제공자예요.' } };
+    }
+    // 테스트 목록의 AA 성능 표시는 공개 카탈로그 조회 때 구축한 지표 인덱스를 쓴다.
+    // 아직 없으면 한 번 조회해 채운다 (실패해도 목록 조회는 그대로 진행).
+    if (!modelService.hasIntelligenceBenchmarks()) {
+      await modelService.getFreeModels().catch(() => []);
     }
     const models = await providerModelCatalog.listModels(provider, {
       keyHash: typeof query.keyHash === 'string' ? query.keyHash : undefined,
@@ -1980,6 +1985,7 @@ function renderModelMeta() {
     html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
   });
   if (m.contextLengthFormatted) html += '<span class="badge meta-extra">' + esc(m.contextLengthFormatted) + '</span>';
+  if (m.intelligenceIndex != null) html += '<span class="badge meta-extra" title="Artificial Analysis Intelligence Index">AA 지능 ' + (Math.round(m.intelligenceIndex * 10) / 10) + '</span>';
   if (m.speedTokensPerSecond) html += '<span class="badge meta-extra">' + Math.round(m.speedTokensPerSecond) + ' tok/s</span>';
   if (m.supportsTools) html += '<span class="badge meta-extra">도구 호출</span>';
   host.innerHTML = html;

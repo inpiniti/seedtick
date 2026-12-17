@@ -285,4 +285,59 @@ describe('ProxyService', () => {
       findSpy.mockRestore();
     }
   });
+
+  test('Kilo 전용 모델은 OpenRouter 슬롯 404에서 중단하지 않고 Kilo 슬롯까지 진행한다', async () => {
+    const { ProxyService } = await import('../src/domain/proxy/ProxyService.ts');
+    const { modelService } = await import('../src/domain/models/ModelService.ts');
+    const { spyOn } = await import('bun:test');
+
+    const stubLogger = {
+      critical: async () => {},
+      warning: async () => {},
+      info: () => {},
+    } as unknown as NonNullable<ConstructorParameters<typeof ProxyService>[0]>;
+    const service = new ProxyService(stubLogger, [
+      { provider: 'openrouter', keys: ['or-1'] },
+      { provider: 'kilo', keys: ['kilo-1'] },
+    ]);
+    const internals = service as unknown as {
+      adapters: Map<string, Record<string, unknown>>;
+      slots: Array<{ provider: string; key: string }>;
+    };
+    // 첫 슬롯이 OpenRouter가 되도록 커서 순서 그대로 둔다 (slotIndex 기본 0).
+    internals.slots = [
+      { provider: 'openrouter', key: 'or-1' },
+      { provider: 'kilo', key: 'kilo-1' },
+    ];
+
+    const findSpy = spyOn(modelService, 'findModelById').mockResolvedValue(null);
+    const kiloSpy = spyOn(modelService, 'isKiloFreeModel').mockImplementation(
+      (modelId: string) => modelId === 'upstage/solar-mini-4-5-free'
+    );
+    const calledProviders: string[] = [];
+    internals.adapters.set('openrouter', {
+      call: async () => {
+        calledProviders.push('openrouter');
+        return { ok: false, status: 404, errorBody: 'Model not found' };
+      },
+    });
+    internals.adapters.set('kilo', {
+      call: async () => {
+        calledProviders.push('kilo');
+        return { ok: true, status: 200, response: mockChatResponse, errorBody: '' };
+      },
+    });
+
+    try {
+      const result = await service.chat({
+        ...mockRequest,
+        model: 'upstage/solar-mini-4-5-free',
+      });
+      expect('choices' in result).toBe(true);
+      expect(calledProviders).toEqual(['openrouter', 'kilo']);
+    } finally {
+      findSpy.mockRestore();
+      kiloSpy.mockRestore();
+    }
+  });
 });

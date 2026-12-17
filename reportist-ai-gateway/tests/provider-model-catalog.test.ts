@@ -163,6 +163,46 @@ describe('ProviderModelCatalog - Kilo', () => {
     expect(models[0]?.supportsTools).toBe(true);
     expect(models[0]?.supportedEfforts).toEqual(['none', 'high']);
   });
+
+  test('순수 모델명 코어로 찾은 AA 지표를 목록에 실어 반환한다', async () => {
+    const fixture = [
+      {
+        id: 'upstage/solar-mini-4-5-free',
+        name: 'Upstage: Solar Mini 4.5 (free)',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        top_provider: { context_length: 524288 },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: ['tools'],
+      },
+      {
+        id: 'stealth/glyph-cluster',
+        name: 'Glyph Cluster',
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        pricing: { prompt: '0', completion: '0' },
+        isFree: true,
+        supported_parameters: [],
+      },
+    ];
+    const catalog = new ProviderModelCatalog(
+      (async () =>
+        new Response(JSON.stringify({ data: fixture }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as unknown as typeof fetch,
+      (modelId) =>
+        modelId === 'upstage/solar-mini-4-5-free'
+          ? { intelligenceIndex: 24, codingIndex: null, agenticIndex: null }
+          : null
+    );
+    const models = await catalog.listModels('kilo');
+    expect(models.map((m) => m.id)).toEqual([
+      'upstage/solar-mini-4-5-free',
+      'stealth/glyph-cluster',
+    ]);
+    expect(models[0]?.intelligenceIndex).toBe(24);
+    expect(models[1]?.intelligenceIndex).toBeNull();
+  });
 });
 
 describe('ProviderModelCatalog - OpenRouter', () => {
@@ -170,7 +210,14 @@ describe('ProviderModelCatalog - OpenRouter', () => {
     // decisions/embeddings/rerank 모델은 chat/completions가 아니라 전용 엔드포인트를 써서
     // UI 테스트 채팅으로 보내면 400을 반환한다. image/speech/transcription은 전용 테스트 경로가 있다.
     const fixture = [
-      { id: 'z-ai/glm-5.3:free', name: 'Z.ai: GLM 5.3 (free)', outputModalities: ['text'] },
+      {
+        id: 'z-ai/glm-5.3:free',
+        name: 'Z.ai: GLM 5.3 (free)',
+        outputModalities: ['text'],
+        intelligenceIndex: 32,
+        codingIndex: 40,
+        agenticIndex: 20,
+      },
       {
         id: 'antdigital/lingdt-decision-fast-1.0:free',
         name: 'Ant Digital: LingDT Decision Fast 1.0 (free)',
@@ -213,6 +260,9 @@ describe('ProviderModelCatalog - OpenRouter', () => {
     const spy = spyOn(modelService, 'getFreeModels').mockImplementation(
       (async () => fixture) as unknown as typeof modelService.getFreeModels
     );
+    // 앞 테스트에서 채워진 출처 집합(Kilo/Orca 전용 id)과 무관하게 이 픽스처만으로 판단한다.
+    const kiloSpy = spyOn(modelService, 'isKiloFreeModel').mockReturnValue(false);
+    const orcaSpy = spyOn(modelService, 'isOrcaRouterFreeModel').mockReturnValue(false);
     try {
       const catalog = new ProviderModelCatalog();
       const models = await catalog.listModels('openrouter');
@@ -222,8 +272,15 @@ describe('ProviderModelCatalog - OpenRouter', () => {
         'some/voice:free',
         'some/transcribe:free',
       ]);
+      // 성능 지표는 카탈로그 메타에서 그대로 테스트 목록으로 전달한다.
+      expect(models[0]?.intelligenceIndex).toBe(32);
+      expect(models[0]?.codingIndex).toBe(40);
+      expect(models[0]?.agenticIndex).toBe(20);
+      expect(models[1]?.intelligenceIndex).toBeNull();
     } finally {
       spy.mockRestore();
+      kiloSpy.mockRestore();
+      orcaSpy.mockRestore();
     }
   });
 });

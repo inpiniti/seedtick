@@ -2686,6 +2686,12 @@ export class ProxyService {
     if (provider && modelId && this.cooldown.isModelGuardrailBlocked(provider, modelId)) {
       return true;
     }
+    // Kilo/OrcaRouter 전용 모델은 다른 제공사 슬롯의 404로 중단하지 않는다.
+    // 출처 슬롯까지 계속 돌려야 실제로 호출할 수 있다 (슬롯별 쿨다운만 적용).
+    if (category === 'model_not_found' && provider && modelId) {
+      if (provider !== 'kilo' && modelService.isKiloFreeModel(modelId)) return false;
+      if (provider !== 'orcarouter' && modelService.isOrcaRouterFreeModel(modelId)) return false;
+    }
     // 다음 모델로 이동해야 하는 케이스
     // timeout, network_error는 다음 키로 재시도하도록 break하지 않음
     return [

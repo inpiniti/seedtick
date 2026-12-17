@@ -2,6 +2,12 @@
 
 import type { FreeModelMeta } from '../types.ts';
 import { GEMINI_FREE_TEXT_MODELS } from './GeminiModels.ts';
+import {
+  type IntelligenceBenchmark,
+  benchmarkFromPayload,
+  buildIntelligenceIndex,
+  lookupIntelligence,
+} from './IntelligenceIndex.ts';
 
 interface ModelPerfMetric {
   speedTokensPerSecond: number;
@@ -366,6 +372,7 @@ const FALLBACK_FREE_MODELS: FreeModelMeta[] = [
 const OPENCODE_DOCS_URL = 'https://opencode.ai/docs/models/';
 const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
+const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
   id: string;
   name: string;
@@ -701,6 +708,92 @@ function buildOrcaRouterFreeModels(now: number, rows: unknown[]): FreeModelMeta[
   return models;
 }
 
+/**
+ * Kilo 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listKilo)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * 카탈로그의 isFree 플래그가 권위 있는 기준이다 — pricing이 0으로 기재돼도
+ * isFree=false인 변형은 호출 시 크레딧 잔액을 요구한다.
+ */
+export function isFreeKiloModel(row: Record<string, unknown>): boolean {
+  const pricing = zenRecord(row.pricing);
+  return (
+    row.isFree === true &&
+    String(pricing.prompt ?? '') === '0' &&
+    String(pricing.completion ?? '') === '0'
+  );
+}
+
+/**
+ * Kilo 공개 카탈로그(GET /api/gateway/models)를 공개 카탈로그용 메타로 변환한다.
+ * Kilo 전용 무료 모델(upstage/solar-mini-4-5-free 등 -free 접미사)은 OpenRouter
+ * 카탈로그에 :free 변형이 없어 /v1/models에서 빠져 있었고, 여기서 합쳐 노출한다.
+ * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.kiloFreeIds에 따로 기록한다.
+ */
+function buildKiloFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    if (!isFreeKiloModel(m)) continue;
+    const arch = zenRecord(m.architecture);
+    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
+    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
+    if (!outputs.includes('text')) continue;
+    const supported = zenStringArray(m.supported_parameters);
+    const topProvider = zenRecord(m.top_provider);
+    const contextLength =
+      typeof m.context_length === 'number'
+        ? m.context_length
+        : typeof topProvider.context_length === 'number'
+          ? topProvider.context_length
+          : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created > 0
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name = typeof m.name === 'string' && m.name ? m.name : id;
+    const reasoning = zenRecord(m.reasoning);
+    const efforts = zenStringArray(reasoning.supported_efforts);
+
+    models.push({
+      id,
+      name,
+      providerName: 'Kilo',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : `${Math.round(contextLength / 1000)}K tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputs.join('+') || 'text'}->${outputs.join('+') || 'text'}`,
+      inputModalities: inputs.length > 0 ? inputs : ['text'],
+      outputModalities: outputs.length > 0 ? outputs : ['text'],
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: efforts.length > 0 || supported.includes('reasoning'),
+      supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+      supportsStructuredOutput:
+        supported.includes('structured_outputs') || supported.includes('response_format'),
+      supportedEfforts: efforts.length > 0 ? efforts : undefined,
+      defaultEffort:
+        typeof reasoning.default_effort === 'string' ? reasoning.default_effort : undefined,
+      intelligenceTier: 'Kilo 무료',
+      parametersSummary: name,
+      supportedParameters: supported,
+    });
+  }
+  return models;
+}
+
 // Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
 // GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
 // 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
@@ -852,6 +945,18 @@ export class ModelService {
    * 가드, 키 매트릭스 열 구분에 쓴다.
    */
   private readonly orcarouterFreeIds = new Set<string>();
+  /**
+   * Kilo 무료 카탈로그에서 새로 합친 모델 id 집합 (OpenRouter에 같은 id가 이미 있는
+   * 모델은 제외). Kilo 전용 무료 모델(upstage/solar-mini-4-5-free 등)이 OpenRouter
+   * 슬롯에서 404를 내도 카탈로그에서 전역 제외하지 않고, 자동 선택에서도 명시 선택
+   * 전용으로 두는 데 쓴다.
+   */
+  private readonly kiloFreeIds = new Set<string>();
+  /**
+   * 마지막으로 조회한 OpenRouter 전체 카탈로그(유료 포함)에서 만든 AA 지표 인덱스.
+   * 무료 행에 지표가 없을 때 유료 쌍둥이 행 등 같은 모델의 지표로 채우는 데 쓴다.
+   */
+  private intelligenceBenchmarks: Map<string, IntelligenceBenchmark> = new Map();
 
   /** OrcaRouter 무료 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
   noteOrcaRouterFreeModels(ids: Iterable<string>): void {
@@ -865,13 +970,41 @@ export class ModelService {
     return this.orcarouterFreeIds.has(modelId.trim());
   }
 
+  isKiloFreeModel(modelId: string): boolean {
+    return this.kiloFreeIds.has(modelId.trim());
+  }
+
+  /** AA 지표 인덱스가 이미 구축돼 있는지 (UI 테스트 목록의 성능 표시용). */
+  hasIntelligenceBenchmarks(): boolean {
+    return this.intelligenceBenchmarks.size > 0;
+  }
+
+  /**
+   * id/표시명의 순수 모델명 코어로 AA 지표를 찾는다. 마지막 카탈로그 조회 때
+   * 구축한 인덱스를 쓰며, 없으면 이미 캐시된 카탈로그 메타에서 찾는다.
+   */
+  getIntelligenceBenchmark(modelId: string, modelName: string): IntelligenceBenchmark | null {
+    const hit = lookupIntelligence(this.intelligenceBenchmarks, modelId, modelName);
+    if (hit) return hit;
+    const cached = this.cache?.find((model) => model.id === modelId.trim());
+    if (cached && typeof cached.intelligenceIndex === 'number') {
+      return {
+        intelligenceIndex: cached.intelligenceIndex,
+        codingIndex: cached.codingIndex ?? null,
+        agenticIndex: cached.agenticIndex ?? null,
+      };
+    }
+    return null;
+  }
+
   /** 404가 난 모델을 다시 선택하지 않도록 카탈로그에서 영구히(런타임 중) 제외한다. */
   markModelUnavailable(modelId: string): void {
     const id = modelId.trim();
     if (!id) return;
-    // OrcaRouter 전용 모델은 OpenRouter/Kilo 슬롯에서 404가 나도 OrcaRouter에는
+    // OrcaRouter/Kilo 전용 모델은 다른 제공사 슬롯에서 404가 나도 출처에는
     // 실재할 수 있어 카탈로그 전역 제외를 하지 않는다 (슬롯별 쿨다운만 적용).
     if (this.isOrcaRouterFreeModel(id)) return;
+    if (this.isKiloFreeModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -982,6 +1115,7 @@ export class ModelService {
         imageRaw,
         openCodeLiveModels,
         orcaLiveModels,
+        kiloLiveModels,
       ] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
@@ -1004,29 +1138,41 @@ export class ModelService {
         this.fetchOpenCodeLiveModels(),
         // OrcaRouter 무료 모델도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
         this.fetchOrcaRouterFreeModels(),
+        // Kilo 전용 무료 모델(solar 등)도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
+        this.fetchKiloFreeModels(),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
       if (!response.ok) {
         console.warn(`[ModelService] Failed to fetch OpenRouter models: HTTP ${response.status}`);
-        const fallback = this.mergeOrcaRouterModels(
-          this.withFrontendExtraModels(
-            this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
-            liveCatalog.extraFreeModels
-          ),
-          orcaLiveModels
+        const fallback = this.withIntelligenceBenchmarks(
+          this.mergeKiloFreeModels(
+            this.mergeOrcaRouterModels(
+              this.withFrontendExtraModels(
+                this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+                liveCatalog.extraFreeModels
+              ),
+              orcaLiveModels
+            ),
+            kiloLiveModels
+          )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
       }
 
       const json = (await response.json()) as { data?: unknown[] };
       if (!Array.isArray(json?.data)) {
-        const fallback = this.mergeOrcaRouterModels(
-          this.withFrontendExtraModels(
-            this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
-            liveCatalog.extraFreeModels
-          ),
-          orcaLiveModels
+        const fallback = this.withIntelligenceBenchmarks(
+          this.mergeKiloFreeModels(
+            this.mergeOrcaRouterModels(
+              this.withFrontendExtraModels(
+                this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+                liveCatalog.extraFreeModels
+              ),
+              orcaLiveModels
+            ),
+            kiloLiveModels
+          )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
       }
@@ -1037,6 +1183,20 @@ export class ModelService {
         ...transcriptionRaw,
         ...imageRaw,
       ];
+      // AA 지표는 유료 행을 포함해 전체 카탈로그에서 인덱싱한다. :free 행에 지표가
+      // 비어 있어도 유료 쌍둥이 행의 지표를 순수 모델명으로 찾아 채울 수 있게 한다.
+      this.intelligenceBenchmarks = buildIntelligenceIndex(
+        rawModels.map((m) => {
+          const benchmark = benchmarkFromPayload(m.benchmarks);
+          return {
+            id: typeof m.id === 'string' ? m.id : '',
+            name: typeof m.name === 'string' ? m.name : '',
+            intelligenceIndex: benchmark?.intelligenceIndex ?? null,
+            codingIndex: benchmark?.codingIndex ?? null,
+            agenticIndex: benchmark?.agenticIndex ?? null,
+          };
+        })
+      );
       const freeModels: FreeModelMeta[] = [];
 
       for (const m of rawModels) {
@@ -1158,28 +1318,40 @@ export class ModelService {
       if (freeModels.length > 0) {
         // 최신 생성순 정렬
         freeModels.sort((a, b) => b.created - a.created);
-        this.cache = this.mergeOrcaRouterModels(
-          this.withFrontendExtraModels(
-            this.withImageModels(freeModels, openCodeLiveModels),
-            liveCatalog.extraFreeModels
-          ),
-          orcaLiveModels
+        this.cache = this.withIntelligenceBenchmarks(
+          this.mergeKiloFreeModels(
+            this.mergeOrcaRouterModels(
+              this.withFrontendExtraModels(
+                this.withImageModels(freeModels, openCodeLiveModels),
+                liveCatalog.extraFreeModels
+              ),
+              orcaLiveModels
+            ),
+            kiloLiveModels
+          )
         );
         this.lastFetchTime = now;
         return this.filterForConsumer(this.cache, options?.includeAllOutputs === true);
       }
 
-      const fallback = this.mergeOrcaRouterModels(
-        this.withFrontendExtraModels(
-          this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
-          liveCatalog.extraFreeModels
-        ),
-        orcaLiveModels
+      const fallback = this.withIntelligenceBenchmarks(
+        this.mergeKiloFreeModels(
+          this.mergeOrcaRouterModels(
+            this.withFrontendExtraModels(
+              this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+              liveCatalog.extraFreeModels
+            ),
+            orcaLiveModels
+          ),
+          kiloLiveModels
+        )
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
     } catch (err) {
       console.error('[ModelService] Error fetching openrouter models:', err);
-      const fallback = this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS);
+      const fallback = this.withIntelligenceBenchmarks(
+        this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS)
+      );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
     }
   }
@@ -1248,9 +1420,10 @@ export class ModelService {
     const filtered = all
       // Gemini 직통 모델은 명시 선택 전용 — 자동 후보에서 빼서 무료 쿼터를 소진하지 않게 한다.
       .filter((model) => !model.id.startsWith('gemini-'))
-      // OrcaRouter 무료 모델도 명시 선택 전용 — 자동 후보에 넣으면 타 제공사 슬롯에서
+      // OrcaRouter/Kilo 전용 무료 모델도 명시 선택 전용 — 자동 후보에 넣으면 타 제공사 슬롯에서
       // 404를 내며 낭비하고, 카탈로그 전역 제외 가드와 충돌할 수 있다.
       .filter((model) => !this.orcarouterFreeIds.has(model.id))
+      .filter((model) => !this.kiloFreeIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -1423,6 +1596,7 @@ export class ModelService {
 
   private getProviderTag(modelId: string): string {
     if (this.isOrcaRouterFreeModel(modelId)) return 'orcarouter';
+    if (this.isKiloFreeModel(modelId)) return 'kilo';
     if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
@@ -1472,6 +1646,64 @@ export class ModelService {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Kilo 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 배열을 돌려줘 나머지 카탈로그를 막지 않는다.
+   */
+  async fetchKiloFreeModels(): Promise<FreeModelMeta[]> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(KILO_MODELS_URL, {
+        headers: { 'User-Agent': 'ReportistGateway/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      return buildKiloFreeModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Kilo 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeKiloFreeModels(
+    models: FreeModelMeta[],
+    kiloModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (kiloModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of kiloModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.kiloFreeIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /**
+   * AA 지표가 비어 있는 모델을 같은 모델의 지표로 채운다 (유료 쌍둥이 행,
+   * OpenCode/Gemini 등 다른 표기의 같은 모델). 이미 지표가 있는 모델은 그대로 둔다.
+   */
+  private withIntelligenceBenchmarks(models: FreeModelMeta[]): FreeModelMeta[] {
+    if (this.intelligenceBenchmarks.size === 0) return models;
+    return models.map((model) => {
+      if (typeof model.intelligenceIndex === 'number') return model;
+      const hit = lookupIntelligence(this.intelligenceBenchmarks, model.id, model.name);
+      if (!hit) return model;
+      return {
+        ...model,
+        intelligenceIndex: hit.intelligenceIndex,
+        codingIndex: model.codingIndex ?? hit.codingIndex,
+        agenticIndex: model.agenticIndex ?? hit.agenticIndex,
+      };
+    });
   }
 
   /** OrcaRouter 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */

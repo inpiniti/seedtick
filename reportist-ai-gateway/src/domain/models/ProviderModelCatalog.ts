@@ -22,7 +22,8 @@
 //   토큰 가격이 0이어도 건당 요금(pricing.request)이 붙어 있어 함께 본다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
-import { isFreeOrcaRouterModel, modelService } from './ModelService.ts';
+import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
+import { isFreeKiloModel, isFreeOrcaRouterModel, modelService } from './ModelService.ts';
 
 export type CatalogProvider =
   | 'openrouter'
@@ -39,6 +40,10 @@ export interface CatalogModel {
   outputModalities: string[];
   contextLengthFormatted: string | null;
   speedTokensPerSecond: number | null;
+  /** Artificial Analysis Intelligence Index (없으면 null). */
+  intelligenceIndex?: number | null;
+  codingIndex?: number | null;
+  agenticIndex?: number | null;
   supportsTools: boolean;
   supportsReasoning: boolean;
   supportedEfforts?: string[];
@@ -134,10 +139,27 @@ function asStringArray(value: unknown): string[] {
 export class ProviderModelCatalog {
   private readonly cache = new Map<string, { at: number; models: CatalogModel[] }>();
 
-  constructor(private readonly fetchImpl?: typeof fetch) {}
+  constructor(
+    private readonly fetchImpl?: typeof fetch,
+    private readonly resolveBenchmark: (
+      modelId: string,
+      modelName: string
+    ) => IntelligenceBenchmark | null = (modelId, modelName) =>
+      modelService.getIntelligenceBenchmark(modelId, modelName)
+  ) {}
 
   private doFetch(url: string, init?: RequestInit): Promise<Response> {
     return (this.fetchImpl ?? globalThis.fetch)(url, init);
+  }
+
+  /** 순수 모델명 코어로 찾은 AA 지표를 CatalogModel 필드로 변환한다. */
+  private benchmarkFields(modelId: string, modelName: string) {
+    const hit = this.resolveBenchmark(modelId, modelName);
+    return {
+      intelligenceIndex: hit?.intelligenceIndex ?? null,
+      codingIndex: hit?.codingIndex ?? null,
+      agenticIndex: hit?.agenticIndex ?? null,
+    };
   }
 
   async listModels(
@@ -192,7 +214,9 @@ export class ProviderModelCatalog {
           !model.id.startsWith('opencode/') &&
           !model.id.startsWith('gemini-') &&
           // OrcaRouter 무료 모델은 OpenRouter 테스트 목록이 아니라 OrcaRouter 목록에 속한다.
-          !modelService.isOrcaRouterFreeModel(model.id)
+          !modelService.isOrcaRouterFreeModel(model.id) &&
+          // Kilo 전용 무료 모델도 Kilo 목록 소속이라 OpenRouter 목록에서는 제외한다.
+          !modelService.isKiloFreeModel(model.id)
       )
       .map((model) => ({
         id: model.id,
@@ -201,6 +225,9 @@ export class ProviderModelCatalog {
         outputModalities: model.outputModalities?.length ? model.outputModalities : ['text'],
         contextLengthFormatted: model.contextLengthFormatted ?? null,
         speedTokensPerSecond: model.speedTokensPerSecond ?? null,
+        intelligenceIndex: model.intelligenceIndex ?? null,
+        codingIndex: model.codingIndex ?? null,
+        agenticIndex: model.agenticIndex ?? null,
         supportsTools: model.supportsTools ?? false,
         supportsReasoning: model.supportsReasoning ?? false,
         supportedEfforts: model.supportedEfforts,
@@ -222,14 +249,10 @@ export class ProviderModelCatalog {
         const m = asRecord(raw);
         const id = typeof m.id === 'string' ? m.id : '';
         if (!id) continue;
-        const pricing = asRecord(m.pricing);
         // 카탈로그의 isFree 플래그가 권위 있는 기준이다. pricing.prompt/completion이 0이라도
         // isFree=false인 변형은 호출 시 크레딧 잔액을 요구해 402를 반환한다.
-        const isFree =
-          m.isFree === true &&
-          String(pricing.prompt ?? '') === '0' &&
-          String(pricing.completion ?? '') === '0';
-        if (!isFree) continue;
+        // 판정은 ModelService.isFreeKiloModel과 공유한다 (/v1/models 병합과 동일 기준).
+        if (!isFreeKiloModel(m)) continue;
         const arch = asRecord(m.architecture);
         const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
         if (!outputs.includes('text')) continue;
@@ -239,9 +262,10 @@ export class ProviderModelCatalog {
         const supported = asStringArray(m.supported_parameters);
         const reasoning = asRecord(m.reasoning);
         const efforts = asStringArray(reasoning.supported_efforts);
+        const name = typeof m.name === 'string' && m.name ? m.name : id;
         models.push({
           id,
-          name: typeof m.name === 'string' && m.name ? m.name : id,
+          name,
           inputModalities: dedupe(
             (asStringArray(arch.input_modalities).length
               ? asStringArray(arch.input_modalities)
@@ -251,6 +275,7 @@ export class ProviderModelCatalog {
           outputModalities: outputs,
           contextLengthFormatted: formatContext(contextLength),
           speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
           supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
           supportsReasoning: efforts.length > 0 || supported.includes('reasoning'),
           supportedEfforts: efforts.length ? efforts : undefined,
@@ -300,13 +325,15 @@ export class ProviderModelCatalog {
             : typeof topProvider.context_length === 'number'
               ? topProvider.context_length
               : 0;
+        const name = typeof m.name === 'string' && m.name ? m.name : id;
         models.push({
           id,
-          name: typeof m.name === 'string' && m.name ? m.name : id,
+          name,
           inputModalities: inputs,
           outputModalities: outputs.length > 0 ? outputs : ['text'],
           contextLengthFormatted: formatContext(contextLength),
           speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
           supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
           supportsReasoning:
             supported.includes('reasoning') || supported.includes('reasoning_effort'),
@@ -351,9 +378,10 @@ export class ProviderModelCatalog {
         const contextLength = typeof m.inputTokenLimit === 'number' ? m.inputTokenLimit : 0;
         const isSpeech = seed?.kind === 'speech';
         const isTranscription = seed?.kind === 'transcription';
+        const name = typeof m.displayName === 'string' && m.displayName ? m.displayName : id;
         models.push({
           id,
-          name: typeof m.displayName === 'string' && m.displayName ? m.displayName : id,
+          name,
           inputModalities: isTranscription
             ? ['audio']
             : isSpeech
@@ -362,6 +390,7 @@ export class ProviderModelCatalog {
           outputModalities: isSpeech ? ['speech'] : isTranscription ? ['transcription'] : ['text'],
           contextLengthFormatted: formatContext(contextLength),
           speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
           supportsTools: !isSpeech && !isTranscription,
           supportsReasoning: !isSpeech && !isTranscription,
           isSpeechGenerationModel: isSpeech || undefined,
@@ -403,7 +432,12 @@ export class ProviderModelCatalog {
       // 실제 호출 검증된 allowlist만, 공개 목록에 실재할 때 노출한다.
       for (const model of CLINE_CALLABLE_FREE_MODELS) {
         if (!liveIds.has(model.id)) continue;
-        models.push({ id: model.id, name: model.name, ...base });
+        models.push({
+          id: model.id,
+          name: model.name,
+          ...base,
+          ...this.benchmarkFields(model.id, model.name),
+        });
       }
       return models;
     } catch {
@@ -437,9 +471,10 @@ export class ProviderModelCatalog {
         const reasoning = asRecord(capabilities.reasoning);
         const efforts = asStringArray(reasoning.effort);
         const limit = asRecord(m.limit);
+        const name = typeof m.name === 'string' && m.name ? m.name : id;
         models.push({
           id,
-          name: typeof m.name === 'string' && m.name ? m.name : id,
+          name,
           inputModalities: dedupe(
             (asStringArray(modalities.input).length
               ? asStringArray(modalities.input)
@@ -451,6 +486,7 @@ export class ProviderModelCatalog {
             typeof limit.context === 'number' ? limit.context : 0
           ),
           speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
           supportsTools: asRecord(capabilities.tools).supported === true,
           supportsReasoning: reasoning.supported === true || efforts.length > 0,
           supportedEfforts: efforts.length ? efforts : undefined,
