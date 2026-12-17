@@ -56,6 +56,8 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `llm.transcriptions` | `POST /v1/audio/transcriptions` | `fileBase64` 또는 `fileUrl`, `language`, `responseFormat` |
 | `llm.models` | `GET /v1/models` | `refresh` (선택) → 정규화된 모델 목록 `{ data, total }` |
 | `supabase.crud` | PostgREST `/rest/v1/:table` | `operation`(select/insert/upsert/update/delete), `table`, `rows`/`values`, `filters` |
+| `youtube.hypeLeaderboard` | `GET youtube.com/feed/hype` + 플레이리스트 | `country`(기본 KR), `locale`(기본 ko), `scope`(overall/topics/all), `includePlaylists` |
+| `youtube.videoTranscript` | `GET youtube.com/watch?v=` | `videoId`, `locale`, `maxCaptionChars` |
 
 입력 필드는 camelCase가 기본이고 snake_case 별칭(`max_tokens`, `reasoning_effort` 등)도 받습니다.
 
@@ -71,6 +73,12 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
   파일은 base64(최대 32MB) 또는 공개 URL(`fileUrl`)로 받으며, 사설망(localhost 등) URL은 SSRF 방지로 거부합니다.
 - `supabase.crud`: `{ operation, table, status, count?, data }`를 반환합니다.
   `filters`는 동등(eq) 조건이며 `null`은 `is.null`입니다.
+- `youtube.hypeLeaderboard`: `{ sourceUrl, country, locale, capturedAt, entryCount, boards }`를 반환합니다.
+  각 보드는 `{ board('overall'|'topic'), topic, title, playlistId, source('playlist'|'shelf'), entries }`이고,
+  엔트리는 `{ rank, videoId, title, channelName, channelId, viewCountText, publishedTimeText, durationText, badgeLabel, thumbnailUrl, watchUrl }`입니다.
+  Playwright 없이 `ytInitialData`를 파싱하며, 플레이리스트 수집에 실패하면 선반 초기 표시분으로 폴백합니다.
+- `youtube.videoTranscript`: `{ videoId, title, channelName, channelId, description, durationSeconds, captionLanguage, captionText, source }`를 반환합니다.
+  자막 본문이 비면 `source`는 `description`이고 `captionText`는 빈 문자열입니다.
 
 ### Supabase 접속 정보
 

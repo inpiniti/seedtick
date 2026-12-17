@@ -6,6 +6,7 @@ import type { JobDefinition } from '../types.ts';
 import { type JobCatalogEntry, toCatalogEntry } from '../types.ts';
 import { createLlmJobs } from './llmJobs.ts';
 import { createSupabaseJob } from './supabaseJob.ts';
+import { createYoutubeJobs } from './youtubeJobs.ts';
 
 export interface RegistryDeps {
   env: ApiGatewayEnv;
@@ -54,7 +55,11 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
   });
   const supabase = new SupabaseClient({ fetchImpl });
   return new JobRegistry(
-    [...createLlmJobs(gateway, fetchImpl), createSupabaseJob(supabase, deps.env)],
+    [
+      ...createLlmJobs(gateway, fetchImpl),
+      createSupabaseJob(supabase, deps.env),
+      ...createYoutubeJobs(fetchImpl),
+    ],
     gateway
   );
 }
