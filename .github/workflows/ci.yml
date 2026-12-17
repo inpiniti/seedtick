@@ -144,7 +144,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install dependencies
         working-directory: reportist-ai-gateway
-        run: bun install --frozen-lockfile
+        # bun test가 opencode-shim/tests까지 수집하는데 @opencode/sdk는 shim 패키지에만 있어 함께 설치해야 한다.
+        run: |
+          bun install --frozen-lockfile
+          cd opencode-shim && bun install --frozen-lockfile
       - name: Typecheck
         working-directory: reportist-ai-gateway
         run: bun run typecheck

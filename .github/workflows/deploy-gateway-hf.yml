@@ -1,0 +1,76 @@
+name: Deploy AI Gateway to Hugging Face Spaces
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'reportist-ai-gateway/**'
+      - '.github/workflows/deploy-gateway-hf.yml'
+  workflow_dispatch:
+
+# 같은 스페이스에 대한 배포가 겹치지 않게 직렬화한다.
+concurrency:
+  group: deploy-gateway-hf
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      # 배포 전에 검증한다. 깨진 코드가 스페이스로 나가지 않게 한다.
+      # bun test가 opencode-shim/tests까지 수집하므로 shim 의존성도 설치한다.
+      - name: Verify reportist-ai-gateway
+        working-directory: reportist-ai-gateway
+        run: |
+          bun install --frozen-lockfile
+          cd opencode-shim && bun install --frozen-lockfile && cd ..
+          bun run typecheck
+          bun test
+
+      - name: Deploy to Hugging Face Spaces
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::HF_TOKEN secret is not set!"
+            exit 1
+          fi
+
+          git config --global user.email "grmictsol@gmail.com"
+          git config --global user.name "younginpiniti"
+
+          # 1. Hugging Face Space 저장소 클론
+          git clone https://younginpiniti:$HF_TOKEN@huggingface.co/spaces/younginpiniti/ai-gateway hf_space
+
+          # 2. reportist-ai-gateway 내용을 hf_space 루트로 동기화
+          #    (Docker가 루트 Dockerfile을 쓰므로 Vercel 전용 api/·vercel.json과
+          #    스페이스 로컬 .gitignore는 제외하고, 시크릿 .env*는 넣지 않는다)
+          rsync -av --delete \
+            --exclude='.git' \
+            --exclude='.gitignore' \
+            --include='.env.example' \
+            --exclude='.env*' \
+            --exclude='node_modules' \
+            --exclude='/api' \
+            --exclude='vercel.json' \
+            --exclude='dist' \
+            --exclude='coverage' \
+            --exclude='*.log' \
+            reportist-ai-gateway/ hf_space/
+
+          # 3. 변경사항 커밋 및 푸시 (스페이스 main에 푸시하면 HF가 Docker를 다시 빌드한다)
+          cd hf_space
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No changes to deploy."
+          else
+            git commit -m "Deploy from GitHub Actions (${GITHUB_SHA::7})"
+            git push origin main
+          fi
