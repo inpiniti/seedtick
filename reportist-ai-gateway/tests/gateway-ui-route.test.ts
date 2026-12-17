@@ -149,20 +149,40 @@ describe('Gateway UI route', () => {
     );
     expect(sheetListFn).toContain('renderModelTypeTabs(list);');
     expect(sheetListFn).toContain('modelOutputType(m) !== typeFilter');
-    // AA 지능 지표는 선택박스 옵션·닫힌 라벨·모바일 시트 목록에 함께 표시한다.
-    expect(html).toContain('function intelligenceLabel(m)');
-    expect(html).toContain("' · AA ' + (Math.round(m.intelligenceIndex * 10) / 10)");
+    // AA 지능 지표는 선택박스 옵션·닫힌 라벨·모바일 시트 목록에 함께 표시하고,
+    // 목록에서는 파란 배지·접두사 별표로 눈에 띄게 강조한다.
+    expect(html).toContain('function intelligenceValue(m)');
+    expect(html).toContain('function intelligencePrefix(m)');
+    expect(html).toContain('function intelligenceBadge(m)');
+    expect(html).toContain("'★ AA ' + v + ' · '");
+    expect(html).toContain('badge blue aa-badge');
+    expect(html).toContain('.badge.aa-badge{');
+    expect(html).toContain('.model-item .aa-badge{margin-left:auto}');
     const renderModelsFn = html.slice(
       html.indexOf('function renderModels()'),
       html.indexOf('function syncModelPickerLabel()')
     );
-    expect(renderModelsFn).toContain('intelligenceLabel(m)');
+    expect(renderModelsFn).toContain('intelligencePrefix(m)');
     const pickerLabelFn = html.slice(
       html.indexOf('function syncModelPickerLabel()'),
       html.indexOf('function pickModel(')
     );
-    expect(pickerLabelFn).toContain('intelligenceLabel(m)');
-    expect(sheetListFn).toContain('intelligenceLabel(m)');
+    expect(pickerLabelFn).toContain('label.innerHTML');
+    expect(pickerLabelFn).toContain('intelligenceBadge(m)');
+    expect(sheetListFn).toContain('intelligenceBadge(m)');
+    // 목록은 AA 지능 내림차순으로 정렬하고 지표 없는 모델은 뒤로 보낸다.
+    expect(html).toContain('function sortModelsByIntelligence(list)');
+    const sortFn = html.slice(
+      html.indexOf('function sortModelsByIntelligence(list)'),
+      html.indexOf('function renderModels()')
+    );
+    expect(sortFn).toContain('if (ai == null) return 1;');
+    expect(sortFn).toContain('if (ai !== bi) return bi - ai;');
+    const loadModelsFn = html.slice(
+      html.indexOf('function loadModels(forceRefresh)'),
+      html.indexOf('function addKey(')
+    );
+    expect(loadModelsFn).toContain('sortModelsByIntelligence(res.models || [])');
     // 모델 선택 시트는 검색창에 자동 포커스하지 않는다. 모바일에서 키보드가 딸려 올라와
     // 목록이 가려지므로, 검색이 필요할 때만 사용자가 직접 입력창을 탭해 포커스한다.
     const openSheetFn = html.slice(

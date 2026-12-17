@@ -1036,6 +1036,7 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .badge.blue{border-color:rgba(110,168,255,.45);color:#6ea8ff;background:rgba(47,111,237,.13)}
 .badge.green{border-color:rgba(62,207,142,.4);color:var(--green);background:rgba(47,191,113,.1)}
 .badge.red{border-color:rgba(242,85,90,.45);color:#ff8f94;background:rgba(242,85,90,.1)}
+.badge.aa-badge{flex-shrink:0;justify-content:center;min-width:54px;font-size:12px;font-weight:800;padding:2px 9px;border-color:rgba(110,168,255,.55);color:#8ab8ff;background:rgba(47,111,237,.18)}
 .key-row-wrap{display:flex;align-items:center;gap:2px;min-width:0}
 .key-row{display:flex;align-items:center;gap:8px;flex:1;min-width:0;width:auto;padding:4px 9px;border-radius:7px;border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--text);min-height:30px}
 .key-row:hover{background:var(--hover)}
@@ -1162,6 +1163,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .model-item:hover{background:var(--hover)}
 .model-item.sel{background:var(--sel)}
 .model-item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-item .aa-badge{margin-left:auto}
+#modelPickerBtn .cur{display:inline-flex;align-items:center;gap:6px;min-width:0}
+#modelPickerBtn .pk-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#modelPickerBtn .pk-mod{color:var(--muted);flex-shrink:0;white-space:nowrap}
 @media (max-width:900px){
   header.top{flex-wrap:wrap;height:auto;min-height:52px;padding:8px 12px;row-gap:8px;column-gap:10px}
   .top .spacer{display:none}
@@ -1757,10 +1762,43 @@ function modalityLabel(kind) {
   return { text: '텍스트', image: '이미지', audio: '오디오', speech: '음성', transcription: '전사', video: '영상', file: '파일' }[kind] || kind;
 }
 
-function intelligenceLabel(m) {
+function intelligenceValue(m) {
   return m && m.intelligenceIndex != null
-    ? ' · AA ' + (Math.round(m.intelligenceIndex * 10) / 10)
-    : '';
+    ? Math.round(m.intelligenceIndex * 10) / 10
+    : null;
+}
+
+// 네이티브 <option>은 HTML을 그릴 수 없어 접두사 별표로 강조한다.
+function intelligencePrefix(m) {
+  var v = intelligenceValue(m);
+  return v == null ? '' : '★ AA ' + v + ' · ';
+}
+
+// 커스텀 목록·닫힌 라벨에서는 파란 배지로 고정 폭 열처럼 보이게 한다.
+function intelligenceBadge(m) {
+  var v = intelligenceValue(m);
+  return v == null
+    ? ''
+    : '<span class="badge blue aa-badge" title="Artificial Analysis Intelligence Index">AA ' + v + '</span>';
+}
+
+function sortModelsByIntelligence(list) {
+  return (list || [])
+    .map(function (m, i) {
+      return { m: m, i: i };
+    })
+    .sort(function (a, b) {
+      var ai = a.m && a.m.intelligenceIndex != null ? a.m.intelligenceIndex : null;
+      var bi = b.m && b.m.intelligenceIndex != null ? b.m.intelligenceIndex : null;
+      if (ai == null && bi == null) return a.i - b.i;
+      if (ai == null) return 1;
+      if (bi == null) return -1;
+      if (ai !== bi) return bi - ai;
+      return a.i - b.i;
+    })
+    .map(function (entry) {
+      return entry.m;
+    });
 }
 
 function renderModels() {
@@ -1775,7 +1813,7 @@ function renderModels() {
   } else {
     list.forEach(function (m) {
       var out = (m.outputModalities && m.outputModalities[0]) || 'text';
-      html += '<option value="' + esc(m.id) + '">' + esc(m.name || m.id) + intelligenceLabel(m) + ' · ' + modalityLabel(out) + ' 출력</option>';
+      html += '<option value="' + esc(m.id) + '">' + intelligencePrefix(m) + esc(m.name || m.id) + ' · ' + modalityLabel(out) + ' 출력</option>';
     });
   }
   select.innerHTML = html;
@@ -1798,7 +1836,10 @@ function syncModelPickerLabel() {
   else if (!m) label.textContent = '선택할 수 있는 모델이 없어요';
   else {
     var out = (m.outputModalities && m.outputModalities[0]) || 'text';
-    label.textContent = (m.name || m.id) + intelligenceLabel(m) + ' · ' + modalityLabel(out) + ' 출력';
+    label.innerHTML =
+      '<span class="pk-name">' + esc(m.name || m.id) + '</span>' +
+      intelligenceBadge(m) +
+      '<span class="pk-mod">' + modalityLabel(out) + ' 출력</span>';
   }
 }
 
@@ -1904,10 +1945,11 @@ function renderModelSheetList(query) {
         esc(m.id) +
         '"><span class="nm">' +
         esc(m.name || m.id) +
-        intelligenceLabel(m) +
         ' · ' +
         modalityLabel(out) +
-        ' 출력</span></button>'
+        ' 출력</span>' +
+        intelligenceBadge(m) +
+        '</button>'
       );
     })
     .join('');
@@ -1992,7 +2034,7 @@ function renderModelMeta() {
     html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
   });
   if (m.contextLengthFormatted) html += '<span class="badge meta-extra">' + esc(m.contextLengthFormatted) + '</span>';
-  if (m.intelligenceIndex != null) html += '<span class="badge meta-extra" title="Artificial Analysis Intelligence Index">AA 지능 ' + (Math.round(m.intelligenceIndex * 10) / 10) + '</span>';
+  if (m.intelligenceIndex != null) html += '<span class="badge blue aa-badge" title="Artificial Analysis Intelligence Index">AA 지능 ' + intelligenceValue(m) + '</span>';
   if (m.speedTokensPerSecond) html += '<span class="badge meta-extra">' + Math.round(m.speedTokensPerSecond) + ' tok/s</span>';
   if (m.supportsTools) html += '<span class="badge meta-extra">도구 호출</span>';
   host.innerHTML = html;
@@ -2526,7 +2568,7 @@ function loadModels(forceRefresh) {
     '&keyHash=' + encodeURIComponent(key.hash) +
     (forceRefresh ? '&refresh=1' : '');
   return api(path).then(function (res) {
-    state.models = res.models || [];
+    state.models = sortModelsByIntelligence(res.models || []);
     state.modelId = null;
     renderModels();
   }).catch(function (e) {
