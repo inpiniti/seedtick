@@ -109,6 +109,12 @@ export class SupabaseClient {
       }
     }
     if (!response.ok) {
+      // PGRST205(404): 테이블이 스키마에 없음 = DDL 미적용. 업스트림 장애가 아니라 설정 누락으로 표기한다.
+      if (response.status === 404 && isMissingTableError(data)) {
+        throw JobError.configMissing(
+          `Supabase table '${params.table}' does not exist in the configured project (schema not applied). Apply the schema SQL first.`
+        );
+      }
       throw JobError.upstream(
         `Supabase ${params.operation} on ${params.table} failed (${response.status})`,
         response.status,
@@ -124,6 +130,13 @@ export class SupabaseClient {
       ...(total !== undefined ? { count: total } : {}),
     };
   }
+}
+
+function isMissingTableError(data: unknown): boolean {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  if (record.code === 'PGRST205') return true;
+  return typeof record.message === 'string' && record.message.includes('schema cache');
 }
 
 function parseContentRangeTotal(header: string | null): number | undefined {

@@ -351,6 +351,29 @@ describe('youtube.hypeCollectDaily', () => {
     const response = await app.handle(new Request('http://localhost/hype/dates'));
     expect(response.status).toBe(503);
   });
+
+  test('hype routes return 503 CONFIG_MISSING when schema table is missing (PGRST205)', async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({
+          code: 'PGRST205',
+          details: null,
+          hint: null,
+          message: "Could not find the table 'public.snapshots' in the schema cache",
+        }),
+        { status: 404, headers: { 'content-type': 'application/json' } }
+      )) as unknown as typeof fetch;
+    const app = createApp({
+      env: testEnv,
+      fetchImpl,
+      webDistDir: 'C:\\nonexistent-dist',
+    });
+    const response = await app.handle(new Request('http://localhost/hype/dates'));
+    expect(response.status).toBe(503);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe('CONFIG_MISSING');
+    expect(body.error.message).toContain('snapshots');
+  });
 });
 
 describe('hype scheduler', () => {
