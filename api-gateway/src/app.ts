@@ -2,6 +2,7 @@ import { Elysia } from 'elysia';
 import { type ApiGatewayEnv, loadEnv } from './config/env.ts';
 import { createJobRegistry } from './domain/jobs/registry.ts';
 import { createHealthRoute } from './routes/health.ts';
+import { createHypeRoute } from './routes/hype.ts';
 import { createJobsRoute } from './routes/jobs.ts';
 import { createModelsRoute } from './routes/models.ts';
 import { DEFAULT_WEB_DIST_DIR, createUiRoute } from './routes/ui.ts';
@@ -27,6 +28,7 @@ export function createApp(options: CreateAppOptions = {}) {
       return '';
     })
     .use(createHealthRoute(env, registry))
+    .use(createHypeRoute(env, options.fetchImpl))
     .use(createJobsRoute(env, registry))
     .use(createModelsRoute(registry))
     .use(

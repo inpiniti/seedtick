@@ -58,6 +58,14 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `supabase.crud` | PostgREST `/rest/v1/:table` | `operation`(select/insert/upsert/update/delete), `table`, `rows`/`values`, `filters` |
 | `youtube.hypeLeaderboard` | `GET youtube.com/feed/hype` + 플레이리스트 | `country`(기본 KR), `locale`(기본 ko), `scope`(overall/topics/all), `includePlaylists` |
 | `youtube.videoTranscript` | `GET youtube.com/watch?v=` | `videoId`, `locale`, `maxCaptionChars` |
+| `youtube.hypeCollectDaily` | 리더보드 수집 + Supabase 저장 + AI 요약 | `country`, `locale`, `url`/`key`(선택 오버라이드), `summaryLimit`, `model` |
+
+하이프 아카이브 공개 조회 API도 제공합니다 (인증 불필요, service_role 키는 서버 env에만 둡니다).
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/hype/dates` | 수집된 스냅샷 날짜 목록 (최신순) |
+| GET | `/hype/snapshot?date=YYYY-MM-DD` | 날짜 스냅샷(`boards`) + 전일 순위 맵(`previousRanks`). 없으면 404, DB 미설정이면 503 |
 
 입력 필드는 camelCase가 기본이고 snake_case 별칭(`max_tokens`, `reasoning_effort` 등)도 받습니다.
 
@@ -85,6 +93,11 @@ OrcaRouter는 `ORCAROUTER_API_KEY`가 설정돼 있어야 실행할 수 있고(�
   Playwright 없이 `ytInitialData`를 파싱하며, 플레이리스트 수집에 실패하면 선반 초기 표시분으로 폴백합니다.
 - `youtube.videoTranscript`: `{ videoId, title, channelName, channelId, description, durationSeconds, captionLanguage, captionText, source }`를 반환합니다.
   자막 본문이 비면 `source`는 `description`이고 `captionText`는 빈 문자열입니다.
+- `youtube.hypeCollectDaily`: 리더보드를 수집해 전용 Supabase(`HYPE_SUPABASE_*` 우선, 없으면 `SUPABASE_*`)에
+  `videos`/`snapshots`/`snapshot_entries`로 저장하고, 요약 없는 영상에 자막·설명란 기반 AI 요약을 생성해 저장합니다.
+  반환값은 `{ snapshotDate, capturedAt, country, boardCount, entryCount, videoCount, summariesCreated, summariesFailed, summariesSkipped }`입니다.
+  `HYPE_DAILY_COLLECT=1`이면 프로세스 내 스케줄러가 매일 23:50(KST)에 이 잡을 실행합니다.
+  (HF Space가 잠든 경우 타이머가 누락될 수 있으니, 확실하게는 외부 cron이 `POST /jobs/youtube.hypeCollectDaily/execute`를 호출하세요.)
 
 ### Supabase 접속 정보
 

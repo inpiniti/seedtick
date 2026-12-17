@@ -86,7 +86,7 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
     [
       ...createLlmJobs(clients, fetchImpl),
       createSupabaseJob(supabase, deps.env),
-      ...createYoutubeJobs(fetchImpl),
+      ...createYoutubeJobs(fetchImpl, { gateway: clients.reportist, supabase, env: deps.env }),
     ],
     clients
   );

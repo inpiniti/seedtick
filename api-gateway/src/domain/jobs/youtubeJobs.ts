@@ -1,3 +1,7 @@
+import type { ApiGatewayEnv } from '../../config/env.ts';
+import { hypeSupabaseConfig } from '../../config/env.ts';
+import type { GatewayClient } from '../clients/GatewayClient.ts';
+import type { SupabaseClient } from '../clients/SupabaseClient.ts';
 import { JobError } from '../errors.ts';
 import type { JobDefinition } from '../types.ts';
 import { optBoolean, optEnum, optInteger, optString, reqString } from '../validation.ts';
@@ -317,7 +321,214 @@ async function fetchPageText(
   return response.text();
 }
 
-export function createYoutubeJobs(fetchImpl: typeof fetch = fetch): JobDefinition[] {
+export interface HypeLeaderboardResult {
+  sourceUrl: string;
+  country: string;
+  locale: string;
+  capturedAt: string;
+  entryCount: number;
+  boards: HypeBoard[];
+}
+
+export interface VideoTranscriptResult {
+  videoId: string;
+  title: string;
+  channelName: string | null;
+  channelId: string | null;
+  description: string;
+  durationSeconds: number | null;
+  captionLanguage: string | null;
+  captionText: string;
+  source: 'captions' | 'description';
+}
+
+/** KST(Asia/Seoul) 기준 YYYY-MM-DD. */
+export function kstDateString(from: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(from);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+export async function collectHypeLeaderboard(
+  fetchImpl: typeof fetch,
+  options: {
+    country: string;
+    locale: string;
+    scope: 'overall' | 'topics' | 'all';
+    includePlaylists: boolean;
+  },
+  signal?: AbortSignal
+): Promise<HypeLeaderboardResult> {
+  const { country, locale, scope, includePlaylists } = options;
+  const sourceUrl = `https://www.youtube.com/feed/hype?gl=${country}&hl=${locale}`;
+  const feedHtml = await fetchPageText(fetchImpl, sourceUrl, signal);
+  const shelves = parseHypeFeedShelves(extractJsonVar(feedHtml, 'ytInitialData'));
+
+  const boards: HypeBoard[] = [];
+  for (const shelf of shelves) {
+    if (scope === 'overall' && shelf.board !== 'overall') continue;
+    if (scope === 'topics' && shelf.board !== 'topic') continue;
+    let board = shelf;
+    if (includePlaylists && shelf.playlistId) {
+      try {
+        const playlistUrl = `https://www.youtube.com/playlist?list=${shelf.playlistId}&gl=${country}&hl=${locale}`;
+        const playlistHtml = await fetchPageText(fetchImpl, playlistUrl, signal);
+        const entries = parsePlaylistEntries(extractJsonVar(playlistHtml, 'ytInitialData'));
+        if (entries.length > 0) board = { ...shelf, source: 'playlist', entries };
+      } catch {
+        // 플레이리스트 실패 시 선반 초기 표시분으로 폴백한다.
+      }
+    }
+    boards.push(board);
+  }
+
+  return {
+    sourceUrl,
+    country,
+    locale,
+    capturedAt: new Date().toISOString(),
+    entryCount: boards.reduce((sum, board) => sum + board.entries.length, 0),
+    boards,
+  };
+}
+
+export async function fetchVideoTranscript(
+  fetchImpl: typeof fetch,
+  options: { videoId: string; locale: string; maxCaptionChars: number },
+  signal?: AbortSignal
+): Promise<VideoTranscriptResult> {
+  const { videoId, locale, maxCaptionChars } = options;
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}&gl=KR&hl=${locale}`;
+  const html = await fetchPageText(fetchImpl, watchUrl, signal);
+  const player = extractJsonVar(html, 'ytInitialPlayerResponse');
+  const details = asRecord(player.videoDetails) ?? {};
+
+  const tracks = asArray(
+    asRecord(asRecord(player.captions)?.playerCaptionsTracklistRenderer)?.captionTracks
+  )
+    .map((track) => asRecord(track))
+    .filter(Boolean) as JsonRecord[];
+  const preferred =
+    tracks.find((track) => String(track.languageCode ?? '').startsWith(locale)) ??
+    tracks.find((track) => track.kind !== 'asr') ??
+    tracks[0];
+
+  let captionText = '';
+  const baseUrl = preferred?.baseUrl;
+  if (typeof baseUrl === 'string' && baseUrl) {
+    try {
+      const separator = baseUrl.includes('?') ? '&' : '?';
+      const response = await fetchImpl(`${baseUrl}${separator}fmt=json3`, {
+        headers: {
+          'user-agent': USER_AGENT,
+          referer: watchUrl,
+        },
+        signal,
+      });
+      if (response.ok) {
+        captionText = parseCaptionJson3(await response.text()).slice(0, maxCaptionChars);
+      }
+    } catch {
+      captionText = '';
+    }
+  }
+
+  const description = typeof details.shortDescription === 'string' ? details.shortDescription : '';
+  const durationSeconds =
+    typeof details.lengthSeconds === 'string' ? Number(details.lengthSeconds) : undefined;
+
+  return {
+    videoId,
+    title: typeof details.title === 'string' ? details.title : '',
+    channelName: typeof details.author === 'string' ? details.author : null,
+    channelId: typeof details.channelId === 'string' ? details.channelId : null,
+    description,
+    durationSeconds:
+      durationSeconds !== undefined && Number.isFinite(durationSeconds) ? durationSeconds : null,
+    captionLanguage: typeof preferred?.languageCode === 'string' ? preferred.languageCode : null,
+    captionText,
+    source: captionText ? 'captions' : 'description',
+  };
+}
+
+export const HYPE_SUMMARY_SYSTEM_PROMPT =
+  '당신은 유튜브 영상 큐레이션 편집자입니다. 주어진 자료(자막 또는 설명란) 안에서만 요약하고, 자료에 없는 내용을 추측해서 지어내지 마세요. 원문을 길게 인용하지 말고 구조화된 분석으로 재가공하세요. 반드시 JSON만 출력하세요.';
+
+export interface HypeVideoSummary {
+  core: string;
+  timeline: string[];
+  hypeFactors: string[];
+  keywords: string[];
+}
+
+export function buildHypeSummaryPrompt(input: {
+  title: string;
+  channelName: string | null;
+  description: string;
+  captionText: string;
+  source: 'captions' | 'description';
+}): string {
+  const material = (
+    input.source === 'captions' && input.captionText ? input.captionText : input.description || ''
+  ).slice(0, 9000);
+  return `다음 유튜브 영상의 분석 요약을 JSON으로 만들어 주세요.
+
+영상 제목: ${input.title}
+채널명: ${input.channelName ?? ''}
+자료 종류: ${input.source === 'captions' ? '자막' : '설명란'}
+자료:
+${material || '(자료 없음. 제목만으로 만들 수 있는 범위에서만 쓰고, 핵심 요약에 자료가 부족하다고 명시하세요.)'}
+
+출력 형식 (JSON만):
+{
+  "core": "영상을 안 봐도 이해할 수 있도록 핵심 메시지·결과를 3~5문장으로 요약",
+  "timeline": ["전개 순서대로 주요 장면/논점을 짧게 나눈 항목들 (자료에 있는 흐름만)"],
+  "hypeFactors": ["시청자가 하이프 포인트를 보낼 만큼 반응한 이유를 자료 근거로 해석한 항목들"],
+  "keywords": ["핵심 키워드 5~10개"]
+}`;
+}
+
+export function parseHypeSummaryJson(text: string): HypeVideoSummary {
+  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw JobError.upstream('요약 JSON을 찾지 못했어요');
+  let parsed: JsonRecord;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1)) as JsonRecord;
+  } catch {
+    throw JobError.upstream('요약 JSON 파싱에 실패했어요');
+  }
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+  if (typeof parsed.core !== 'string' || !parsed.core.trim()) {
+    throw JobError.upstream('요약 core가 비어 있어요');
+  }
+  return {
+    core: parsed.core.trim(),
+    timeline: strings(parsed.timeline).slice(0, 8),
+    hypeFactors: strings(parsed.hypeFactors).slice(0, 6),
+    keywords: strings(parsed.keywords).slice(0, 10),
+  };
+}
+
+export interface YoutubeJobsDeps {
+  gateway?: GatewayClient;
+  supabase?: SupabaseClient;
+  env?: ApiGatewayEnv;
+}
+
+export function createYoutubeJobs(
+  fetchImpl: typeof fetch = fetch,
+  deps: YoutubeJobsDeps = {}
+): JobDefinition[] {
   const hypeLeaderboard: JobDefinition = {
     id: 'youtube.hypeLeaderboard',
     name: 'YouTube Hype 리더보드',
@@ -358,37 +569,11 @@ export function createYoutubeJobs(fetchImpl: typeof fetch = fetch): JobDefinitio
       const locale = optString(input, 'locale') ?? 'ko';
       const scope = optEnum(input, 'scope', ['overall', 'topics', 'all'] as const) ?? 'all';
       const includePlaylists = optBoolean(input, 'includePlaylists') ?? true;
-
-      const sourceUrl = `https://www.youtube.com/feed/hype?gl=${country}&hl=${locale}`;
-      const feedHtml = await fetchPageText(fetchImpl, sourceUrl, ctx.signal);
-      const shelves = parseHypeFeedShelves(extractJsonVar(feedHtml, 'ytInitialData'));
-
-      const boards: HypeBoard[] = [];
-      for (const shelf of shelves) {
-        if (scope === 'overall' && shelf.board !== 'overall') continue;
-        if (scope === 'topics' && shelf.board !== 'topic') continue;
-        let board = shelf;
-        if (includePlaylists && shelf.playlistId) {
-          try {
-            const playlistUrl = `https://www.youtube.com/playlist?list=${shelf.playlistId}&gl=${country}&hl=${locale}`;
-            const playlistHtml = await fetchPageText(fetchImpl, playlistUrl, ctx.signal);
-            const entries = parsePlaylistEntries(extractJsonVar(playlistHtml, 'ytInitialData'));
-            if (entries.length > 0) board = { ...shelf, source: 'playlist', entries };
-          } catch {
-            // 플레이리스트 실패 시 선반 초기 표시분으로 폴백한다.
-          }
-        }
-        boards.push(board);
-      }
-
-      return {
-        sourceUrl,
-        country,
-        locale,
-        capturedAt: new Date().toISOString(),
-        entryCount: boards.reduce((sum, board) => sum + board.entries.length, 0),
-        boards,
-      };
+      return collectHypeLeaderboard(
+        fetchImpl,
+        { country, locale, scope, includePlaylists },
+        ctx.signal
+      );
     },
   };
 
@@ -435,64 +620,248 @@ export function createYoutubeJobs(fetchImpl: typeof fetch = fetch): JobDefinitio
         30000,
         Math.max(500, optInteger(input, 'maxCaptionChars') ?? 12000)
       );
+      return fetchVideoTranscript(fetchImpl, { videoId, locale, maxCaptionChars }, ctx.signal);
+    },
+  };
 
-      const watchUrl = `https://www.youtube.com/watch?v=${videoId}&gl=KR&hl=${locale}`;
-      const html = await fetchPageText(fetchImpl, watchUrl, ctx.signal);
-      const player = extractJsonVar(html, 'ytInitialPlayerResponse');
-      const details = asRecord(player.videoDetails) ?? {};
+  const hypeCollectDaily: JobDefinition = {
+    id: 'youtube.hypeCollectDaily',
+    name: 'YouTube 하이프 일일 수집+요약 저장',
+    description:
+      '하이프 리더보드를 수집해 전용 Supabase(HYPE_SUPABASE_* 우선, 없으면 SUPABASE_*)에 스냅샷/엔트리를 저장하고, 요약 없는 영상에 자막·설명란 기반 AI 요약을 생성해 저장합니다. 스케줄러나 외부 cron이 이 잡을 호출하면 됩니다.',
+    version: 1,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        country: { type: 'string', description: '국가 코드 (기본값 KR)' },
+        locale: { type: 'string', description: '언어 코드 (기본값 ko)' },
+        url: { type: 'string', description: 'Supabase URL 오버라이드 (기본값은 서버 env)' },
+        key: {
+          type: 'string',
+          description: 'Supabase service_role 키 오버라이드 (기본값은 서버 env)',
+        },
+        summaryLimit: {
+          type: 'integer',
+          description: '이번 실행에서 생성할 요약 최대 개수 (기본값은 서버 env, 0이면 요약 생략)',
+        },
+        model: {
+          type: 'string',
+          description: '요약 생성 LLM 모델 (기본값은 서버 env/게이트웨이 기본)',
+        },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        snapshotDate: { type: 'string' },
+        capturedAt: { type: 'string' },
+        country: { type: 'string' },
+        boardCount: { type: 'integer' },
+        entryCount: { type: 'integer' },
+        videoCount: { type: 'integer' },
+        summariesCreated: { type: 'integer' },
+        summariesFailed: { type: 'integer' },
+        summariesSkipped: { type: 'integer' },
+      },
+    },
+    async run(input, ctx) {
+      const supabase = deps.supabase;
+      if (!supabase) throw JobError.configMissing('Supabase client is not configured');
+      const env = deps.env;
+      const config = env ? hypeSupabaseConfig(env) : { url: '', key: '' };
+      const url = optString(input, 'url') ?? (config.url || undefined);
+      const key =
+        optString(input, 'key') ?? optString(input, 'serviceKey') ?? (config.key || undefined);
+      if (!url || !key) {
+        throw JobError.configMissing(
+          'Hype Supabase is not configured (set HYPE_SUPABASE_URL/HYPE_SUPABASE_SERVICE_ROLE_KEY or SUPABASE_*)'
+        );
+      }
+      const country = (optString(input, 'country') ?? 'KR').toUpperCase();
+      if (!/^[A-Z]{2}$/.test(country)) throw JobError.invalid('country must be a 2-letter code');
+      const locale = optString(input, 'locale') ?? 'ko';
+      const summaryLimit = Math.min(
+        200,
+        Math.max(0, optInteger(input, 'summaryLimit') ?? env?.hypeSummaryLimit ?? 20)
+      );
+      const model = optString(input, 'model') ?? env?.hypeLlmModel;
 
-      const tracks = asArray(
-        asRecord(asRecord(player.captions)?.playerCaptionsTracklistRenderer)?.captionTracks
-      )
-        .map((track) => asRecord(track))
-        .filter(Boolean) as JsonRecord[];
-      const preferred =
-        tracks.find((track) => String(track.languageCode ?? '').startsWith(locale)) ??
-        tracks.find((track) => track.kind !== 'asr') ??
-        tracks[0];
+      const crud = (
+        operation: 'select' | 'insert' | 'upsert' | 'update' | 'delete',
+        table: string,
+        extra: {
+          rows?: unknown;
+          values?: Record<string, unknown>;
+          filters?: Record<string, string | number | boolean | null>;
+          select?: string;
+          order?: string;
+          limit?: number;
+          onConflict?: string;
+          single?: boolean;
+        } = {}
+      ) =>
+        supabase.crud({
+          url,
+          key,
+          table,
+          operation,
+          rows: extra.rows,
+          values: extra.values,
+          filters: extra.filters ?? {},
+          select: extra.select,
+          order: extra.order,
+          limit: extra.limit,
+          onConflict: extra.onConflict,
+          single: extra.single,
+          signal: ctx.signal,
+        });
 
-      let captionText = '';
-      const baseUrl = preferred?.baseUrl;
-      if (typeof baseUrl === 'string' && baseUrl) {
-        try {
-          const separator = baseUrl.includes('?') ? '&' : '?';
-          const response = await fetchImpl(`${baseUrl}${separator}fmt=json3`, {
-            headers: {
-              'user-agent': USER_AGENT,
-              referer: watchUrl,
-            },
-            signal: ctx.signal,
+      const leaderboard = await collectHypeLeaderboard(
+        fetchImpl,
+        { country, locale, scope: 'all', includePlaylists: true },
+        ctx.signal
+      );
+      const allEntries = leaderboard.boards.flatMap((board) =>
+        board.entries.map((entry) => ({ board: board.board, topic: board.topic, entry }))
+      );
+
+      const videosById = new Map<string, Record<string, unknown>>();
+      for (const { entry } of allEntries) {
+        const existing = videosById.get(entry.videoId) ?? {};
+        videosById.set(entry.videoId, {
+          video_id: entry.videoId,
+          title: entry.title || (existing.title as string) || '',
+          channel_id: entry.channelId ?? existing.channel_id ?? null,
+          channel_name: entry.channelName ?? existing.channel_name ?? null,
+          duration_text: entry.durationText ?? existing.duration_text ?? null,
+          view_count_text: entry.viewCountText ?? existing.view_count_text ?? null,
+          published_time_text: entry.publishedTimeText ?? existing.published_time_text ?? null,
+          last_seen_at: new Date().toISOString(),
+        });
+      }
+      const videoRows = [...videosById.values()];
+      await crud('upsert', 'videos', { rows: videoRows, onConflict: 'video_id' });
+
+      const snapshotDate = kstDateString();
+      const snapshotResult = await crud('upsert', 'snapshots', {
+        rows: [
+          {
+            snapshot_date: snapshotDate,
+            captured_at: leaderboard.capturedAt,
+            country,
+            source_url: leaderboard.sourceUrl,
+            entry_count: allEntries.length,
+          },
+        ],
+        onConflict: 'snapshot_date,country',
+        select: 'id',
+        single: true,
+      });
+      const snapshotData = asRecord(snapshotResult.data);
+      const snapshotId = typeof snapshotData?.id === 'string' ? snapshotData.id : undefined;
+      if (!snapshotId) throw JobError.upstream('Failed to create hype snapshot row');
+
+      await crud('delete', 'snapshot_entries', { filters: { snapshot_id: snapshotId } });
+      await crud('insert', 'snapshot_entries', {
+        rows: allEntries.map(({ board, topic, entry }) => ({
+          snapshot_id: snapshotId,
+          board,
+          topic_key: topic ?? '',
+          topic,
+          rank: entry.rank,
+          badge_label: entry.badgeLabel,
+          video_id: entry.videoId,
+        })),
+      });
+
+      let summariesCreated = 0;
+      let summariesFailed = 0;
+      let summariesSkipped = 0;
+      if (summaryLimit > 0) {
+        if (!deps.gateway) {
+          summariesSkipped = Math.min(summaryLimit, videoRows.length);
+        } else {
+          const gateway = deps.gateway;
+          const existingResult = await crud('select', 'videos', {
+            select: 'video_id,summary_core',
+            limit: 1000,
           });
-          if (response.ok) {
-            captionText = parseCaptionJson3(await response.text()).slice(0, maxCaptionChars);
+          const summarizedIds = new Set<string>();
+          for (const row of asArray(existingResult.data)) {
+            const rec = asRecord(row);
+            if (rec?.summary_core && typeof rec.video_id === 'string') {
+              summarizedIds.add(rec.video_id);
+            }
           }
-        } catch {
-          captionText = '';
+          const targets = videoRows
+            .filter((row) => !summarizedIds.has(String(row.video_id)))
+            .slice(0, summaryLimit);
+          summariesSkipped = videoRows.length - summarizedIds.size - targets.length;
+
+          for (const video of targets) {
+            const videoId = String(video.video_id);
+            try {
+              const transcript = await fetchVideoTranscript(
+                fetchImpl,
+                { videoId, locale, maxCaptionChars: 12000 },
+                ctx.signal
+              );
+              const llmResult = await gateway.postJson('/v1/chat/completions', {
+                messages: [
+                  { role: 'system', content: HYPE_SUMMARY_SYSTEM_PROMPT },
+                  {
+                    role: 'user',
+                    content: buildHypeSummaryPrompt({
+                      title: transcript.title || String(video.title ?? ''),
+                      channelName: transcript.channelName ?? (video.channel_name as string | null),
+                      description: transcript.description,
+                      captionText: transcript.captionText,
+                      source: transcript.source,
+                    }),
+                  },
+                ],
+                ...(model ? { model } : {}),
+              });
+              const choice = asRecord(asArray(asRecord(llmResult)?.choices)[0]);
+              const message = asRecord(choice?.message);
+              const text = typeof message?.content === 'string' ? message.content : '';
+              const summary = parseHypeSummaryJson(text);
+              await crud('update', 'videos', {
+                filters: { video_id: videoId },
+                values: {
+                  description: transcript.description || null,
+                  caption_language: transcript.captionLanguage,
+                  summary_source: transcript.source,
+                  summary_core: summary.core,
+                  summary_timeline: summary.timeline,
+                  summary_hype_factors: summary.hypeFactors,
+                  summary_keywords: summary.keywords,
+                  summarized_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                },
+              });
+              summariesCreated += 1;
+            } catch {
+              summariesFailed += 1;
+            }
+          }
         }
       }
 
-      const description =
-        typeof details.shortDescription === 'string' ? details.shortDescription : '';
-      const durationSeconds =
-        typeof details.lengthSeconds === 'string' ? Number(details.lengthSeconds) : undefined;
-
       return {
-        videoId,
-        title: typeof details.title === 'string' ? details.title : '',
-        channelName: typeof details.author === 'string' ? details.author : null,
-        channelId: typeof details.channelId === 'string' ? details.channelId : null,
-        description,
-        durationSeconds:
-          durationSeconds !== undefined && Number.isFinite(durationSeconds)
-            ? durationSeconds
-            : null,
-        captionLanguage:
-          typeof preferred?.languageCode === 'string' ? preferred.languageCode : null,
-        captionText,
-        source: captionText ? 'captions' : 'description',
+        snapshotDate,
+        capturedAt: leaderboard.capturedAt,
+        country,
+        boardCount: leaderboard.boards.length,
+        entryCount: allEntries.length,
+        videoCount: videoRows.length,
+        summariesCreated,
+        summariesFailed,
+        summariesSkipped: Math.max(0, summariesSkipped),
       };
     },
   };
 
-  return [hypeLeaderboard, videoTranscript];
+  return [hypeLeaderboard, videoTranscript, hypeCollectDaily];
 }

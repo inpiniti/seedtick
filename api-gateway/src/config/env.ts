@@ -16,6 +16,23 @@ export interface ApiGatewayEnv {
   /** supabase.crud 잡 기본값 (잡 입력 url/key가 없을 때 사용) */
   supabaseUrl: string;
   supabaseKey: string;
+  /** 하이프 아카이브 전용 Supabase (없으면 supabaseUrl/supabaseKey로 폴백) */
+  hypeSupabaseUrl?: string;
+  hypeSupabaseKey?: string;
+  /** 프로세스 내 일별 수집 스케줄러 사용 여부 (HYPE_DAILY_COLLECT=1) */
+  hypeDailyCollect?: boolean;
+  /** 일별 수집 1회당 AI 요약 생성 상한 */
+  hypeSummaryLimit?: number;
+  /** 하이프 요약 생성에 쓸 LLM 모델 (미지정 시 게이트웨이 기본 모델) */
+  hypeLlmModel?: string;
+}
+
+/** 하이프 수집/조회용 Supabase 접속 정보 (HYPE_SUPABASE_* 우선, SUPABASE_* 폴백). */
+export function hypeSupabaseConfig(env: ApiGatewayEnv): { url: string; key: string } {
+  return {
+    url: env.hypeSupabaseUrl ?? env.supabaseUrl,
+    key: env.hypeSupabaseKey ?? env.supabaseKey,
+  };
 }
 
 export const DEFAULT_UPSTREAM_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
@@ -33,11 +50,20 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       source.REPORTIST_AI_GATEWAY_URL?.trim().replace(/\/+$/, '') || DEFAULT_UPSTREAM_GATEWAY_URL,
     upstreamGatewaySecret:
       source.REPORTIST_AI_GATEWAY_SECRET?.trim() || source.GATEWAY_SECRET?.trim() || '',
-    orcarouterUrl:
-      source.ORCAROUTER_URL?.trim().replace(/\/+$/, '') || DEFAULT_ORCAROUTER_URL,
+    orcarouterUrl: source.ORCAROUTER_URL?.trim().replace(/\/+$/, '') || DEFAULT_ORCAROUTER_URL,
     orcarouterApiKey: source.ORCAROUTER_API_KEY?.trim() ?? '',
     supabaseUrl: source.SUPABASE_URL?.trim().replace(/\/+$/, '') ?? '',
     supabaseKey: source.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '',
+    hypeSupabaseUrl: source.HYPE_SUPABASE_URL?.trim().replace(/\/+$/, '') || undefined,
+    hypeSupabaseKey: source.HYPE_SUPABASE_SERVICE_ROLE_KEY?.trim() || undefined,
+    hypeDailyCollect: source.HYPE_DAILY_COLLECT?.trim() === '1',
+    hypeSummaryLimit: (() => {
+      const parsed = source.HYPE_SUMMARY_LIMIT
+        ? Number.parseInt(source.HYPE_SUMMARY_LIMIT, 10)
+        : Number.NaN;
+      return Number.isFinite(parsed) ? Math.min(200, Math.max(0, parsed)) : 20;
+    })(),
+    hypeLlmModel: source.HYPE_LLM_MODEL?.trim() || undefined,
   };
 }
 
