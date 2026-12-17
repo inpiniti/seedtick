@@ -10,6 +10,7 @@ import {
   recordChunkReloadDiagnostic,
   recordDiagnostic,
 } from './reloadDiagnostics.ts';
+import { flushPendingSessionSave } from './sessionAutosave.ts';
 
 const RELOAD_STORAGE_KEY = 'penguincut_chunk_reload_at';
 const ATTEMPT_STORAGE_KEY = 'penguincut_chunk_reload_count';
@@ -62,7 +63,14 @@ function reloadOnceForFreshChunks(error: unknown): boolean {
     '[chunk-recovery] 배포 후 만료된 청크를 감지해 최신 버전을 받기 위해 새로고침합니다. 원인은 진단 로그(__penguincutDiagnostics)에 저장됐습니다:',
     error
   );
-  window.location.reload();
+  // 새로고침 전에 현재 편집 세션 자동 저장을 마친다. 디바운스(600ms) 대기 중인
+  // 편집분까지 흘려보내, 새로고침 후에도 작업이 그대로 복원되게 한다.
+  // (예전에는 저장 자체가 없어 "내보내기 눌렀더니 다 날아갔다"로 보였다.)
+  void flushPendingSessionSave(2000)
+    .catch(() => undefined)
+    .finally(() => {
+      window.location.reload();
+    });
   return true;
 }
 

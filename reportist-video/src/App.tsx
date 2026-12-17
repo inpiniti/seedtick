@@ -61,6 +61,21 @@ import {
 } from './services/modelPreferenceStorage.ts';
 import { isMobileStorageEnvironment } from './services/deviceStoragePolicy.ts';
 import {
+  buildSessionMeta,
+  clearSessionSnapshot,
+  collectSessionMedia,
+  loadSessionSnapshot,
+  registerSessionSaveFlusher,
+  saveSessionSnapshot,
+  sessionRawMediaKey,
+  SESSION_AUDIO_MEDIA_KEY,
+  SESSION_FINAL_MEDIA_KEY,
+  SESSION_INTRO_MEDIA_KEY,
+  SESSION_OUTRO_MEDIA_KEY,
+  type SessionStateToSave,
+} from './services/sessionAutosave.ts';
+import { recordDiagnostic } from './services/reloadDiagnostics.ts';
+import {
   getStoredHighlightMode,
   normalizeHighlightMode,
   setStoredHighlightMode,
@@ -290,6 +305,194 @@ export function App() {
     setCurrentCustomAudio((prev) => (prev !== file ? file : prev));
   }, []);
 
+  // --- 현재 작업 세션 자동 저장/복원 -------------------------------------
+  // 배포 후 청크 만료로 자동 새로고침되거나 브라우저가 탭을 죽여도, 초기화
+  // (새 프로젝트 시작)를 하지 않는 한 편집 중인 작업이 복원되게 한다.
+  // 복원이 끝나기 전에 빈 초기 상태로 자동 저장이 덮어쓰지 않도록 게이트를 둔다.
+  const [isSessionRestored, setIsSessionRestored] = useState<boolean>(false);
+  const sessionRestoreDoneRef = useRef<boolean>(false);
+  const sessionRestoreStartedRef = useRef<boolean>(false);
+  const sessionSaveTimerRef = useRef<number | null>(null);
+  const latestSessionStateRef = useRef<SessionStateToSave | null>(null);
+
+  useEffect(() => {
+    latestSessionStateRef.current = {
+      videos,
+      finalResult,
+      step: currentStep,
+      orientation: currentOrientation,
+      portraitPlatform: currentPortraitPlatform,
+      overlayOptions: currentOverlayOptions,
+      bgmPresetId: currentBgmPresetId,
+      bgmVolume: currentBgmVolume,
+      libraryTrackId: currentLibraryTrackId,
+      customAudio: currentCustomAudio,
+      highlightMode: currentHighlightMode,
+    };
+  });
+
+  const saveSessionNow = useCallback(async () => {
+    const state = latestSessionStateRef.current;
+    if (!state || !sessionRestoreDoneRef.current) return;
+    const mediaEntries = collectSessionMedia(state);
+    const meta = buildSessionMeta(
+      state,
+      new Set(mediaEntries.map((entry) => entry.key)),
+    );
+    await saveSessionSnapshot(meta, mediaEntries);
+  }, []);
+
+  // 상태가 바뀔 때마다 디바운스 저장한다. 미디어 Blob은 시그니처로 중복 쓰기를 막으므로
+  // 메타만 자주 갱신되고 원본 영상은 최초 1회만 기록된다.
+  useEffect(() => {
+    if (!isSessionRestored) return;
+    if (sessionSaveTimerRef.current !== null) {
+      window.clearTimeout(sessionSaveTimerRef.current);
+    }
+    sessionSaveTimerRef.current = window.setTimeout(() => {
+      sessionSaveTimerRef.current = null;
+      void saveSessionNow();
+    }, 600);
+    return () => {
+      if (sessionSaveTimerRef.current !== null) {
+        window.clearTimeout(sessionSaveTimerRef.current);
+        sessionSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    isSessionRestored,
+    videos,
+    finalResult,
+    currentStep,
+    currentOrientation,
+    currentPortraitPlatform,
+    currentOverlayOptions,
+    currentBgmPresetId,
+    currentBgmVolume,
+    currentLibraryTrackId,
+    currentCustomAudio,
+    currentHighlightMode,
+    saveSessionNow,
+  ]);
+
+  // 청크 복구 새로고침(chunkLoadRecovery)과 페이지 이탈 시점에 즉시 저장할 수 있게
+  // 강제 저장 핸들러를 등록하고, 백그라운드 진입/이탈 시에도 흘려보낸다.
+  useEffect(() => {
+    registerSessionSaveFlusher(async () => {
+      if (sessionSaveTimerRef.current !== null) {
+        window.clearTimeout(sessionSaveTimerRef.current);
+        sessionSaveTimerRef.current = null;
+      }
+      await saveSessionNow();
+    });
+    const handlePageHide = () => {
+      void saveSessionNow();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') void saveSessionNow();
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [saveSessionNow]);
+
+  // 마운트 시 저장된 세션을 한 번 복원한다 ( StrictMode 이중 실행 가드 포함 ).
+  useEffect(() => {
+    if (sessionRestoreStartedRef.current) return;
+    sessionRestoreStartedRef.current = true;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const loaded = await loadSessionSnapshot();
+        if (!cancelled && loaded) {
+          const { meta, media } = loaded;
+          const toFile = (key: string, fallbackName: string): File | null => {
+            const entry = media.get(key);
+            if (!entry) return null;
+            return new File([entry.blob], entry.name ?? fallbackName, {
+              type: entry.blob.type || 'application/octet-stream',
+              lastModified: entry.lastModified ?? Date.now(),
+            });
+          };
+
+          const restoredVideos: VideoItem[] = meta.videos.map((video) => {
+            const { hasMedia: _hasMedia, ...rest } = video;
+            const file = toFile(sessionRawMediaKey(video.id), video.name);
+            return {
+              ...rest,
+              // 원본 Blob이 없으면(쿼터 초과 등) 빈 파일 + 재연결 플래그로 컷·자막은 살린다.
+              file:
+                file ??
+                new File([], video.name, {
+                  type: 'video/mp4',
+                  lastModified: video.recordedTimestamp ?? 0,
+                }),
+              url: file ? URL.createObjectURL(file) : '',
+              isMissingFile: file ? undefined : true,
+            };
+          });
+          if (restoredVideos.length > 0) {
+            setVideos(restoredVideos);
+            originalVideoOrderRef.current = restoredVideos;
+          }
+
+          if (meta.finalResult) {
+            const { hasMedia: _hasMedia, ...restFinal } = meta.finalResult;
+            const finalBlob = media.get(SESSION_FINAL_MEDIA_KEY)?.blob ?? new Blob([]);
+            setFinalResult({
+              ...restFinal,
+              blob: finalBlob,
+              url: finalBlob.size > 0 ? URL.createObjectURL(finalBlob) : '',
+            });
+          }
+
+          if (meta.overlayOptions) {
+            setCurrentOverlayOptions({
+              ...meta.overlayOptions,
+              introVideoFile: toFile(SESSION_INTRO_MEDIA_KEY, 'intro'),
+              outroVideoFile: toFile(SESSION_OUTRO_MEDIA_KEY, 'outro'),
+            });
+          }
+
+          if (meta.customAudio) {
+            const audioFile = toFile(SESSION_AUDIO_MEDIA_KEY, meta.customAudio.name);
+            if (audioFile) setCurrentCustomAudio(audioFile);
+          }
+
+          setCurrentOrientation(meta.orientation);
+          setCurrentPortraitPlatform(meta.portraitPlatform);
+          setCurrentBgmPresetId(meta.bgmPresetId || 'none');
+          setCurrentBgmVolume(meta.bgmVolume ?? 0.3);
+          setCurrentLibraryTrackId(meta.libraryTrackId ?? null);
+          setCurrentHighlightMode(meta.highlightMode ?? getStoredHighlightMode());
+          setCurrentStep(
+            meta.step === 'result' || meta.finalResult ? 'result' : 'upload',
+          );
+
+          recordDiagnostic(
+            'session-restored',
+            `videos=${restoredVideos.length} step=${meta.step} savedAt=${new Date(meta.savedAt).toISOString()}`,
+          );
+        }
+      } catch (err) {
+        console.warn('[session] 자동 저장된 세션 복원에 실패했습니다:', err);
+      } finally {
+        if (!cancelled) {
+          sessionRestoreDoneRef.current = true;
+          setIsSessionRestored(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
 
   const activeMetadataBatchCountRef = useRef<number>(0);
   // 메타데이터/썸네일 추출 배치가 진행 중인지 UI에 알리기 위한 상태 (다음 단계 차단에 사용)
@@ -298,6 +501,9 @@ export function App() {
   // 새 작업 시작 (통합 스튜디오에서 영상 업로드부터 바로 시작)
   // orientation/platform은 프로젝트 생성 시점의 포맷 선택 모달에서 전달된다 (없으면 가로 16:9).
   const handleStartNewProject = (orientation?: VideoOrientation, platform?: PortraitPlatform) => {
+    // 명시적 초기화(새 프로젝트 시작)만이 자동 저장된 세션을 지운다. 그 외의
+    // 새로고침·업데이트·탭 종료는 세션을 유지한다.
+    void clearSessionSnapshot();
     const urlsToRevoke: string[] = [];
     videos.forEach((v: VideoItem) => {
       if (v.url && v.url.startsWith('blob:')) urlsToRevoke.push(v.url);
