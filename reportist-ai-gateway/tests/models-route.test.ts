@@ -122,6 +122,107 @@ describe('ModelService & Models Route', () => {
     expect(first.parametersSummary).toBeDefined();
   });
 
+  it('ModelService.getFreeModels() should merge OrcaRouter free models only', async () => {
+    const orcaFixture = [
+      {
+        id: 'z-ai/glm-5.3-flash-free',
+        name: 'Z.ai: GLM 5.3 Flash (Free)',
+        created: 1626777600,
+        context_length: null,
+        description: '',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '0', completion: '0', request: '0.000000' },
+        supported_parameters: ['tools', 'reasoning'],
+      },
+      {
+        // 건당 요금이 있는 이미지 모델은 무료 목록에서 제외한다.
+        id: 'google/gemini-3-pro-image-preview',
+        name: 'Google: Nano Banana Pro (Gemini 3 Pro Image Preview)',
+        created: 1626777600,
+        context_length: 65536,
+        description: '',
+        architecture: {
+          modality: 'text->image',
+          input_modalities: ['text'],
+          output_modalities: ['image', 'text'],
+        },
+        pricing: { prompt: '0', completion: '0', request: '0.240000' },
+        supported_parameters: [],
+      },
+      {
+        // -1 센티널 라우터 중 orcarouter/free만 포함한다.
+        id: 'orcarouter/fusion',
+        name: 'orcarouter/fusion',
+        created: 0,
+        context_length: 1000000,
+        description: '',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '-1', completion: '-1' },
+        supported_parameters: [],
+      },
+      {
+        id: 'orcarouter/free',
+        name: 'orcarouter/free',
+        created: 0,
+        context_length: null,
+        description: '',
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
+        pricing: { prompt: '-1', completion: '-1' },
+        supported_parameters: [],
+      },
+    ];
+    fetchSpy?.mockImplementation((async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/frontend/v1/models/find')) {
+        return new Response(JSON.stringify({ data: { endpoint_perf: {}, models: [] } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('orcarouter.ai')) {
+        return new Response(JSON.stringify({ data: orcaFixture }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ data: FIXTURE_MODELS }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+    resetModelCache();
+
+    const models = await modelService.getFreeModels({ forceRefresh: true });
+    const ids = models.map((model) => model.id);
+    expect(ids).toContain('z-ai/glm-5.3-flash-free');
+    expect(ids).toContain('orcarouter/free');
+    expect(ids).not.toContain('google/gemini-3-pro-image-preview');
+    expect(ids).not.toContain('orcarouter/fusion');
+    expect(modelService.isOrcaRouterFreeModel('orcarouter/free')).toBe(true);
+
+    // OrcaRouter 전용 모델은 타 제공사 슬롯 404로 카탈로그에서 전역 제외되지 않는다.
+    modelService.markModelUnavailable('orcarouter/free');
+    expect(modelService.isModelUnavailable('orcarouter/free')).toBe(false);
+    const after = await modelService.getFreeModels();
+    expect(after.map((model) => model.id)).toContain('orcarouter/free');
+
+    // 자동 선택 후보에서는 OrcaRouter 무료 모델을 뽑지 않는다 (명시 선택 전용).
+    const best = await modelService.selectBestModel({ outputModality: 'text' });
+    expect(['z-ai/glm-5.3-flash-free', 'orcarouter/free']).not.toContain(best?.id);
+  });
+
   it('GET /v1/models should return 200 and json with free models', async () => {
     const response = await app.handle(
       new Request('http://localhost/v1/models', {

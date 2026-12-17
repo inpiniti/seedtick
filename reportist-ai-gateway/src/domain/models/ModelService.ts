@@ -365,6 +365,7 @@ const FALLBACK_FREE_MODELS: FreeModelMeta[] = [
 // 표시되고 비전 모델 셀렉터에서 제외되는 문제가 있었다.
 const OPENCODE_DOCS_URL = 'https://opencode.ai/docs/models/';
 const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
+const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
   id: string;
   name: string;
@@ -619,6 +620,88 @@ function buildOpenCodeLiveModels(now: number, rows: unknown[]): FreeModelMeta[] 
   return models;
 }
 
+/**
+ * OrcaRouter 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listOrcaRouter)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * 토큰 가격(prompt/completion)뿐 아니라 건당 요금(request)도 0이어야 무료다 —
+ * Nano Banana 같은 이미지 모델은 토큰이 0이어도 건당 요금이 붙는다.
+ * 라우팅형 모델은 pricing이 -1 센티널(요금이 라우팅 시점 결정)인데, 그중
+ * 카탈로그에서 무료 라우터로 배지된 orcarouter/free만 예외로 포함한다.
+ * fusion/pod 등 나머지 -1 그룹은 유료 라우팅 모델이 섞여 있어 제외한다.
+ */
+export function isFreeOrcaRouterModel(id: string, pricing: Record<string, unknown>): boolean {
+  if (id === 'orcarouter/free') return true;
+  return (
+    Number(pricing.prompt ?? Number.NaN) === 0 &&
+    Number(pricing.completion ?? Number.NaN) === 0 &&
+    Number(pricing.request ?? 0) === 0
+  );
+}
+
+/**
+ * OrcaRouter 공개 카탈로그(GET /api/v1/models)를 공개 카탈로그용 메타로 변환한다.
+ * id는 업스트림 그대로 둔다(OpenRouter 호환 id라 통합 슬롯 풀이 그대로 전달한다).
+ * 출처 구분은 ModelService.orcarouterFreeIds에 따로 기록한다.
+ */
+function buildOrcaRouterFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    if (!isFreeOrcaRouterModel(id, zenRecord(m.pricing))) continue;
+    const arch = zenRecord(m.architecture);
+    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
+    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
+    const supported = zenStringArray(m.supported_parameters);
+    const topProvider = zenRecord(m.top_provider);
+    const contextLength =
+      typeof m.context_length === 'number'
+        ? m.context_length
+        : typeof topProvider.context_length === 'number'
+          ? topProvider.context_length
+          : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created > 0
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name = typeof m.name === 'string' && m.name ? m.name : id;
+
+    models.push({
+      id,
+      name,
+      providerName: 'OrcaRouter',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : `${Math.round(contextLength / 1000)}K tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputs.join('+') || 'text'}->${outputs.join('+') || 'text'}`,
+      inputModalities: inputs.length > 0 ? inputs : ['text'],
+      outputModalities: outputs.length > 0 ? outputs : ['text'],
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: supported.includes('reasoning') || supported.includes('reasoning_effort'),
+      supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+      supportsStructuredOutput:
+        supported.includes('structured_outputs') || supported.includes('response_format'),
+      intelligenceTier: 'OrcaRouter 무료',
+      parametersSummary: name,
+      supportedParameters: supported,
+    });
+  }
+  return models;
+}
+
 // Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
 // GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
 // 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
@@ -764,11 +847,32 @@ export class ModelService {
   private readonly SPEECH_VOICE_CACHE_TTL_MS = 10 * 60 * 1000; // 10분 캐시
   /** OpenRouter가 내린 모델 — 404 확인 시 캐시/폴백 목록에서 즉시 제거한다. */
   private readonly unavailableModelIds = new Set<string>();
+  /**
+   * OrcaRouter 무료 카탈로그에서 온 모델 id 집합. id 표기가 OpenRouter와 겹쳐
+   * 접두만으로 구분할 수 없어 출처를 따로 기록한다. 자동 선택 제외, 404 전역 제외
+   * 가드, 키 매트릭스 열 구분에 쓴다.
+   */
+  private readonly orcarouterFreeIds = new Set<string>();
+
+  /** OrcaRouter 무료 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteOrcaRouterFreeModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.orcarouterFreeIds.add(trimmed);
+    }
+  }
+
+  isOrcaRouterFreeModel(modelId: string): boolean {
+    return this.orcarouterFreeIds.has(modelId.trim());
+  }
 
   /** 404가 난 모델을 다시 선택하지 않도록 카탈로그에서 영구히(런타임 중) 제외한다. */
   markModelUnavailable(modelId: string): void {
     const id = modelId.trim();
     if (!id) return;
+    // OrcaRouter 전용 모델은 OpenRouter/Kilo 슬롯에서 404가 나도 OrcaRouter에는
+    // 실재할 수 있어 카탈로그 전역 제외를 하지 않는다 (슬롯별 쿨다운만 적용).
+    if (this.isOrcaRouterFreeModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -871,44 +975,59 @@ export class ModelService {
     }
 
     try {
-      const [response, liveCatalog, speechRaw, transcriptionRaw, imageRaw, openCodeLiveModels] =
-        await Promise.all([
-          fetch('https://openrouter.ai/api/v1/models', {
-            headers: {
-              'HTTP-Referer': 'https://reportist.kr',
-              'X-Title': 'Reportist',
-            },
-          }),
-          this.fetchOpenRouterLiveCatalog(),
-          // 전용 출력 모델(TTS/STT/이미지)은 기본 카탈로그에 없으므로 output_modalities로 따로 조회한다.
-          this.fetchOpenRouterCatalogData(
-            'https://openrouter.ai/api/v1/models?output_modalities=speech'
-          ),
-          this.fetchOpenRouterCatalogData(
-            'https://openrouter.ai/api/v1/models?output_modalities=transcription'
-          ),
-          this.fetchOpenRouterCatalogData(
-            'https://openrouter.ai/api/v1/models?output_modalities=image'
-          ),
-          // OpenCode 무료 모델은 Zen 실시간 카탈로그가 기준 (실패 시 정적 시드 폴백).
-          this.fetchOpenCodeLiveModels(),
-        ]);
+      const [
+        response,
+        liveCatalog,
+        speechRaw,
+        transcriptionRaw,
+        imageRaw,
+        openCodeLiveModels,
+        orcaLiveModels,
+      ] = await Promise.all([
+        fetch('https://openrouter.ai/api/v1/models', {
+          headers: {
+            'HTTP-Referer': 'https://reportist.kr',
+            'X-Title': 'Reportist',
+          },
+        }),
+        this.fetchOpenRouterLiveCatalog(),
+        // 전용 출력 모델(TTS/STT/이미지)은 기본 카탈로그에 없으므로 output_modalities로 따로 조회한다.
+        this.fetchOpenRouterCatalogData(
+          'https://openrouter.ai/api/v1/models?output_modalities=speech'
+        ),
+        this.fetchOpenRouterCatalogData(
+          'https://openrouter.ai/api/v1/models?output_modalities=transcription'
+        ),
+        this.fetchOpenRouterCatalogData(
+          'https://openrouter.ai/api/v1/models?output_modalities=image'
+        ),
+        // OpenCode 무료 모델은 Zen 실시간 카탈로그가 기준 (실패 시 정적 시드 폴백).
+        this.fetchOpenCodeLiveModels(),
+        // OrcaRouter 무료 모델도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
+        this.fetchOrcaRouterFreeModels(),
+      ]);
       const livePerf = liveCatalog.perfByModel;
 
       if (!response.ok) {
         console.warn(`[ModelService] Failed to fetch OpenRouter models: HTTP ${response.status}`);
-        const fallback = this.withFrontendExtraModels(
-          this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
-          liveCatalog.extraFreeModels
+        const fallback = this.mergeOrcaRouterModels(
+          this.withFrontendExtraModels(
+            this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+            liveCatalog.extraFreeModels
+          ),
+          orcaLiveModels
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
       }
 
       const json = (await response.json()) as { data?: unknown[] };
       if (!Array.isArray(json?.data)) {
-        const fallback = this.withFrontendExtraModels(
-          this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
-          liveCatalog.extraFreeModels
+        const fallback = this.mergeOrcaRouterModels(
+          this.withFrontendExtraModels(
+            this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+            liveCatalog.extraFreeModels
+          ),
+          orcaLiveModels
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
       }
@@ -1040,17 +1159,23 @@ export class ModelService {
       if (freeModels.length > 0) {
         // 최신 생성순 정렬
         freeModels.sort((a, b) => b.created - a.created);
-        this.cache = this.withFrontendExtraModels(
-          this.withImageModels(freeModels, openCodeLiveModels),
-          liveCatalog.extraFreeModels
+        this.cache = this.mergeOrcaRouterModels(
+          this.withFrontendExtraModels(
+            this.withImageModels(freeModels, openCodeLiveModels),
+            liveCatalog.extraFreeModels
+          ),
+          orcaLiveModels
         );
         this.lastFetchTime = now;
         return this.filterForConsumer(this.cache, options?.includeAllOutputs === true);
       }
 
-      const fallback = this.withFrontendExtraModels(
-        this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
-        liveCatalog.extraFreeModels
+      const fallback = this.mergeOrcaRouterModels(
+        this.withFrontendExtraModels(
+          this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+          liveCatalog.extraFreeModels
+        ),
+        orcaLiveModels
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
     } catch (err) {
@@ -1124,6 +1249,9 @@ export class ModelService {
     const filtered = all
       // Gemini 직통 모델은 명시 선택 전용 — 자동 후보에서 빼서 무료 쿼터를 소진하지 않게 한다.
       .filter((model) => !model.id.startsWith('gemini-'))
+      // OrcaRouter 무료 모델도 명시 선택 전용 — 자동 후보에 넣으면 타 제공사 슬롯에서
+      // 404를 내며 낭비하고, 카탈로그 전역 제외 가드와 충돌할 수 있다.
+      .filter((model) => !this.orcarouterFreeIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -1295,6 +1423,7 @@ export class ModelService {
   }
 
   private getProviderTag(modelId: string): string {
+    if (this.isOrcaRouterFreeModel(modelId)) return 'orcarouter';
     if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
@@ -1322,6 +1451,45 @@ export class ModelService {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * OrcaRouter 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 배열을 돌려줘 나머지 카탈로그를 막지 않는다.
+   */
+  async fetchOrcaRouterFreeModels(): Promise<FreeModelMeta[]> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(ORCAROUTER_MODELS_URL, {
+        headers: { 'User-Agent': 'ReportistGateway/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      return buildOrcaRouterFreeModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
+  /** OrcaRouter 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeOrcaRouterModels(
+    models: FreeModelMeta[],
+    orcaModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (orcaModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of orcaModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.orcarouterFreeIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
   private async fetchOpenRouterLiveCatalog(): Promise<OpenRouterLiveCatalog> {

@@ -20,9 +20,10 @@
 //   Kilo와 같은 기준(pricing이 0인 무료 모델)으로 추린다. 유료 모델은 키 잔액이
 //   있어도 목록에서 제외해 테스트 클릭만으로 과금이 나지 않게 한다. 이미지 모델은
 //   토큰 가격이 0이어도 건당 요금(pricing.request)이 붙어 있어 함께 본다.
+//   orcarouter/free 라우터만 예외로 포함한다(아래 listOrcaRouter 주석 참고).
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
-import { modelService } from './ModelService.ts';
+import { isFreeOrcaRouterModel, modelService } from './ModelService.ts';
 
 export type CatalogProvider =
   | 'openrouter'
@@ -187,7 +188,13 @@ export class ProviderModelCatalog {
     // 텍스트 출력뿐 아니라 speech/transcription/image 전용 출력 모델도 테스트 목록에 띄운다.
     const all = await modelService.getFreeModels({ forceRefresh, includeAllOutputs: true });
     return all
-      .filter((model) => !model.id.startsWith('opencode/') && !model.id.startsWith('gemini-'))
+      .filter(
+        (model) =>
+          !model.id.startsWith('opencode/') &&
+          !model.id.startsWith('gemini-') &&
+          // OrcaRouter 무료 모델은 OpenRouter 테스트 목록이 아니라 OrcaRouter 목록에 속한다.
+          !modelService.isOrcaRouterFreeModel(model.id)
+      )
       .map((model) => ({
         id: model.id,
         name: model.name,
@@ -274,12 +281,9 @@ export class ProviderModelCatalog {
         if (!id) continue;
         const pricing = asRecord(m.pricing);
         // Kilo와 같은 기준: 무료(pricing 0) 모델만 노출한다. 유료 모델은 테스트
-        // 클릭만으로 과금될 수 있어 목록에서 제외한다. 이미지 모델(Nano Banana 등)은
-        // 토큰 가격이 0이어도 건당 요금 pricing.request가 붙어 있어 함께 확인한다.
-        const isFree =
-          Number(pricing.prompt ?? Number.NaN) === 0 &&
-          Number(pricing.completion ?? Number.NaN) === 0 &&
-          Number(pricing.request ?? 0) === 0;
+        // 클릭만으로 과금될 수 있어 목록에서 제외한다. 판정 세부(건당 요금, -1
+        // 센티널 예외)는 ModelService.isFreeOrcaRouterModel에 위임해 공유한다.
+        const isFree = isFreeOrcaRouterModel(id, pricing);
         if (!isFree) continue;
         const arch = asRecord(m.architecture);
         const inputs = dedupe(
@@ -308,6 +312,10 @@ export class ProviderModelCatalog {
           supportsReasoning:
             supported.includes('reasoning') || supported.includes('reasoning_effort'),
         });
+      }
+      // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
+      if (models.length > 0) {
+        modelService.noteOrcaRouterFreeModels(models.map((model) => model.id));
       }
       return models;
     } catch {

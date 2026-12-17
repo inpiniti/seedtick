@@ -61,12 +61,10 @@ function includeAllOutputs(raw: unknown): boolean {
 function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   if (provider === 'opencode') return modelId.startsWith('opencode/');
   if (provider === 'gemini') return modelId.startsWith('gemini-');
-  if (
-    provider === 'openrouter' ||
-    provider === 'cline' ||
-    provider === 'kilo' ||
-    provider === 'orcarouter'
-  ) {
+  // OrcaRouter 무료 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
+  if (modelService.isOrcaRouterFreeModel(modelId)) return provider === 'orcarouter';
+  if (provider === 'orcarouter') return false;
+  if (provider === 'openrouter' || provider === 'cline' || provider === 'kilo') {
     return !modelId.startsWith('opencode/') && !modelId.startsWith('gemini-');
   }
   return false;

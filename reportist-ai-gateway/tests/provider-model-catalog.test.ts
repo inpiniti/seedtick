@@ -328,6 +328,32 @@ describe('ProviderModelCatalog - OrcaRouter', () => {
       supported_parameters: [],
     },
     {
+      // -1 센티널 그룹은 라우팅 시점에 요금이 결정돼 일괄 제외한다(fusion 등 유료 라우터 혼합).
+      id: 'orcarouter/fusion',
+      name: 'orcarouter/fusion',
+      context_length: 1000000,
+      architecture: {
+        modality: 'text->text',
+        input_modalities: ['text'],
+        output_modalities: ['text'],
+      },
+      pricing: { prompt: '-1', completion: '-1' },
+      supported_parameters: [],
+    },
+    {
+      // 예외: 카탈로그에서 무료 라우터로 배지된 orcarouter/free만 포함한다.
+      id: 'orcarouter/free',
+      name: 'orcarouter/free',
+      context_length: null,
+      architecture: {
+        modality: 'text->text',
+        input_modalities: ['text'],
+        output_modalities: ['text'],
+      },
+      pricing: { prompt: '-1', completion: '-1' },
+      supported_parameters: [],
+    },
+    {
       id: 'some/image-gen',
       name: 'Some: Image Gen',
       context_length: null,
@@ -350,7 +376,11 @@ describe('ProviderModelCatalog - OrcaRouter', () => {
         })) as unknown as typeof fetch
     );
     const models = await catalog.listModels('orcarouter');
-    expect(models.map((m) => m.id)).toEqual(['z-ai/glm-5.3-flash-free', 'some/image-gen']);
+    expect(models.map((m) => m.id)).toEqual([
+      'z-ai/glm-5.3-flash-free',
+      'orcarouter/free',
+      'some/image-gen',
+    ]);
     expect(models[0]?.inputModalities).toEqual(['text', 'image', 'video']);
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
