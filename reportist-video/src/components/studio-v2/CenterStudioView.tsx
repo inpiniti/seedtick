@@ -126,6 +126,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
     onRemoveVideos,
     onSortVideos,
     onUpdateVideoLocation,
+    onUpdateVideoRotation,
     onStartAiAnalysis,
     isProcessing,
     isPreparingVideos,
@@ -733,6 +734,20 @@ export const CenterStudioView = (props: StudioV2Props) => {
       onUpdateVideoLocation?.(sourceVideoId, locationName);
     },
     [onUpdateVideoLocation]
+  );
+
+  // 컷 편집 회전 일괄 적용: 같은 원본에서 뽑힌 컷 전체 + 원본 영상 회전을 함께 갱신한다.
+  const applyRotationToVideo = useCallback(
+    (sourceVideoId: string, rotation: number) => {
+      const safeRotation = ((rotation % 360) + 360) % 360;
+      setLocalSegments((prev) =>
+        prev.map((s) =>
+          s.sourceVideoId === sourceVideoId ? { ...s, rotation: safeRotation } : s
+        )
+      );
+      onUpdateVideoRotation?.(sourceVideoId, safeRotation);
+    },
+    [onUpdateVideoRotation]
   );
 
   // ---------- 타임라인 모델 & 재생 ----------
@@ -1485,6 +1500,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
           onTrimSegment={setTrimSegment}
           onOpenLocation={openLocation}
           onApplyToVideo={applyToVideo}
+          onApplyRotationToVideo={applyRotationToVideo}
           onOverlayChange={updateOverlay}
           onPreviewRequest={handlePreviewRequest}
           music={musicPanelProps}

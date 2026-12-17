@@ -7,6 +7,7 @@ import { formatShootDate } from './types.ts';
 
 // components/studio-v2/CutInspectorPanel.tsx
 // 타임라인 컷을 클릭했을 때 오른쪽 인스펙터에 표시되는 회전·삭제 패널.
+// 회전은 촬영 위치 수정과 같은 방식으로 같은 원본 영상의 컷 전체에 적용할 수 있다.
 
 interface CutInspectorPanelProps {
   segment: HighlightSegment | null;
@@ -15,6 +16,7 @@ interface CutInspectorPanelProps {
   onDelete: (segmentId: string) => void;
   onTrim: (segment: HighlightSegment) => void;
   onOpenLocation: (segmentId: string) => void;
+  onApplyRotationToVideo: (sourceVideoId: string, rotation: number) => void;
 }
 
 export const CutInspectorPanel = ({
@@ -24,9 +26,11 @@ export const CutInspectorPanel = ({
   onDelete,
   onTrim,
   onOpenLocation,
+  onApplyRotationToVideo,
 }: CutInspectorPanelProps) => {
   const { ui, t } = useI18n();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [applyToVideo, setApplyToVideo] = useState(true);
 
   // 다른 컷으로 바꾸면 이전 컷의 삭제 확인 상태가 남지 않게 한다.
   useEffect(() => setConfirmDelete(false), [segment?.id]);
@@ -42,10 +46,12 @@ export const CutInspectorPanel = ({
   }
 
   const rotation = ((segment.rotation ?? 0) % 360 + 360) % 360;
-  const rotate = (delta: number) =>
-    onUpdateSegment(segment.id, {
-      rotation: ((rotation + delta) % 360 + 360) % 360,
-    });
+  const commitRotation = (nextRotation: number) => {
+    const safeRotation = ((nextRotation % 360) + 360) % 360;
+    onUpdateSegment(segment.id, { rotation: safeRotation });
+    if (applyToVideo) onApplyRotationToVideo(segment.sourceVideoId, safeRotation);
+  };
+  const rotate = (delta: number) => commitRotation(rotation + delta);
   const isQuarterTurn = rotation === 90 || rotation === 270;
 
   return (
@@ -95,7 +101,7 @@ export const CutInspectorPanel = ({
               <button
                 type="button"
                 className="sv2-cut-angle"
-                onClick={() => onUpdateSegment(segment.id, { rotation: 0 })}
+                onClick={() => commitRotation(0)}
               >
                 {rotation}°
               </button>
@@ -116,6 +122,14 @@ export const CutInspectorPanel = ({
             </button>
           </Tooltip>
         </div>
+        <label className="sv2-checkbox-row">
+          <input
+            type="checkbox"
+            checked={applyToVideo}
+            onChange={(e) => setApplyToVideo(e.target.checked)}
+          />
+          {ui('같은 원본 영상에서 뽑힌 컷에 모두 적용')}
+        </label>
       </div>
 
       <div className="sv2-inspector-section">

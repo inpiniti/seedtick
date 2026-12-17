@@ -29,6 +29,7 @@ interface RightInspectorDrawerProps {
   onTrimSegment: (segment: HighlightSegment) => void;
   onOpenLocation: (segmentId: string) => void;
   onApplyToVideo: (sourceVideoId: string, locationName: string) => void;
+  onApplyRotationToVideo: (sourceVideoId: string, rotation: number) => void;
   onOverlayChange: (patch: Partial<VideoOverlayOptions>) => void;
   onPreviewRequest: (request: PreviewRequest) => void;
   /** 음악 패널 상태·액션 (타임라인 음악 트랙과 동일한 값을 공유). */
@@ -47,6 +48,7 @@ export const RightInspectorDrawer = ({
   onTrimSegment,
   onOpenLocation,
   onApplyToVideo,
+  onApplyRotationToVideo,
   onOverlayChange,
   onPreviewRequest,
   music,
@@ -87,6 +89,7 @@ export const RightInspectorDrawer = ({
             onDelete={onDeleteSegment}
             onTrim={onTrimSegment}
             onOpenLocation={onOpenLocation}
+            onApplyRotationToVideo={onApplyRotationToVideo}
           />
         )}
         {target?.type === 'location' && (
