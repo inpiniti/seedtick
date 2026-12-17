@@ -207,7 +207,7 @@ function getToneInstructions(selectedTone: SubtitleTone, loc: string): string {
    * "아기가 카드를 들고 움직이는 박진감 넘치는 액션 순간" ❌ -> "카드 꼭 쥐고 꼬물꼬물 탐색 중 🃏" ⭕
    * "입가에 케이크가 묻은 채 환하게 카메라를 보며 손을 부드럽게 모는 아기의 최고의 클라이맥스 순간" ❌ -> "입가에 케이크 묻히고 심쿵 미소 발사 🎂" ⭕
    * "아기가 카메라를 바라보며 안정적으로 걸어가다 예상치 못한 자리에 앉는 클라이맥스" ❌ -> "아장아장 걷다가 털썩 주저앉기 🐾" ⭕
-   * "바닷가 산책하는 장면" ❌ -> "시원한 바닷바람 맞으며 힐링 산책 🌊" ⭕`;
+   * "바닷가 산책하는 장면" ❌ -> "여유로운 바닷가 산책 🌊" ⭕`;
 
       case 'shorts':
         return `
@@ -263,6 +263,10 @@ function buildPrompts(params: {
   const systemPrompt = `You are a professional YouTube vlog editor and caption director.
 Your job is to read sequential video clips from a timeline and polish the robotic, dry AI scene titles into cohesive, emotionally engaging, and natural vlog captions that connect together into a smooth story.`;
 
+  // ref는 이 청크 안에서만 유효한 짧은 번호(1부터). 긴 id를 잘못 베껴 엉뚱한 컷에 자막이 붙는 사고를 막기 위해
+  // 모델이 ref를 함께 돌려주게 하고, 코드는 ref·index·id가 모두 같은 컷을 가리킬 때만 채택한다.
+  const chunkWithRef = chunk.map((c, i) => ({ ref: i + 1, ...c }));
+
   const userPrompt = `Overall Video Title: "${videoTitle || 'Vlog Highlight'}"
 Target Language: ${targetLangName}
 
@@ -274,21 +278,21 @@ Target Language: ${targetLangName}
 ${getToneInstructions(tone, locale)}
 
 Here is a sequential slice of the timeline (${chunk.length} clips, ${totalCount} clips in the whole video):
-${JSON.stringify(chunk, null, 2)}
+${JSON.stringify(chunkWithRef, null, 2)}
 
 [INSTRUCTIONS]
 1. Understand the storyline flow of these clips.
-2. Rewrite EACH clip's subtitle so they feel like one cohesive, naturally flowing vlog story in ${targetLangName}.
+2. Rewrite EACH clip's subtitle so they feel like one cohesive, naturally flowing vlog story in ${targetLangName}. CRITICAL: every subtitle MUST describe ONLY its own clip's originalText. NEVER move a description to a different clip, even if the story would flow better that way.
 ${
   isQuickCut
     ? `3. Keep each subtitle ULTRA-SHORT: 2 to 4 words. Each cut lasts only about 1 second, so the caption must be readable instantly in ${targetLangName}.`
     : `3. Keep each subtitle concise (12~35 characters recommended for video subtitles in ${targetLangName}).`
 }
-4. Do NOT leave out any segment ID.
+4. Return exactly one entry per clip. In each entry copy "ref", "index" and "id" EXACTLY from the same clip object above — all three must refer to the same clip. Do NOT leave out any clip.
 5. Output MUST be strictly valid JSON without markdown wrapping:
 {
   "refinedSubtitles": [
-    { "id": "segment-id-1", "subtitle": "자연스럽게 교정된 브이로그 자막" }
+    { "ref": 1, "index": 1, "id": "segment-id-1", "subtitle": "자연스럽게 교정된 브이로그 자막" }
   ]
 }`;
 
@@ -501,14 +505,61 @@ export async function refineSubtitlesWithContext({
         const list = parsed?.refinedSubtitles || parsed?.subtitles;
 
         if (Array.isArray(list) && list.length > 0) {
+          // 응답 항목이 실제로 이 청크의 컷을 가리키는지 코드가 결정적으로 대조한다.
+          // 긴 id를 잘못 베끼거나 ref/index/id가 서로 다른 컷을 가리키는 항목은 버리고
+          // 해당 컷은 아래에서 룰 기반 폴백(자기 원문)으로 채운다. 엉뚱한 컷의 자막이
+          // 다른 컷에 붙는 미스매칭을 막는 게 목적이다.
+          const byRef = new Map<number, SegmentContext>(chunk.map((c, i) => [i + 1, c]));
+          const byIndex = new Map<number, SegmentContext>(chunk.map((c) => [c.index, c]));
+          const byId = new Map<string, SegmentContext>(chunk.map((c) => [c.id, c]));
+          const asInt = (v: unknown): number | null => {
+            if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+            if (typeof v === 'string' && /^\d+$/.test(v.trim())) return parseInt(v.trim(), 10);
+            return null;
+          };
+          const resolveSlot = (item: Record<string, unknown>): SegmentContext | null => {
+            const slots = new Set<SegmentContext>();
+            let sawIdentifier = false;
+            const refVal = asInt(item.ref);
+            if (item.ref !== undefined && item.ref !== null && item.ref !== '') {
+              sawIdentifier = true;
+              const slot = refVal !== null ? byRef.get(refVal) : undefined;
+              if (!slot) return null;
+              slots.add(slot);
+            }
+            const idxVal = asInt(item.index);
+            if (item.index !== undefined && item.index !== null && item.index !== '') {
+              sawIdentifier = true;
+              const slot = idxVal !== null ? byIndex.get(idxVal) : undefined;
+              if (!slot) return null;
+              slots.add(slot);
+            }
+            const rawId = item.id ?? item.segmentId;
+            if (rawId !== undefined && rawId !== null && rawId !== '') {
+              sawIdentifier = true;
+              if (typeof rawId === 'number') {
+                // id 자리에 전체 인덱스를 돌려준 모델 대응 (청크 멤버일 때만 채택)
+                const slot = byIndex.get(Math.trunc(rawId));
+                if (!slot) return null;
+                slots.add(slot);
+              } else {
+                const slot = byId.get(String(rawId).trim());
+                if (!slot) return null;
+                slots.add(slot);
+              }
+            }
+            return sawIdentifier && slots.size === 1 ? [...slots][0] : null;
+          };
+
           const map: Record<string, string> = {};
           for (const item of list) {
-            const segId = item.id || item.segmentId;
-            const subText = item.subtitle || item.text;
-            if (segId && typeof subText === 'string' && subText.trim()) {
-              // 한 번 더 룰 기반 안전망 통과
-              map[segId] = cleanSubtitleRuleBased(subText.trim(), tone, locale);
-            }
+            if (!item || typeof item !== 'object') continue;
+            const subText = (item as Record<string, unknown>).subtitle ?? (item as Record<string, unknown>).text;
+            if (typeof subText !== 'string' || !subText.trim()) continue;
+            const slot = resolveSlot(item as Record<string, unknown>);
+            if (!slot || map[slot.id]) continue;
+            // 한 번 더 룰 기반 안전망 통과
+            map[slot.id] = cleanSubtitleRuleBased(subText.trim(), tone, locale);
           }
           if (Object.keys(map).length > 0) {
             chunkResult = map;

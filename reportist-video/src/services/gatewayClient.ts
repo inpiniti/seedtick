@@ -1196,10 +1196,13 @@ export function parseAndValidateSegments(
       }
       const prev = mergedSegments[mergedSegments.length - 1];
       if (seg.start < prev.end) {
-        // 겹치는 경우만 병합
+        // 겹치는 경우만 병합. 확장된 구간 전체를 대표하도록 자막도 병합하고 id도 새 끝점으로 맞춘다.
+        // 이전에는 첫 구간의 subtitleTitle이 확장된 꼬리까지 덮어 꼬리 장면과 자막이 어긋났다.
         prev.end = Math.max(prev.end, seg.end);
         prev.duration = Math.round((prev.end - prev.start) * 10) / 10;
         prev.reason = `${prev.reason} + ${seg.reason}`;
+        prev.subtitleTitle = prev.reason;
+        prev.id = `${videoId}-${prev.start.toFixed(1)}-${prev.end.toFixed(1)}`;
       } else {
         mergedSegments.push(seg);
       }

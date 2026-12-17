@@ -100,10 +100,11 @@ const CenterPreviewStageImpl = ({
   const lastSeekIssuedAtRef = useRef(new Map<string, number>());
   const seekFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
-   * 캔버스가 실제로 그려낸 비디오/인트로 프레임을 들고 있는지(프레임 규격별).
-   * seek이 완료되기 전에는 이 마지막 프레임을 유지하고 썸네일로 갈아끼우지 않는다.
+   * 캔버스가 실제로 그려낸 비디오/인트로 프레임을 들고 있는지(프레임 규격+세그먼트별).
+   * seek이 완료되기 전에는 마지막 프레임을 유지하되, 다른 컷의 프레임은 홀드하지 않는다 —
+   * 이전 컷 화면 위에 새 컷의 자막·선택 UI가 겹쳐 영상이랑 자막이 어긋나 보이는 사고를 막는다.
    */
-  const heldFrameRef = useRef<{ frameKey: string } | null>(null);
+  const heldFrameRef = useRef<{ frameKey: string; segmentId?: string | null } | null>(null);
   const previewDebugRef = useRef<boolean | null>(null);
   const lastPreviewDecisionRef = useRef('');
   const errorRetries = useRef(new Map<string, number>());
@@ -168,7 +169,8 @@ const CenterPreviewStageImpl = ({
       try {
         video.currentTime = targetTime;
       } catch {
-        /* 아직 seek 불가 */
+        /* 아직 seek 불가 — 남겨둔 pending이 이후 그리기 판정을 영구히 막지 않도록 지운다 */
+        pendingSeekRef.current.delete(videoId);
         return;
       }
       logPreviewEvent('seek-issued', { videoId, targetTime });
@@ -442,10 +444,12 @@ const CenterPreviewStageImpl = ({
               targetTime: desired,
             });
             if (seekFlushTimerRef.current === null) {
-              const videoId = activeSegment.sourceVideoId;
               seekFlushTimerRef.current = setTimeout(() => {
                 seekFlushTimerRef.current = null;
-                flushDeferredSeek(videoId);
+                // 타이머가 한 영상을 캡처하면 다른 영상의 deferred 시크가 영원히 밀릴 수 있어 전체를 비운다.
+                for (const deferredId of [...deferredSeekRef.current.keys()]) {
+                  flushDeferredSeek(deferredId);
+                }
               }, PREVIEW_SCRUB_SEEK_THROTTLE_MS - elapsed);
             }
           } else {
@@ -543,7 +547,9 @@ const CenterPreviewStageImpl = ({
       const desiredTime = Math.max(0, (seg.start || 0) + local);
       const failed = failedVideoIds.has(seg.sourceVideoId);
       const pending = pendingSeekRef.current.get(seg.sourceVideoId);
-      const hasHeldFrame = heldFrameRef.current?.frameKey === frameKey;
+      // 홀드 허용은 같은 컷을 이미 그려낸 경우에만. 다른 컷의 잔상을 새 컷 위에 남기지 않는다.
+      const hasHeldFrame =
+        heldFrameRef.current?.frameKey === frameKey && heldFrameRef.current?.segmentId === seg.id;
       const canDrawVideo = Boolean(
         video &&
           !failed &&
@@ -579,7 +585,7 @@ const CenterPreviewStageImpl = ({
 
       if (video && canDrawVideo) {
         drawCompositorCoverFrame(ctx, video, source, seg, frame);
-        heldFrameRef.current = { frameKey };
+        heldFrameRef.current = { frameKey, segmentId: seg.id };
         logPreviewDecision('draw-video', {
           segmentId: seg.id,
           sourceVideoId: seg.sourceVideoId,
@@ -601,6 +607,7 @@ const CenterPreviewStageImpl = ({
             failed,
           });
           drawCompositorCoverFrame(ctx, thumbnail, flatSource, flatSegment, frame);
+          heldFrameRef.current = { frameKey, segmentId: seg.id };
         } else if (failedVideoIds.has(seg.sourceVideoId)) {
           logPreviewDecision('codec-fallback', {
             segmentId: seg.id,
@@ -613,6 +620,7 @@ const CenterPreviewStageImpl = ({
           const frameImage = cachedUrl ? getCachedThumbnail(cachedUrl, bumpRedraw) : null;
           if (frameImage) {
             drawCompositorCoverFrame(ctx, frameImage, flatSource, flatSegment, frame);
+            heldFrameRef.current = { frameKey, segmentId: seg.id };
           } else if (!cachedUrl) {
             const local = Math.max(0, Math.min(seg.duration || 0, playhead - activeItem.start));
             const targetTime = Math.max(0, (seg.start || 0) + local);

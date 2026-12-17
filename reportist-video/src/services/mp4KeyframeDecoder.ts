@@ -18,7 +18,7 @@
 // 파싱이나 디코딩이 실패하면 null을 반환합니다. 호출자는 <video> 기반 폴백으로 전환하세요.
 
 export interface DecodedVideoFrame {
-  timeSec: number;   // 요청한 타겟 시간(초)
+  timeSec: number;   // 실제 키프레임의 무비 시간(초). 요청 타겟이 아님 — 라벨과 그림이 어긋나지 않도록 실제 위치를 돌려준다.
   dataUrl: string;   // 회전(tkhd 매트릭스) 적용된 JPEG data URL
   width: number;     // 반환된 이미지 너비(px)
   height: number;    // 반환된 이미지 높이(px)
@@ -785,12 +785,15 @@ export async function decodeKeyframesNearTimes(
   if (keySamples.length === 0) return null;
   keySamples.sort((a, b) => a.ctsSec - b.ctsSec);
 
-  // 요청 순서를 유지하며, 각 요청 시간에 가장 가까운 키프레임 선택
+  // 요청 순서를 유지하며, 각 요청 시간에 가장 가까운 키프레임 선택.
+  // 요청 시간은 무비(movie) 시간이고 샘플 ctsSec는 미디어 시간이라 편집 목록 오프셋을 더해 비교한다.
+  // 이전에는 오프셋을 무시해 iPhone .mov 등에서 모든 키프레임이 오프셋만큼 밀린 채 골라졌다.
+  const presentationOffsetSec = track.presentationOffsetSec || 0;
   const requestToKeyframe = new Map<number, number>(); // requestIndex -> keySamples index
   const uniqueDecodeList: Array<{ pos: number; ctsSec: number }> = [];
   const seen = new Set<number>();
   for (let i = 0; i < timesSec.length; i++) {
-    const target = Number.isFinite(timesSec[i]) ? Math.max(0, timesSec[i]) : 0;
+    const target = (Number.isFinite(timesSec[i]) ? Math.max(0, timesSec[i]) : 0) + presentationOffsetSec;
     let bestPos = 0;
     let bestDiff = Infinity;
     for (let k = 0; k < keySamples.length; k++) {
@@ -961,17 +964,22 @@ export async function decodeKeyframesNearTimes(
   }
   if (!decodedAny) return null;
 
-  // 요청 순서대로 결과 구성 (이미 JPEG로 그려져 있으므로 다시 그리거나 닫을 필요가 없다)
+  // 요청 순서대로 결과 구성 (이미 JPEG로 그려져 있으므로 다시 그리거나 닫을 필요가 없다).
+  // 라벨은 요청 타겟이 아니라 실제 키프레임 무비 시간으로 돌려준다 — 이전에는 GOP 간격만큼
+  // 그림과 라벨이 어긋난 채 AI에 전달돼 AI가 고른 구간과 자막이 실제 장면과 어긋났다.
+  // 같은 키프레임에 매핑된 요청은 한 번만 내보내 같은 그림이 다른 시각으로 중복 라벨링되지 않게 한다.
   const results: DecodedVideoFrame[] = [];
+  const emittedPos = new Set<number>();
   for (let i = 0; i < timesSec.length; i++) {
     const keyPos = requestToKeyframe.get(i);
-    if (keyPos === undefined) continue;
+    if (keyPos === undefined || emittedPos.has(keyPos)) continue;
     const sample = keySamples[keyPos];
     const tsMicros = Math.round(sample.ctsSec * 1_000_000);
     const drawn = drawnFrames.get(tsMicros);
     if (!drawn) continue;
+    emittedPos.add(keyPos);
     results.push({
-      timeSec: Number.isFinite(timesSec[i]) ? timesSec[i] : sample.ctsSec,
+      timeSec: Math.max(0, Math.round((sample.ctsSec - presentationOffsetSec) * 1000) / 1000),
       dataUrl: drawn.dataUrl,
       width: drawn.width,
       height: drawn.height,

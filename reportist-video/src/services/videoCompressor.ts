@@ -350,37 +350,54 @@ async function extractFramesWithVideoElement(
         for (let i = 0; i < timestamps.length; i++) {
           const ts = timestamps[i];
 
-          // 지정 타임스탬프로 초고속 Seek
-          await new Promise<void>((seekResolve) => {
-            let timeoutId: ReturnType<typeof setTimeout> | null = null;
+          // 지정 타임스탬프로 Seek. seeked 없이 타임아웃되면 이전 프레임이 그대로 남는데,
+          // 예전에는 타임아웃을 성공으로 간주해 옛 그림에 새 타임스탬프 라벨을 붙였다.
+          // 지금은 seeked로 확정될 때만 프레임을 채택하고, 재시도해도 안 되면 해당 샘플을 건너뛴다.
+          const targetTime = Math.min(
+            Math.max(0, Number.isFinite(ts) ? ts : 0),
+            Math.max(0, duration - 0.05)
+          );
+          let frameReady = false;
+          for (let attempt = 0; attempt < 2 && !frameReady; attempt++) {
+            frameReady = await new Promise<boolean>((seekResolve) => {
+              let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-            const onSeeked = () => {
-              if (timeoutId) clearTimeout(timeoutId);
-              video.removeEventListener('seeked', onSeeked);
-              seekResolve();
-            };
+              const onSeeked = () => {
+                if (timeoutId) clearTimeout(timeoutId);
+                video.removeEventListener('seeked', onSeeked);
+                seekResolve(true);
+              };
 
-            // 타임아웃 안전장치 (1000ms)
-            timeoutId = setTimeout(() => {
-              video.removeEventListener('seeked', onSeeked);
-              seekResolve();
-            }, 1000);
+              // 타임아웃 안전장치 (2500ms) — 확정 실패로 보고 재시도/건너뛰기로 넘긴다.
+              timeoutId = setTimeout(() => {
+                video.removeEventListener('seeked', onSeeked);
+                seekResolve(false);
+              }, 2500);
 
-            video.addEventListener('seeked', onSeeked);
+              video.addEventListener('seeked', onSeeked);
 
-            const safeTs = Number.isFinite(ts) ? ts : 0;
-            const targetTime = Math.min(Math.max(0, safeTs), Math.max(0, duration - 0.05));
-            if (Number.isFinite(targetTime)) {
               try {
-                video.currentTime = targetTime;
+                // 재시도 때는 미세하게 어긋난 위치로 다시 시크한다. 같은 값 재설정은 seeked가
+                // 다시 발화하지 않아 확정 없이 타임아웃될 수 있다 (0.05초 차이는 라벨 오차로 무시 가능).
+                const seekTime =
+                  attempt === 0
+                    ? targetTime
+                    : Math.min(targetTime + 0.05, Math.max(0, duration - 0.05));
+                video.currentTime = seekTime;
               } catch (e) {
                 console.warn('[videoCompressor] currentTime 설정 오류 방어:', e);
-                seekResolve();
+                if (timeoutId) clearTimeout(timeoutId);
+                video.removeEventListener('seeked', onSeeked);
+                seekResolve(false);
               }
-            } else {
-              seekResolve();
+            });
+          }
+          if (!frameReady) {
+            if (onProgress) {
+              onProgress(Math.round(((i + 1) / timestamps.length) * 100));
             }
-          });
+            continue;
+          }
 
           // 캔버스에 프레임 그리기 (스탭 3에서 지정한 사용자 회전 반영)
           const normRot = ((rotation % 360) + 360) % 360;

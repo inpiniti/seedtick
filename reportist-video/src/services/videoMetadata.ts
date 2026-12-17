@@ -537,9 +537,12 @@ export function calculateSegmentTimestamp(
         return parsed.date.getTime() + startOffsetMs;
       }
       // 날짜만 있고 시간 정보가 없는 경우:
-      // 소스 비디오의 recordedTimestamp가 있다면 그 비디오의 '시분초'를 유지하고 날짜만 변경
-      if (vItem?.recordedTimestamp) {
-        const origDate = new Date(vItem.recordedTimestamp + startOffsetMs);
+      // 소스 비디오의 촬영 시각이 있으면 그 '시분초'를 유지하고 날짜만 변경한다.
+      // recordedTimestamp가 없는 영상은 파일 수정시각을 쓰지 않으면 자정이 기준이 돼
+      // 다른 영상의 컷과 start 초 기준으로 뒤섞여 정렬된다.
+      const sourceTimeBase = vItem?.recordedTimestamp || vItem?.file?.lastModified;
+      if (sourceTimeBase) {
+        const origDate = new Date(sourceTimeBase + startOffsetMs);
         const combined = new Date(
           parsed.date.getFullYear(),
           parsed.date.getMonth(),
