@@ -17,6 +17,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-video/` | Vite, React 19, TS | `npm run typecheck` |
 | `reportist-ai-stock/` | Vite, React 19, TS | `npm run typecheck && npm run build` |
 | `timing-drill/` | Vite, React 19, TS | `npm run typecheck && npm run build` |
+| `hype-archive/` | Vite, React 19, TS (유튜브 하이프 일별 스냅샷, 수집은 api-gateway 잡) | `npm run typecheck && npm run build` |
 | `toss-broker/` | Bun, Elysia, TS, Biome (로컬 PC 전용·비배포) | `bun run typecheck && bun test` (+ `bun run lint`) |
 | `promo-penguincut/` | HyperFrames | Read `promo-penguincut/AGENTS.md`; run `npm run check` |
 
