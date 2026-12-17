@@ -149,6 +149,20 @@ describe('Gateway UI route', () => {
     );
     expect(sheetListFn).toContain('renderModelTypeTabs(list);');
     expect(sheetListFn).toContain('modelOutputType(m) !== typeFilter');
+    // AA 지능 지표는 선택박스 옵션·닫힌 라벨·모바일 시트 목록에 함께 표시한다.
+    expect(html).toContain('function intelligenceLabel(m)');
+    expect(html).toContain("' · AA ' + (Math.round(m.intelligenceIndex * 10) / 10)");
+    const renderModelsFn = html.slice(
+      html.indexOf('function renderModels()'),
+      html.indexOf('function syncModelPickerLabel()')
+    );
+    expect(renderModelsFn).toContain('intelligenceLabel(m)');
+    const pickerLabelFn = html.slice(
+      html.indexOf('function syncModelPickerLabel()'),
+      html.indexOf('function pickModel(')
+    );
+    expect(pickerLabelFn).toContain('intelligenceLabel(m)');
+    expect(sheetListFn).toContain('intelligenceLabel(m)');
     // 모델 선택 시트는 검색창에 자동 포커스하지 않는다. 모바일에서 키보드가 딸려 올라와
     // 목록이 가려지므로, 검색이 필요할 때만 사용자가 직접 입력창을 탭해 포커스한다.
     const openSheetFn = html.slice(

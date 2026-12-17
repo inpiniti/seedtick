@@ -1757,6 +1757,12 @@ function modalityLabel(kind) {
   return { text: '텍스트', image: '이미지', audio: '오디오', speech: '음성', transcription: '전사', video: '영상', file: '파일' }[kind] || kind;
 }
 
+function intelligenceLabel(m) {
+  return m && m.intelligenceIndex != null
+    ? ' · AA ' + (Math.round(m.intelligenceIndex * 10) / 10)
+    : '';
+}
+
 function renderModels() {
   var select = el('modelSelect');
   var key = state.selectedKey;
@@ -1769,7 +1775,7 @@ function renderModels() {
   } else {
     list.forEach(function (m) {
       var out = (m.outputModalities && m.outputModalities[0]) || 'text';
-      html += '<option value="' + esc(m.id) + '">' + esc(m.name || m.id) + ' · ' + modalityLabel(out) + ' 출력</option>';
+      html += '<option value="' + esc(m.id) + '">' + esc(m.name || m.id) + intelligenceLabel(m) + ' · ' + modalityLabel(out) + ' 출력</option>';
     });
   }
   select.innerHTML = html;
@@ -1792,7 +1798,7 @@ function syncModelPickerLabel() {
   else if (!m) label.textContent = '선택할 수 있는 모델이 없어요';
   else {
     var out = (m.outputModalities && m.outputModalities[0]) || 'text';
-    label.textContent = (m.name || m.id) + ' · ' + modalityLabel(out) + ' 출력';
+    label.textContent = (m.name || m.id) + intelligenceLabel(m) + ' · ' + modalityLabel(out) + ' 출력';
   }
 }
 
@@ -1898,6 +1904,7 @@ function renderModelSheetList(query) {
         esc(m.id) +
         '"><span class="nm">' +
         esc(m.name || m.id) +
+        intelligenceLabel(m) +
         ' · ' +
         modalityLabel(out) +
         ' 출력</span></button>'
