@@ -11,8 +11,6 @@ const testEnv: ApiGatewayEnv = {
   apiGatewaySecret: 'test-secret',
   upstreamGatewayUrl: 'http://gateway.test',
   upstreamGatewaySecret: 'upstream-secret',
-  orcarouterUrl: 'http://orca.test',
-  orcarouterApiKey: 'orca-key',
   supabaseUrl: 'http://supabase.test',
   supabaseKey: 'env-service-key',
   hypeSupabaseUrl: 'http://hype.test',

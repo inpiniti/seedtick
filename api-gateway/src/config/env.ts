@@ -9,10 +9,6 @@ export interface ApiGatewayEnv {
   upstreamGatewayUrl: string;
   /** 업스트림 게이트웨이 시크릿 (REPORTIST_AI_GATEWAY_SECRET, 폴백 GATEWAY_SECRET) */
   upstreamGatewaySecret: string;
-  /** OrcaRouter 루트 URL (/v1 미포함, 기본값 https://www.orcarouter.ai/api) */
-  orcarouterUrl: string;
-  /** OrcaRouter API 키 (ORCAROUTER_API_KEY). 없으면 orcarouter 잡 실행이 차단된다 */
-  orcarouterApiKey: string;
   /** supabase.crud 잡 기본값 (잡 입력 url/key가 없을 때 사용) */
   supabaseUrl: string;
   supabaseKey: string;
@@ -36,7 +32,6 @@ export function hypeSupabaseConfig(env: ApiGatewayEnv): { url: string; key: stri
 }
 
 export const DEFAULT_UPSTREAM_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
-export const DEFAULT_ORCAROUTER_URL = 'https://www.orcarouter.ai/api';
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): ApiGatewayEnv {
   const parsedPort = source.PORT ? Number.parseInt(source.PORT, 10) : 7860;
@@ -50,8 +45,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       source.REPORTIST_AI_GATEWAY_URL?.trim().replace(/\/+$/, '') || DEFAULT_UPSTREAM_GATEWAY_URL,
     upstreamGatewaySecret:
       source.REPORTIST_AI_GATEWAY_SECRET?.trim() || source.GATEWAY_SECRET?.trim() || '',
-    orcarouterUrl: source.ORCAROUTER_URL?.trim().replace(/\/+$/, '') || DEFAULT_ORCAROUTER_URL,
-    orcarouterApiKey: source.ORCAROUTER_API_KEY?.trim() ?? '',
     supabaseUrl: source.SUPABASE_URL?.trim().replace(/\/+$/, '') ?? '',
     supabaseKey: source.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '',
     hypeSupabaseUrl: source.HYPE_SUPABASE_URL?.trim().replace(/\/+$/, '') || undefined,

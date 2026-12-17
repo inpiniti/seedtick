@@ -9,8 +9,6 @@
 export interface GatewayModel {
   id: string;
   name: string;
-  /** 업스트림 제공사 식별자 (reportist|orcarouter). 서버가 응답에 스탬프한다. */
-  provider?: string;
   providerName?: string;
   modality?: string;
   inputModalities: string[];
@@ -65,37 +63,24 @@ function modalitiesFromModalityString(modality: string | undefined): {
   return { inputs: parseModalitySide(left), outputs: parseModalitySide(right) };
 }
 
-export function normalizeGatewayModel(
-  raw: unknown,
-  provider?: string
-): GatewayModel | undefined {
+export function normalizeGatewayModel(raw: unknown): GatewayModel | undefined {
   if (!isRecord(raw)) return undefined;
   const id = str(raw, 'id');
   if (!id) return undefined;
 
-  // OrcaRouter/OpenRouter 원본은 모달리티·지원 파라미터가 중첩/snake_case로 온다.
-  const architecture = isRecord(raw.architecture) ? raw.architecture : undefined;
-  const modality = str(raw, 'modality') ?? (architecture ? str(architecture, 'modality') : undefined);
+  const modality = str(raw, 'modality');
   const fromModality = modalitiesFromModalityString(modality);
   const inputModalities =
     strArray(raw.inputModalities) ??
-    (architecture
-      ? (strArray(architecture.input_modalities) ?? strArray(architecture.inputModalities))
-      : undefined) ??
     (fromModality.inputs.length > 0 ? fromModality.inputs : ['text']);
   const outputModalities =
     strArray(raw.outputModalities) ??
-    (architecture
-      ? (strArray(architecture.output_modalities) ?? strArray(architecture.outputModalities))
-      : undefined) ??
     (fromModality.outputs.length > 0 ? fromModality.outputs : ['text']);
 
-  const supportedParameters =
-    strArray(raw.supportedParameters) ?? strArray(raw.supported_parameters);
+  const supportedParameters = strArray(raw.supportedParameters);
   const supportedEfforts = strArray(raw.supportedEfforts);
   // 빈 배열도 "지원 파라미터 없음"이라는 정보이므로 도구는 지원하지 않는 것으로 본다.
-  const hasSupportedParameters =
-    Array.isArray(raw.supportedParameters) || Array.isArray(raw.supported_parameters);
+  const hasSupportedParameters = Array.isArray(raw.supportedParameters);
   const supportsTools =
     bool(raw, 'supportsTools') ??
     (hasSupportedParameters ? supportedParameters?.includes('tools') === true : undefined);
@@ -108,22 +93,10 @@ export function normalizeGatewayModel(
           supportedParameters.includes('reasoning_effort')
         : undefined);
 
-  const contextLength =
-    typeof raw.contextLength === 'number'
-      ? raw.contextLength
-      : typeof raw.context_length === 'number'
-        ? raw.context_length
-        : undefined;
-
   return {
     id,
     name: str(raw, 'name') ?? id,
-    ...(provider ? { provider } : {}),
-    ...(str(raw, 'providerName')
-      ? { providerName: str(raw, 'providerName') }
-      : provider === 'orcarouter'
-        ? { providerName: 'OrcaRouter' }
-        : {}),
+    ...(str(raw, 'providerName') ? { providerName: str(raw, 'providerName') } : {}),
     ...(modality ? { modality } : {}),
     inputModalities,
     outputModalities,
@@ -158,16 +131,16 @@ export function normalizeGatewayModel(
       ? { reasoningToggle: bool(raw, 'reasoningToggle') }
       : {}),
     ...(supportedParameters ? { supportedParameters } : {}),
-    ...(contextLength !== undefined ? { contextLength } : {}),
+    ...(typeof raw.contextLength === 'number' ? { contextLength: raw.contextLength } : {}),
   };
 }
 
 /** `{ data: [...] }` 또는 배열 형태의 업스트림 응답에서 정규화된 모델 목록을 만든다. */
-export function normalizeGatewayModels(raw: unknown, provider?: string): GatewayModel[] {
+export function normalizeGatewayModels(raw: unknown): GatewayModel[] {
   const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.data) ? raw.data : [];
   const models: GatewayModel[] = [];
   for (const item of list) {
-    const model = normalizeGatewayModel(item, provider);
+    const model = normalizeGatewayModel(item);
     if (model) models.push(model);
   }
   return models;

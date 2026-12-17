@@ -8,9 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  configProvider,
   effortLabel,
-  findModel,
   matchesInputType,
   modalityLabel,
   modelEfforts,
@@ -70,8 +68,6 @@ const NODE_SELECT_CLASS =
   'flex h-8 w-full rounded-md border border-input bg-transparent px-2 py-1 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50';
 
 const FIELD_HELP: Record<string, string> = {
-  provider:
-    '호출할 제공사예요. OrcaRouter를 고르면 그쪽 모델 목록에서 골라요. 바꾸면 선택한 모델이 초기화돼요.',
   model: '유형을 먼저 고르고 모델을 검색해 골라요. 비워 두면 게이트웨이가 자동 선택해요.',
   tools:
     '모델이 직접 호출할 수 있는 함수 정의예요. 도구 호출을 지원하는 모델에서만 쓸 수 있어요.',
@@ -144,11 +140,7 @@ function ModelField({
   const [typeFilter, setTypeFilter] = useState<ModelInputTypeFilter>('all');
   const currentId = typeof config.model === 'string' ? config.model : undefined;
 
-  const provider = configProvider(config);
-  const jobModels = useMemo(
-    () => modelsForJob(jobId, models, provider),
-    [jobId, models, provider]
-  );
+  const jobModels = useMemo(() => modelsForJob(jobId, models), [jobId, models]);
   const typeOptions = useMemo(() => modelInputTypeOptions(jobModels), [jobModels]);
   const filtered = useMemo(
     () => jobModels.filter((model) => matchesInputType(model, typeFilter)),
@@ -158,7 +150,7 @@ function ModelField({
   // 선택한 모델(목록에 없어도 표시되게 가짜 항목을 만들어 보여준다)
   const selected = useMemo<GatewayModel | null>(() => {
     if (!currentId) return null;
-    const found = findModel(models, currentId, provider);
+    const found = models.find((model) => model.id === currentId);
     if (found) return found;
     return {
       id: currentId,
@@ -166,7 +158,7 @@ function ModelField({
       inputModalities: ['text'],
       outputModalities: ['text'],
     };
-  }, [models, currentId, provider]);
+  }, [models, currentId]);
 
   const items = useMemo(() => {
     if (!selected || filtered.some((model) => model.id === selected.id)) return filtered;
@@ -350,7 +342,7 @@ export function JobConfigForm({
 
   const currentModelId = typeof config.model === 'string' ? config.model : undefined;
   const selectedModel = currentModelId
-    ? findModel(models, currentModelId, configProvider(config))
+    ? models.find((model) => model.id === currentModelId)
     : undefined;
   const supportsTools = modelSupportsTools(selectedModel);
   const modelInputs = selectedModel ? modelInputModalities(selectedModel) : undefined;
@@ -358,7 +350,7 @@ export function JobConfigForm({
   // 저장된 설정에 모델이 못 받는 값이 남아 있으면 한 번 정리해 비활성화 상태와 맞춘다.
   useEffect(() => {
     if (!currentModelId) return;
-    const model = findModel(models, currentModelId, configProvider(config));
+    const model = models.find((m) => m.id === currentModelId);
     if (!model) return;
     const patch = patchForModelChange(config, model);
     if (Object.keys(patch).length > 0) onPatch(patch);
@@ -491,35 +483,6 @@ export function JobConfigForm({
             aria-label={name}
           />
         </div>
-      );
-    } else if (name === 'provider' && Array.isArray(prop.enum)) {
-      const uid = `${name}-${variant}`;
-      control = (
-        <RadioGroup
-          value={configProvider(config)}
-          onValueChange={(next) =>
-            onPatch({
-              provider: next === 'reportist' ? undefined : next,
-              model: undefined,
-              tools: undefined,
-              toolChoice: undefined,
-            })
-          }
-          className="grid-cols-2 gap-1.5"
-          aria-label={name}
-        >
-          {prop.enum.map((option) => {
-            const itemId = `${uid}-${option}`;
-            return (
-              <div key={option} className="flex items-center gap-2">
-                <RadioGroupItem id={itemId} value={option} />
-                <Label htmlFor={itemId} className="cursor-pointer text-xs font-normal">
-                  {option === 'orcarouter' ? 'OrcaRouter' : 'Reportist 게이트웨이'}
-                </Label>
-              </div>
-            );
-          })}
-        </RadioGroup>
       );
     } else if (name === 'dataCollection' && Array.isArray(prop.enum)) {
       const uid = `${name}-${variant}`;

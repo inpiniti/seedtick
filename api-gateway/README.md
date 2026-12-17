@@ -35,7 +35,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | GET | `/` | React Flow 잡 에디터 UI (빌드 없을 때 JSON 요약 폴백) |
 | GET | `/health` | 상태 확인 (공개) |
 | GET | `/jobs` | 잡 카탈로그 (공개, 시크릿 미포함) |
-| GET | `/models` | 게이트웨이 모델 목록 프록시 (공개, 에디터 모델 선택기용). `?provider=reportist\|orcarouter\|all` (기본 `reportist`) |
+| GET | `/models` | 게이트웨이 모델 목록 프록시 (공개, 에디터 모델 선택기용) |
 | GET | `/jobs/:jobId` | 잡 1개 상세 스키마 |
 | POST | `/jobs/:jobId/execute` | 잡 실행 `{ "input": { ... } }` |
 | POST | `/jobs/execute` | 잡 실행 `{ "jobId": "...", "input": { ... } }` |
@@ -68,12 +68,6 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | GET | `/hype/snapshot?date=YYYY-MM-DD` | 날짜 스냅샷(`boards`) + 전일 순위 맵(`previousRanks`). 없으면 404, DB 미설정이면 503 |
 
 입력 필드는 camelCase가 기본이고 snake_case 별칭(`max_tokens`, `reasoning_effort` 등)도 받습니다.
-
-모든 `llm.*` 잡은 `provider` 입력으로 업스트림 제공사를 고를 수 있습니다.
-`reportist`(기본, 비워 두면 이 값)는 Reportist AI Gateway를, `orcarouter`는 OrcaRouter
-(`https://www.orcarouter.ai/api/v1`, OpenRouter 호환)를 호출하며 나머지 입력·출력 규약은 동일합니다.
-OrcaRouter는 `ORCAROUTER_API_KEY`가 설정돼 있어야 실행할 수 있고(없으면 503 `CONFIG_MISSING`),
-모델 목록은 `GET /models?provider=orcarouter` 또는 `llm.models` 잡에 `provider: "orcarouter"`로 조회합니다.
 
 ### 출력 규약
 
@@ -124,7 +118,7 @@ curl -s -X POST https://<api-gateway>/jobs/supabase.crud/execute \
 
 `.env.example` 참고. HF Spaces Secrets에 `API_GATEWAY_SECRET`,
 `REPORTIST_AI_GATEWAY_SECRET`(또는 `GATEWAY_SECRET`), 필요 시 `SUPABASE_URL`,
-`SUPABASE_SERVICE_ROLE_KEY`, OrcaRouter용 `ORCAROUTER_API_KEY`를 설정합니다.
+`SUPABASE_SERVICE_ROLE_KEY`를 설정합니다.
 
 ## 개발 / 검증
 

@@ -8,7 +8,6 @@ export function createHealthRoute(env: ApiGatewayEnv, registry: JobRegistry) {
     service: 'api-gateway',
     jobs: registry.size,
     upstreamConfigured: Boolean(env.upstreamGatewaySecret),
-    orcarouterConfigured: Boolean(env.orcarouterApiKey),
     supabaseConfigured: Boolean(env.supabaseUrl && env.supabaseKey),
     hypeSupabaseConfigured: (() => {
       const config = hypeSupabaseConfig(env);

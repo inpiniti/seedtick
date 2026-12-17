@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  configProvider,
-  findModel,
   matchesInputType,
   modelEfforts,
   modelInputTypeOptions,
@@ -89,48 +87,6 @@ describe('modelsForJob and input type filter', () => {
     expect(matchesInputType(textOnly, 'text')).toBe(true);
     expect(matchesInputType(vision, 'text')).toBe(false);
     expect(matchesInputType(vision, 'image')).toBe(true);
-  });
-});
-
-describe('provider-aware model lookup', () => {
-  const reportistText = model({ id: 'shared/model', provider: 'reportist' });
-  const orcaText = model({
-    id: 'shared/model',
-    provider: 'orcarouter',
-    providerName: 'OrcaRouter',
-    supportsTools: false,
-  });
-  const orcaOnly = model({ id: 'orca/only', provider: 'orcarouter' });
-  const merged = [reportistText, orcaText, orcaOnly];
-
-  test('configProvider defaults to reportist and only accepts orcarouter', () => {
-    expect(configProvider({})).toBe('reportist');
-    expect(configProvider({ provider: 'orcarouter' })).toBe('orcarouter');
-    expect(configProvider({ provider: 'bogus' })).toBe('reportist');
-    expect(configProvider(undefined)).toBe('reportist');
-  });
-
-  test('modelsForJob filters to the selected provider', () => {
-    expect(modelsForJob('llm.chatCompletions', merged, 'orcarouter').map((m) => m.id)).toEqual([
-      'shared/model',
-      'orca/only',
-    ]);
-    expect(modelsForJob('llm.chatCompletions', merged, 'reportist').map((m) => m.id)).toEqual([
-      'shared/model',
-    ]);
-    // 제공사 미지정(기존 호출)은 필터링하지 않는다
-    expect(modelsForJob('llm.chatCompletions', merged).map((m) => m.id)).toEqual([
-      'shared/model',
-      'shared/model',
-      'orca/only',
-    ]);
-  });
-
-  test('findModel prefers the matching provider for duplicate ids', () => {
-    expect(findModel(merged, 'shared/model', 'orcarouter')?.provider).toBe('orcarouter');
-    expect(findModel(merged, 'shared/model', 'reportist')?.provider).toBe('reportist');
-    expect(findModel(merged, 'shared/model')?.provider).toBe('reportist');
-    expect(findModel(merged, 'missing', 'orcarouter')).toBeUndefined();
   });
 });
 

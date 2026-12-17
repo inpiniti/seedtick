@@ -1,4 +1,4 @@
-import { configProvider, findModel, stripUnsupportedFields } from './modelLogic';
+import { stripUnsupportedFields } from './modelLogic';
 import type {
   GatewayModel,
   GraphEdge,
@@ -143,7 +143,7 @@ function buildNodeInput(
   // 선택한 모델이 지원하지 않는 필드(도구/이미지/노력도)는 실행 입력에서 제외한다.
   if (node.kind === 'job' && ctx.models && ctx.models.length > 0) {
     const modelId = typeof input.model === 'string' ? input.model : undefined;
-    const model = modelId ? findModel(ctx.models, modelId, configProvider(input)) : undefined;
+    const model = modelId ? ctx.models.find((m) => m.id === modelId) : undefined;
     return stripUnsupportedFields(input, model);
   }
   return input;
