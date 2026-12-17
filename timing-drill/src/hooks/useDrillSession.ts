@@ -77,6 +77,11 @@ const FALLBACK_BENCHMARKS: Record<ChallengeYears, BenchmarkInfo> = {
 
 const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요.";
 
+// AI 플레이 중 라운드가 공개된 뒤 다음 라운드로 자동 전환하기까지의 대기 시간.
+// 즉시(0ms) 전환하되 타이머를 한 번 거치게 해 정산 이펙트(누적 일수·기록 반영)가
+// 먼저 커밋된 뒤 시작 요청이 나가도록 한다.
+const AI_AUTO_NEXT_MS = 0;
+
 export function signedPct(value: number): string {
   return formatSignedPct(value);
 }
@@ -283,6 +288,8 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const [capitalDelta, setCapitalDelta] = useState<{ id: number; amount: number } | null>(null);
 
   const settledRoundsRef = useRef<Set<string>>(new Set());
+  // AI 자동 다음 라운드가 이미 예약된 라운드. 타이머 중복 실행을 막는다.
+  const autoNextRoundsRef = useRef<Set<string>>(new Set());
   const decisionSeqRef = useRef(0);
   const recordingRef = useRef<Set<string>>(new Set());
   const awayPauseRef = useRef(false);
@@ -443,6 +450,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     try {
       const session = await startGame(selectedYears, selectedMode, await getClientId());
       settledRoundsRef.current.clear();
+      autoNextRoundsRef.current.clear();
       recordingRef.current.clear();
       setHistory([]);
       setRecord(null);
@@ -1017,6 +1025,28 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const benchmark = benchmarkOf(years);
   const totalReturnPct = ((capitalKrw - INITIAL_CAPITAL_KRW) / INITIAL_CAPITAL_KRW) * 100;
   const gameOver = cumulativeDays >= totalTargetDays;
+
+  // AI에게 맡긴 상태에서는 결과 화면에서 멈추지 않고 다음 라운드로 자동 전환한다.
+  // 챌린지가 끝난(gameOver) 라운드는 최종 결과 화면을 보여주기 위해 자동 전환하지 않는다.
+  // 수동으로 먼저 "다음 라운드"를 누르면 phase가 바뀌어 타이머가 정리되므로 중복 시작이 없다.
+  useEffect(() => {
+    if (!aiEnabled || phase !== "revealed" || !result || !round) return;
+    if (recovery !== null || activePage !== "game") return;
+    // 대기 없이 바로 전환하므로, 누적 일수 상태가 정산 이펙트보다 늦게 갱신돼도
+    // 서버 세션값으로 챌린지 완료 여부를 먼저 판단해 마지막 라운드 뒤에는 멈춘다.
+    const doneDays = view?.game?.cumulative_days ?? cumulativeDays;
+    const doneTarget = view?.game?.target_days ?? totalTargetDays;
+    if (doneDays >= doneTarget) return;
+    const roundId = round.round_id;
+    if (autoNextRoundsRef.current.has(roundId)) return;
+    const timer = window.setTimeout(() => {
+      if (autoNextRoundsRef.current.has(roundId)) return;
+      autoNextRoundsRef.current.add(roundId);
+      void startRound();
+    }, AI_AUTO_NEXT_MS);
+    return () => window.clearTimeout(timer);
+  }, [aiEnabled, phase, result, round, view?.game, cumulativeDays, totalTargetDays, recovery, activePage, startRound]);
+
   const gameId = gameSession?.game_id ?? null;
   const gameHistory = useMemo(
     () => (gameId ? history.filter((row) => row.gameId === gameId) : history),
