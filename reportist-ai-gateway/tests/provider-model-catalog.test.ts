@@ -315,6 +315,19 @@ describe('ProviderModelCatalog - OrcaRouter', () => {
       supported_parameters: ['tools'],
     },
     {
+      // 토큰 가격은 0이지만 건당 요금(pricing.request)이 있는 이미지 모델은 유료다.
+      id: 'google/gemini-3-pro-image-preview',
+      name: 'Google: Nano Banana Pro (Gemini 3 Pro Image Preview)',
+      context_length: 65536,
+      architecture: {
+        modality: 'text->image',
+        input_modalities: ['text'],
+        output_modalities: ['image', 'text'],
+      },
+      pricing: { prompt: '0', completion: '0', request: '0.240000' },
+      supported_parameters: [],
+    },
+    {
       id: 'some/image-gen',
       name: 'Some: Image Gen',
       context_length: null,

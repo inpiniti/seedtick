@@ -18,7 +18,8 @@
 //   실제 키로 호출해 검증된 모델만 allowlist로 노출한다.
 // - OrcaRouter: OpenRouter 호환 공개 목록(www.orcarouter.ai/api/v1/models)을 조회하되
 //   Kilo와 같은 기준(pricing이 0인 무료 모델)으로 추린다. 유료 모델은 키 잔액이
-//   있어도 목록에서 제외해 테스트 클릭만으로 과금이 나지 않게 한다.
+//   있어도 목록에서 제외해 테스트 클릭만으로 과금이 나지 않게 한다. 이미지 모델은
+//   토큰 가격이 0이어도 건당 요금(pricing.request)이 붙어 있어 함께 본다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import { modelService } from './ModelService.ts';
@@ -273,10 +274,12 @@ export class ProviderModelCatalog {
         if (!id) continue;
         const pricing = asRecord(m.pricing);
         // Kilo와 같은 기준: 무료(pricing 0) 모델만 노출한다. 유료 모델은 테스트
-        // 클릭만으로 과금될 수 있어 목록에서 제외한다.
+        // 클릭만으로 과금될 수 있어 목록에서 제외한다. 이미지 모델(Nano Banana 등)은
+        // 토큰 가격이 0이어도 건당 요금 pricing.request가 붙어 있어 함께 확인한다.
         const isFree =
           Number(pricing.prompt ?? Number.NaN) === 0 &&
-          Number(pricing.completion ?? Number.NaN) === 0;
+          Number(pricing.completion ?? Number.NaN) === 0 &&
+          Number(pricing.request ?? 0) === 0;
         if (!isFree) continue;
         const arch = asRecord(m.architecture);
         const inputs = dedupe(
