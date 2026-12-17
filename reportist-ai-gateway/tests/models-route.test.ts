@@ -154,7 +154,7 @@ describe('ModelService & Models Route', () => {
         supported_parameters: [],
       },
       {
-        // -1 센티널 라우터 중 orcarouter/free만 포함한다.
+        // -1 센티널 라우터는 요금이 라우팅 시점에 결정돼 전부 제외한다.
         id: 'orcarouter/fusion',
         name: 'orcarouter/fusion',
         created: 0,
@@ -207,20 +207,21 @@ describe('ModelService & Models Route', () => {
     const models = await modelService.getFreeModels({ forceRefresh: true });
     const ids = models.map((model) => model.id);
     expect(ids).toContain('z-ai/glm-5.3-flash-free');
-    expect(ids).toContain('orcarouter/free');
+    expect(ids).not.toContain('orcarouter/free');
     expect(ids).not.toContain('google/gemini-3-pro-image-preview');
     expect(ids).not.toContain('orcarouter/fusion');
-    expect(modelService.isOrcaRouterFreeModel('orcarouter/free')).toBe(true);
+    expect(modelService.isOrcaRouterFreeModel('orcarouter/free')).toBe(false);
+    expect(modelService.isOrcaRouterFreeModel('z-ai/glm-5.3-flash-free')).toBe(true);
 
     // OrcaRouter 전용 모델은 타 제공사 슬롯 404로 카탈로그에서 전역 제외되지 않는다.
-    modelService.markModelUnavailable('orcarouter/free');
-    expect(modelService.isModelUnavailable('orcarouter/free')).toBe(false);
+    modelService.markModelUnavailable('z-ai/glm-5.3-flash-free');
+    expect(modelService.isModelUnavailable('z-ai/glm-5.3-flash-free')).toBe(false);
     const after = await modelService.getFreeModels();
-    expect(after.map((model) => model.id)).toContain('orcarouter/free');
+    expect(after.map((model) => model.id)).toContain('z-ai/glm-5.3-flash-free');
 
     // 자동 선택 후보에서는 OrcaRouter 무료 모델을 뽑지 않는다 (명시 선택 전용).
     const best = await modelService.selectBestModel({ outputModality: 'text' });
-    expect(['z-ai/glm-5.3-flash-free', 'orcarouter/free']).not.toContain(best?.id);
+    expect(['z-ai/glm-5.3-flash-free']).not.toContain(best?.id);
   });
 
   it('GET /v1/models should return 200 and json with free models', async () => {

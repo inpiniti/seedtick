@@ -625,12 +625,11 @@ function buildOpenCodeLiveModels(now: number, rows: unknown[]): FreeModelMeta[] 
  * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
  * 토큰 가격(prompt/completion)뿐 아니라 건당 요금(request)도 0이어야 무료다 —
  * Nano Banana 같은 이미지 모델은 토큰이 0이어도 건당 요금이 붙는다.
- * 라우팅형 모델은 pricing이 -1 센티널(요금이 라우팅 시점 결정)인데, 그중
- * 카탈로그에서 무료 라우터로 배지된 orcarouter/free만 예외로 포함한다.
- * fusion/pod 등 나머지 -1 그룹은 유료 라우팅 모델이 섞여 있어 제외한다.
+ * 라우팅형 모델은 pricing이 -1 센티널(요금이 라우팅 시점 결정)이라 전부 제외한다 —
+ * fusion/pod 등 유료 라우팅 모델이 섞여 있고, 과거 예외로 뒀던 orcarouter/free도
+ * 무료 allowance 소진 시 402로 실패해 무료 목록에서 제거했다.
  */
-export function isFreeOrcaRouterModel(id: string, pricing: Record<string, unknown>): boolean {
-  if (id === 'orcarouter/free') return true;
+export function isFreeOrcaRouterModel(_id: string, pricing: Record<string, unknown>): boolean {
   return (
     Number(pricing.prompt ?? Number.NaN) === 0 &&
     Number(pricing.completion ?? Number.NaN) === 0 &&

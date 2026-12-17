@@ -341,7 +341,7 @@ describe('ProviderModelCatalog - OrcaRouter', () => {
       supported_parameters: [],
     },
     {
-      // 예외: 카탈로그에서 무료 라우터로 배지된 orcarouter/free만 포함한다.
+      // -1 센티널이라 무료가 보장되지 않아 제외한다 (allowance 소진 시 402).
       id: 'orcarouter/free',
       name: 'orcarouter/free',
       context_length: null,
@@ -376,11 +376,7 @@ describe('ProviderModelCatalog - OrcaRouter', () => {
         })) as unknown as typeof fetch
     );
     const models = await catalog.listModels('orcarouter');
-    expect(models.map((m) => m.id)).toEqual([
-      'z-ai/glm-5.3-flash-free',
-      'orcarouter/free',
-      'some/image-gen',
-    ]);
+    expect(models.map((m) => m.id)).toEqual(['z-ai/glm-5.3-flash-free', 'some/image-gen']);
     expect(models[0]?.inputModalities).toEqual(['text', 'image', 'video']);
     expect(models[0]?.contextLengthFormatted).toBe('1M tokens');
     expect(models[0]?.supportsTools).toBe(true);
