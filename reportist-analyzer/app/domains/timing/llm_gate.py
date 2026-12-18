@@ -4,7 +4,9 @@
 감사와 결정론 IR(FBPA 괴리·Credo·sign_agree)을 거쳐 최종 실행 여부를 정한다.
 
 봉 주기(1~5초)에 맞춘 제약:
-- 감사 호출은 결정 후보에서만 1회(k=1), 타임아웃 TIMING_LLM_TIMEOUT_SECONDS(기본 4초).
+- 감사 호출은 결정 후보에서만 1회(k=1), 타임아웃 TIMING_LLM_TIMEOUT_SECONDS(기본 25초).
+  실측(HF 게이트웨이 deep-judge) 성공 응답이 15~17초, 실패 시 게이트웨이 중단이 약 19초라
+  4초로는 전부 기권됐다. 후보 봉에서만 호출하므로 자동 모드의 짧은 지연은 감수한다.
 - 타임아웃·실패·기권이면 퀀트 단독 판정을 그대로 따른다 (ABSTAIN).
 - 같은 커서 반복 폴링은 (round, cursor, entry) 키 감사 캐시를 재사용한다.
 - 게임은 종목·날짜 비공개가 전제라 프롬프트에 실제 심볼/날짜를 넣지 않고
@@ -26,7 +28,7 @@ from app.domains.timing import ai_player
 logger = logging.getLogger(__name__)
 
 ANON_SYMBOL = "비공개 종목"
-DEFAULT_TIMEOUT_SECONDS = 4.0
+DEFAULT_TIMEOUT_SECONDS = 25.0
 
 # (round, cursor, entry_idx) -> 감사 결과 dict. ai_player 캐시와 같은 상한 정책.
 _audit_cache: dict[str, dict] = {}
