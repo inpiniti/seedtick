@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from typing import Any, Literal
@@ -212,7 +211,7 @@ async def build_master_report(
     temperature_override: float | None = None,
 ) -> FinalMasterReport:
     """Generate narrative only; final verdict and prices are computed locally."""
-    consensus = aggregate_report_consensus(summaries.summaries)
+    consensus = aggregate_report_consensus(summaries.summaries, datapack)
     currency = datapack.currency or "USD"
     target_band = (
         format_price_range(

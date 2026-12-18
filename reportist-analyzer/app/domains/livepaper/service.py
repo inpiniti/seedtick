@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from app.domains.livepaper import llm_gate
 from app.domains.timing import ai_player
 
 logger = logging.getLogger("livepaper")
@@ -43,6 +44,48 @@ def store_path() -> Path:
     """미국 일봉 증분 저장소(단일 parquet). 매일 오늘자만 받아 병합한다."""
     override = os.environ.get("LIVE_PAPER_STORE_PATH", "").strip()
     return Path(override) if override else ANALYZER_ROOT / "data" / "livepaper" / "us_bars.parquet"
+
+
+def hybrid_state_path() -> Path:
+    """LLM 하이브리드 섀도 상태(퀀트 상태와 분리한 A/B 원장)."""
+    override = os.environ.get("LIVE_PAPER_HYBRID_STATE_PATH", "").strip()
+    return Path(override) if override else ANALYZER_ROOT / "data" / "livepaper" / "hybrid_state.json"
+
+
+def ledger_path() -> Path:
+    """전향적(Prospective) 감사 원장 JSONL."""
+    override = os.environ.get("LIVE_PAPER_LEDGER_PATH", "").strip()
+    return Path(override) if override else ANALYZER_ROOT / "data" / "livepaper" / "hybrid_ledger.jsonl"
+
+
+def _load_state_from(path: Path) -> dict:
+    if not path.exists():
+        return fresh_state()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        merged = fresh_state()
+        merged.update(data)
+        return merged
+    except Exception:
+        logger.exception("[livepaper] 상태 파일 로딩 실패 (%s), 새 상태로 시작", path)
+        return fresh_state()
+
+
+def _save_state_to(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _append_ledger(records: list[dict]) -> None:
+    if not records:
+        return
+    path = ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        for rec in records:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 def merge_frames(stored: dict, today: dict, keep_bars: int = STORE_BARS) -> dict:
@@ -230,6 +273,31 @@ def decide_run(
     return state, summary
 
 
+def _apply_cs_ranks(feats: dict[str, object], bundle) -> None:
+    """모델 feature_columns에 cs_rank_<원본>이 있으면 마지막 봉 기준 횡단면 백분위 랭크로 채운다."""
+    import numpy as np
+    import pandas as pd
+
+    wanted = [str(c) for c in bundle.feature_columns if str(c).startswith("cs_rank_")]
+    for col in wanted:
+        src = col[len("cs_rank_") :]
+        last_vals: dict[str, float] = {}
+        for symbol, feat in feats.items():
+            if src in feat.columns and len(feat):  # type: ignore[attr-defined]
+                raw = feat[src].iloc[-1]  # type: ignore[attr-defined]
+                try:
+                    val = float(raw)
+                    last_vals[symbol] = val if val == val else float("nan")
+                except (TypeError, ValueError):
+                    last_vals[symbol] = float("nan")
+        ranks = pd.Series(last_vals, dtype=float).rank(pct=True)
+        for symbol, feat in feats.items():
+            if col not in feat.columns:  # type: ignore[attr-defined]
+                feat[col] = np.nan  # type: ignore[index]
+            if len(feat):  # type: ignore[arg-type]
+                feat.loc[feat.index[-1], col] = float(ranks.get(symbol, np.nan))  # type: ignore[attr-defined]
+
+
 class LivePaperService:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -375,13 +443,35 @@ class LivePaperService:
             self._progress = f"다운로드 {min(start + BATCH_SIZE, len(symbols))}/{len(symbols)}"
         return frames
 
+    def _bundle_for_scoring(self):
+        """LIVE_PAPER_MODEL_SUBDIR가 있으면 해당 모델(예: model_us_cs)을, 없으면 기본 모델을 쓴다."""
+        subdir = Path(os.environ.get("LIVE_PAPER_MODEL_SUBDIR", "").strip()).name
+        if subdir:
+            native = ai_player.load_native_bundle(ANALYZER_ROOT / "data" / "timing_model" / subdir)
+            if native is not None:
+                return native
+            logger.warning("[livepaper] 모델 서브디렉토리 %s 로딩 실패, 기본 모델로 폴백", subdir)
+        return ai_player.ensure_available()
+
     def _score_frames(self, frames: dict[str, object]) -> list[dict]:
-        bundle = ai_player.ensure_available()
+        bundle = self._bundle_for_scoring()
+        # 횡단면 랭크(cs_rank) 모델은 종목별 피처를 먼저 전부 만든 뒤 마지막 봉 기준 랭크를 채운다.
+        feats: dict[str, object] = {}
+        for symbol, frame in frames.items():
+            try:
+                feats[symbol] = ai_player.build_frame_features(frame)
+            except Exception:
+                continue
+        if any(str(c).startswith("cs_rank_") for c in bundle.feature_columns):
+            _apply_cs_ranks(feats, bundle)
         scores: list[dict] = []
         total = len(frames)
         for idx, (symbol, frame) in enumerate(frames.items(), start=1):
+            feat = feats.get(symbol)
+            if feat is None or len(feat) == 0:
+                continue
             try:
-                detail = ai_player.detail_for_frame(bundle, frame)
+                detail = ai_player.detail_for_frame(bundle, frame, feat=feat)
                 scores.append(
                     {
                         "symbol": symbol,
@@ -390,6 +480,9 @@ class LivePaperService:
                         "exp_ret": detail["exp_ret"],
                         "seg_days": detail.get("seg_days"),
                         "weak_streak": detail.get("weak_streak", 0),
+                        "ret_20d": detail.get("ret_20d"),
+                        "rs_20d": detail.get("rs_20d"),
+                        "vol_60d": detail.get("vol_60d"),
                     }
                 )
             except Exception:
@@ -397,6 +490,132 @@ class LivePaperService:
             if idx % 500 == 0:
                 self._progress = f"스코어링 {idx}/{total}"
         return scores
+
+    def _earnings_in_days(self, symbol: str) -> float | None:
+        """다음 실적 발표까지의 일수 (실패 시 None → earn_guard는 LLM 리스크 진술에 의존)."""
+        try:
+            import yfinance as yf
+
+            ticker = yf.Ticker(symbol)
+            try:
+                dates = ticker.get_earnings_dates(limit=4)
+            except TypeError:
+                dates = ticker.get_earnings_dates(limit=4, freq="Q")
+            today = datetime.now(US_TZ).date()
+            future = []
+            for stamp in dates.index:
+                day = stamp.date() if hasattr(stamp, "date") else stamp
+                if day >= today:
+                    future.append(day)
+            if not future:
+                return None
+            return float((min(future) - today).days)
+        except Exception:
+            return None
+
+    async def _audit_candidates(
+        self, scores: list[dict], position: dict | None, buy_threshold: float
+    ) -> dict[str, dict]:
+        """보유 종목 + 확률 상위 5종목을 LLM 감사 게이트로 돌린다 (FBPA + IR)."""
+        by_symbol = {s["symbol"]: s for s in scores}
+        targets: list[tuple[str, bool]] = []
+        if position and position.get("symbol") in by_symbol:
+            targets.append((str(position["symbol"]), True))
+        for score in sorted(scores, key=lambda s: s["prob"], reverse=True)[:5]:
+            if score["symbol"] not in {t[0] for t in targets}:
+                targets.append((score["symbol"], False))
+
+        client = llm_gate.GatewayAuditClient()
+        audits: dict[str, dict] = {}
+        for symbol, held in targets:
+            sc = by_symbol[symbol]
+            quant = {
+                "prob": sc.get("prob"),
+                "exp_ret": sc.get("exp_ret"),
+                "seg_days": sc.get("seg_days"),
+                "ret_20d": sc.get("ret_20d"),
+                "rs_20d": sc.get("rs_20d"),
+                "rs_20d_pct": (float(sc["rs_20d"]) * 100.0) if sc.get("rs_20d") is not None else None,
+            }
+            pnl_pct = None
+            if held and position:
+                entry = float(position.get("entry_price_usd") or 0)
+                if entry > 0:
+                    pnl_pct = (float(sc["price"]) / entry - 1.0) * 100.0
+            e_days = await asyncio.to_thread(self._earnings_in_days, symbol)
+            audit = await llm_gate.audit_candidate(
+                client, symbol, quant, held=held, pnl_pct=pnl_pct, earnings_in_days=e_days
+            )
+            audit["earnings_in_days"] = e_days
+            audit["ir"] = llm_gate.ir_decide(
+                quant, audit, buy_threshold=buy_threshold, earnings_in_days=e_days, held=held
+            )
+            audit["ir_verdict"] = audit["ir"]["verdict"]
+            audits[symbol] = audit
+        return audits
+
+    async def _run_hybrid_shadow(
+        self,
+        scores: list[dict],
+        position_before: dict | None,
+        buy_threshold: float,
+        run_date: str,
+        quant_summary: dict,
+    ) -> dict:
+        """퀀트 단독 섀도와 병렬로 하이브리드 섀도를 굴리고 전향적 원장에 기록한다."""
+        audits = await self._audit_candidates(scores, position_before, buy_threshold)
+        hybrid_scores = llm_gate.apply_hybrid_scores(scores, audits)
+        h_path = hybrid_state_path()
+        h_state = _load_state_from(h_path)
+        h_state, h_summary = decide_run(
+            h_state, hybrid_scores, run_date, buy_threshold, bet_fraction=self._bet_fraction()
+        )
+        h_state["last_run_at"] = datetime.now(US_TZ).isoformat()
+        _save_state_to(h_path, h_state)
+
+        def _action_of(summary: dict, symbol: str) -> str | None:
+            acts = [a["action"] for a in summary.get("actions", []) if a.get("symbol") == symbol]
+            return "+".join(acts) if acts else None
+
+        by_symbol = {s["symbol"]: s for s in scores}
+        records = []
+        for symbol, audit in audits.items():
+            sc = by_symbol.get(symbol, {})
+            records.append(
+                {
+                    "date": run_date,
+                    "symbol": symbol,
+                    "quant": {
+                        "prob": sc.get("prob"),
+                        "exp_ret": sc.get("exp_ret"),
+                        "seg_days": sc.get("seg_days"),
+                    },
+                    "audit": {
+                        "abstain": bool(audit.get("abstain")),
+                        "direction": audit.get("direction"),
+                        "fact_score": audit.get("fact_score"),
+                        "belief_score": audit.get("belief_score"),
+                        "min_expected_net": audit.get("min_expected_net"),
+                        "gaps": audit.get("gaps"),
+                        "risks": audit.get("risks"),
+                        "earnings_in_days": audit.get("earnings_in_days"),
+                    },
+                    "ir": audit.get("ir"),
+                    "price": sc.get("price"),
+                    "quant_action": _action_of(quant_summary, symbol),
+                    "hybrid_action": _action_of(h_summary, symbol),
+                }
+            )
+        _append_ledger(records)
+        return {
+            "audits": {
+                sym: {"direction": a.get("direction"), "verdict": a.get("ir_verdict")}
+                for sym, a in audits.items()
+            },
+            "hybrid_position": h_summary.get("position"),
+            "hybrid_actions": h_summary.get("actions", []),
+            "ledger_records": len(records),
+        }
 
     def _collect_scores(self) -> list[dict]:
         """저장소 증분 갱신 후 스코어링한다.
@@ -430,13 +649,23 @@ class LivePaperService:
             return {"status": "skipped", "reason": "already_running"}
         self._running = True
         try:
-            bundle = ai_player.ensure_available()
+            bundle = self._bundle_for_scoring()
             scores = await asyncio.to_thread(self._collect_scores)
             run_date = datetime.now(US_TZ).date().isoformat()
             state = load_state()
+            position_before = copy.deepcopy(state.get("position"))
             new_state, summary = decide_run(state, scores, run_date, bundle.buy_prob_threshold, bet_fraction=self._bet_fraction())
             new_state["last_run_at"] = datetime.now(US_TZ).isoformat()
             save_state(new_state)
+            # Phase 3: LLM 하이브리드 섀도 A/B (기본 OFF, 실패해도 퀀트 실행에 영향 없음)
+            if llm_gate.llm_gate_enabled():
+                try:
+                    summary["hybrid_ab"] = await self._run_hybrid_shadow(
+                        scores, position_before, bundle.buy_prob_threshold, run_date, summary
+                    )
+                except Exception:
+                    logger.exception("[livepaper] 하이브리드 섀도 실패, 퀀트 단독으로 계속합니다")
+                    summary["hybrid_ab"] = {"error": "hybrid_failed"}
             summary = {**summary, "scored": len(scores), "manual": manual}
             new_state["last_run_summary"] = summary
             save_state(new_state)

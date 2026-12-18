@@ -463,7 +463,26 @@ def _detail_from_feat(bundle: AiModelBundle, feat) -> dict:
             weak_streak += 1
         else:
             break
-    return {"prob": prob, "exp_ret": expected, "seg_days": seg_days, "weak_streak": weak_streak}
+    detail = {"prob": prob, "exp_ret": expected, "seg_days": seg_days, "weak_streak": weak_streak}
+    # FBPA 가격 축/횡단면 랭크용 원본 지표 (없으면 None으로 둔다).
+    for key in ("ret_20d", "rs_20d", "seg_cum_pct", "vol_60d"):
+        raw_val = feat.iloc[last][key] if key in feat.columns else None
+        try:
+            f_val = float(raw_val) if raw_val is not None else None
+            detail[key] = f_val if (f_val is not None and f_val == f_val) else None
+        except (TypeError, ValueError):
+            detail[key] = None
+    return detail
+
+
+def build_frame_features(frame):
+    """일봉 DataFrame에서 피처 DataFrame을 만든다 (livepaper 배치 스코어링 공용)."""
+    return _import_build_features()(frame, benchmark=_load_benchmark())
+
+
+def load_native_bundle(directory):
+    """지정 디렉토리의 네이티브 부스터 묶음을 로드한다 (없으면 None)."""
+    return _load_native_bundle(Path(directory))
 
 
 def detail_for_frame(bundle: AiModelBundle, frame, feat=None) -> dict:

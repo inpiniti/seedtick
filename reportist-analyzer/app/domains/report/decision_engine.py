@@ -7,18 +7,17 @@ call to invent a new verdict or fair value.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from math import ceil, isfinite
 from statistics import median
-from typing import Sequence
 
 from app.config.constants import (
     GURU_REPORT_PERSONA_KEYS,
     GURU_REPORT_ROSTER,
     VERDICT_SCORE_MAP,
 )
-from app.domains.report.models import PersonaSummaryBlock
-
+from app.domains.report.models import PersonaSummaryBlock, StockDataPack
 
 EXPECTED_PERSONA_COUNT = len(GURU_REPORT_ROSTER)
 MIN_VALID_PERSONAS = ceil(EXPECTED_PERSONA_COUNT * 0.85)
@@ -58,6 +57,13 @@ class ReportConsensus:
     net_buy_ratio: float | None = None       # (매수 - 매도) / 유효표수 (-1.0 ~ +1.0)
     style_breakdown: dict[str, dict[str, int]] | None = None  # 스타일 버킷별 표결
     data_gap_watch_count: int = 0            # 데이터 부족으로 관망한 페르소나 수
+    # DeepTRACE 인용 검증 / 스타일 직교 합의 / ReValue 감사 권고 (기본값은 기존 동작 유지)
+    citation_verified_count: int = 0
+    citation_mismatch_count: int = 0
+    deeptrace_flags: list[str] = field(default_factory=list)
+    style_sign_agree: bool | None = None     # 스타일 버킷 간 방향(매수-매도) 직교 일치 여부
+    revalue_audit_recommended: bool = False
+    revalue_reasons: list[str] = field(default_factory=list)
 
 
 def _quantile(values: Sequence[float], probability: float) -> float:
@@ -77,6 +83,7 @@ def _quantile(values: Sequence[float], probability: float) -> float:
 
 def aggregate_report_consensus(
     summaries: Sequence[PersonaSummaryBlock],
+    datapack: StockDataPack | None = None,
 ) -> ReportConsensus:
     """Apply deterministic vote and valuation rules to every report run.
 
@@ -259,6 +266,51 @@ def aggregate_report_consensus(
             target_sell = max(target_candidate, band_high)
             review_flags.append("목표 매도가 후보가 적정가보다 낮아 밴드 상단(Q3)으로 보정")
 
+    # 스타일 직교 합의: 버킷별 (매수-매도) 순방향 부호가 모두 같을 때만 True.
+    bucket_signs: set[int] = set()
+    for b_counts in style_breakdown.values():
+        net = b_counts.get("매수", 0) - b_counts.get("매도", 0)
+        if net > 0:
+            bucket_signs.add(1)
+        elif net < 0:
+            bucket_signs.add(-1)
+    style_sign_agree: bool | None = (len(bucket_signs) == 1) if bucket_signs else None
+
+    # DeepTRACE: 구조화 인용(key_metrics_used)을 DataPack 원값과 코드로 대조 (집계 규칙은 불변).
+    citation_verified_count = 0
+    citation_mismatch_count = 0
+    deeptrace_flags: list[str] = []
+    if datapack is not None:
+        from app.domains.report.deeptrace import citation_summary, verify_citations
+
+        verdicts = verify_citations(usable, datapack)
+        counts = citation_summary(verdicts)
+        citation_verified_count = counts["verified"]
+        citation_mismatch_count = counts["mismatch"]
+        for verdict_row in verdicts:
+            if verdict_row["status"] == "mismatch":
+                deeptrace_flags.append(
+                    f"인용 불일치: {verdict_row['persona']} {verdict_row['metric']}"
+                    f"={verdict_row['cited']} (원본 {verdict_row['datapack_value']})"
+                )
+        if deeptrace_flags:
+            review_flags.append(
+                f"DeepTRACE 수치 인용 불일치 {len(deeptrace_flags)}건 — 근거로 쓰지 않도록 검토 필요"
+            )
+
+    # ReValue 조건부 감사 권고: 분산 과다 또는 강한 매도 소수파 2인 이상일 때만 (평소는 0비용).
+    from types import SimpleNamespace
+
+    from app.domains.report.revalue import needs_revalue_audit
+
+    audit_need = needs_revalue_audit(
+        SimpleNamespace(dispersion_pct=dispersion_pct), usable
+    )
+    revalue_audit_recommended = bool(audit_need["needed"])
+    revalue_reasons = list(audit_need["reasons"])
+    if revalue_audit_recommended:
+        review_flags.append("ReValue 조건부 감사 권고: " + "; ".join(revalue_reasons))
+
     return ReportConsensus(
         verdict=verdict,
         score=VERDICT_SCORE_MAP[verdict],
@@ -278,4 +330,10 @@ def aggregate_report_consensus(
         net_buy_ratio=round(net_buy_ratio, 2) if net_buy_ratio is not None else None,
         style_breakdown=style_breakdown,
         data_gap_watch_count=data_gap_watch_count,
+        citation_verified_count=citation_verified_count,
+        citation_mismatch_count=citation_mismatch_count,
+        deeptrace_flags=deeptrace_flags,
+        style_sign_agree=style_sign_agree,
+        revalue_audit_recommended=revalue_audit_recommended,
+        revalue_reasons=revalue_reasons,
     )

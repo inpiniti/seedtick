@@ -94,12 +94,35 @@ def brier_score(y: np.ndarray, p: np.ndarray) -> float:
     return float(np.mean((np.asarray(y, dtype=float) - np.asarray(p, dtype=float)) ** 2))
 
 
-def load_dataset(data_dir: Path, stride: int, max_symbols: int) -> pd.DataFrame:
+CS_RANK_SOURCES = ("ret_20d", "rsi14", "seg_cum_pct")
+CS_RANK_COLUMNS = [f"cs_rank_{c}" for c in CS_RANK_SOURCES]
+
+
+def add_cs_rank_columns(dataset: pd.DataFrame) -> pd.DataFrame:
+    """날짜별 횡단면 백분위 랭크 피처를 추가한다 (livepaper 전용 cs_rank 모델용)."""
+    out = dataset.copy()
+    for src in CS_RANK_SOURCES:
+        if src in out.columns:
+            out[f"cs_rank_{src}"] = out.groupby("date")[src].rank(pct=True)
+    return out
+
+
+def load_dataset(
+    data_dir: Path,
+    stride: int,
+    max_symbols: int,
+    markets: list[str] | None = None,
+    cs_rank: bool = False,
+) -> pd.DataFrame:
     raw_dir = data_dir / "raw"
     benchmark = load_benchmark(data_dir)
     frames: list[pd.DataFrame] = []
     consumed = 0
-    for market_dir in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
+    market_dirs = sorted(p for p in raw_dir.iterdir() if p.is_dir())
+    if markets:
+        wanted = {m.strip().upper() for m in markets}
+        market_dirs = [p for p in market_dirs if p.name.upper() in wanted]
+    for market_dir in market_dirs:
         batch_files = sorted(market_dir.glob("batch_*.parquet"))
         if not batch_files:
             continue
@@ -119,7 +142,8 @@ def load_dataset(data_dir: Path, stride: int, max_symbols: int) -> pd.DataFrame:
             break
     if not frames:
         raise SystemExit("학습 데이터가 없습니다. download_history.py를 먼저 실행하세요.")
-    return pd.concat(frames, ignore_index=True)
+    dataset = pd.concat(frames, ignore_index=True)
+    return add_cs_rank_columns(dataset) if cs_rank else dataset
 
 
 def main() -> int:
@@ -130,13 +154,17 @@ def main() -> int:
     parser.add_argument("--max-symbols", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--calib-folds", type=int, default=2, help="Brier isotonic 캘리브레이션 OOF 폴드 수 (0=캘리브레이션 생략)")
+    parser.add_argument("--cs-rank", action="store_true", help="횡단면 랭크 피처 추가 (livepaper 전용 모델)")
+    parser.add_argument("--markets", default="", help="쉼표 구분 시장 필터 (예: US)")
+    parser.add_argument("--model-subdir", default="model", help="모델 출력 서브디렉토리 (기본 model; cs 모델은 model_us_cs 권장)")
     args = parser.parse_args()
 
     import lightgbm as lgb
 
     data_dir = Path(args.data_dir)
+    markets = [m for m in args.markets.split(",") if m.strip()] or None
     print("데이터셋 로드 중...", flush=True)
-    dataset = load_dataset(data_dir, args.stride, args.max_symbols)
+    dataset = load_dataset(data_dir, args.stride, args.max_symbols, markets=markets, cs_rank=args.cs_rank)
     dataset["date"] = pd.to_datetime(dataset["date"])
     max_date = dataset["date"].max()
     cutoff = max_date - pd.Timedelta(days=args.cutoff_days_ago)
@@ -145,6 +173,8 @@ def main() -> int:
     print(f"전체 {len(dataset)}행 학습 {len(train)} 테스트 {len(test)} (cutoff={cutoff.date()})")
 
     feature_cols = [c for c in FEATURE_COLUMNS if c in dataset.columns]
+    if args.cs_rank:
+        feature_cols = feature_cols + [c for c in CS_RANK_COLUMNS if c in dataset.columns]
     x_train, y_train = train[feature_cols], train["label_profit_20d"].astype(int)
     x_test, y_test = test[feature_cols], test["label_profit_20d"].astype(int)
     reg_train = train["fut_ret_20d_net"].clip(-0.6, 1.5)
@@ -203,8 +233,10 @@ def main() -> int:
         "calibration": (
             {"method": "isotonic_oof", "folds": args.calib_folds} if calib_bp else None
         ),
+        "cs_rank": bool(args.cs_rank),
+        "markets": markets,
     }
-    model_dir = data_dir / "model"
+    model_dir = data_dir / Path(args.model_subdir).name
     model_dir.mkdir(parents=True, exist_ok=True)
     artifact = {
         "classifier": clf,
