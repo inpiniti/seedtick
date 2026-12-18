@@ -20,10 +20,19 @@
 //   Kilo와 같은 기준(pricing이 0인 무료 모델)으로 추린다. 유료 모델은 키 잔액이
 //   있어도 목록에서 제외해 테스트 클릭만으로 과금이 나지 않게 한다. 이미지 모델은
 //   토큰 가격이 0이어도 건당 요금(pricing.request)이 붙어 있어 함께 본다.
+// - Vaaya: OpenAI 호환 공개 목록(vaaya.ai/api/llm/v1/models)은 id만 내려주므로
+//   무료 여부는 id 기준(vaaya/free와 :free 접미사)으로 판정한다(ModelService 공유).
+//   선불 지갑 과금 제공사라 유료 티어(vaaya/cheap|mid|best)·유료 모델은 제외한다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
-import { isFreeKiloModel, isFreeOrcaRouterModel, modelService } from './ModelService.ts';
+import {
+  isFreeKiloModel,
+  isFreeOrcaRouterModel,
+  isFreeVaayaModel,
+  modelService,
+  vaayaSpecialOutput,
+} from './ModelService.ts';
 
 export type CatalogProvider =
   | 'openrouter'
@@ -31,7 +40,8 @@ export type CatalogProvider =
   | 'opencode'
   | 'gemini'
   | 'cline'
-  | 'orcarouter';
+  | 'orcarouter'
+  | 'vaaya';
 
 export interface CatalogModel {
   id: string;
@@ -65,6 +75,7 @@ const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
 const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
+const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
 
 // 실제 Cline 키(younginpiniti)로 chat/completions를 호출해 검증된 무료 모델만 노출한다.
 // - nvidia/nemotron-3.5-lightning: 호출 성공
@@ -191,6 +202,9 @@ export class ProviderModelCatalog {
         ? await options.resolveKey('orcarouter', options.keyHash)
         : null;
       models = await this.listOrcaRouter(apiKey);
+    } else if (provider === 'vaaya') {
+      const apiKey = options.resolveKey ? await options.resolveKey('vaaya', options.keyHash) : null;
+      models = await this.listVaaya(apiKey);
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -216,7 +230,9 @@ export class ProviderModelCatalog {
           // OrcaRouter 무료 모델은 OpenRouter 테스트 목록이 아니라 OrcaRouter 목록에 속한다.
           !modelService.isOrcaRouterFreeModel(model.id) &&
           // Kilo 전용 무료 모델도 Kilo 목록 소속이라 OpenRouter 목록에서는 제외한다.
-          !modelService.isKiloFreeModel(model.id)
+          !modelService.isKiloFreeModel(model.id) &&
+          // Vaaya 전용 무료 모델도 Vaaya 목록 소속이라 OpenRouter 목록에서는 제외한다.
+          !modelService.isVaayaFreeModel(model.id)
       )
       .map((model) => ({
         id: model.id,
@@ -342,6 +358,73 @@ export class ProviderModelCatalog {
       // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
       if (models.length > 0) {
         modelService.noteOrcaRouterFreeModels(models.map((model) => model.id));
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listVaaya(apiKey: string | null): Promise<CatalogModel[]> {
+    try {
+      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
+      const res = await this.doFetch(VAAYA_MODELS_URL, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        // Vaaya 목록은 id만 내려주므로 무료 판정은 ModelService.isFreeVaayaModel과 공유한다
+        // (vaaya/free와 :free 접미사만 무료, 유료 티어·유료 모델은 테스트 과금 방지로 제외).
+        const pricing = 'pricing' in m ? asRecord(m.pricing) : undefined;
+        if (!isFreeVaayaModel(id, pricing)) continue;
+        const arch = asRecord(m.architecture);
+        const special = vaayaSpecialOutput(id);
+        const inputs = dedupe(
+          (asStringArray(arch.input_modalities).length
+            ? asStringArray(arch.input_modalities)
+            : (special?.inputModalities ?? ['text'])
+          ).map(normalizeModality)
+        );
+        const outputs = dedupe(
+          (asStringArray(arch.output_modalities).length
+            ? asStringArray(arch.output_modalities)
+            : (special?.outputModalities ?? ['text'])
+          ).map(normalizeModality)
+        );
+        const supported = asStringArray(m.supported_parameters);
+        const topProvider = asRecord(m.top_provider);
+        const contextLength =
+          typeof m.context_length === 'number'
+            ? m.context_length
+            : typeof topProvider.context_length === 'number'
+              ? topProvider.context_length
+              : 0;
+        const name =
+          typeof m.name === 'string' && m.name ? m.name : id === 'vaaya/free' ? 'Vaaya Free' : id;
+        models.push({
+          id,
+          name,
+          inputModalities: inputs,
+          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
+          supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+          supportsReasoning:
+            supported.includes('reasoning') || supported.includes('reasoning_effort'),
+          isSpeechGenerationModel: outputs.includes('speech') || undefined,
+          isTranscriptionModel: outputs.includes('transcription') || undefined,
+        });
+      }
+      // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
+      if (models.length > 0) {
+        modelService.noteVaayaFreeModels(models.map((model) => model.id));
       }
       return models;
     } catch {

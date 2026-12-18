@@ -48,7 +48,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter)는 env로 넣지 않습니다. 키의 유일한 출처는
+제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter/Vaaya)는 env로 넣지 않습니다. 키의 유일한 출처는
 Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트
@@ -220,6 +220,19 @@ Gemini API 키는 Consumer 웹앱(gemini.google.com)이 아니라 **Google AI St
   해당 키를 쿨다운/일일 소진으로 표시하고 다음 등록 키로 넘어간다.
 - 발급 직후 키는 AI Studio 프로젝트의 서비스 계정·결제 상태에 따라 401/403이 날 수 있다.
   관리 UI의 모델 테스트(`GET /gateway/models?provider=gemini`)로 키별 호출 가능 모델을 확인하자.
+
+### Vaaya 키 추가하기 (vaaya/* 티어·무료 모델 직통)
+
+Vaaya([vaaya.ai](https://vaaya.ai))는 선불 지갑 잔액에서 토큰당 과금하는 OpenAI 호환 라우터(`https://vaaya.ai/api/llm/v1`)다.
+
+1. Vaaya 지갑에서 발급받은 키(`vaaya_sk_...`)를 관리 UI(`/gateway`)에서 제공자 `Vaaya`로 등록한다. 먼저 `supabase/migration_vaaya_provider.sql`을 Supabase SQL Editor에서 실행해 CHECK 제약을 넓혀야 등록이 성공한다.
+2. `GET /v1/models`에는 Vaaya **무료** 모델만 노출된다: 일 200,000 토큰 무료 라우터 `vaaya/free`와 `:free` 접미사 모델(예: `openai/gpt-oss-120b:free`). 음성 합성(`hexgrad/kokoro-82m:free`)·전사(`openai/whisper-large-v3-turbo:free`) 전용 모델도 같은 카탈로그에 실린다.
+3. 유료 티어 별칭 `vaaya/cheap`·`vaaya/mid`·`vaaya/best`와 유료 모델은 카탈로그에 올리지 않는다(테스트 클릭 과금 방지). 다만 모델을 이름으로 직접 지정하면 Vaaya 직통으로 호출된다.
+
+주의:
+
+- Vaaya는 **명시 선택 전용 직통**이다. 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)에는 넣지 않았으므로 모델 미지정(자동 선택) 요청이 지갑 잔액을 몰래 소진하지 않는다. `vaaya/free` 같은 Vaaya 전용 무료 모델도 자동 후보에서 제외된다.
+- 무료 한도를 넘기면 Vaaya가 429를 반환하고, 게이트웨이는 해당 키를 쿨다운한 뒤 다음 Vaaya 키로 넘어간다. 등록된 Vaaya 키가 없으면 명시 요청은 소진 에러로 끝난다.
 
 한글이 포함된 요청을 Windows curl로 테스트할 때는 `-d`에 한글을 직접 넣지 말고
 UTF-8(JSON, BOM 없음) 파일을 만들어 `--data-binary @body.json`으로 보내야 한다.

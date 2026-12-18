@@ -14,6 +14,7 @@ export const healthRoute = new Elysia().get(
       openrouter: proxyService.getKeyEntries('openrouter').length > 0,
       gemini: proxyService.getKeyEntries('gemini').length > 0,
       orcarouter: proxyService.getKeyEntries('orcarouter').length > 0,
+      vaaya: proxyService.getKeyEntries('vaaya').length > 0,
     },
   }),
   {
@@ -27,6 +28,7 @@ export const healthRoute = new Elysia().get(
           openrouter: t.Boolean(),
           gemini: t.Boolean(),
           orcarouter: t.Boolean(),
+          vaaya: t.Boolean(),
         }),
       }),
     },

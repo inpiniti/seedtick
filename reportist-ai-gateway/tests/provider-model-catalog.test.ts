@@ -520,3 +520,64 @@ describe('ProviderModelCatalog - Gemini', () => {
     expect(models).toEqual([]);
   });
 });
+
+describe('ProviderModelCatalog - Vaaya', () => {
+  // Vaaya 공개 목록의 실제 형태(id/created/owned_by만)와 같은 픽스처.
+  const vaayaFixture = [
+    { id: 'vaaya/free', object: 'model', created: 1796860800, owned_by: 'vaaya' },
+    { id: 'openai/gpt-oss-20b:free', object: 'model', created: 1796860800, owned_by: 'openai' },
+    { id: 'hexgrad/kokoro-82m:free', object: 'model', created: 1796860800, owned_by: 'hexgrad' },
+    {
+      id: 'openai/whisper-large-v3-turbo:free',
+      object: 'model',
+      created: 1796860800,
+      owned_by: 'openai',
+    },
+    // 유료 티어 별칭은 선불 지갑 과금 대상이라 테스트 목록에서 제외한다.
+    { id: 'vaaya/cheap', object: 'model', created: 1796860800, owned_by: 'vaaya' },
+    {
+      id: 'anthropic/claude-opus-5.5',
+      object: 'model',
+      created: 1796860800,
+      owned_by: 'anthropic',
+    },
+  ];
+
+  test('무료 모델만 추리고 음성 전용 모델의 출력 종류를 구분한다', async () => {
+    let seenAuth: string | undefined;
+    const catalog = new ProviderModelCatalog((async (_url: unknown, init?: RequestInit) => {
+      seenAuth = (init?.headers as Record<string, string>)?.Authorization;
+      return new Response(JSON.stringify({ data: vaayaFixture }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+    const models = await catalog.listModels('vaaya', {
+      keyHash: 'vy123456',
+      resolveKey: async () => 'vaaya_sk_testkey123',
+    });
+    expect(seenAuth).toBe('Bearer vaaya_sk_testkey123');
+    expect(models.map((m) => m.id)).toEqual([
+      'vaaya/free',
+      'openai/gpt-oss-20b:free',
+      'hexgrad/kokoro-82m:free',
+      'openai/whisper-large-v3-turbo:free',
+    ]);
+    expect(models[0]?.name).toBe('Vaaya Free');
+    expect(models[0]?.outputModalities).toEqual(['text']);
+    expect(models.find((m) => m.id === 'hexgrad/kokoro-82m:free')?.isSpeechGenerationModel).toBe(
+      true
+    );
+    expect(
+      models.find((m) => m.id === 'openai/whisper-large-v3-turbo:free')?.isTranscriptionModel
+    ).toBe(true);
+  });
+
+  test('조회 실패 시 빈 목록을 반환한다', async () => {
+    const catalog = new ProviderModelCatalog(
+      (async () => new Response('boom', { status: 502 })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('vaaya');
+    expect(models).toEqual([]);
+  });
+});

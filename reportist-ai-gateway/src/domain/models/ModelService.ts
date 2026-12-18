@@ -405,6 +405,7 @@ const OPENCODE_DOCS_URL = 'https://opencode.ai/docs/models/';
 const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
+const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
 const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
   id: string;
   name: string;
@@ -826,6 +827,125 @@ function buildKiloFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
   return models;
 }
 
+/**
+ * Vaaya 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listVaaya)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * Vaaya는 선불 지갑에서 토큰당 과금하는 제공사라 유료 모델(티어 별칭 포함)은
+ * 카탈로그에 올리지 않는다 — 판정은 id 기준이다:
+ * `vaaya/free`(일 200,000 토큰 무료 라우터)와 `:free` 접미사 모델만 무료다.
+ * pricing이 함께 실려 오면 0이 아닌 요금이 있는 행은 무료로 보지 않는다.
+ */
+export function isFreeVaayaModel(id: string, pricing?: Record<string, unknown>): boolean {
+  const trimmed = id.trim();
+  if (!trimmed) return false;
+  if (pricing) {
+    const prompt = Number(pricing.prompt ?? Number.NaN);
+    const completion = Number(pricing.completion ?? Number.NaN);
+    if (
+      (Number.isFinite(prompt) && prompt !== 0) ||
+      (Number.isFinite(completion) && completion !== 0)
+    ) {
+      return false;
+    }
+  }
+  return trimmed === 'vaaya/free' || trimmed.endsWith(':free');
+}
+
+/**
+ * Vaaya 공개 목록에는 모달리티 메타가 없어 알려진 특수 모델만 출력 종류를 찍는다.
+ * hexgrad/kokoro-82m:free는 음성 합성, openai/whisper-large-v3-turbo:free는 전사 전용이다.
+ * 그 외 모델은 호출부가 텍스트 채팅으로 취급한다 (architecture가 실려 오면 그쪽이 우선).
+ */
+export function vaayaSpecialOutput(
+  id: string
+): { inputModalities: string[]; outputModalities: string[] } | null {
+  if (id === 'hexgrad/kokoro-82m:free') {
+    return { inputModalities: ['text'], outputModalities: ['speech'] };
+  }
+  if (id === 'openai/whisper-large-v3-turbo:free') {
+    return { inputModalities: ['audio'], outputModalities: ['transcription'] };
+  }
+  return null;
+}
+
+/**
+ * Vaaya 공개 카탈로그(GET /api/llm/v1/models)를 공개 카탈로그용 메타로 변환한다.
+ * Vaaya 목록은 id/created/owned_by만 내려주므로 메타가 없으면 보수적으로
+ * 텍스트 채팅(text->text)으로 취급하고, architecture가 있으면 그 값을 쓴다.
+ * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.vaayaFreeIds에 따로 기록한다.
+ */
+function buildVaayaFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    const pricing = 'pricing' in m ? zenRecord(m.pricing) : undefined;
+    if (!isFreeVaayaModel(id, pricing)) continue;
+    const arch = zenRecord(m.architecture);
+    const special = vaayaSpecialOutput(id);
+    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
+    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
+    const inputModalities = inputs.length > 0 ? inputs : (special?.inputModalities ?? ['text']);
+    const outputModalities = outputs.length > 0 ? outputs : (special?.outputModalities ?? ['text']);
+    const supported = zenStringArray(m.supported_parameters);
+    const topProvider = zenRecord(m.top_provider);
+    const contextLength =
+      typeof m.context_length === 'number'
+        ? m.context_length
+        : typeof topProvider.context_length === 'number'
+          ? topProvider.context_length
+          : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created > 0
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name =
+      typeof m.name === 'string' && m.name ? m.name : id === 'vaaya/free' ? 'Vaaya Free' : id;
+    const description =
+      typeof m.description === 'string' && m.description
+        ? m.description
+        : id === 'vaaya/free'
+          ? 'Vaaya free router over open-weight models (GPT-OSS, DeepSeek V4 Flash, Gemma 4). Free up to 200,000 tokens a day.'
+          : '';
+
+    models.push({
+      id,
+      name,
+      providerName: 'Vaaya',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : `${Math.round(contextLength / 1000)}K tokens`,
+      description,
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputModalities.join('+')}->${outputModalities.join('+')}`,
+      inputModalities,
+      outputModalities,
+      isSpeechGenerationModel: outputModalities.includes('speech') ? true : undefined,
+      isTranscriptionModel: outputModalities.includes('transcription') ? true : undefined,
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: supported.includes('reasoning') || supported.includes('reasoning_effort'),
+      supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+      supportsStructuredOutput:
+        supported.includes('structured_outputs') || supported.includes('response_format'),
+      intelligenceTier: 'Vaaya 무료',
+      parametersSummary: name,
+      supportedParameters: supported,
+    });
+  }
+  return models;
+}
+
 // Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
 // GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
 // 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
@@ -985,6 +1105,14 @@ export class ModelService {
    */
   private readonly kiloFreeIds = new Set<string>();
   /**
+   * Vaaya 무료 카탈로그에서 새로 합친 모델 id 집합 (OpenRouter에 같은 id가 이미 있는
+   * 모델은 제외). Vaaya 전용 무료 모델(vaaya/free 등)이 타 제공사 슬롯에서 404를 내도
+   * 카탈로그에서 전역 제외하지 않고, 자동 선택에서도 명시 선택 전용으로 두는 데 쓴다.
+   * Vaaya는 선불 지갑 과금 제공사라 통합 슬롯 풀에 넣지 않고 이 집합의 모델은
+   * ProxyService가 Vaaya 직통으로만 호출한다.
+   */
+  private readonly vaayaFreeIds = new Set<string>();
+  /**
    * 마지막으로 조회한 OpenRouter 전체 카탈로그(유료 포함)에서 만든 AA 지표 인덱스.
    * 무료 행에 지표가 없을 때 유료 쌍둥이 행 등 같은 모델의 지표로 채우는 데 쓴다.
    */
@@ -1004,6 +1132,18 @@ export class ModelService {
 
   isKiloFreeModel(modelId: string): boolean {
     return this.kiloFreeIds.has(modelId.trim());
+  }
+
+  /** Vaaya 무료 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteVaayaFreeModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.vaayaFreeIds.add(trimmed);
+    }
+  }
+
+  isVaayaFreeModel(modelId: string): boolean {
+    return this.vaayaFreeIds.has(modelId.trim());
   }
 
   /** AA 지표 인덱스가 이미 구축돼 있는지 (UI 테스트 목록의 성능 표시용). */
@@ -1037,6 +1177,7 @@ export class ModelService {
     // 실재할 수 있어 카탈로그 전역 제외를 하지 않는다 (슬롯별 쿨다운만 적용).
     if (this.isOrcaRouterFreeModel(id)) return;
     if (this.isKiloFreeModel(id)) return;
+    if (this.isVaayaFreeModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -1148,6 +1289,7 @@ export class ModelService {
         openCodeLiveModels,
         orcaLiveModels,
         kiloLiveModels,
+        vaayaLiveModels,
       ] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
@@ -1172,13 +1314,15 @@ export class ModelService {
         this.fetchOrcaRouterFreeModels(),
         // Kilo 전용 무료 모델(solar 등)도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
         this.fetchKiloFreeModels(),
+        // Vaaya 무료 모델(vaaya/free 등)도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
+        this.fetchVaayaFreeModels(),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
       if (!response.ok) {
         console.warn(`[ModelService] Failed to fetch OpenRouter models: HTTP ${response.status}`);
         const fallback = this.withIntelligenceBenchmarks(
-          this.mergeKiloFreeModels(
+          this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
               this.withFrontendExtraModels(
                 this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
@@ -1186,7 +1330,8 @@ export class ModelService {
               ),
               orcaLiveModels
             ),
-            kiloLiveModels
+            kiloLiveModels,
+            vaayaLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1195,7 +1340,7 @@ export class ModelService {
       const json = (await response.json()) as { data?: unknown[] };
       if (!Array.isArray(json?.data)) {
         const fallback = this.withIntelligenceBenchmarks(
-          this.mergeKiloFreeModels(
+          this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
               this.withFrontendExtraModels(
                 this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
@@ -1203,7 +1348,8 @@ export class ModelService {
               ),
               orcaLiveModels
             ),
-            kiloLiveModels
+            kiloLiveModels,
+            vaayaLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1351,7 +1497,7 @@ export class ModelService {
         // 최신 생성순 정렬
         freeModels.sort((a, b) => b.created - a.created);
         this.cache = this.withIntelligenceBenchmarks(
-          this.mergeKiloFreeModels(
+          this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
               this.withFrontendExtraModels(
                 this.withImageModels(freeModels, openCodeLiveModels),
@@ -1359,7 +1505,8 @@ export class ModelService {
               ),
               orcaLiveModels
             ),
-            kiloLiveModels
+            kiloLiveModels,
+            vaayaLiveModels
           )
         );
         this.lastFetchTime = now;
@@ -1367,7 +1514,7 @@ export class ModelService {
       }
 
       const fallback = this.withIntelligenceBenchmarks(
-        this.mergeKiloFreeModels(
+        this.mergeAllProviderFreeModels(
           this.mergeOrcaRouterModels(
             this.withFrontendExtraModels(
               this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
@@ -1375,7 +1522,8 @@ export class ModelService {
             ),
             orcaLiveModels
           ),
-          kiloLiveModels
+          kiloLiveModels,
+          vaayaLiveModels
         )
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1469,6 +1617,9 @@ export class ModelService {
       // 404를 내며 낭비하고, 카탈로그 전역 제외 가드와 충돌할 수 있다.
       .filter((model) => !this.orcarouterFreeIds.has(model.id))
       .filter((model) => !this.kiloFreeIds.has(model.id))
+      // Vaaya 무료 전용 모델도 명시 선택 전용 — 선불 지갑 무료 한도(일 200K 토큰)를
+      // 모델 미지정 요청이 몰래 소진하지 않게 자동 후보에서 제외한다.
+      .filter((model) => !this.vaayaFreeIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -1667,6 +1818,7 @@ export class ModelService {
   private getProviderTag(modelId: string): string {
     if (this.isOrcaRouterFreeModel(modelId)) return 'orcarouter';
     if (this.isKiloFreeModel(modelId)) return 'kilo';
+    if (this.isVaayaFreeModel(modelId)) return 'vaaya';
     if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
@@ -1738,6 +1890,57 @@ export class ModelService {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Vaaya 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 배열을 돌려줘 나머지 카탈로그를 막지 않는다.
+   */
+  async fetchVaayaFreeModels(): Promise<FreeModelMeta[]> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(VAAYA_MODELS_URL, {
+        headers: { 'User-Agent': 'ReportistGateway/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      return buildVaayaFreeModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Vaaya 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeVaayaFreeModels(
+    models: FreeModelMeta[],
+    vaayaModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (vaayaModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of vaayaModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.vaayaFreeIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya 무료 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
+  private mergeAllProviderFreeModels(
+    modelsWithOrca: FreeModelMeta[],
+    kiloModels: FreeModelMeta[],
+    vaayaModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    return this.mergeVaayaFreeModels(
+      this.mergeKiloFreeModels(modelsWithOrca, kiloModels),
+      vaayaModels
+    );
   }
 
   /** Kilo 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */

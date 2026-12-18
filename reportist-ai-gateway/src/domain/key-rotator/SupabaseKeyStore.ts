@@ -20,6 +20,7 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'gemini',
   'opencode',
   'orcarouter',
+  'vaaya',
 ];
 
 export interface KeyStoreOptions {

@@ -4,7 +4,14 @@
 // 제공사 및 모델 정의
 // ─────────────────────────────────────────────
 
-export type LLMProvider = 'cline' | 'kilo' | 'openrouter' | 'gemini' | 'opencode' | 'orcarouter';
+export type LLMProvider =
+  | 'cline'
+  | 'kilo'
+  | 'openrouter'
+  | 'gemini'
+  | 'opencode'
+  | 'orcarouter'
+  | 'vaaya';
 
 export type UserPassThroughProvider =
   | 'openai'
@@ -15,6 +22,7 @@ export type UserPassThroughProvider =
   | 'kilo'
   | 'openrouter'
   | 'orcarouter'
+  | 'vaaya'
   | 'deepseek'
   | 'grok'
   | 'xai'

@@ -100,6 +100,7 @@ export class ProxyService {
   private slotIndex = 0;
   private opencodeIndex = 0;
   private geminiIndex = 0;
+  private vaayaIndex = 0;
   private autoModelCursor = 0;
   // 콜드 스타트 재시도 추적 (provider:modelId)
   private readonly coldStartTried = new Set<string>();
@@ -123,6 +124,7 @@ export class ProxyService {
       { provider: 'gemini', keys: this.keyStore.getKeys('gemini') },
       { provider: 'opencode', keys: this.getOpenCodeKeys() },
       { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
+      { provider: 'vaaya', keys: this.keyStore.getKeys('vaaya') },
     ]);
 
     this.cooldown = new CooldownManager();
@@ -133,6 +135,8 @@ export class ProxyService {
     this.initializeAdapters();
 
     // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성 (Cline은 스트리밍 불안정으로 제외)
+    // Vaaya는 선불 지갑 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
+    // 라우팅할 수 있어 자동 선택/일반 요청이 지갑 잔액을 몰래 소진할 수 있다. 명시 선택만 직통한다.
     this.slots = this.buildInterleavedSlots(customProviders);
   }
 
@@ -294,6 +298,16 @@ export class ProxyService {
       new OpenAICompatAdapter({
         baseUrl: 'https://www.orcarouter.ai/api/v1/chat/completions',
         apiKeys: this.keyStore.getKeys('orcarouter'),
+      })
+    );
+
+    // Vaaya(선불 지갑 라우터, OpenAI 호환): https://vaaya.ai/api/llm/v1/chat/completions
+    // 통합 슬롯 풀이 아니라 명시 선택 전용 직통(chatVaayaDirect)으로만 호출한다.
+    this.adapters.set(
+      'vaaya',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://vaaya.ai/api/llm/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('vaaya'),
       })
     );
 
@@ -832,6 +846,144 @@ export class ProxyService {
     return this.openCodeExhausted(attempts, targetModel);
   }
 
+  /**
+   * Vaaya 직통 대상 여부. Vaaya는 임의의 OpenRouter 슬러그를 지갑 잔액으로 유료
+   * 라우팅하므로, 통합 슬롯 풀을 태우지 않고 명시 선택일 때만 직통한다:
+   * - `vaaya/*` 티어 별칭(free/cheap/mid/best)은 Vaaya에서만 존재한다.
+   * - Vaaya 무료 카탈로그에서 새로 합친 전용 모델(vaayaFreeIds)도 Vaaya에서만 있다.
+   */
+  private isVaayaDirectModel(modelId: string): boolean {
+    return modelId.startsWith('vaaya/') || modelService.isVaayaFreeModel(modelId);
+  }
+
+  /** Vaaya 전용 경로: 등록된 Vaaya 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다. */
+  private async chatVaayaDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    const adapter = this.adapters.get('vaaya');
+    const keys = this.keyStore.getKeys('vaaya');
+    if (!adapter || keys.length === 0) return null;
+    const startedAt = Date.now();
+    for (const { key, index } of this.orderKeysForUse('vaaya', keys, this.vaayaIndex)) {
+      if (signal?.aborted) break;
+      if (deadlineMs !== undefined && Date.now() - startedAt >= deadlineMs) break;
+      if (this.cooldown.isModelBlocked('vaaya', targetModel)) break;
+      if (this.quota.isExhaustedLocal('vaaya', targetModel, key)) continue;
+      if (this.cooldown.isCoolingDown('vaaya', targetModel, key)) continue;
+      this.rotator.acquireKey('vaaya', key);
+      try {
+        const attemptStartedAt = Date.now();
+        const remainingMs =
+          deadlineMs !== undefined ? Math.max(1, deadlineMs - (Date.now() - startedAt)) : 120_000;
+        const result = await this.callWithColdStartRetry(
+          adapter,
+          request,
+          targetModel,
+          key,
+          'vaaya',
+          attempts,
+          signal,
+          remainingMs
+        );
+        if (result.ok && result.response) {
+          this.logSuccess('chat', 'vaaya', targetModel, key, Date.now() - attemptStartedAt);
+          this.rehabilitate('vaaya', targetModel, key);
+          this.vaayaIndex = (index + 1) % keys.length;
+          console.info(`[Gateway] Vaaya direct success: ${targetModel} (키: ${key.slice(-8)})`);
+          return result.response;
+        }
+        const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'chat',
+          'vaaya',
+          targetModel,
+          key,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider: 'vaaya',
+          modelId: targetModel,
+          apiKeyHash: key.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        await this.handleError(category, 'vaaya', targetModel, key, keys, {
+          header: result.resetAt,
+          errorBody: result.errorBody,
+        });
+        if (this.shouldBreakModelLoop(category, 'vaaya', targetModel)) break;
+      } finally {
+        this.rotator.releaseKey('vaaya', key);
+      }
+    }
+    return null;
+  }
+
+  /** Vaaya 전용 스트리밍 경로. 실패 시 상위 루프가 소진 에러로 변환한다. */
+  private async chatStreamVaayaDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    const adapter = this.adapters.get('vaaya');
+    const keys = this.keyStore.getKeys('vaaya');
+    if (!adapter?.callStream || keys.length === 0) return null;
+    for (const { key, index } of this.orderKeysForUse('vaaya', keys, this.vaayaIndex)) {
+      if (this.cooldown.isModelBlocked('vaaya', targetModel)) break;
+      if (this.quota.isExhaustedLocal('vaaya', targetModel, key)) continue;
+      if (this.cooldown.isCoolingDown('vaaya', targetModel, key)) continue;
+      this.rotator.acquireKey('vaaya', key);
+      try {
+        const attemptStartedAt = Date.now();
+        const result = await adapter.callStream(request, targetModel, key, 120_000);
+        if (result.ok && result.stream) {
+          this.logSuccess('chat-stream', 'vaaya', targetModel, key, Date.now() - attemptStartedAt);
+          this.rehabilitate('vaaya', targetModel, key);
+          this.vaayaIndex = (index + 1) % keys.length;
+          console.info(`[Gateway] Vaaya stream success: ${targetModel} (키: ${key.slice(-8)})`);
+          return { ok: true, stream: result.stream };
+        }
+        const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'chat-stream',
+          'vaaya',
+          targetModel,
+          key,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider: 'vaaya',
+          modelId: targetModel,
+          apiKeyHash: key.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        await this.handleError(category, 'vaaya', targetModel, key, keys, {
+          header: result.resetAt,
+          errorBody: result.errorBody,
+        });
+        if (this.shouldBreakModelLoop(category, 'vaaya', targetModel)) break;
+      } finally {
+        this.rotator.releaseKey('vaaya', key);
+      }
+    }
+    return null;
+  }
+
   private appendKoreanRule(content: ChatMessage['content']): string | MessageContentPart[] {
     const rule =
       '\n출력은 반드시 한국어로만 작성한다. 중국어 한자와 일본어 가나를 한 글자도 사용하지 마라.';
@@ -1022,6 +1174,25 @@ export class ProxyService {
           continue;
         }
         attempts.push(...(opencodeResult.error.attempts ?? []));
+        continue;
+      }
+
+      // Vaaya 티어 별칭(vaaya/*)과 Vaaya 무료 전용 모델은 Vaaya 직통으로만 호출한다.
+      // 통합 슬롯 풀을 거치면 타 제공사 슬롯의 404/유료 라우팅이 섞일 수 있다.
+      if (this.isVaayaDirectModel(targetModel)) {
+        const vaayaResult = await this.chatVaayaDirect(
+          modelRequest,
+          targetModel,
+          attempts,
+          signal,
+          deadlineMs
+        );
+        if (vaayaResult) {
+          if (!enforceLanguageGuard || isExpectedLanguageOutput(vaayaResult, outputLanguage)) {
+            return vaayaResult;
+          }
+          this.recordLanguageRejection(attempts, 'vaaya', targetModel, '', vaayaResult);
+        }
         continue;
       }
 
@@ -1349,6 +1520,12 @@ export class ProxyService {
         );
         if (!('error' in opencodeResult)) return opencodeResult;
         attempts.push(...(opencodeResult.error.attempts ?? []));
+        continue;
+      }
+      // Vaaya 티어 별칭/전용 무료 모델은 Vaaya 직통 스트리밍으로만 호출한다.
+      if (this.isVaayaDirectModel(targetModel)) {
+        const vaayaResult = await this.chatStreamVaayaDirect(modelRequest, targetModel, attempts);
+        if (vaayaResult) return vaayaResult;
         continue;
       }
       const isGeminiDirect = targetModel.startsWith('gemini');
@@ -2715,11 +2892,12 @@ export class ProxyService {
     if (provider && modelId && this.cooldown.isModelGuardrailBlocked(provider, modelId)) {
       return true;
     }
-    // Kilo/OrcaRouter 전용 모델은 다른 제공사 슬롯의 404로 중단하지 않는다.
+    // Kilo/OrcaRouter/Vaaya 전용 모델은 다른 제공사 슬롯의 404로 중단하지 않는다.
     // 출처 슬롯까지 계속 돌려야 실제로 호출할 수 있다 (슬롯별 쿨다운만 적용).
     if (category === 'model_not_found' && provider && modelId) {
       if (provider !== 'kilo' && modelService.isKiloFreeModel(modelId)) return false;
       if (provider !== 'orcarouter' && modelService.isOrcaRouterFreeModel(modelId)) return false;
+      if (provider !== 'vaaya' && modelService.isVaayaFreeModel(modelId)) return false;
     }
     // 다음 모델로 이동해야 하는 케이스
     // timeout, network_error는 다음 키로 재시도하도록 break하지 않음
@@ -2857,6 +3035,11 @@ export class ProxyService {
         // UI 테스트 채팅의 OrcaRouter 키 직접 호출용 (BYOK 패스스루, OpenRouter 호환).
         baseUrl = baseUrl || 'https://www.orcarouter.ai/api/v1/chat/completions';
         resolvedModel = resolvedModel || 'z-ai/glm-5.3-flash-free';
+        break;
+      case 'vaaya':
+        // UI 테스트 채팅의 Vaaya 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
+        baseUrl = baseUrl || 'https://vaaya.ai/api/llm/v1/chat/completions';
+        resolvedModel = resolvedModel || 'vaaya/free';
         break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';

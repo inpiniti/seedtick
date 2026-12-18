@@ -14,6 +14,7 @@ const PROVIDERS: LLMProvider[] = [
   'opencode',
   'gemini',
   'orcarouter',
+  'vaaya',
 ];
 
 type KeyMatrixCell = {
@@ -49,6 +50,7 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
     value === 'kilo' ||
     value === 'opencode' ||
     value === 'orcarouter' ||
+    value === 'vaaya' ||
     value === 'gemini'
     ? value
     : 'all';
@@ -61,6 +63,9 @@ function includeAllOutputs(raw: unknown): boolean {
 function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   if (provider === 'opencode') return modelId.startsWith('opencode/');
   if (provider === 'gemini') return modelId.startsWith('gemini-');
+  // Vaaya 무료 전용 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
+  if (modelService.isVaayaFreeModel(modelId)) return provider === 'vaaya';
+  if (provider === 'vaaya') return false;
   // OrcaRouter 무료 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isOrcaRouterFreeModel(modelId)) return provider === 'orcarouter';
   if (provider === 'orcarouter') return false;
@@ -102,11 +107,13 @@ export const modelsRoute = new Elysia()
       const data = models.map((model) => ({
         ...model,
         object: 'model',
-        owned_by: model.id.startsWith('opencode/')
-          ? 'opencode'
-          : model.id.startsWith('gemini-')
-            ? 'google'
-            : model.id.split('/')[0] || 'openrouter',
+        owned_by: modelService.isVaayaFreeModel(model.id)
+          ? 'vaaya'
+          : model.id.startsWith('opencode/')
+            ? 'opencode'
+            : model.id.startsWith('gemini-')
+              ? 'google'
+              : model.id.split('/')[0] || 'openrouter',
       }));
       return {
         object: 'list',
