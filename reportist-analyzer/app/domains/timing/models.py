@@ -123,6 +123,9 @@ class ViewResponse(BaseModel):
     ai_action: str | None = None
     ai_prob_profit_20d: float | None = None
     ai_expected_ret_20d_net: float | None = None
+    # LLM 감사 게이트(TIMING_LLM_GATE)가 판정 직전에 낸 IR 판정·근거. 게이트 OFF면 비어 있다.
+    ai_llm_verdict: str | None = None
+    ai_llm_trace: list[str] = Field(default_factory=list)
 
 
 class PauseRequest(BaseModel):

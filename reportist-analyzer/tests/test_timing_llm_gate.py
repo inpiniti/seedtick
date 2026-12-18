@@ -1,0 +1,245 @@
+"""타이밍 게임 LLM 감사 게이트(ai-step 연동) 테스트.
+
+- apply_verdict/is_hard_sell 순수 매핑
+- 익명 프롬프트(실제 심볼·날짜 없음) + k=1 감사 후 IR 판정
+- 타임아웃 시 ABSTAIN 폴백으로 ai-step이 막히지 않음
+- ai_step 통합: BUY 차단→WAIT, BUY 허용→실행, 하드 매도는 게이트 미적용, 패닉 매도 차단
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+
+import pytest
+
+from app.domains.timing import ai_player
+from app.domains.timing import llm_gate as game_llm_gate
+from app.domains.timing.models import TimingBar
+from app.domains.timing.service import RoundState, TimingService
+
+
+@pytest.fixture(autouse=True)
+def _reset_gate_cache():
+    game_llm_gate.reset_cache_for_tests()
+    yield
+    game_llm_gate.reset_cache_for_tests()
+
+
+def test_apply_verdict_mapping():
+    assert game_llm_gate.apply_verdict("BUY", "BUY_BLOCKED") == "WAIT"
+    assert game_llm_gate.apply_verdict("BUY", "BUY_OK") == "BUY"
+    assert game_llm_gate.apply_verdict("BUY", "ABSTAIN") == "BUY"
+    assert game_llm_gate.apply_verdict("SELL", "HOLD") == "WAIT"
+    assert game_llm_gate.apply_verdict("SELL", "SELL_OK") == "SELL"
+    assert game_llm_gate.apply_verdict("SELL", "ABSTAIN") == "SELL"
+    assert game_llm_gate.apply_verdict("PASS", "BUY_BLOCKED") == "PASS"
+
+
+def test_hard_sell_bypasses_gate():
+    assert game_llm_gate.apply_verdict("SELL", "HOLD", hard_sell=True) == "SELL"
+    assert game_llm_gate.is_hard_sell(-8.0, 10)  # 손절 경계
+    assert game_llm_gate.is_hard_sell(25.0, 10)  # 익절 경계
+    assert game_llm_gate.is_hard_sell(0.0, ai_player.MAX_HOLD_BARS)
+    assert not game_llm_gate.is_hard_sell(-7.9, 10)
+    assert not game_llm_gate.is_hard_sell(None, 10)
+
+
+_CARD = {
+    "direction": "buy",
+    "confidence": 0.8,
+    "bull_pct": 0.6,
+    "base_pct": 0.3,
+    "bear_pct": 0.1,
+    "min_expected_net": 0.05,
+    "fact_score": 0.6,
+    "belief_score": 0.5,
+    "risks": [],
+}
+
+
+def _fake_client_class(captured: dict, card: dict | None = None, delay: float = 0.0):
+    class FakeClient:
+        def __init__(self, timeout=None):
+            captured["timeout"] = timeout
+
+        async def chat_json(self, messages, temperature=0.2):
+            captured["messages"] = messages
+            if delay:
+                await asyncio.sleep(delay)
+            return dict(card or _CARD)
+
+    return FakeClient
+
+
+async def test_audit_prompt_is_anonymized_and_entry_allowed(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", _fake_client_class(captured))
+    monkeypatch.setenv("TIMING_LLM_TIMEOUT_SECONDS", "2")
+    quant = {
+        "prob": 0.9,
+        "exp_ret": 0.05,
+        "seg_days": 6.0,
+        "ret_20d": 0.1,
+        "rs_20d": 0.05,
+        "rs_20d_pct": 5.0,
+    }
+    result = await game_llm_gate.audit_decision(
+        quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="anon-1"
+    )
+    assert result["verdict"] == "BUY_OK"
+    assert captured["timeout"] == 2.0
+    prompt = "\n".join(str(m.get("content", "")) for m in captured["messages"])
+    assert "비공개 종목" in prompt
+    assert "TEST" not in prompt  # 실제 심볼·날짜가 새지 않는다
+
+
+async def test_audit_timeout_falls_back_to_abstain(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(
+        game_llm_gate, "GatewayAuditClient", _fake_client_class(captured, delay=5.0)
+    )
+    monkeypatch.setenv("TIMING_LLM_TIMEOUT_SECONDS", "0.5")
+    started = time.monotonic()
+    result = await game_llm_gate.audit_decision(
+        quant={"prob": 0.9, "exp_ret": 0.05},
+        held=False,
+        pnl_pct=None,
+        buy_threshold=0.52,
+        cache_key="timeout-1",
+    )
+    assert result["verdict"] == "ABSTAIN"
+    assert time.monotonic() - started < 2.0
+
+
+def _bars(n=320):
+    bars = []
+    price = 100.0
+    for i in range(n):
+        price *= 1.001
+        bars.append(
+            TimingBar(
+                time=1_700_000_000 + i * 86400,
+                label=f"2024-{(i % 12) + 1:02d}-{(i % 28) + 1:02d}",
+                open=price,
+                high=price * 1.01,
+                low=price * 0.99,
+                close=price,
+                volume=100_000,
+            )
+        )
+    return bars
+
+
+def _state(service: TimingService, round_id: str = "llm-gate-round") -> RoundState:
+    bars = _bars()
+    state = RoundState(
+        round_id=round_id,
+        symbol="TEST",
+        name="테스트",
+        market="US",
+        interval="1d",
+        bars=bars,
+        daily_bars=bars,
+        context_start=0,
+        decision_idx=240,
+        cursor=240,
+        end_idx=len(bars) - 1,
+        created_at=time.monotonic(),
+        mode="manual",
+        speed_ms=0,
+        is_manual=True,
+    )
+    service._rounds[state.round_id] = state
+    return state
+
+
+def _patch_quant(monkeypatch, detail: dict, audit_result: dict | None, calls: dict):
+    bundle = ai_player.AiModelBundle(
+        classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.52
+    )
+    monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player, "scores_detail_for_bars", lambda bundle, bars, key: dict(detail)
+    )
+    monkeypatch.setenv("TIMING_LLM_GATE", "1")
+
+    async def fake_audit(*, quant, held, pnl_pct, buy_threshold, cache_key):
+        calls["n"] = calls.get("n", 0) + 1
+        calls["quant"] = quant
+        return dict(audit_result or {"verdict": "ABSTAIN", "trace": [], "direction": "abstain", "abstain": True})
+
+    monkeypatch.setattr(game_llm_gate, "audit_decision", fake_audit)
+
+
+def test_ai_step_llm_gate_blocks_buy(monkeypatch):
+    service = TimingService()
+    _state(service)
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.9, "exp_ret": 0.05, "seg_days": 99.0, "weak_streak": 0},
+        {"verdict": "BUY_BLOCKED", "trace": ["sign_agree 불일치"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls["n"] == 1
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "playing"
+    assert resp.ai_llm_verdict == "BUY_BLOCKED"
+    assert resp.ai_llm_trace == ["sign_agree 불일치"]
+
+
+def test_ai_step_llm_gate_allows_buy(monkeypatch):
+    service = TimingService()
+    _state(service)
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.9, "exp_ret": 0.05, "seg_days": 99.0, "weak_streak": 0},
+        {"verdict": "BUY_OK", "trace": ["전 게이트 통과"], "direction": "buy", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert resp.ai_action == "BUY"
+    assert resp.status == "long"
+    assert resp.ai_llm_verdict == "BUY_OK"
+
+
+def test_ai_step_llm_gate_blocks_panic_sell(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    # 수동 모드 ai_step은 커서를 241로 전진시킨다. 진입가 ≈ 현재가×0.99 (손익 +1%, 하드 매도 아님)
+    state.status = "long"
+    state.entry_idx = 230
+    state.entry_price = state.bars[241].close * 0.99
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.3, "exp_ret": -0.05, "seg_days": 5.0, "weak_streak": 3},
+        {"verdict": "HOLD", "trace": ["패닉 매도 차단"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls["n"] == 1
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "long"
+    assert resp.ai_llm_verdict == "HOLD"
+
+
+def test_ai_step_llm_gate_skips_hard_sell(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 200
+    state.entry_price = state.bars[200].close * 0.7  # 현재가 기준 +40%대 → 익절 하드 매도
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.3, "exp_ret": -0.05, "seg_days": 5.0, "weak_streak": 3},
+        {"verdict": "HOLD", "trace": ["패닉 매도 차단"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls.get("n", 0) == 0  # 하드 매도는 감사 자체를 하지 않는다
+    assert resp.ai_action == "SELL"
+    assert resp.ai_llm_verdict is None

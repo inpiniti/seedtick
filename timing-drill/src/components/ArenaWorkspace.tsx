@@ -445,6 +445,7 @@ export function ArenaWorkspace({
               aiEnabled={aiEnabled}
               aiProbProfit20d={view?.ai_prob_profit_20d ?? null}
               aiExpectedRet20dNet={view?.ai_expected_ret_20d_net ?? null}
+              aiLlmVerdict={view?.ai_llm_verdict ?? null}
               onToggleAi={onToggleAi}
               onDecide={stableDecide}
               onAdvance={stableAdvance}

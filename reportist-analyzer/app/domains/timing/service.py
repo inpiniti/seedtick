@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from app.domains.screener.chart_service import ChartService
 from app.domains.timing import ai_player
+from app.domains.timing import llm_gate as game_llm_gate
 from app.domains.timing.errors import (
     GameSessionExpiredError,
     RoundAlreadyEndedError,
@@ -1589,10 +1590,19 @@ class TimingService:
         return self._response(state, catchup)
 
     @staticmethod
-    def _attach_ai(resp: ViewResponse, action: str, prob: float | None, exp_ret: float | None) -> ViewResponse:
+    def _attach_ai(
+        resp: ViewResponse,
+        action: str,
+        prob: float | None,
+        exp_ret: float | None,
+        llm_info: dict | None = None,
+    ) -> ViewResponse:
         resp.ai_action = action
         resp.ai_prob_profit_20d = round(prob, 4) if prob is not None else None
         resp.ai_expected_ret_20d_net = round(exp_ret, 4) if exp_ret is not None else None
+        if llm_info is not None:
+            resp.ai_llm_verdict = str(llm_info.get("verdict") or "") or None
+            resp.ai_llm_trace = [str(x) for x in (llm_info.get("trace") or [])][:4]
         return resp
 
     async def ai_step(self, round_id: str, now: float | None = None) -> ViewResponse:
@@ -1675,10 +1685,35 @@ class TimingService:
                 elapsed_bars=state.cursor - state.decision_idx,
                 cache_key=cache_key,
             )
+        # LLM 감사 게이트(TIMING_LLM_GATE=1): BUY/SELL 후보에서만 감사+IR을 거쳐 실행을 정한다.
+        # 하드 매도(손절·익절·만료)는 게이트를 거치지 않고, 감사 실패·타임아웃은 퀀트 단독 유지.
+        # 차단된 BUY를 WAIT로 내리면 다음 봉에 신호가 잔존하는 한 재평가되며 (buy_ok 우선),
+        # 신호가 사라지면 기존 결정 창 규칙대로 PASS된다.
+        llm_info: dict | None = None
+        if action in ("BUY", "SELL") and game_llm_gate.enabled():
+            hard_sell = action == "SELL" and game_llm_gate.is_hard_sell(pnl_pct, held_bars)
+            if not hard_sell:
+                rs_20d = detail.get("rs_20d")
+                quant = {
+                    "prob": prob,
+                    "exp_ret": exp_ret,
+                    "seg_days": detail.get("seg_days"),
+                    "ret_20d": detail.get("ret_20d"),
+                    "rs_20d": rs_20d,
+                    "rs_20d_pct": (float(rs_20d) * 100.0) if rs_20d is not None else None,
+                }
+                llm_info = await game_llm_gate.audit_decision(
+                    quant=quant,
+                    held=holding,
+                    pnl_pct=pnl_pct,
+                    buy_threshold=bundle.buy_prob_threshold,
+                    cache_key=cache_key,
+                )
+                action = game_llm_gate.apply_verdict(action, str(llm_info.get("verdict", "ABSTAIN")), hard_sell=hard_sell)
         if action in ("BUY", "SELL", "PASS"):
             resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
-            return self._attach_ai(resp, action, prob, exp_ret)
-        return self._attach_ai(self._response(state, catchup), "WAIT", prob, exp_ret)
+            return self._attach_ai(resp, action, prob, exp_ret, llm_info)
+        return self._attach_ai(self._response(state, catchup), "WAIT", prob, exp_ret, llm_info)
 
 
     # ── 무로그인 기록 / 리더보드 ────────────────────────────────────

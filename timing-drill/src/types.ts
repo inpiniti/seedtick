@@ -139,6 +139,9 @@ export interface ViewResponse {
   ai_action?: string | null;
   ai_prob_profit_20d?: number | null;
   ai_expected_ret_20d_net?: number | null;
+  /** LLM 감사 게이트(TIMING_LLM_GATE)가 낸 IR 판정. 게이트 OFF면 없을 수 있다. */
+  ai_llm_verdict?: string | null;
+  ai_llm_trace?: string[] | null;
 }
 
 export interface LivePaperTrade {

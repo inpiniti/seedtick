@@ -140,7 +140,8 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.game?.win_trades_count === next.game?.win_trades_count &&
     previous.ai_action === next.ai_action &&
     previous.ai_prob_profit_20d === next.ai_prob_profit_20d &&
-    previous.ai_expected_ret_20d_net === next.ai_expected_ret_20d_net
+    previous.ai_expected_ret_20d_net === next.ai_expected_ret_20d_net &&
+    previous.ai_llm_verdict === next.ai_llm_verdict
   );
 }
 
