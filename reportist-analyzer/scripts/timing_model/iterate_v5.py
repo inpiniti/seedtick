@@ -39,7 +39,10 @@ DEEP_COLUMNS = [
     "prev4_seg_days", "prev4_seg_cum_pct", "prev4_seg_speed_pct",
     "prev5_seg_days", "prev5_seg_cum_pct", "prev5_seg_speed_pct",
 ]
-KEEP_COLUMNS = OLD_COLUMNS + V3_NEW + RS_COLUMNS + DEEP_COLUMNS
+# 구간은 부호 런이라 구간 내 가격은 단조적이다. 경로효율은 상수 1이 되고 고점 위치는
+# 구간 방향과 중복되므로, 속도 분포(가속/감속)만 남긴다: 곡률·중점편차·기울기 변화.
+SHAPE_COLUMNS = ["seg_curv_norm", "seg_mid_dev_pct", "seg_slope_accel"]
+KEEP_COLUMNS = OLD_COLUMNS + V3_NEW + RS_COLUMNS + DEEP_COLUMNS + SHAPE_COLUMNS
 
 BASE_PARAMS = {
     "n_estimators": 600,
@@ -89,6 +92,70 @@ def add_deep_segments(feat: pd.DataFrame) -> None:
         feat[f"{variant}_speed_pct"] = np.where(ok, seg_tot_speed[idx], np.nan)
 
 
+def add_shape_features(feat: pd.DataFrame) -> None:
+    """현재 구간 내부 경로 모양(곡률/중점편차/경로효율/고점위치/기울기변화)을 인과적으로 추가.
+
+    구간 시작부터 해당 봉까지의 prefix만 본다(미래 봉 누수 방지). 곡률은 prefix에 대한
+    2차 회귀계수 a에 경과 길이의 제곱을 곱한 정규화값(구간 전체의 휘어짐, log 단위)이고,
+    중점편차는 prefix 중점의 실제값에서 양끝을 잇는 직선까지의 거리(위/아래 볼록 부호 포함).
+    """
+    close = feat["close"].to_numpy(dtype=float)
+    seg_days = feat["seg_days"].to_numpy(dtype=float)
+    n = len(close)
+    out = {name: np.full(n, np.nan) for name in SHAPE_COLUMNS}
+    starts = np.flatnonzero(seg_days == 1.0)
+    if len(starts):
+        logc = np.log(np.maximum(close, 1e-9))
+        ends = np.append(starts[1:], n)
+        for s_raw, e_raw in zip(starts, ends, strict=False):
+            s = int(s_raw)
+            e = int(e_raw)
+            m = e - s
+            if m <= 0:
+                continue
+            y = logc[s:e]
+            idx = np.arange(m, dtype=float)
+            # --- prefix 2차 회귀 곡률 (i>=2) ---
+            if m >= 3:
+                s1 = idx * (idx + 1.0) / 2.0
+                s2 = idx * (idx + 1.0) * (2.0 * idx + 1.0) / 6.0
+                s3 = s1 * s1
+                s4 = idx * (idx + 1.0) * (2.0 * idx + 1.0) * (3.0 * idx * idx + 3.0 * idx - 1.0) / 30.0
+                yy = np.cumsum(y)
+                ty = np.cumsum(idx * y)
+                t2y = np.cumsum(idx * idx * y)
+                sub = np.arange(2, m)
+                mat = np.empty((len(sub), 3, 3))
+                mat[:, 0, 0] = s4[sub]
+                mat[:, 0, 1] = s3[sub]
+                mat[:, 0, 2] = s2[sub]
+                mat[:, 1, 0] = s3[sub]
+                mat[:, 1, 1] = s2[sub]
+                mat[:, 1, 2] = s1[sub]
+                mat[:, 2, 0] = s2[sub]
+                mat[:, 2, 1] = s1[sub]
+                mat[:, 2, 2] = idx[sub] + 1.0
+                rhs = np.stack([t2y[sub], ty[sub], yy[sub]], axis=1)
+                try:
+                    sol = np.linalg.solve(mat, rhs[:, :, None])[:, :, 0]
+                    out["seg_curv_norm"][s + sub] = sol[:, 0] * idx[sub] ** 2
+                except np.linalg.LinAlgError:
+                    pass
+            # --- 중점편차 / 기울기 변화 (i>=1) ---
+            if m >= 2:
+                ii = np.arange(1, m)
+                mid = ii // 2
+                y_mid = y[mid]
+                dev = y_mid - (y[0] * (ii - mid) + y[ii] * mid) / ii
+                out["seg_mid_dev_pct"][s + ii] = dev * 100.0
+                ok = (mid > 0) & (ii > mid)
+                first_slope = np.where(mid > 0, (y_mid - y[0]) / np.where(mid == 0, 1.0, mid), np.nan)
+                second_slope = np.where(ii > mid, (y[ii] - y_mid) / np.where(ii - mid == 0, 1.0, ii - mid), np.nan)
+                out["seg_slope_accel"][s + ii] = np.where(ok, second_slope - first_slope, np.nan)
+    for name in SHAPE_COLUMNS:
+        feat[name] = out[name]
+
+
 def build_dataset(data_dir: Path, max_symbols: int, out_path: Path) -> pd.DataFrame:
     benchmark = pd.read_parquet(data_dir / "spy_daily.parquet") if (data_dir / "spy_daily.parquet").exists() else None
     frames = load_frames(data_dir, max_symbols)
@@ -101,6 +168,7 @@ def build_dataset(data_dir: Path, max_symbols: int, out_path: Path) -> pd.DataFr
             continue
         add_v3_features(feat)
         add_deep_segments(feat)
+        add_shape_features(feat)
         sampled = feat.iloc[240::5].copy()
         sampled = sampled.dropna(subset=["fut_ret_20d_net"])
         keep = ["date", "fut_ret_20d_net", "label_profit_20d", "fut_ret_5d", *KEEP_COLUMNS]
@@ -177,6 +245,10 @@ def sweep(dataset: pd.DataFrame, data_dir: Path, seed: int) -> dict:
         "OLD31+V3+DEEP": OLD_COLUMNS + V3_NEW + DEEP_COLUMNS,
         "OLD31-noVol": no_vol,
     }
+    if all(c in dataset.columns for c in SHAPE_COLUMNS):
+        feature_sets["OLD31+SHAPE"] = OLD_COLUMNS + SHAPE_COLUMNS
+        feature_sets["OLD31+V3+SHAPE"] = OLD_COLUMNS + V3_NEW + SHAPE_COLUMNS
+        feature_sets["OLD31+V3+RS+SHAPE"] = OLD_COLUMNS + V3_NEW + RS_COLUMNS + SHAPE_COLUMNS
     param_variants = {
         "base": BASE_PARAMS,
         "leaves31": {**BASE_PARAMS, "num_leaves": 31},
