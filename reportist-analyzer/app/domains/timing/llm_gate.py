@@ -43,10 +43,14 @@ _MODEL_FETCH_TIMEOUT_SECONDS = 5.0
 # (round, cursor, entry_idx) -> 감사 결과 dict. ai_player 캐시와 같은 상한 정책.
 _audit_cache: dict[str, dict] = {}
 _model_cache: dict = {"model": None, "fetched_at": 0.0}
+# 감사 진행 중인 라운드 집합. 프론트 파이프라이닝으로 같은 라운드 감사가 겹치면
+# 무료 모델 동시 호출 제한에 걸려 줄줄이 실패하므로 라운드당 동시 1개로 제한한다.
+_inflight_rounds: set[str] = set()
 
 
 def reset_cache_for_tests() -> None:
     _audit_cache.clear()
+    _inflight_rounds.clear()
     _model_cache["model"] = None
     _model_cache["fetched_at"] = 0.0
 
@@ -240,6 +244,11 @@ async def audit_decision(
     cached = _audit_cache.get(cache_key)
     if cached is not None:
         return dict(cached)
+    round_id = cache_key.split(":", 1)[0]
+    if round_id in _inflight_rounds:
+        # 같은 라운드 감사가 이미 도는 중. 겹쳐 부르지 말고 퀀트 판정을 그대로 쓴다 (캐시하지 않음).
+        return _abstain(["동일 라운드 감사 진행 중 → 퀀트 단독 판정 유지"])
+    _inflight_rounds.add(round_id)
     budget = timeout_seconds()
     try:
         client = GatewayAuditClient(timeout=budget, model=await select_audit_model())
@@ -274,7 +283,11 @@ async def audit_decision(
     except Exception:
         logger.exception("[timing-llm-gate] 감사 실패, 퀀트 단독으로 계속합니다")
         result = _abstain(["LLM 감사 실패 → 퀀트 단독 판정 유지"])
-    if len(_audit_cache) > 64:
-        _audit_cache.clear()
-    _audit_cache[cache_key] = dict(result)
+    finally:
+        _inflight_rounds.discard(round_id)
+    # 실패·타임아웃 기권은 캐시하지 않는다. 같은 커서를 다시 폴링하면 그때 재시도한다.
+    if not result.get("abstain"):
+        if len(_audit_cache) > 64:
+            _audit_cache.clear()
+        _audit_cache[cache_key] = dict(result)
     return result

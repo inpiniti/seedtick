@@ -536,7 +536,10 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       }
       // 다음 전송을 먼저 예약해 응답 속도와 무관하게 주기를 고정한다.
       schedule(currentDelay());
-      if (inFlight >= MAX_IN_FLIGHT) return;
+      // AI 모드의 ai-step은 후보 봉에서 LLM 감사가 걸려 수 초~수십 초 걸릴 수 있어 겹쳐 보내지 않는다.
+      // (일반 폴링은 싸므로 기존 파이프라이닝 유지)
+      const maxInFlight = aiEnabledRef.current ? 1 : MAX_IN_FLIGHT;
+      if (inFlight >= maxInFlight) return;
       inFlight += 1;
       const seq = decisionSeqRef.current;
       // AI 모드에서는 폴링 대신 서버 AI의 한 걸음을 같은 주기로 요청한다.

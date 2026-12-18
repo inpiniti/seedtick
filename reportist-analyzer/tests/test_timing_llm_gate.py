@@ -224,6 +224,53 @@ async def test_audit_timeout_falls_back_to_abstain(monkeypatch):
     assert time.monotonic() - started < 2.0
 
 
+async def test_concurrent_audits_same_round_are_serialized(monkeypatch):
+    calls = {"n": 0}
+
+    class SlowClient:
+        def __init__(self, timeout=None, model=None):
+            pass
+
+        async def chat_json(self, messages, temperature=0.2):
+            calls["n"] += 1
+            await asyncio.sleep(0.3)
+            return dict(_CARD)
+
+    monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", SlowClient)
+    quant = {"prob": 0.9, "exp_ret": 0.05, "rs_20d_pct": 5.0}
+    first, second = await asyncio.gather(
+        game_llm_gate.audit_decision(
+            quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="round-1:10:None"
+        ),
+        game_llm_gate.audit_decision(
+            quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="round-1:11:None"
+        ),
+    )
+    assert calls["n"] == 1
+    assert {first["verdict"], second["verdict"]} == {"BUY_OK", "ABSTAIN"}
+
+
+async def test_failed_audit_is_not_cached_and_retries_next_poll(monkeypatch):
+    calls = {"n": 0}
+
+    class FlakyClient:
+        def __init__(self, timeout=None, model=None):
+            pass
+
+        async def chat_json(self, messages, temperature=0.2):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("gateway 429")
+            return dict(_CARD)
+
+    monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", FlakyClient)
+    quant = {"prob": 0.9, "exp_ret": 0.05, "rs_20d_pct": 5.0}
+    kwargs = dict(quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="round-2:10:None")
+    assert (await game_llm_gate.audit_decision(**kwargs))["verdict"] == "ABSTAIN"
+    assert (await game_llm_gate.audit_decision(**kwargs))["verdict"] == "BUY_OK"
+    assert calls["n"] == 2
+
+
 def _bars(n=320):
     bars = []
     price = 100.0
