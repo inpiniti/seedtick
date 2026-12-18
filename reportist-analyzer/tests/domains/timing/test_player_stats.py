@@ -101,7 +101,8 @@ def test_token_v2_is_backward_compatible(monkeypatch):
     }
     assert verify_game_token(issue_game_token(v2))["sum_win_pct"] == 3.2
     # 서명된 집계값은 조작할 수 없다.
-    tampered = issue_game_token(v2)[:-1] + ("0" if v2["pass_count"] != 0 else "1")
+    _tok = issue_game_token(v2)
+    tampered = _tok[:-1] + ("0" if _tok[-1] != "0" else "1")
     assert verify_game_token(tampered) is None
 
 
