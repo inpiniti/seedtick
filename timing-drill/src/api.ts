@@ -248,11 +248,13 @@ export function decide(
 /**
  * AI 플레이어 한 걸음: 서버 모델이 보이는 봉만으로 매수·매도·대기를 판단해 체결까지 처리한다.
  * 결정성 요청이라 자동 재시도하지 않는다 (서버 상태로 중복 매수가 막히긴 하지만 이중 실행 방지).
+ * 타임아웃은 LLM 감사 게이트 실측(성공 15~17초, 게이트웨이 중단 약 19초, 서버 예산 기본 25초)을 덮도록 35초로 둔다.
+ * 후보 봉에서만 감사가 걸리므로 평소 응답은 이보다 훨씬 빠르다.
  */
 export function aiStep(roundId: string): Promise<ViewResponse> {
   return request<ViewResponse>(`/api/timing/rounds/${encodeURIComponent(roundId)}/ai-step`, {
     method: "POST",
-  }, { timeoutMs: 12_000 });
+  }, { timeoutMs: 35_000 });
 }
 
 /** 실전 데이터 섀도 모의투자 상태(가상자본·포지션·최근 매매). */
