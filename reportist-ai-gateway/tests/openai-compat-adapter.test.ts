@@ -309,4 +309,197 @@ describe('OpenAICompatAdapter', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('출력 제한 필드 조합 거부 시 max_tokens 단일 필드로 재시도한다', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'max_completion_tokens and max_tokens disagree. Send only one output limit.',
+            },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return jsonResponse({
+        choices: [
+          { index: 0, message: { role: 'assistant', content: '안녕!' }, finish_reason: 'stop' },
+        ],
+        usage: {},
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕?' }], max_tokens: 2048 },
+        'test-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(2);
+      // 1차: 종전 조합(센티널 + 실제 요청값), 2차: max_tokens 단일 필드.
+      expect(bodies[0]?.max_tokens).toBe(32768);
+      expect(bodies[0]?.max_completion_tokens).toBe(2048);
+      expect(bodies[1]?.max_tokens).toBe(2048);
+      expect('max_completion_tokens' in (bodies[1] ?? {})).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('max_tokens도 거부하면 max_completion_tokens 단일 필드로 재시도한다', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'max_completion_tokens and max_tokens disagree. Send only one output limit.',
+            },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (callCount === 2) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'max_tokens is not supported. Use max_completion_tokens instead.' },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return jsonResponse({
+        choices: [
+          { index: 0, message: { role: 'assistant', content: '안녕!' }, finish_reason: 'stop' },
+        ],
+        usage: {},
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕?' }], max_tokens: 2048 },
+        'test-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(3);
+      expect(bodies[2]?.max_completion_tokens).toBe(2048);
+      expect('max_tokens' in (bodies[2] ?? {})).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('출력 제한과 무관한 에러에서는 재시도하지 않는다', async () => {
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      callCount += 1;
+      return new Response(JSON.stringify({ error: { message: 'invalid api key' } }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕?' }], max_tokens: 2048 },
+        'test-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(401);
+      expect(callCount).toBe(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('callStream도 출력 제한 필드 거부 시 단일 필드로 재시도한다', async () => {
+    const encoder = new TextEncoder();
+    const bodies: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'max_completion_tokens and max_tokens disagree. Send only one output limit.',
+            },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const sse = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant","content":"안녕"}}]}\n\n'
+            )
+          );
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.callStream(
+        { messages: [{ role: 'user', content: '안녕?' }], stream: true },
+        'test-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1]?.stream).toBe(true);
+      expect('max_completion_tokens' in (bodies[1] ?? {})).toBe(false);
+      const text = await new Response(result.stream).text();
+      expect(text).toContain('"content":"안녕"');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

@@ -100,6 +100,35 @@ function normalizeReasoningEffort(effort?: string): string | null {
   return lower;
 }
 
+/**
+ * 출력 토큰 제한 필드 조합. 기본값 'both'는 종전 동작(max_tokens 센티널 +
+ * max_completion_tokens 실제 요청값)이며, 엄격한 업스트림이 두 필드 동시 전송을
+ * 거부하면 'max_tokens', 이어서 'max_completion_tokens' 단일 필드로 재시도한다.
+ */
+type OutputLimitMode = 'both' | 'max_tokens' | 'max_completion_tokens';
+
+const OUTPUT_LIMIT_MODES: OutputLimitMode[] = ['both', 'max_tokens', 'max_completion_tokens'];
+
+/**
+ * 업스트림이 출력 제한 필드 조합을 거부했는지 판정한다.
+ * SandBase/OpenAI 계열은 "max_completion_tokens and max_tokens disagree. Send only
+ * one output limit."를, 반대 케이스는 "max_tokens is not supported" 류를 돌려준다.
+ */
+function shouldRetryWithNextOutputLimit(errorBody: string): boolean {
+  if (!errorBody) return false;
+  const mentionsBoth =
+    errorBody.includes('max_completion_tokens') && errorBody.includes('max_tokens');
+  if (mentionsBoth && /disagree|only one output limit/i.test(errorBody)) return true;
+  return (
+    /(max_tokens|max_completion_tokens)[^.\n]{0,80}(not supported|unsupported|unrecognized|unknown|invalid)/i.test(
+      errorBody
+    ) ||
+    /(not supported|unsupported|unrecognized|unknown parameter)[^.\n]{0,80}(max_tokens|max_completion_tokens)/i.test(
+      errorBody
+    )
+  );
+}
+
 export class OpenAICompatAdapter implements ILLMAdapter {
   private readonly config: ProviderConfig;
 
@@ -107,7 +136,12 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     this.config = config;
   }
 
-  private buildRequestBody(request: ChatRequest, modelId: string, isStream: boolean) {
+  private buildRequestBody(
+    request: ChatRequest,
+    modelId: string,
+    isStream: boolean,
+    outputLimitMode: OutputLimitMode = 'both'
+  ) {
     const requestedOutputTokens = request.max_tokens ?? 32768;
     const normalizedEffort = normalizeReasoningEffort(request.reasoning_effort);
 
@@ -115,10 +149,19 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       model: modelId,
       messages: request.messages,
       temperature: request.temperature ?? 0.7,
-      max_tokens: 32768,
-      max_completion_tokens: requestedOutputTokens,
       stream: isStream,
     };
+
+    // 출력 제한 필드. 'both'는 종전 조합(센티널 max_tokens + 실제 요청값
+    // max_completion_tokens)이고, 거부 시 단일 필드로 재시도한다.
+    if (outputLimitMode === 'both') {
+      body.max_tokens = 32768;
+      body.max_completion_tokens = requestedOutputTokens;
+    } else if (outputLimitMode === 'max_tokens') {
+      body.max_tokens = requestedOutputTokens;
+    } else {
+      body.max_completion_tokens = requestedOutputTokens;
+    }
 
     if (normalizedEffort) {
       body.reasoning = { effort: normalizedEffort };
@@ -171,8 +214,6 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       ...this.config.defaultHeaders,
     };
 
-    const body = this.buildRequestBody(request, modelId, false);
-
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = (): void => controller.abort(signal?.reason);
@@ -182,61 +223,94 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     }
 
     try {
-      const response = await fetch(this.config.baseUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      const responseText = await response.text();
-
-      if (!response.ok) {
-        // Cline처럼 업스트림 429를 500으로 감싸는 제공사는 중첩 에러를 풀어 상태를 복원한다.
-        const summarized = summarizeProviderError(responseText, response.status);
-        return {
-          ok: false,
-          status: summarized.status,
-          errorBody: summarized.message,
-          resetAt: readResetAtHeader(response.headers),
-        };
-      }
-
+      // 출력 제한 필드 조합을 거부하는 엄격한 업스트림(SandBase/OpenAI 계열)에서는
+      // 단일 필드 조합으로 재시도한다. 검증 실패(400)는 과금되지 않으므로 안전하다.
+      let response: Response | null = null;
+      let responseText = '';
       let rawData: Record<string, unknown> = {};
-      try {
-        rawData = JSON.parse(responseText);
-      } catch {
-        return {
-          ok: false,
-          status: 502,
-          errorBody: `Invalid JSON response: ${responseText.slice(0, 200)}`,
-        };
+      let accepted = false;
+
+      for (let modeIndex = 0; modeIndex < OUTPUT_LIMIT_MODES.length; modeIndex++) {
+        const mode = OUTPUT_LIMIT_MODES[modeIndex];
+        const body = this.buildRequestBody(request, modelId, false, mode);
+        const attemptResponse = await fetch(this.config.baseUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        response = attemptResponse;
+        responseText = await attemptResponse.text();
+
+        if (!attemptResponse.ok) {
+          // Cline처럼 업스트림 429를 500으로 감싸는 제공사는 중첩 에러를 풀어 상태를 복원한다.
+          const summarized = summarizeProviderError(responseText, attemptResponse.status);
+          const hasNextMode = modeIndex < OUTPUT_LIMIT_MODES.length - 1;
+          if (hasNextMode && shouldRetryWithNextOutputLimit(summarized.message)) {
+            console.info(
+              `[OpenAICompatAdapter] 출력 제한 필드 조합 거부 → ${OUTPUT_LIMIT_MODES[modeIndex + 1]} 단일 필드로 재시도`
+            );
+            continue;
+          }
+          return {
+            ok: false,
+            status: summarized.status,
+            errorBody: summarized.message,
+            resetAt: readResetAtHeader(attemptResponse.headers),
+          };
+        }
+
+        try {
+          rawData = JSON.parse(responseText);
+        } catch {
+          return {
+            ok: false,
+            status: 502,
+            errorBody: `Invalid JSON response: ${responseText.slice(0, 200)}`,
+          };
+        }
+
+        // 0) Cline 등 일부 제공자가 {"data": {"choices": [...]}} 형태로 감싸서 반환한 경우 언래핑
+        if (
+          rawData.data &&
+          typeof rawData.data === 'object' &&
+          !Array.isArray(rawData.data) &&
+          ('choices' in (rawData.data as Record<string, unknown>) ||
+            'error' in (rawData.data as Record<string, unknown>))
+        ) {
+          rawData = rawData.data as Record<string, unknown>;
+        }
+
+        // OpenRouter 등 상위 제공자가 HTTP 200 안에 error 객체를 반환하는 경우 방어
+        if (rawData.error && typeof rawData.error === 'object') {
+          const errObj = rawData.error as Record<string, unknown>;
+          const errCode = typeof errObj.code === 'number' ? errObj.code : 503;
+          const errMsg = typeof errObj.message === 'string' ? errObj.message : responseText;
+          const summarized = summarizeProviderError(errMsg, errCode);
+          const hasNextMode = modeIndex < OUTPUT_LIMIT_MODES.length - 1;
+          if (hasNextMode && shouldRetryWithNextOutputLimit(summarized.message)) {
+            console.info(
+              `[OpenAICompatAdapter] 출력 제한 필드 조합 거부 → ${OUTPUT_LIMIT_MODES[modeIndex + 1]} 단일 필드로 재시도`
+            );
+            continue;
+          }
+          return {
+            ok: false,
+            status: summarized.status,
+            errorBody: summarized.message,
+            resetAt: readResetAtHeader(attemptResponse.headers),
+          };
+        }
+
+        accepted = true;
+        break;
       }
 
-      // 0) Cline 등 일부 제공자가 {"data": {"choices": [...]}} 형태로 감싸서 반환한 경우 언래핑
-      if (
-        rawData.data &&
-        typeof rawData.data === 'object' &&
-        !Array.isArray(rawData.data) &&
-        ('choices' in (rawData.data as Record<string, unknown>) ||
-          'error' in (rawData.data as Record<string, unknown>))
-      ) {
-        rawData = rawData.data as Record<string, unknown>;
-      }
-
-      // OpenRouter 등 상위 제공자가 HTTP 200 안에 error 객체를 반환하는 경우 방어
-      if (rawData.error && typeof rawData.error === 'object') {
-        const errObj = rawData.error as Record<string, unknown>;
-        const errCode = typeof errObj.code === 'number' ? errObj.code : 503;
-        const errMsg = typeof errObj.message === 'string' ? errObj.message : responseText;
-        const summarized = summarizeProviderError(errMsg, errCode);
+      if (!accepted || !response) {
         return {
           ok: false,
-          status: summarized.status,
-          errorBody: summarized.message,
-          resetAt: readResetAtHeader(response.headers),
+          status: 0,
+          errorBody: 'No response from provider after output-limit retries',
         };
       }
 
@@ -345,29 +419,52 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       ...this.config.defaultHeaders,
     };
 
-    const body = this.buildRequestBody(request, modelId, true);
-
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const response = await fetch(this.config.baseUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+      // call()와 동일하게 출력 제한 필드 조합 거부 시 단일 필드로 재시도한다.
+      let response: Response | null = null;
+
+      for (let modeIndex = 0; modeIndex < OUTPUT_LIMIT_MODES.length; modeIndex++) {
+        const mode = OUTPUT_LIMIT_MODES[modeIndex];
+        const body = this.buildRequestBody(request, modelId, true, mode);
+        const attemptResponse = await fetch(this.config.baseUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+
+        if (!attemptResponse.ok) {
+          const errorBody = await attemptResponse.text();
+          const summarized = summarizeProviderError(errorBody, attemptResponse.status);
+          const hasNextMode = modeIndex < OUTPUT_LIMIT_MODES.length - 1;
+          if (hasNextMode && shouldRetryWithNextOutputLimit(summarized.message)) {
+            console.info(
+              `[OpenAICompatAdapter] 출력 제한 필드 조합 거부 → ${OUTPUT_LIMIT_MODES[modeIndex + 1]} 단일 필드로 재시도`
+            );
+            continue;
+          }
+          return {
+            ok: false,
+            status: summarized.status,
+            errorBody: summarized.message,
+            resetAt: readResetAtHeader(attemptResponse.headers),
+          };
+        }
+
+        response = attemptResponse;
+        break;
+      }
 
       clearTimeout(timeoutId);
 
-      if (!response.ok) {
-        const errorBody = await response.text();
-        const summarized = summarizeProviderError(errorBody, response.status);
+      if (!response) {
         return {
           ok: false,
-          status: summarized.status,
-          errorBody: summarized.message,
-          resetAt: readResetAtHeader(response.headers),
+          status: 0,
+          errorBody: 'No response from provider after output-limit retries',
         };
       }
 
