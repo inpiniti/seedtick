@@ -48,7 +48,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter/Vaaya/SandBase)는 env로 넣지 않습니다. 키의 유일한 출처는
+제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro)는 env로 넣지 않습니다. 키의 유일한 출처는
 Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트
@@ -248,6 +248,62 @@ SandBase([sandbase.ai](https://www.sandbase.ai))는 한 키로 LLM·이미지/�
 - 유료 모델은 카탈로그와 관리 UI 테스트 목록에서 제외한다(테스트 클릭 과금 방지). 다만 이름으로 직접 지정하면 그대로 과금 호출된다.
 - SandBase가 402(지출 한도)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 SandBase 키로 넘어간다. 등록된 SandBase 키가 없으면 SandBase 전용 모델의 명시 요청은 소진 에러로 끝난다.
 - 이미지/비디오 모델과 데이터 API는 연동하지 않는다. 언어 모델 목록(`type=llm`)만 카탈로그에 올린다.
+
+### TokenHarbor 키 추가하기 (무료 모델 명시 선택 직통)
+
+TokenHarbor([tokenharbor.ai](https://tokenharbor.ai))는 선불 지갑 잔액에서 토큰당 과금하는 OpenAI 호환 라우터(`https://tokenharbor.ai/v1`)다.
+
+1. TokenHarbor 콘솔에서 발급받은 키를 관리 UI(`/gateway`)에서 제공자 `TokenHarbor`로 등록한다. 먼저 `supabase/migration_tokenharbor_moonmath_naga_xkiro_provider.sql`을 Supabase SQL Editor에서 실행해 CHECK 제약을 넓혀야 등록이 성공한다.
+2. `GET /v1/models`에는 등록된 TokenHarbor 키로 `GET /v1/models`를 조회해 얻은 모델 중 **무료 모델만** 노출된다(`isFree=true`이거나 `priceIn`/`priceOut`이 0인 모델, `:free` 접미사 모델 포함). 관리 UI 테스트 목록도 같은 기준이라 유료 모델은 목록에 뜨지 않는다. 목록 조회에 인증이 필수라 TokenHarbor 키가 등록되기 전에는 카탈로그에 나타나지 않는다.
+3. 모델을 이름으로 직접 지정하면 TokenHarbor 직통으로 호출된다. `tokenharbor/` 접두를 붙인 이름(`tokenharbor/deepseek/deepseek-v4-pro`)도 같은 모델로 취급한다 — 유료 모델도 이름으로 지정하면 호출되지만, 무료 모델은 접두 없이 이름 그대로 지정하면 된다.
+
+주의:
+
+- TokenHarbor는 **명시 선택 전용 직통**이다. 통합 슬롯 풀에는 넣지 않으므로 모델 미지정(자동 선택) 요청이 지갑 잔액을 지출하지 않는다. TokenHarbor 전용 무료 모델도 자동 후보에서 제외된다.
+- 유료 모델은 카탈로그와 관리 UI 테스트 목록에서 제외한다(테스트 클릭 과금 방지). 다만 이름으로 직접 지정하면 그대로 과금 호출된다.
+- TokenHarbor가 402(잔액 부족)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 TokenHarbor 키로 넘어간다. 등록된 TokenHarbor 키가 없으면 TokenHarbor 전용 모델의 명시 요청은 소진 에러로 끝난다.
+
+### MoonMath(Zro) 키 추가하기 (전 모델 명시 선택 직통)
+
+MoonMath([moonmath.ai](https://moonmath.ai))의 Zro 엔드포인트(`https://zro.moonmath.ai/v1`)는 플랜 예산에서 토큰당 과금하는 OpenAI 호환 라우터이며, 무료 모델이 없다.
+
+1. MoonMath 콘솔에서 발급받은 키를 관리 UI(`/gateway`)에서 제공자 `MoonMath`로 등록한다. 먼저 `supabase/migration_tokenharbor_moonmath_naga_xkiro_provider.sql`을 Supabase SQL Editor에서 실행해야 한다.
+2. `GET /v1/models`에는 등록된 MoonMath 키로 `GET /v1/models`를 조회해 얻은 **전 채팅 모델**이 노출된다(유료 모델 포함 — 무료 티어가 없어 제외 기준이 다르다). `zro/` 접두 별칭(`zro/deepseek-v4.1-flash`)은 원본 id가 함께 있을 때 중복이라 제외하고, 가상 라우터 `auto`는 그대로 노출한다. 관리 UI 테스트 목록도 같은 기준이다. 목록 조회에 인증이 필수라 MoonMath 키가 등록되기 전에는 카탈로그에 나타나지 않는다.
+3. 모델을 이름으로 직접 지정하면 MoonMath 직통으로 호출된다. `moonmath/` 접두를 붙인 이름(`moonmath/deepseek-v4-pro`)도 같은 모델로 취급한다.
+
+주의:
+
+- MoonMath는 **명시 선택 전용 직통**이다. 통합 슬롯 풀에는 넣지 않으므로 모델 미지정(자동 선택) 요청이 플랜 예산을 소진하지 않는다. MoonMath 모델도 자동 후보에서 제외된다.
+- 노출되는 전 모델이 플랜 예산 과금이므로, 관리 UI 테스트 클릭만으로도 해당 모델이 과금될 수 있다.
+- MoonMath가 402(예산 초과)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 MoonMath 키로 넘어간다. 등록된 MoonMath 키가 없으면 MoonMath 전용 모델의 명시 요청은 소진 에러로 끝난다.
+
+### Naga 키 추가하기 (무료 채팅 모델 명시 선택 직통)
+
+Naga([naga.ac](https://api.naga.ac))는 선불 잔액에서 토큰당 과금하는 OpenAI 호환 라우터(`https://api.naga.ac/v1`)로, 일부 **무료 채팅 모델**을 제공한다.
+
+1. Naga 콘솔에서 발급받은 키를 관리 UI(`/gateway`)에서 제공자 `Naga`로 등록한다. 먼저 `supabase/migration_tokenharbor_moonmath_naga_xkiro_provider.sql`을 Supabase SQL Editor에서 실행해야 한다.
+2. `GET /v1/models`에는 공개 목록(`GET /v1/models`)에서 **무료 채팅 모델만** 노출된다: 채팅 종류(`kinds`에 `chat` 포함 또는 `primary_operation=chat`)이고 서빙 중(`availability.status=served`)이며 전 미터 가격이 0인 모델(예: `z-ai/glm-5.3:free`). 가격은 문자열(`"0"`)로 내려와 숫자 0으로 정규화해 판정한다. 관리 UI 테스트 목록도 같은 기준이라 유료 모델은 목록에 뜨지 않는다.
+3. 모델을 이름으로 직접 지정하면 Naga 직통으로 호출된다. `naga/` 접두를 붙인 이름(`naga/z-ai/glm-5.3`)도 같은 모델로 취급한다 — 유료 모델도 이름으로 지정하면 호출되지만, 무료 모델은 접두 없이 이름 그대로 지정하면 된다.
+
+주의:
+
+- Naga는 **명시 선택 전용 직통**이다. 통합 슬롯 풀에는 넣지 않으므로 모델 미지정(자동 선택) 요청이 잔액을 소진하지 않는다. Naga 전용 무료 모델도 자동 후보에서 제외된다.
+- 유료 모델은 카탈로그와 관리 UI 테스트 목록에서 제외한다(테스트 클릭 과금 방지). 다만 이름으로 직접 지정하면 그대로 과금 호출된다.
+- Naga가 402(잔액 부족)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 Naga 키로 넘어간다. 등록된 Naga 키가 없으면 Naga 전용 모델의 명시 요청은 소진 에러로 끝난다.
+
+### xKiro 키 추가하기 (무료 채팅 모델 명시 선택 직통)
+
+xKiro([xkiro.com](https://api.xkiro.com))는 플랜/지갑 과금 OpenAI 호환 라우터(`https://api.xkiro.com/v1`)로, 일부 **무료 채팅 모델**을 제공한다.
+
+1. xKiro 콘솔에서 발급받은 키를 관리 UI(`/gateway`)에서 제공자 `xKiro`로 등록한다. 먼저 `supabase/migration_tokenharbor_moonmath_naga_xkiro_provider.sql`을 Supabase SQL Editor에서 실행해야 한다.
+2. `GET /v1/models`에는 공개 목록(`GET /v1/models`)에서 **무료 채팅 모델만** 노출된다: `access_tier`가 `free`이고 채팅 모델(`modality=chat`)이며 가격이 0인 모델(예: `deepseek/deepseek-v4.1-flash-free`). `access_tier`가 `free`여도 가격이 붙은 모델은 제외한다. 관리 UI 테스트 목록도 같은 기준이라 유료 모델은 목록에 뜨지 않는다.
+3. 모델을 이름으로 직접 지정하면 xKiro 직통으로 호출된다. `xkiro/` 접두를 붙인 이름(`xkiro/deepseek/deepseek-v4-pro`)도 같은 모델로 취급한다 — 유료 모델도 이름으로 지정하면 호출되지만, 무료 모델은 접두 없이 이름 그대로 지정하면 된다.
+
+주의:
+
+- xKiro는 **명시 선택 전용 직통**이다. 통합 슬롯 풀에는 넣지 않으므로 모델 미지정(자동 선택) 요청이 지갑 잔액을 소진하지 않는다. xKiro 전용 무료 모델도 자동 후보에서 제외된다.
+- 유료 모델은 카탈로그와 관리 UI 테스트 목록에서 제외한다(테스트 클릭 과금 방지). 다만 이름으로 직접 지정하면 그대로 과금 호출된다.
+- xKiro가 402(잔액 부족)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 xKiro 키로 넘어간다. 등록된 xKiro 키가 없으면 xKiro 전용 모델의 명시 요청은 소진 에러로 끝난다.
 
 한글이 포함된 요청을 Windows curl로 테스트할 때는 `-d`에 한글을 직접 넣지 말고
 UTF-8(JSON, BOM 없음) 파일을 만들어 `--data-binary @body.json`으로 보내야 한다.

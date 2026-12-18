@@ -10,7 +10,11 @@ import { type StoredKeyEntry, SupabaseKeyStore } from '../key-rotator/SupabaseKe
 import {
   modelService,
   speechLanguageOptionForModel,
+  toMoonmathUpstreamModelId,
+  toNagaUpstreamModelId,
   toSandbaseUpstreamModelId,
+  toTokenharborUpstreamModelId,
+  toXkiroUpstreamModelId,
 } from '../models/ModelService.ts';
 import { requestLogService } from '../request-log/RequestLogService.ts';
 import type {
@@ -104,8 +108,8 @@ export class ProxyService {
   private slotIndex = 0;
   private opencodeIndex = 0;
   private geminiIndex = 0;
-  private vaayaIndex = 0;
-  private sandbaseIndex = 0;
+  // 명시 선택 전용 직통 제공사들의 키 라운드로빈 커서 (제공자별).
+  private readonly directCursors = new Map<LLMProvider, number>();
   private autoModelCursor = 0;
   // 콜드 스타트 재시도 추적 (provider:modelId)
   private readonly coldStartTried = new Set<string>();
@@ -131,10 +135,17 @@ export class ProxyService {
       { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
       { provider: 'vaaya', keys: this.keyStore.getKeys('vaaya') },
       { provider: 'sandbase', keys: this.keyStore.getKeys('sandbase') },
+      { provider: 'tokenharbor', keys: this.keyStore.getKeys('tokenharbor') },
+      { provider: 'moonmath', keys: this.keyStore.getKeys('moonmath') },
+      { provider: 'naga', keys: this.keyStore.getKeys('naga') },
+      { provider: 'xkiro', keys: this.keyStore.getKeys('xkiro') },
     ]);
     // SandBase 목록 조회는 인증이 필요해 ModelService가 단독으로는 카탈로그를 만들 수 없다.
     // 이 스토어의 첫 SandBase 키를 해석기로 등록해 getFreeModels가 /v1/models에 합치게 한다.
     modelService.setSandbaseKeyResolver(() => this.keyStore.getKeys('sandbase')[0] ?? null);
+    // TokenHarbor/MoonMath 목록 조회도 인증이 필수라 같은 방식으로 키를 공급한다.
+    modelService.setTokenharborKeyResolver(() => this.keyStore.getKeys('tokenharbor')[0] ?? null);
+    modelService.setMoonmathKeyResolver(() => this.keyStore.getKeys('moonmath')[0] ?? null);
 
     this.cooldown = new CooldownManager();
     this.classifier = new ErrorClassifier();
@@ -144,7 +155,7 @@ export class ProxyService {
     this.initializeAdapters();
 
     // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성 (Cline은 스트리밍 불안정으로 제외)
-    // Vaaya/SandBase는 선불 지갑(토큰당 과금) 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
+    // Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro는 선불 지갑·예산 과금 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
     // 라우팅할 수 있어 자동 선택/일반 요청이 지갑 잔액을 몰래 소진할 수 있다. 명시 선택만 직통한다.
     this.slots = this.buildInterleavedSlots(customProviders);
   }
@@ -327,6 +338,43 @@ export class ProxyService {
       new OpenAICompatAdapter({
         baseUrl: 'https://api.sandbase.ai/v1/chat/completions',
         apiKeys: this.keyStore.getKeys('sandbase'),
+      })
+    );
+
+    // TokenHarbor(선불 지갑 라우터, OpenAI 호환): https://tokenharbor.ai/v1/chat/completions
+    // 통합 슬롯 풀이 아니라 명시 선택 전용 직통(chatTokenharborDirect)으로만 호출한다.
+    this.adapters.set(
+      'tokenharbor',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://tokenharbor.ai/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('tokenharbor'),
+      })
+    );
+
+    // MoonMath(Zro, 플랜 예산 과금, OpenAI 호환): https://zro.moonmath.ai/v1/chat/completions
+    this.adapters.set(
+      'moonmath',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://zro.moonmath.ai/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('moonmath'),
+      })
+    );
+
+    // Naga(선불 잔액 라우터, OpenAI 호환): https://api.naga.ac/v1/chat/completions
+    this.adapters.set(
+      'naga',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://api.naga.ac/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('naga'),
+      })
+    );
+
+    // xKiro(플랜/지갑 과금, OpenAI 호환): https://api.xkiro.com/v1/chat/completions
+    this.adapters.set(
+      'xkiro',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://api.xkiro.com/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('xkiro'),
       })
     );
 
@@ -875,25 +923,32 @@ export class ProxyService {
     return modelId.startsWith('vaaya/') || modelService.isVaayaFreeModel(modelId);
   }
 
-  /** Vaaya 전용 경로: 등록된 Vaaya 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다. */
-  private async chatVaayaDirect(
+  /**
+   * 명시 선택 전용 직통 공용 경로(Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro).
+   * 등록된 해당 제공사 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다.
+   * 통합 슬롯 풀에는 넣지 않는다: 임의의 모델 슬러그를 유료로 라우팅할 수 있어
+   * 자동 선택/일반 요청이 잔액·예산을 몰래 소진할 수 있기 때문이다.
+   */
+  private async chatDirect(
+    provider: LLMProvider,
     request: ChatRequest,
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
     deadlineMs?: number
   ): Promise<ChatResponse | null> {
-    const adapter = this.adapters.get('vaaya');
-    const keys = this.keyStore.getKeys('vaaya');
+    const adapter = this.adapters.get(provider);
+    const keys = this.keyStore.getKeys(provider);
     if (!adapter || keys.length === 0) return null;
     const startedAt = Date.now();
-    for (const { key, index } of this.orderKeysForUse('vaaya', keys, this.vaayaIndex)) {
+    const cursor = this.directCursors.get(provider) ?? 0;
+    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor)) {
       if (signal?.aborted) break;
       if (deadlineMs !== undefined && Date.now() - startedAt >= deadlineMs) break;
-      if (this.cooldown.isModelBlocked('vaaya', targetModel)) break;
-      if (this.quota.isExhaustedLocal('vaaya', targetModel, key)) continue;
-      if (this.cooldown.isCoolingDown('vaaya', targetModel, key)) continue;
-      this.rotator.acquireKey('vaaya', key);
+      if (this.cooldown.isModelBlocked(provider, targetModel)) break;
+      if (this.quota.isExhaustedLocal(provider, targetModel, key)) continue;
+      if (this.cooldown.isCoolingDown(provider, targetModel, key)) continue;
+      this.rotator.acquireKey(provider, key);
       try {
         const attemptStartedAt = Date.now();
         const remainingMs =
@@ -903,22 +958,24 @@ export class ProxyService {
           request,
           targetModel,
           key,
-          'vaaya',
+          provider,
           attempts,
           signal,
           remainingMs
         );
         if (result.ok && result.response) {
-          this.logSuccess('chat', 'vaaya', targetModel, key, Date.now() - attemptStartedAt);
-          this.rehabilitate('vaaya', targetModel, key);
-          this.vaayaIndex = (index + 1) % keys.length;
-          console.info(`[Gateway] Vaaya direct success: ${targetModel} (키: ${key.slice(-8)})`);
+          this.logSuccess('chat', provider, targetModel, key, Date.now() - attemptStartedAt);
+          this.rehabilitate(provider, targetModel, key);
+          this.directCursors.set(provider, (index + 1) % keys.length);
+          console.info(
+            `[Gateway] ${provider} direct success: ${targetModel} (키: ${key.slice(-8)})`
+          );
           return result.response;
         }
         const category = this.classifier.classify(result.status, result.errorBody);
         this.logAttempt(
           'chat',
-          'vaaya',
+          provider,
           targetModel,
           key,
           result.status,
@@ -927,7 +984,7 @@ export class ProxyService {
           result.errorBody
         );
         attempts.push({
-          provider: 'vaaya',
+          provider,
           modelId: targetModel,
           apiKeyHash: key.slice(-8),
           httpStatus: result.status,
@@ -935,46 +992,50 @@ export class ProxyService {
           errorSnippet: result.errorBody.slice(0, 200),
           attemptedAt: new Date().toISOString(),
         });
-        await this.handleError(category, 'vaaya', targetModel, key, keys, {
+        await this.handleError(category, provider, targetModel, key, keys, {
           header: result.resetAt,
           errorBody: result.errorBody,
         });
-        if (this.shouldBreakModelLoop(category, 'vaaya', targetModel)) break;
+        if (this.shouldBreakModelLoop(category, provider, targetModel)) break;
       } finally {
-        this.rotator.releaseKey('vaaya', key);
+        this.rotator.releaseKey(provider, key);
       }
     }
     return null;
   }
 
-  /** Vaaya 전용 스트리밍 경로. 실패 시 상위 루프가 소진 에러로 변환한다. */
-  private async chatStreamVaayaDirect(
+  /** 명시 선택 전용 직통 공용 스트리밍 경로. 실패 시 상위 루프가 소진 에러로 변환한다. */
+  private async chatStreamDirect(
+    provider: LLMProvider,
     request: ChatRequest,
     targetModel: string,
     attempts: GatewayAttempt[]
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    const adapter = this.adapters.get('vaaya');
-    const keys = this.keyStore.getKeys('vaaya');
+    const adapter = this.adapters.get(provider);
+    const keys = this.keyStore.getKeys(provider);
     if (!adapter?.callStream || keys.length === 0) return null;
-    for (const { key, index } of this.orderKeysForUse('vaaya', keys, this.vaayaIndex)) {
-      if (this.cooldown.isModelBlocked('vaaya', targetModel)) break;
-      if (this.quota.isExhaustedLocal('vaaya', targetModel, key)) continue;
-      if (this.cooldown.isCoolingDown('vaaya', targetModel, key)) continue;
-      this.rotator.acquireKey('vaaya', key);
+    const cursor = this.directCursors.get(provider) ?? 0;
+    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor)) {
+      if (this.cooldown.isModelBlocked(provider, targetModel)) break;
+      if (this.quota.isExhaustedLocal(provider, targetModel, key)) continue;
+      if (this.cooldown.isCoolingDown(provider, targetModel, key)) continue;
+      this.rotator.acquireKey(provider, key);
       try {
         const attemptStartedAt = Date.now();
         const result = await adapter.callStream(request, targetModel, key, 120_000);
         if (result.ok && result.stream) {
-          this.logSuccess('chat-stream', 'vaaya', targetModel, key, Date.now() - attemptStartedAt);
-          this.rehabilitate('vaaya', targetModel, key);
-          this.vaayaIndex = (index + 1) % keys.length;
-          console.info(`[Gateway] Vaaya stream success: ${targetModel} (키: ${key.slice(-8)})`);
+          this.logSuccess('chat-stream', provider, targetModel, key, Date.now() - attemptStartedAt);
+          this.rehabilitate(provider, targetModel, key);
+          this.directCursors.set(provider, (index + 1) % keys.length);
+          console.info(
+            `[Gateway] ${provider} stream success: ${targetModel} (키: ${key.slice(-8)})`
+          );
           return { ok: true, stream: result.stream };
         }
         const category = this.classifier.classify(result.status, result.errorBody);
         this.logAttempt(
           'chat-stream',
-          'vaaya',
+          provider,
           targetModel,
           key,
           result.status,
@@ -983,7 +1044,7 @@ export class ProxyService {
           result.errorBody
         );
         attempts.push({
-          provider: 'vaaya',
+          provider,
           modelId: targetModel,
           apiKeyHash: key.slice(-8),
           httpStatus: result.status,
@@ -991,16 +1052,34 @@ export class ProxyService {
           errorSnippet: result.errorBody.slice(0, 200),
           attemptedAt: new Date().toISOString(),
         });
-        await this.handleError(category, 'vaaya', targetModel, key, keys, {
+        await this.handleError(category, provider, targetModel, key, keys, {
           header: result.resetAt,
           errorBody: result.errorBody,
         });
-        if (this.shouldBreakModelLoop(category, 'vaaya', targetModel)) break;
+        if (this.shouldBreakModelLoop(category, provider, targetModel)) break;
       } finally {
-        this.rotator.releaseKey('vaaya', key);
+        this.rotator.releaseKey(provider, key);
       }
     }
     return null;
+  }
+
+  private async chatVaayaDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    return this.chatDirect('vaaya', request, targetModel, attempts, signal, deadlineMs);
+  }
+
+  private async chatStreamVaayaDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    return this.chatStreamDirect('vaaya', request, targetModel, attempts);
   }
 
   /**
@@ -1014,7 +1093,6 @@ export class ProxyService {
     return trimmed.startsWith('sandbase/') || modelService.isSandbaseModel(trimmed);
   }
 
-  /** SandBase 전용 경로: 등록된 SandBase 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다. */
   private async chatSandbaseDirect(
     request: ChatRequest,
     targetModel: string,
@@ -1022,130 +1100,123 @@ export class ProxyService {
     signal?: AbortSignal,
     deadlineMs?: number
   ): Promise<ChatResponse | null> {
-    const adapter = this.adapters.get('sandbase');
-    const keys = this.keyStore.getKeys('sandbase');
-    if (!adapter || keys.length === 0) return null;
-    const startedAt = Date.now();
-    for (const { key, index } of this.orderKeysForUse('sandbase', keys, this.sandbaseIndex)) {
-      if (signal?.aborted) break;
-      if (deadlineMs !== undefined && Date.now() - startedAt >= deadlineMs) break;
-      if (this.cooldown.isModelBlocked('sandbase', targetModel)) break;
-      if (this.quota.isExhaustedLocal('sandbase', targetModel, key)) continue;
-      if (this.cooldown.isCoolingDown('sandbase', targetModel, key)) continue;
-      this.rotator.acquireKey('sandbase', key);
-      try {
-        const attemptStartedAt = Date.now();
-        const remainingMs =
-          deadlineMs !== undefined ? Math.max(1, deadlineMs - (Date.now() - startedAt)) : 120_000;
-        const result = await this.callWithColdStartRetry(
-          adapter,
-          request,
-          targetModel,
-          key,
-          'sandbase',
-          attempts,
-          signal,
-          remainingMs
-        );
-        if (result.ok && result.response) {
-          this.logSuccess('chat', 'sandbase', targetModel, key, Date.now() - attemptStartedAt);
-          this.rehabilitate('sandbase', targetModel, key);
-          this.sandbaseIndex = (index + 1) % keys.length;
-          console.info(`[Gateway] SandBase direct success: ${targetModel} (키: ${key.slice(-8)})`);
-          return result.response;
-        }
-        const category = this.classifier.classify(result.status, result.errorBody);
-        this.logAttempt(
-          'chat',
-          'sandbase',
-          targetModel,
-          key,
-          result.status,
-          category,
-          Date.now() - attemptStartedAt,
-          result.errorBody
-        );
-        attempts.push({
-          provider: 'sandbase',
-          modelId: targetModel,
-          apiKeyHash: key.slice(-8),
-          httpStatus: result.status,
-          errorCategory: category,
-          errorSnippet: result.errorBody.slice(0, 200),
-          attemptedAt: new Date().toISOString(),
-        });
-        await this.handleError(category, 'sandbase', targetModel, key, keys, {
-          header: result.resetAt,
-          errorBody: result.errorBody,
-        });
-        if (this.shouldBreakModelLoop(category, 'sandbase', targetModel)) break;
-      } finally {
-        this.rotator.releaseKey('sandbase', key);
-      }
-    }
-    return null;
+    return this.chatDirect('sandbase', request, targetModel, attempts, signal, deadlineMs);
   }
 
-  /** SandBase 전용 스트리밍 경로. 실패 시 상위 루프가 소진 에러로 변환한다. */
   private async chatStreamSandbaseDirect(
     request: ChatRequest,
     targetModel: string,
     attempts: GatewayAttempt[]
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    const adapter = this.adapters.get('sandbase');
-    const keys = this.keyStore.getKeys('sandbase');
-    if (!adapter?.callStream || keys.length === 0) return null;
-    for (const { key, index } of this.orderKeysForUse('sandbase', keys, this.sandbaseIndex)) {
-      if (this.cooldown.isModelBlocked('sandbase', targetModel)) break;
-      if (this.quota.isExhaustedLocal('sandbase', targetModel, key)) continue;
-      if (this.cooldown.isCoolingDown('sandbase', targetModel, key)) continue;
-      this.rotator.acquireKey('sandbase', key);
-      try {
-        const attemptStartedAt = Date.now();
-        const result = await adapter.callStream(request, targetModel, key, 120_000);
-        if (result.ok && result.stream) {
-          this.logSuccess(
-            'chat-stream',
-            'sandbase',
-            targetModel,
-            key,
-            Date.now() - attemptStartedAt
-          );
-          this.rehabilitate('sandbase', targetModel, key);
-          this.sandbaseIndex = (index + 1) % keys.length;
-          console.info(`[Gateway] SandBase stream success: ${targetModel} (키: ${key.slice(-8)})`);
-          return { ok: true, stream: result.stream };
-        }
-        const category = this.classifier.classify(result.status, result.errorBody);
-        this.logAttempt(
-          'chat-stream',
-          'sandbase',
-          targetModel,
-          key,
-          result.status,
-          category,
-          Date.now() - attemptStartedAt,
-          result.errorBody
-        );
-        attempts.push({
-          provider: 'sandbase',
-          modelId: targetModel,
-          apiKeyHash: key.slice(-8),
-          httpStatus: result.status,
-          errorCategory: category,
-          errorSnippet: result.errorBody.slice(0, 200),
-          attemptedAt: new Date().toISOString(),
-        });
-        await this.handleError(category, 'sandbase', targetModel, key, keys, {
-          header: result.resetAt,
-          errorBody: result.errorBody,
-        });
-        if (this.shouldBreakModelLoop(category, 'sandbase', targetModel)) break;
-      } finally {
-        this.rotator.releaseKey('sandbase', key);
-      }
-    }
-    return null;
+    return this.chatStreamDirect('sandbase', request, targetModel, attempts);
+  }
+
+  /**
+   * TokenHarbor 직통 대상 여부. `tokenharbor/` 접두 명시 요청이거나
+   * TokenHarbor 무료 카탈로그에서 새로 합친 전용 모델일 때만 직통한다.
+   */
+  private isTokenharborDirectModel(modelId: string): boolean {
+    const trimmed = modelId.trim();
+    return trimmed.startsWith('tokenharbor/') || modelService.isTokenharborModel(trimmed);
+  }
+
+  private async chatTokenharborDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    return this.chatDirect('tokenharbor', request, targetModel, attempts, signal, deadlineMs);
+  }
+
+  private async chatStreamTokenharborDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    return this.chatStreamDirect('tokenharbor', request, targetModel, attempts);
+  }
+
+  /**
+   * MoonMath(Zro) 직통 대상 여부. `moonmath/` 접두 명시 요청이거나
+   * MoonMath 카탈로그에서 새로 합친 전용 모델일 때만 직통한다.
+   */
+  private isMoonmathDirectModel(modelId: string): boolean {
+    const trimmed = modelId.trim();
+    return trimmed.startsWith('moonmath/') || modelService.isMoonmathModel(trimmed);
+  }
+
+  private async chatMoonmathDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    return this.chatDirect('moonmath', request, targetModel, attempts, signal, deadlineMs);
+  }
+
+  private async chatStreamMoonmathDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    return this.chatStreamDirect('moonmath', request, targetModel, attempts);
+  }
+
+  /**
+   * Naga 직통 대상 여부. `naga/` 접두 명시 요청이거나 Naga 무료 카탈로그에서
+   * 새로 합친 전용 모델일 때만 직통한다.
+   */
+  private isNagaDirectModel(modelId: string): boolean {
+    const trimmed = modelId.trim();
+    return trimmed.startsWith('naga/') || modelService.isNagaModel(trimmed);
+  }
+
+  private async chatNagaDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    return this.chatDirect('naga', request, targetModel, attempts, signal, deadlineMs);
+  }
+
+  private async chatStreamNagaDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    return this.chatStreamDirect('naga', request, targetModel, attempts);
+  }
+
+  /**
+   * xKiro 직통 대상 여부. `xkiro/` 접두 명시 요청이거나 xKiro 무료 카탈로그에서
+   * 새로 합친 전용 모델일 때만 직통한다.
+   */
+  private isXkiroDirectModel(modelId: string): boolean {
+    const trimmed = modelId.trim();
+    return trimmed.startsWith('xkiro/') || modelService.isXkiroModel(trimmed);
+  }
+
+  private async chatXkiroDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    return this.chatDirect('xkiro', request, targetModel, attempts, signal, deadlineMs);
+  }
+
+  private async chatStreamXkiroDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    return this.chatStreamDirect('xkiro', request, targetModel, attempts);
   }
 
   private appendKoreanRule(content: ChatMessage['content']): string | MessageContentPart[] {
@@ -1375,6 +1446,81 @@ export class ProxyService {
             return sandbaseResult;
           }
           this.recordLanguageRejection(attempts, 'sandbase', targetModel, '', sandbaseResult);
+        }
+        continue;
+      }
+
+      // TokenHarbor 전용 무료 모델과 tokenharbor/ 접두 명시 요청은 TokenHarbor 직통으로만 호출한다.
+      if (this.isTokenharborDirectModel(targetModel)) {
+        const tokenharborResult = await this.chatTokenharborDirect(
+          modelRequest,
+          toTokenharborUpstreamModelId(targetModel),
+          attempts,
+          signal,
+          deadlineMs
+        );
+        if (tokenharborResult) {
+          if (
+            !enforceLanguageGuard ||
+            isExpectedLanguageOutput(tokenharborResult, outputLanguage)
+          ) {
+            return tokenharborResult;
+          }
+          this.recordLanguageRejection(attempts, 'tokenharbor', targetModel, '', tokenharborResult);
+        }
+        continue;
+      }
+
+      // MoonMath 전용 모델과 moonmath/ 접두 명시 요청은 MoonMath 직통으로만 호출한다.
+      if (this.isMoonmathDirectModel(targetModel)) {
+        const moonmathResult = await this.chatMoonmathDirect(
+          modelRequest,
+          toMoonmathUpstreamModelId(targetModel),
+          attempts,
+          signal,
+          deadlineMs
+        );
+        if (moonmathResult) {
+          if (!enforceLanguageGuard || isExpectedLanguageOutput(moonmathResult, outputLanguage)) {
+            return moonmathResult;
+          }
+          this.recordLanguageRejection(attempts, 'moonmath', targetModel, '', moonmathResult);
+        }
+        continue;
+      }
+
+      // Naga 전용 무료 모델과 naga/ 접두 명시 요청은 Naga 직통으로만 호출한다.
+      if (this.isNagaDirectModel(targetModel)) {
+        const nagaResult = await this.chatNagaDirect(
+          modelRequest,
+          toNagaUpstreamModelId(targetModel),
+          attempts,
+          signal,
+          deadlineMs
+        );
+        if (nagaResult) {
+          if (!enforceLanguageGuard || isExpectedLanguageOutput(nagaResult, outputLanguage)) {
+            return nagaResult;
+          }
+          this.recordLanguageRejection(attempts, 'naga', targetModel, '', nagaResult);
+        }
+        continue;
+      }
+
+      // xKiro 전용 무료 모델과 xkiro/ 접두 명시 요청은 xKiro 직통으로만 호출한다.
+      if (this.isXkiroDirectModel(targetModel)) {
+        const xkiroResult = await this.chatXkiroDirect(
+          modelRequest,
+          toXkiroUpstreamModelId(targetModel),
+          attempts,
+          signal,
+          deadlineMs
+        );
+        if (xkiroResult) {
+          if (!enforceLanguageGuard || isExpectedLanguageOutput(xkiroResult, outputLanguage)) {
+            return xkiroResult;
+          }
+          this.recordLanguageRejection(attempts, 'xkiro', targetModel, '', xkiroResult);
         }
         continue;
       }
@@ -1719,6 +1865,43 @@ export class ProxyService {
           attempts
         );
         if (sandbaseResult) return sandbaseResult;
+        continue;
+      }
+      // TokenHarbor/MoonMath/Naga/xKiro 전용 모델·접두 명시 요청도 각 직통 스트리밍으로만 호출한다.
+      if (this.isTokenharborDirectModel(targetModel)) {
+        const tokenharborResult = await this.chatStreamTokenharborDirect(
+          modelRequest,
+          toTokenharborUpstreamModelId(targetModel),
+          attempts
+        );
+        if (tokenharborResult) return tokenharborResult;
+        continue;
+      }
+      if (this.isMoonmathDirectModel(targetModel)) {
+        const moonmathResult = await this.chatStreamMoonmathDirect(
+          modelRequest,
+          toMoonmathUpstreamModelId(targetModel),
+          attempts
+        );
+        if (moonmathResult) return moonmathResult;
+        continue;
+      }
+      if (this.isNagaDirectModel(targetModel)) {
+        const nagaResult = await this.chatStreamNagaDirect(
+          modelRequest,
+          toNagaUpstreamModelId(targetModel),
+          attempts
+        );
+        if (nagaResult) return nagaResult;
+        continue;
+      }
+      if (this.isXkiroDirectModel(targetModel)) {
+        const xkiroResult = await this.chatStreamXkiroDirect(
+          modelRequest,
+          toXkiroUpstreamModelId(targetModel),
+          attempts
+        );
+        if (xkiroResult) return xkiroResult;
         continue;
       }
       const isGeminiDirect = targetModel.startsWith('gemini');
@@ -3092,6 +3275,10 @@ export class ProxyService {
       if (provider !== 'orcarouter' && modelService.isOrcaRouterFreeModel(modelId)) return false;
       if (provider !== 'vaaya' && modelService.isVaayaFreeModel(modelId)) return false;
       if (provider !== 'sandbase' && modelService.isSandbaseModel(modelId)) return false;
+      if (provider !== 'tokenharbor' && modelService.isTokenharborModel(modelId)) return false;
+      if (provider !== 'moonmath' && modelService.isMoonmathModel(modelId)) return false;
+      if (provider !== 'naga' && modelService.isNagaModel(modelId)) return false;
+      if (provider !== 'xkiro' && modelService.isXkiroModel(modelId)) return false;
     }
     // 다음 모델로 이동해야 하는 케이스
     // timeout, network_error는 다음 키로 재시도하도록 break하지 않음
@@ -3153,6 +3340,24 @@ export class ProxyService {
       return parsed.toString();
     } catch {
       return undefined;
+    }
+  }
+
+  /** 명시 선택 전용 직통 제공사들의 접두(sandbase/ 등)를 업스트림 id로 벗긴다. */
+  private stripPassthroughPrefix(provider: string, modelId: string): string {
+    switch (provider) {
+      case 'sandbase':
+        return toSandbaseUpstreamModelId(modelId);
+      case 'tokenharbor':
+        return toTokenharborUpstreamModelId(modelId);
+      case 'moonmath':
+        return toMoonmathUpstreamModelId(modelId);
+      case 'naga':
+        return toNagaUpstreamModelId(modelId);
+      case 'xkiro':
+        return toXkiroUpstreamModelId(modelId);
+      default:
+        return modelId;
     }
   }
 
@@ -3242,6 +3447,32 @@ export class ProxyService {
           ? toSandbaseUpstreamModelId(resolvedModel)
           : 'deepseek/deepseek-v4.1-flash:free';
         break;
+      case 'tokenharbor':
+        // UI 테스트 채팅의 TokenHarbor 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
+        baseUrl = baseUrl || 'https://tokenharbor.ai/v1/chat/completions';
+        resolvedModel = resolvedModel
+          ? toTokenharborUpstreamModelId(resolvedModel)
+          : 'deepseek-v4.1-flash:free';
+        break;
+      case 'moonmath':
+        // UI 테스트 채팅의 MoonMath(Zro) 키 직접 호출용 (BYOK 패스스루, OpenAI 호환).
+        baseUrl = baseUrl || 'https://zro.moonmath.ai/v1/chat/completions';
+        resolvedModel = resolvedModel
+          ? toMoonmathUpstreamModelId(resolvedModel)
+          : 'deepseek-v4.1-flash';
+        break;
+      case 'naga':
+        // UI 테스트 채팅의 Naga 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
+        baseUrl = baseUrl || 'https://api.naga.ac/v1/chat/completions';
+        resolvedModel = resolvedModel ? toNagaUpstreamModelId(resolvedModel) : 'z-ai/glm-5.3:free';
+        break;
+      case 'xkiro':
+        // UI 테스트 채팅의 xKiro 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
+        baseUrl = baseUrl || 'https://api.xkiro.com/v1/chat/completions';
+        resolvedModel = resolvedModel
+          ? toXkiroUpstreamModelId(resolvedModel)
+          : 'deepseek/deepseek-v4.1-flash-free';
+        break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';
         resolvedModel = resolvedModel || 'deepseek-v4.1-flash';
@@ -3298,10 +3529,7 @@ export class ProxyService {
     config: UserPassThroughConfig
   ): Promise<ChatResponse | GatewayError> {
     const { adapter, model, provider } = this.resolvePassThroughAdapter(config);
-    const targetModel =
-      provider === 'sandbase'
-        ? toSandbaseUpstreamModelId(request.model || model)
-        : request.model || model;
+    const targetModel = this.stripPassthroughPrefix(provider, request.model || model);
     const keyMasked =
       config.apiKey.length > 8
         ? `${config.apiKey.slice(0, 4)}...${config.apiKey.slice(-4)}`
@@ -3357,10 +3585,7 @@ export class ProxyService {
     config: UserPassThroughConfig
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
     const { adapter, model, provider } = this.resolvePassThroughAdapter(config);
-    const targetModel =
-      provider === 'sandbase'
-        ? toSandbaseUpstreamModelId(request.model || model)
-        : request.model || model;
+    const targetModel = this.stripPassthroughPrefix(provider, request.model || model);
     const keyMasked =
       config.apiKey.length > 8
         ? `${config.apiKey.slice(0, 4)}...${config.apiKey.slice(-4)}`

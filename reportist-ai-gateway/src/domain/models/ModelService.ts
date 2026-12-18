@@ -408,6 +408,10 @@ const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
 // SandBase 목록은 인증이 필요하고 type=llm 기본값이 언어 모델만 돌려준다 (문서 계약).
 const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
+const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
+const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
+const NAGA_MODELS_URL = 'https://api.naga.ac/v1/models';
+const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
 const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
   id: string;
   name: string;
@@ -1064,6 +1068,437 @@ function buildSandbaseModels(now: number, rows: unknown[]): FreeModelMeta[] {
   return models;
 }
 
+/**
+ * TokenHarbor 모델 id 정규화. 명시 요청에서 `tokenharbor/` 접두를 붙인 경우
+ * 업스트림 원본 id로 벗겨 호출한다 (SandBase와 동일 규칙).
+ */
+export function toTokenharborUpstreamModelId(modelId: string): string {
+  const trimmed = modelId.trim();
+  return trimmed.startsWith('tokenharbor/') ? trimmed.slice('tokenharbor/'.length) : trimmed;
+}
+
+/**
+ * TokenHarbor 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listTokenharbor)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * 웹 카탈로그 행에는 isFree 플래그와 priceIn/priceOut(1M 토큰당 USD)가 실려 있고,
+ * API 행 형태에 따라 id만 올 수도 있어 신호를 단계적으로 본다:
+ * 가격이 실려 있으면 0 초과 요금이 있는 행은 무료가 아니고, isFree=true이거나
+ * 가격이 0이거나 id가 `:free` 접미사면 무료다. 유료 모델은 카탈로그에 올리지 않는다
+ * (테스트 클릭 과금 방지). `tokenharbor/` 접두 명시 요청은 직통으로 호출된다.
+ */
+export function isFreeTokenharborModel(row: Record<string, unknown>): boolean {
+  const id =
+    typeof row.id === 'string' ? row.id : typeof row.surface === 'string' ? row.surface : '';
+  if (!id.trim()) return false;
+  const pricing = zenRecord(row.pricing);
+  const priceIn = Number(row.priceIn ?? pricing.input ?? pricing.prompt ?? Number.NaN);
+  const priceOut = Number(row.priceOut ?? pricing.output ?? pricing.completion ?? Number.NaN);
+  if (
+    (Number.isFinite(priceIn) && priceIn !== 0) ||
+    (Number.isFinite(priceOut) && priceOut !== 0)
+  ) {
+    return false;
+  }
+  if (row.isFree === true) return true;
+  if (Number.isFinite(priceIn) || Number.isFinite(priceOut)) return true;
+  return id.trim().endsWith(':free');
+}
+
+/**
+ * TokenHarbor 카탈로그(GET /v1/models, 인증 필요)를 공개 카탈로그용 메타로 변환한다.
+ * 행 형태는 id/surface·label·priceIn/priceOut·isFree·contextWindow·inputModalities를
+ * 받을 수 있게 방어적으로 읽는다. 무료 판정은 isFreeTokenharborModel과 공유한다.
+ * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.tokenharborIds에 따로 기록한다.
+ */
+function buildTokenharborFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    if (!isFreeTokenharborModel(m)) continue;
+    const id = typeof m.id === 'string' ? m.id : typeof m.surface === 'string' ? m.surface : '';
+    if (!id) continue;
+    const arch = zenRecord(m.architecture);
+    const inputs = [
+      ...new Set(
+        (zenStringArray(arch.input_modalities).length
+          ? zenStringArray(arch.input_modalities)
+          : zenStringArray(m.inputModalities)
+        ).map(normalizeZenModality)
+      ),
+    ];
+    const outputs = [
+      ...new Set(
+        (zenStringArray(arch.output_modalities).length
+          ? zenStringArray(arch.output_modalities)
+          : zenStringArray(m.outputModalities)
+        ).map(normalizeZenModality)
+      ),
+    ];
+    if (outputs.length > 0 && !outputs.includes('text')) continue;
+    const supported = zenStringArray(m.supported_parameters);
+    const hasSupported = 'supported_parameters' in m;
+    const topProvider = zenRecord(m.top_provider);
+    const contextLength =
+      typeof m.contextWindow === 'number'
+        ? m.contextWindow
+        : typeof m.context_length === 'number'
+          ? m.context_length
+          : typeof topProvider.context_length === 'number'
+            ? topProvider.context_length
+            : 0;
+    const createdMs =
+      typeof m.created === 'number' && m.created > 0
+        ? m.created * 1000
+        : typeof m.created === 'string' && Number.isFinite(Date.parse(m.created))
+          ? Date.parse(m.created)
+          : now;
+    const createdSec = Math.floor(createdMs / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name =
+      typeof m.label === 'string' && m.label
+        ? m.label
+        : typeof m.name === 'string' && m.name
+          ? m.name
+          : id;
+    const inputModalities = inputs.length > 0 ? inputs : ['text'];
+    const outputModalities = outputs.length > 0 ? outputs : ['text'];
+
+    models.push({
+      id,
+      name,
+      providerName: 'TokenHarbor',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : contextLength >= 1000
+            ? `${Math.round(contextLength / 1000)}K tokens`
+            : `${contextLength} tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputModalities.join('+')}->${outputModalities.join('+')}`,
+      inputModalities,
+      outputModalities,
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: hasSupported
+        ? supported.includes('reasoning') || supported.includes('reasoning_effort')
+        : undefined,
+      supportsTools: hasSupported
+        ? supported.includes('tools') || supported.includes('tool_choice')
+        : undefined,
+      supportsStructuredOutput: hasSupported
+        ? supported.includes('structured_outputs') || supported.includes('response_format')
+        : undefined,
+      intelligenceTier: 'TokenHarbor 무료 (명시 선택)',
+      parametersSummary: name,
+      supportedParameters: supported,
+    });
+  }
+  return models;
+}
+
+/** MoonMath(Zro) 모델 id 정규화. `moonmath/` 접두 명시 요청을 업스트림 id로 벗긴다. */
+export function toMoonmathUpstreamModelId(modelId: string): string {
+  const trimmed = modelId.trim();
+  return trimmed.startsWith('moonmath/') ? trimmed.slice('moonmath/'.length) : trimmed;
+}
+
+/**
+ * MoonMath(Zro) 카탈로그(GET /v1/models, 인증 필요)를 공개 카탈로그용 메타로 변환한다.
+ * Zro에는 무료 모델이 없어 전 모델을 노출한다(플랜 예산에서 토큰당 과금). 대신
+ * 명시 선택 전용 + 자동 선택 제외로 미지정 요청이 예산을 소진하지 않게 한다.
+ * `zro/` 접두 별칭은 같은 모델의 복제 표기라 원본 id가 함께 있을 때 제외한다.
+ * 가상 모델 `auto`도 그대로 노출한다. id는 업스트림 그대로 둔다.
+ * 출처 구분은 ModelService.moonmathIds에 따로 기록한다.
+ */
+function buildMoonmathModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const records = rows.map((raw) => zenRecord(raw));
+  const allIds = new Set<string>();
+  for (const m of records) {
+    if (typeof m.id === 'string' && m.id) allIds.add(m.id);
+  }
+  const models: FreeModelMeta[] = [];
+  for (const m of records) {
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    if (id.startsWith('zro/') && allIds.has(id.slice('zro/'.length))) continue;
+    const arch = zenRecord(m.architecture);
+    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
+    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
+    if (outputs.length > 0 && !outputs.includes('text')) continue;
+    const supported = zenStringArray(m.supported_parameters);
+    const hasSupported = 'supported_parameters' in m;
+    const topProvider = zenRecord(m.top_provider);
+    const limit = zenRecord(m.limit);
+    const contextLength =
+      typeof m.context_length === 'number'
+        ? m.context_length
+        : typeof limit.context === 'number'
+          ? limit.context
+          : typeof topProvider.context_length === 'number'
+            ? topProvider.context_length
+            : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created > 0
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name = typeof m.name === 'string' && m.name ? m.name : id;
+    const inputModalities = inputs.length > 0 ? inputs : ['text'];
+    const outputModalities = outputs.length > 0 ? outputs : ['text'];
+
+    models.push({
+      id,
+      name,
+      providerName: 'MoonMath',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : contextLength >= 1000
+            ? `${Math.round(contextLength / 1000)}K tokens`
+            : `${contextLength} tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputModalities.join('+')}->${outputModalities.join('+')}`,
+      inputModalities,
+      outputModalities,
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: hasSupported
+        ? supported.includes('reasoning') || supported.includes('reasoning_effort')
+        : undefined,
+      supportsTools: hasSupported
+        ? supported.includes('tools') || supported.includes('tool_choice')
+        : undefined,
+      supportsStructuredOutput: hasSupported
+        ? supported.includes('structured_outputs') || supported.includes('response_format')
+        : undefined,
+      intelligenceTier: 'MoonMath (명시 선택)',
+      parametersSummary: name,
+      supportedParameters: supported,
+    });
+  }
+  return models;
+}
+
+/** Naga 모델 id 정규화. `naga/` 접두 명시 요청을 업스트림 id로 벗긴다. */
+export function toNagaUpstreamModelId(modelId: string): string {
+  const trimmed = modelId.trim();
+  return trimmed.startsWith('naga/') ? trimmed.slice('naga/'.length) : trimmed;
+}
+
+/**
+ * Naga 무료 채팅 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listNaga)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * Naga 목록 행은 kinds(primary_operation)와 availability{status}, 미터별 pricing
+ * 배열[{meter, price}]을 내려준다. 채팅 모델이면서 현재 서빙 중(served)이고
+ * 모든 가격 항목이 0인 행만 무료로 본다. 유료 모델은 카탈로그에 올리지 않는다.
+ */
+export function isFreeNagaModel(row: Record<string, unknown>): boolean {
+  const id = typeof row.id === 'string' ? row.id : '';
+  if (!id.trim()) return false;
+  const kinds = zenStringArray(row.kinds);
+  const isChat = kinds.includes('chat') || row.primary_operation === 'chat';
+  if (!isChat) return false;
+  const availability = zenRecord(row.availability);
+  if (availability.status !== 'served') return false;
+  const pricing = Array.isArray(row.pricing) ? row.pricing : [];
+  if (pricing.length === 0) return false;
+  return pricing.every((entry) => {
+    const price = Number(zenRecord(entry).price ?? Number.NaN);
+    return Number.isFinite(price) && price === 0;
+  });
+}
+
+/**
+ * Naga 공개 카탈로그(GET /v1/models)를 공개 카탈로그용 메타로 변환한다.
+ * operations의 chat 항목에서 컨텍스트 한도와 파라미터 지원 여부를 읽고,
+ * architecture가 있으면 모달리티를 쓴다. 출처 구분은 ModelService.nagaIds에 기록한다.
+ */
+function buildNagaFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    if (!isFreeNagaModel(m)) continue;
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    const arch = zenRecord(m.architecture);
+    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
+    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
+    if (outputs.length > 0 && !outputs.includes('text')) continue;
+    const operations = Array.isArray(m.operations) ? m.operations : [];
+    const chatOp = operations
+      .map((op) => zenRecord(op))
+      .find((op) => op.operation === 'chat' || op.kind === 'chat');
+    const chatLimits = zenRecord(chatOp?.limits);
+    const chatParams = zenRecord(chatOp?.parameters);
+    const hasParams = chatOp !== undefined && 'parameters' in chatOp;
+    const contextLength =
+      typeof chatLimits.context_window === 'number'
+        ? chatLimits.context_window
+        : typeof m.context_length === 'number'
+          ? m.context_length
+          : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created > 0
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name =
+      typeof m.display_name === 'string' && m.display_name
+        ? m.display_name
+        : typeof m.name === 'string' && m.name
+          ? m.name
+          : id;
+    const inputModalities = inputs.length > 0 ? inputs : ['text'];
+    const outputModalities = outputs.length > 0 ? outputs : ['text'];
+    const paramKeys = Object.keys(chatParams);
+
+    models.push({
+      id,
+      name,
+      providerName: 'Naga',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : contextLength >= 1000
+            ? `${Math.round(contextLength / 1000)}K tokens`
+            : `${contextLength} tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputModalities.join('+')}->${outputModalities.join('+')}`,
+      inputModalities,
+      outputModalities,
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: hasParams
+        ? paramKeys.includes('reasoning') || paramKeys.includes('reasoning_effort')
+        : undefined,
+      supportsTools: hasParams
+        ? paramKeys.includes('tools') || paramKeys.includes('tool_choice')
+        : undefined,
+      supportsStructuredOutput: hasParams
+        ? paramKeys.includes('response_format') || paramKeys.includes('structured_outputs')
+        : undefined,
+      intelligenceTier: 'Naga 무료 (명시 선택)',
+      parametersSummary: name,
+      supportedParameters: paramKeys,
+    });
+  }
+  return models;
+}
+
+/** xKiro 모델 id 정규화. `xkiro/` 접두 명시 요청을 업스트림 id로 벗긴다. */
+export function toXkiroUpstreamModelId(modelId: string): string {
+  const trimmed = modelId.trim();
+  return trimmed.startsWith('xkiro/') ? trimmed.slice('xkiro/'.length) : trimmed;
+}
+
+/**
+ * xKiro 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listXkiro)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * access_tier가 'free'인 채팅 모델만 무료다. tier가 'free'여도 pricing에
+ * 0 초과 요금이 실려 있으면 무료로 보지 않는다.
+ */
+export function isFreeXkiroModel(row: Record<string, unknown>): boolean {
+  const id = typeof row.id === 'string' ? row.id : '';
+  if (!id.trim()) return false;
+  if (row.modality !== undefined && row.modality !== 'chat') return false;
+  if (row.access_tier !== 'free') return false;
+  const pricing = zenRecord(row.pricing);
+  const input = Number(pricing.input ?? Number.NaN);
+  const output = Number(pricing.output ?? Number.NaN);
+  if ((Number.isFinite(input) && input !== 0) || (Number.isFinite(output) && output !== 0)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * xKiro 공개 카탈로그(GET /v1/models)를 공개 카탈로그용 메타로 변환한다.
+ * capabilities/reasoning_efforts/context_length를 그대로 읽는다. created=1
+ * 센티널 행은 현재 시각으로 취급한다. 출처 구분은 ModelService.xkiroIds에 기록한다.
+ */
+function buildXkiroFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    if (!isFreeXkiroModel(m)) continue;
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    const capabilities = zenRecord(m.capabilities);
+    const hasCapabilities = 'capabilities' in m;
+    const reasoningEfforts = zenRecord(m.reasoning_efforts);
+    const efforts = zenStringArray(reasoningEfforts.levels);
+    const contextLength = typeof m.context_length === 'number' ? m.context_length : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created >= 1_000_000_000
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name =
+      typeof m.display_name === 'string' && m.display_name
+        ? m.display_name
+        : typeof m.name === 'string' && m.name
+          ? m.name
+          : id;
+
+    models.push({
+      id,
+      name,
+      providerName: 'xKiro',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : contextLength >= 1000
+            ? `${Math.round(contextLength / 1000)}K tokens`
+            : `${contextLength} tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality: 'text->text',
+      inputModalities: capabilities.vision === true ? ['text', 'image'] : ['text'],
+      outputModalities: ['text'],
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: hasCapabilities ? capabilities.reasoning === true : undefined,
+      supportsTools: hasCapabilities ? capabilities.tools === true : undefined,
+      supportsStructuredOutput: undefined,
+      supportedEfforts: efforts.length > 0 ? efforts : undefined,
+      defaultEffort:
+        typeof reasoningEfforts.default === 'string' ? reasoningEfforts.default : undefined,
+      intelligenceTier: 'xKiro 무료 (명시 선택)',
+      parametersSummary: name,
+      supportedParameters: [],
+    });
+  }
+  return models;
+}
+
 // Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
 // GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
 // 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
@@ -1245,6 +1680,22 @@ export class ModelService {
    */
   private sandbaseKeyResolver: (() => string | null) | null = null;
   /**
+   * TokenHarbor/MoonMath/Naga/xKiro 카탈로그에서 새로 합친 모델 id 집합.
+   * SandBase와 같은 이유로 출처를 따로 기록한다 (직통 판정·키 매트릭스·404 가드).
+   * 셋 다 토큰당/예산 과금 제공사라 통합 슬롯 풀이 아니라 명시 선택 전용 직통이며,
+   * 자동 선택에서도 제외한다.
+   */
+  private readonly tokenharborIds = new Set<string>();
+  private readonly moonmathIds = new Set<string>();
+  private readonly nagaIds = new Set<string>();
+  private readonly xkiroIds = new Set<string>();
+  /**
+   * TokenHarbor/MoonMath 목록 조회용 키 해석기 (SandBase와 동일 이유: 인증 필수 목록).
+   * ProxyService가 자기 키 스토어에서 첫 번째 키를 꺼내 등록한다.
+   */
+  private tokenharborKeyResolver: (() => string | null) | null = null;
+  private moonmathKeyResolver: (() => string | null) | null = null;
+  /**
    * 마지막으로 조회한 OpenRouter 전체 카탈로그(유료 포함)에서 만든 AA 지표 인덱스.
    * 무료 행에 지표가 없을 때 유료 쌍둥이 행 등 같은 모델의 지표로 채우는 데 쓴다.
    */
@@ -1295,6 +1746,64 @@ export class ModelService {
     this.sandbaseKeyResolver = resolver;
   }
 
+  /** TokenHarbor 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteTokenharborModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.tokenharborIds.add(trimmed);
+    }
+  }
+
+  isTokenharborModel(modelId: string): boolean {
+    return this.tokenharborIds.has(modelId.trim());
+  }
+
+  /** TokenHarbor 목록 조회에 쓸 키를 공급하는 해석기를 등록한다 (ProxyService가 설정). */
+  setTokenharborKeyResolver(resolver: (() => string | null) | null): void {
+    this.tokenharborKeyResolver = resolver;
+  }
+
+  /** MoonMath 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteMoonmathModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.moonmathIds.add(trimmed);
+    }
+  }
+
+  isMoonmathModel(modelId: string): boolean {
+    return this.moonmathIds.has(modelId.trim());
+  }
+
+  /** MoonMath 목록 조회에 쓸 키를 공급하는 해석기를 등록한다 (ProxyService가 설정). */
+  setMoonmathKeyResolver(resolver: (() => string | null) | null): void {
+    this.moonmathKeyResolver = resolver;
+  }
+
+  /** Naga 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteNagaModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.nagaIds.add(trimmed);
+    }
+  }
+
+  isNagaModel(modelId: string): boolean {
+    return this.nagaIds.has(modelId.trim());
+  }
+
+  /** xKiro 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteXkiroModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.xkiroIds.add(trimmed);
+    }
+  }
+
+  isXkiroModel(modelId: string): boolean {
+    return this.xkiroIds.has(modelId.trim());
+  }
+
   /** AA 지표 인덱스가 이미 구축돼 있는지 (UI 테스트 목록의 성능 표시용). */
   hasIntelligenceBenchmarks(): boolean {
     return this.intelligenceBenchmarks.size > 0;
@@ -1328,6 +1837,10 @@ export class ModelService {
     if (this.isKiloFreeModel(id)) return;
     if (this.isVaayaFreeModel(id)) return;
     if (this.isSandbaseModel(id)) return;
+    if (this.isTokenharborModel(id)) return;
+    if (this.isMoonmathModel(id)) return;
+    if (this.isNagaModel(id)) return;
+    if (this.isXkiroModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -1441,6 +1954,10 @@ export class ModelService {
         kiloLiveModels,
         vaayaLiveModels,
         sandbaseLiveModels,
+        tokenharborLiveModels,
+        moonmathLiveModels,
+        nagaLiveModels,
+        xkiroLiveModels,
       ] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
@@ -1469,6 +1986,12 @@ export class ModelService {
         this.fetchVaayaFreeModels(),
         // SandBase 언어 모델도 공개 카탈로그에 합친다 (등록 키가 없으면 빈 목록).
         this.fetchSandbaseModels(),
+        // TokenHarbor/MoonMath 무료·전 모델도 공개 카탈로그에 합친다 (등록 키 필요).
+        this.fetchTokenharborModels(),
+        this.fetchMoonmathModels(),
+        // Naga/xKiro 무료 모델도 공개 카탈로그에 합친다 (공개 목록).
+        this.fetchNagaFreeModels(),
+        this.fetchXkiroFreeModels(),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
@@ -1485,7 +2008,11 @@ export class ModelService {
             ),
             kiloLiveModels,
             vaayaLiveModels,
-            sandbaseLiveModels
+            sandbaseLiveModels,
+            tokenharborLiveModels,
+            moonmathLiveModels,
+            nagaLiveModels,
+            xkiroLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1504,7 +2031,11 @@ export class ModelService {
             ),
             kiloLiveModels,
             vaayaLiveModels,
-            sandbaseLiveModels
+            sandbaseLiveModels,
+            tokenharborLiveModels,
+            moonmathLiveModels,
+            nagaLiveModels,
+            xkiroLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1662,7 +2193,11 @@ export class ModelService {
             ),
             kiloLiveModels,
             vaayaLiveModels,
-            sandbaseLiveModels
+            sandbaseLiveModels,
+            tokenharborLiveModels,
+            moonmathLiveModels,
+            nagaLiveModels,
+            xkiroLiveModels
           )
         );
         this.lastFetchTime = now;
@@ -1680,7 +2215,11 @@ export class ModelService {
           ),
           kiloLiveModels,
           vaayaLiveModels,
-          sandbaseLiveModels
+          sandbaseLiveModels,
+          tokenharborLiveModels,
+          moonmathLiveModels,
+          nagaLiveModels,
+          xkiroLiveModels
         )
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1780,6 +2319,11 @@ export class ModelService {
       // SandBase 언어 모델도 명시 선택 전용 — 토큰당 과금 제공사라 모델 미지정 요청이
       // 일 100콜 무료 쿼터와 지갑 잔액을 몰래 소진하지 않게 자동 후보에서 제외한다.
       .filter((model) => !this.sandbaseIds.has(model.id))
+      // TokenHarbor/MoonMath/Naga/xKiro 전용 모델도 명시 선택 전용 (자동 후보 제외).
+      .filter((model) => !this.tokenharborIds.has(model.id))
+      .filter((model) => !this.moonmathIds.has(model.id))
+      .filter((model) => !this.nagaIds.has(model.id))
+      .filter((model) => !this.xkiroIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -1980,6 +2524,10 @@ export class ModelService {
     if (this.isKiloFreeModel(modelId)) return 'kilo';
     if (this.isVaayaFreeModel(modelId)) return 'vaaya';
     if (this.isSandbaseModel(modelId)) return 'sandbase';
+    if (this.isTokenharborModel(modelId)) return 'tokenharbor';
+    if (this.isMoonmathModel(modelId)) return 'moonmath';
+    if (this.isNagaModel(modelId)) return 'naga';
+    if (this.isXkiroModel(modelId)) return 'xkiro';
     if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
@@ -2103,6 +2651,105 @@ export class ModelService {
     }
   }
 
+  /**
+   * TokenHarbor 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * 목록 조회는 인증이 필수라 등록된 TokenHarbor 키가 없으면 빈 목록을 돌려준다.
+   * 실패해도 나머지 카탈로그를 막지 않는다.
+   */
+  async fetchTokenharborModels(apiKeyOverride?: string): Promise<FreeModelMeta[]> {
+    const apiKey = apiKeyOverride?.trim() || this.tokenharborKeyResolver?.()?.trim() || null;
+    if (!apiKey) return [];
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(TOKENHARBOR_MODELS_URL, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'User-Agent': 'ReportistGateway/1.0',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] } | unknown[];
+      const rows = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      return buildTokenharborFreeModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * MoonMath(Zro) 카탈로그를 조회해 메타를 만든다.
+   * 목록 조회는 인증이 필수라 등록된 MoonMath 키가 없으면 빈 목록을 돌려준다.
+   */
+  async fetchMoonmathModels(apiKeyOverride?: string): Promise<FreeModelMeta[]> {
+    const apiKey = apiKeyOverride?.trim() || this.moonmathKeyResolver?.()?.trim() || null;
+    if (!apiKey) return [];
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(MOONMATH_MODELS_URL, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'User-Agent': 'ReportistGateway/1.0',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] } | unknown[];
+      const rows = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      return buildMoonmathModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Naga 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 목록으로 진행한다.
+   */
+  async fetchNagaFreeModels(): Promise<FreeModelMeta[]> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(NAGA_MODELS_URL, {
+        headers: { 'User-Agent': 'ReportistGateway/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      return buildNagaFreeModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * xKiro 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 목록으로 진행한다.
+   */
+  async fetchXkiroFreeModels(): Promise<FreeModelMeta[]> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(XKIRO_MODELS_URL, {
+        headers: { 'User-Agent': 'ReportistGateway/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      return buildXkiroFreeModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
   /** Vaaya 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
   private mergeVaayaFreeModels(
     models: FreeModelMeta[],
@@ -2137,17 +2784,92 @@ export class ModelService {
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
-  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya 무료 전용 모델과 SandBase 언어 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
+  /** TokenHarbor 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeTokenharborFreeModels(
+    models: FreeModelMeta[],
+    tokenharborModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (tokenharborModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of tokenharborModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.tokenharborIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /** MoonMath 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeMoonmathModels(
+    models: FreeModelMeta[],
+    moonmathModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (moonmathModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of moonmathModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.moonmathIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /** Naga 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeNagaFreeModels(
+    models: FreeModelMeta[],
+    nagaModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (nagaModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of nagaModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.nagaIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /** xKiro 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeXkiroFreeModels(
+    models: FreeModelMeta[],
+    xkiroModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (xkiroModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of xkiroModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.xkiroIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
   private mergeAllProviderFreeModels(
     modelsWithOrca: FreeModelMeta[],
     kiloModels: FreeModelMeta[],
     vaayaModels: FreeModelMeta[],
-    sandbaseModels: FreeModelMeta[]
+    sandbaseModels: FreeModelMeta[],
+    tokenharborModels: FreeModelMeta[],
+    moonmathModels: FreeModelMeta[],
+    nagaModels: FreeModelMeta[],
+    xkiroModels: FreeModelMeta[]
   ): FreeModelMeta[] {
-    return this.mergeSandbaseModels(
-      this.mergeVaayaFreeModels(this.mergeKiloFreeModels(modelsWithOrca, kiloModels), vaayaModels),
-      sandbaseModels
-    );
+    const withKilo = this.mergeKiloFreeModels(modelsWithOrca, kiloModels);
+    const withVaaya = this.mergeVaayaFreeModels(withKilo, vaayaModels);
+    const withSandbase = this.mergeSandbaseModels(withVaaya, sandbaseModels);
+    const withTokenharbor = this.mergeTokenharborFreeModels(withSandbase, tokenharborModels);
+    const withMoonmath = this.mergeMoonmathModels(withTokenharbor, moonmathModels);
+    const withNaga = this.mergeNagaFreeModels(withMoonmath, nagaModels);
+    return this.mergeXkiroFreeModels(withNaga, xkiroModels);
   }
 
   /** Kilo 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */

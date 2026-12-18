@@ -22,6 +22,10 @@ const UI_PROVIDERS: LLMProvider[] = [
   'orcarouter',
   'vaaya',
   'sandbase',
+  'tokenharbor',
+  'moonmath',
+  'naga',
+  'xkiro',
 ];
 
 function supabaseConfigured(): boolean {
@@ -370,7 +374,11 @@ export const gatewayUiRoute = new Elysia()
       provider !== 'cline' &&
       provider !== 'orcarouter' &&
       provider !== 'vaaya' &&
-      provider !== 'sandbase'
+      provider !== 'sandbase' &&
+      provider !== 'tokenharbor' &&
+      provider !== 'moonmath' &&
+      provider !== 'naga' &&
+      provider !== 'xkiro'
     ) {
       set.status = 400;
       return { error: { message: '지원하지 않는 제공자예요.' } };
@@ -1325,6 +1333,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <option value="orcarouter">OrcaRouter</option>
         <option value="vaaya">Vaaya</option>
         <option value="sandbase">SandBase</option>
+        <option value="tokenharbor">TokenHarbor</option>
+        <option value="moonmath">MoonMath</option>
+        <option value="naga">Naga</option>
+        <option value="xkiro">xKiro</option>
       </select>
       <select id="logStatus" class="input">
         <option value="all">결과 전체</option>
@@ -1419,7 +1431,11 @@ var PROVIDERS = [
   { id: 'cline', label: 'Cline' },
   { id: 'orcarouter', label: 'OrcaRouter' },
   { id: 'vaaya', label: 'Vaaya' },
-  { id: 'sandbase', label: 'SandBase' }
+  { id: 'sandbase', label: 'SandBase' },
+  { id: 'tokenharbor', label: 'TokenHarbor' },
+  { id: 'moonmath', label: 'MoonMath' },
+  { id: 'naga', label: 'Naga' },
+  { id: 'xkiro', label: 'xKiro' }
 ];
 var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: '중간', high: '높음', xhigh: '아주 높음', extra: '엑스트라', max: '최대' };
 // 언어 옵션은 디스커버리가 아직 목록을 발행하지 않아 공통 BCP 47 코드를 쓴다.
@@ -2717,14 +2733,14 @@ var API_ENDPOINTS = [
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
   { id: 'models', group: '공개 API', method: 'GET', path: '/v1/models', title: '모델 목록', desc: '게이트웨이가 노출하는 모델 목록을 반환해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'models-status', group: '공개 API', method: 'GET', path: '/v1/models/status', title: '모델 상태', desc: '모델 정책·모달리티 집계예요. scope=all이면 전체 출력을 포함해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }, { name: 'scope', kind: 'query', label: 'scope', placeholder: 'all', def: '' }] },
-  { id: 'models-key-matrix', group: '공개 API', method: 'GET', path: '/v1/models/key-matrix', title: '키×모델 상태', desc: '제공자별 키가 각 모델을 지금 쓸 수 있는지 보여줘요.', auth: false, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|cline|kilo|opencode|gemini|orcarouter|vaaya|sandbase', def: 'gemini' }, { name: 'modelLimit', kind: 'query', label: 'modelLimit', placeholder: '12', def: '12' }] },
+  { id: 'models-key-matrix', group: '공개 API', method: 'GET', path: '/v1/models/key-matrix', title: '키×모델 상태', desc: '제공자별 키가 각 모델을 지금 쓸 수 있는지 보여줘요.', auth: false, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|cline|kilo|opencode|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|naga|xkiro', def: 'gemini' }, { name: 'modelLimit', kind: 'query', label: 'modelLimit', placeholder: '12', def: '12' }] },
   { id: 'opencode-config', group: '공개 API', method: 'GET', path: '/v1/models/opencode-config', title: 'OpenCode 설정 생성', desc: 'opencode.json에 병합할 providers 조각을 만들어줘요.', auth: false, params: [{ name: 'baseUrl', kind: 'query', label: 'baseUrl', placeholder: '비워두면 현재 주소 사용', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'vscode-config', group: '공개 API', method: 'GET', path: '/v1/models/vscode-config', title: 'VS Code 설정 생성', desc: 'chatLanguageModels.json용 Custom Endpoint 배열을 만들어줘요.', auth: false, params: [{ name: 'baseUrl', kind: 'query', label: 'baseUrl', placeholder: '비워두면 현재 주소 사용', def: '' }, { name: 'apiKeyInput', kind: 'query', label: 'apiKeyInput', placeholder: 'chat.lm.secret.기존ID', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'debug-keys', group: '게이트웨이 관리', method: 'GET', path: '/debug/keys', title: '키 인플라이트 현황', desc: '각 제공사 키별 처리 중인 요청 수를 보여줘요.', auth: true, params: [] },
   { id: 'debug-cooldown', group: '게이트웨이 관리', method: 'GET', path: '/debug/cooldown', title: '쿨다운 현황', desc: '지금 쿨다운 중인 키와 모델을 보여줘요.', auth: true, params: [] },
   { id: 'debug-quota', group: '게이트웨이 관리', method: 'GET', path: '/debug/quota', title: '일일 소진 현황', desc: '일일 한도가 소진된 키를 보여줘요.', auth: true, params: [] },
   { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 전체(마스킹 포함)를 반환해요.', auth: true, params: [] },
-  { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini|orcarouter|vaaya|sandbase', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
+  { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|naga|xkiro', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
   { id: 'gw-test', group: '게이트웨이 관리', method: 'POST', path: '/gateway/test', title: '키·모델 테스트', desc: '키 테스트 탭이 내부적으로 쓰는 API예요. keyId나 keyHash를 본문에 채워 주세요.', auth: true, params: [], body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', keyId: '', keyHash: '', messages: [{ role: 'user', content: '안녕' }] } },
 ];

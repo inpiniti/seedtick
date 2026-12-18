@@ -16,6 +16,10 @@ const PROVIDERS: LLMProvider[] = [
   'orcarouter',
   'vaaya',
   'sandbase',
+  'tokenharbor',
+  'moonmath',
+  'naga',
+  'xkiro',
 ];
 
 type KeyMatrixCell = {
@@ -53,6 +57,10 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
     value === 'orcarouter' ||
     value === 'vaaya' ||
     value === 'sandbase' ||
+    value === 'tokenharbor' ||
+    value === 'moonmath' ||
+    value === 'naga' ||
+    value === 'xkiro' ||
     value === 'gemini'
     ? value
     : 'all';
@@ -71,6 +79,15 @@ function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   // SandBase 언어 모델도 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isSandbaseModel(modelId)) return provider === 'sandbase';
   if (provider === 'sandbase') return false;
+  // TokenHarbor/MoonMath/Naga/xKiro 전용 모델도 같은 방식으로 출처 집합으로 구분한다.
+  if (modelService.isTokenharborModel(modelId)) return provider === 'tokenharbor';
+  if (provider === 'tokenharbor') return false;
+  if (modelService.isMoonmathModel(modelId)) return provider === 'moonmath';
+  if (provider === 'moonmath') return false;
+  if (modelService.isNagaModel(modelId)) return provider === 'naga';
+  if (provider === 'naga') return false;
+  if (modelService.isXkiroModel(modelId)) return provider === 'xkiro';
+  if (provider === 'xkiro') return false;
   // OrcaRouter 무료 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isOrcaRouterFreeModel(modelId)) return provider === 'orcarouter';
   if (provider === 'orcarouter') return false;
@@ -116,11 +133,19 @@ export const modelsRoute = new Elysia()
           ? 'vaaya'
           : modelService.isSandbaseModel(model.id)
             ? 'sandbase'
-            : model.id.startsWith('opencode/')
-              ? 'opencode'
-              : model.id.startsWith('gemini-')
-                ? 'google'
-                : model.id.split('/')[0] || 'openrouter',
+            : modelService.isTokenharborModel(model.id)
+              ? 'tokenharbor'
+              : modelService.isMoonmathModel(model.id)
+                ? 'moonmath'
+                : modelService.isNagaModel(model.id)
+                  ? 'naga'
+                  : modelService.isXkiroModel(model.id)
+                    ? 'xkiro'
+                    : model.id.startsWith('opencode/')
+                      ? 'opencode'
+                      : model.id.startsWith('gemini-')
+                        ? 'google'
+                        : model.id.split('/')[0] || 'openrouter',
       }));
       return {
         object: 'list',

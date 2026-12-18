@@ -22,6 +22,10 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'orcarouter',
   'vaaya',
   'sandbase',
+  'tokenharbor',
+  'moonmath',
+  'naga',
+  'xkiro',
 ];
 
 export interface KeyStoreOptions {

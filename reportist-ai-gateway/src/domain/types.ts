@@ -12,7 +12,11 @@ export type LLMProvider =
   | 'opencode'
   | 'orcarouter'
   | 'vaaya'
-  | 'sandbase';
+  | 'sandbase'
+  | 'tokenharbor'
+  | 'moonmath'
+  | 'naga'
+  | 'xkiro';
 
 export type UserPassThroughProvider =
   | 'openai'
@@ -25,6 +29,10 @@ export type UserPassThroughProvider =
   | 'orcarouter'
   | 'vaaya'
   | 'sandbase'
+  | 'tokenharbor'
+  | 'moonmath'
+  | 'naga'
+  | 'xkiro'
   | 'deepseek'
   | 'grok'
   | 'xai'

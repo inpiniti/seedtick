@@ -28,14 +28,25 @@
 //   선불 과금 제공사라 유료 모델은 제외해 테스트 클릭만으로 과금/무료 쿼터 소진이
 //   나지 않게 한다(/v1/models 노출도 같은 기준). architecture가 실려 텍스트 출력이
 //   아닌 행은 제외한다.
+// - TokenHarbor: 인증 필수 목록(tokenharbor.ai/v1/models)은 isFree/가격을 실어 올 수
+//   있어 ModelService.isFreeTokenharborModel과 같은 기준으로 무료만 추린다.
+// - MoonMath(Zro): 인증 필수 목록(zro.moonmath.ai/v1/models)에 무료 모델이 없어
+//   전 모델을 노출한다(플랜 예산 과금). zro/ 접두 별칭은 원본 id가 있을 때 제외한다.
+// - Naga: 공개 목록(api.naga.ac/v1/models)에서 채팅+서빙 중+전 가격 0인 행만 추린다
+//   (ModelService.isFreeNagaModel과 공유).
+// - xKiro: 공개 목록(api.xkiro.com/v1/models)에서 access_tier='free'인 채팅 모델만
+//   추린다(ModelService.isFreeXkiroModel과 공유).
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
 import {
   isFreeKiloModel,
+  isFreeNagaModel,
   isFreeOrcaRouterModel,
   isFreeSandbaseModel,
+  isFreeTokenharborModel,
   isFreeVaayaModel,
+  isFreeXkiroModel,
   modelService,
   vaayaSpecialOutput,
 } from './ModelService.ts';
@@ -48,7 +59,11 @@ export type CatalogProvider =
   | 'cline'
   | 'orcarouter'
   | 'vaaya'
-  | 'sandbase';
+  | 'sandbase'
+  | 'tokenharbor'
+  | 'moonmath'
+  | 'naga'
+  | 'xkiro';
 
 export interface CatalogModel {
   id: string;
@@ -84,6 +99,10 @@ const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
 const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
+const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
+const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
+const NAGA_MODELS_URL = 'https://api.naga.ac/v1/models';
+const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
 
 // 실제 Cline 키(younginpiniti)로 chat/completions를 호출해 검증된 무료 모델만 노출한다.
 // - nvidia/nemotron-3.5-lightning: 호출 성공
@@ -218,6 +237,22 @@ export class ProviderModelCatalog {
         ? await options.resolveKey('sandbase', options.keyHash)
         : null;
       models = await this.listSandbase(apiKey);
+    } else if (provider === 'tokenharbor') {
+      const apiKey = options.resolveKey
+        ? await options.resolveKey('tokenharbor', options.keyHash)
+        : null;
+      models = await this.listTokenharbor(apiKey);
+    } else if (provider === 'moonmath') {
+      const apiKey = options.resolveKey
+        ? await options.resolveKey('moonmath', options.keyHash)
+        : null;
+      models = await this.listMoonmath(apiKey);
+    } else if (provider === 'naga') {
+      const apiKey = options.resolveKey ? await options.resolveKey('naga', options.keyHash) : null;
+      models = await this.listNaga(apiKey);
+    } else if (provider === 'xkiro') {
+      const apiKey = options.resolveKey ? await options.resolveKey('xkiro', options.keyHash) : null;
+      models = await this.listXkiro(apiKey);
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -247,7 +282,12 @@ export class ProviderModelCatalog {
           // Vaaya 전용 무료 모델도 Vaaya 목록 소속이라 OpenRouter 목록에서는 제외한다.
           !modelService.isVaayaFreeModel(model.id) &&
           // SandBase 언어 모델도 SandBase 목록 소속이라 OpenRouter 목록에서는 제외한다.
-          !modelService.isSandbaseModel(model.id)
+          !modelService.isSandbaseModel(model.id) &&
+          // TokenHarbor/MoonMath/Naga/xKiro 전용 모델도 각 목록 소속이라 제외한다.
+          !modelService.isTokenharborModel(model.id) &&
+          !modelService.isMoonmathModel(model.id) &&
+          !modelService.isNagaModel(model.id) &&
+          !modelService.isXkiroModel(model.id)
       )
       .map((model) => ({
         id: model.id,
@@ -500,6 +540,256 @@ export class ProviderModelCatalog {
       // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
       if (models.length > 0) {
         modelService.noteSandbaseModels(models.map((model) => model.id));
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listTokenharbor(apiKey: string | null): Promise<CatalogModel[]> {
+    // 목록 조회에 인증이 필요하므로 키가 없으면 빈 목록이다.
+    if (!apiKey) return [];
+    try {
+      const res = await this.doFetch(TOKENHARBOR_MODELS_URL, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] } | unknown[];
+      const rows = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        // 무료 판정은 ModelService.isFreeTokenharborModel과 공유한다.
+        if (!isFreeTokenharborModel(m)) continue;
+        const id = typeof m.id === 'string' ? m.id : typeof m.surface === 'string' ? m.surface : '';
+        if (!id) continue;
+        const arch = asRecord(m.architecture);
+        const inputs = dedupe(
+          (asStringArray(arch.input_modalities).length
+            ? asStringArray(arch.input_modalities)
+            : asStringArray(m.inputModalities).length
+              ? asStringArray(m.inputModalities)
+              : ['text']
+          ).map(normalizeModality)
+        );
+        const outputs = dedupe(
+          (asStringArray(arch.output_modalities).length
+            ? asStringArray(arch.output_modalities)
+            : asStringArray(m.outputModalities)
+          ).map(normalizeModality)
+        );
+        if (outputs.length > 0 && !outputs.includes('text')) continue;
+        const supported = asStringArray(m.supported_parameters);
+        const topProvider = asRecord(m.top_provider);
+        const contextLength =
+          typeof m.contextWindow === 'number'
+            ? m.contextWindow
+            : typeof m.context_length === 'number'
+              ? m.context_length
+              : typeof topProvider.context_length === 'number'
+                ? topProvider.context_length
+                : 0;
+        const name =
+          typeof m.label === 'string' && m.label
+            ? m.label
+            : typeof m.name === 'string' && m.name
+              ? m.name
+              : id;
+        models.push({
+          id,
+          name,
+          inputModalities: inputs,
+          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
+          supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+          supportsReasoning:
+            supported.includes('reasoning') || supported.includes('reasoning_effort'),
+        });
+      }
+      if (models.length > 0) {
+        modelService.noteTokenharborModels(models.map((model) => model.id));
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listMoonmath(apiKey: string | null): Promise<CatalogModel[]> {
+    // 목록 조회에 인증이 필요하므로 키가 없으면 빈 목록이다.
+    if (!apiKey) return [];
+    try {
+      const res = await this.doFetch(MOONMATH_MODELS_URL, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] } | unknown[];
+      const rows = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      const records = rows.map((raw) => asRecord(raw));
+      const allIds = new Set<string>();
+      for (const m of records) {
+        if (typeof m.id === 'string' && m.id) allIds.add(m.id);
+      }
+      const models: CatalogModel[] = [];
+      for (const m of records) {
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        // zro/ 접두 별칭은 원본 id가 함께 있을 때 제외한다.
+        if (id.startsWith('zro/') && allIds.has(id.slice('zro/'.length))) continue;
+        const arch = asRecord(m.architecture);
+        const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
+        if (outputs.length > 0 && !outputs.includes('text')) continue;
+        const supported = asStringArray(m.supported_parameters);
+        const topProvider = asRecord(m.top_provider);
+        const limit = asRecord(m.limit);
+        const contextLength =
+          typeof m.context_length === 'number'
+            ? m.context_length
+            : typeof limit.context === 'number'
+              ? limit.context
+              : typeof topProvider.context_length === 'number'
+                ? topProvider.context_length
+                : 0;
+        const name = typeof m.name === 'string' && m.name ? m.name : id;
+        models.push({
+          id,
+          name,
+          inputModalities: dedupe(
+            (asStringArray(arch.input_modalities).length
+              ? asStringArray(arch.input_modalities)
+              : ['text']
+            ).map(normalizeModality)
+          ),
+          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
+          supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+          supportsReasoning:
+            supported.includes('reasoning') || supported.includes('reasoning_effort'),
+        });
+      }
+      if (models.length > 0) {
+        modelService.noteMoonmathModels(models.map((model) => model.id));
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listNaga(apiKey: string | null): Promise<CatalogModel[]> {
+    try {
+      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
+      const res = await this.doFetch(NAGA_MODELS_URL, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        // 무료 채팅 판정은 ModelService.isFreeNagaModel과 공유한다.
+        if (!isFreeNagaModel(m)) continue;
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        const arch = asRecord(m.architecture);
+        const inputs = dedupe(
+          (asStringArray(arch.input_modalities).length
+            ? asStringArray(arch.input_modalities)
+            : ['text']
+          ).map(normalizeModality)
+        );
+        const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
+        if (outputs.length > 0 && !outputs.includes('text')) continue;
+        const operations = Array.isArray(m.operations) ? m.operations : [];
+        const chatOp = operations
+          .map((op) => asRecord(op))
+          .find((op) => op.operation === 'chat' || op.kind === 'chat');
+        const chatParams = asRecord(chatOp?.parameters);
+        const paramKeys = Object.keys(chatParams);
+        const contextLength =
+          typeof asRecord(chatOp?.limits).context_window === 'number'
+            ? (asRecord(chatOp?.limits).context_window as number)
+            : typeof m.context_length === 'number'
+              ? m.context_length
+              : 0;
+        const name =
+          typeof m.display_name === 'string' && m.display_name
+            ? m.display_name
+            : typeof m.name === 'string' && m.name
+              ? m.name
+              : id;
+        models.push({
+          id,
+          name,
+          inputModalities: inputs,
+          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
+          supportsTools: paramKeys.includes('tools') || paramKeys.includes('tool_choice'),
+          supportsReasoning:
+            paramKeys.includes('reasoning') || paramKeys.includes('reasoning_effort'),
+        });
+      }
+      if (models.length > 0) {
+        modelService.noteNagaModels(models.map((model) => model.id));
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listXkiro(apiKey: string | null): Promise<CatalogModel[]> {
+    try {
+      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
+      const res = await this.doFetch(XKIRO_MODELS_URL, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] };
+      const rows = Array.isArray(json.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        // 무료 판정은 ModelService.isFreeXkiroModel과 공유한다 (access_tier='free').
+        if (!isFreeXkiroModel(m)) continue;
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        const capabilities = asRecord(m.capabilities);
+        const reasoningEfforts = asRecord(m.reasoning_efforts);
+        const efforts = asStringArray(reasoningEfforts.levels);
+        const name =
+          typeof m.display_name === 'string' && m.display_name
+            ? m.display_name
+            : typeof m.name === 'string' && m.name
+              ? m.name
+              : id;
+        models.push({
+          id,
+          name,
+          inputModalities: capabilities.vision === true ? ['text', 'image'] : ['text'],
+          outputModalities: ['text'],
+          contextLengthFormatted: formatContext(
+            typeof m.context_length === 'number' ? m.context_length : 0
+          ),
+          speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
+          supportsTools: capabilities.tools === true,
+          supportsReasoning: capabilities.reasoning === true,
+          supportedEfforts: efforts.length ? efforts : undefined,
+          defaultEffort:
+            typeof reasoningEfforts.default === 'string' ? reasoningEfforts.default : undefined,
+        });
+      }
+      if (models.length > 0) {
+        modelService.noteXkiroModels(models.map((model) => model.id));
       }
       return models;
     } catch {
