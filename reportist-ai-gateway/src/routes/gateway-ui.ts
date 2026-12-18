@@ -1050,9 +1050,13 @@ aside.side{width:304px;flex-shrink:0;border-right:1px solid var(--border);backgr
 main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
 .acc-item{border-bottom:1px solid var(--border);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
 .acc-item.open{flex:1;min-height:0}
-.acc-head{width:100%;display:flex;align-items:center;gap:8px;padding:10px 14px;background:none;border:none;cursor:pointer;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left;flex-shrink:0}
-.acc-head:hover{color:var(--text);background:var(--hover)}
-.acc-head .chev{margin-left:auto;transition:transform .18s;color:var(--faint)}
+.acc-head{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 14px;flex-shrink:0}
+.acc-head:hover{background:var(--hover)}
+.acc-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0;background:none;border:none;cursor:pointer;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left}
+.acc-toggle:hover{color:var(--text)}
+.acc-add-btn{width:26px;height:26px;padding:0;flex-shrink:0;border-radius:7px}
+.acc-add-btn.on{background:var(--sel);color:var(--text)}
+.acc-head .chev{flex-shrink:0;transition:transform .18s;color:var(--faint)}
 .acc-item.open .chev{transform:rotate(180deg)}
 .acc-panel{display:none}
 .acc-item.open .acc-panel{display:block;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:2px 8px 8px}
@@ -1077,8 +1081,8 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .key-edit .input{height:32px;font-size:13px}
 .key-edit-actions{display:flex;gap:8px;align-items:center}
 .btn.small{height:30px;padding:0 12px;font-size:12.5px}
-.add-form{display:none;border-top:1px dashed var(--border);padding:10px 14px 14px;flex-direction:column;gap:8px;flex-shrink:0}
-.acc-item.open .add-form{display:flex}
+.add-form{display:none;margin:4px 2px 8px;padding:10px;border:1px solid var(--border2);border-radius:10px;background:var(--panel2);flex-direction:column;gap:8px}
+.add-form.show{display:flex}
 .empty{color:var(--faint);font-size:13px;padding:14px 10px;text-align:center}
 .main-head{flex-shrink:0;padding:14px 20px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:10px;background:var(--panel)}
 .context-line{display:flex;align-items:center;gap:8px;font-size:13.5px;flex-wrap:wrap}
@@ -1495,6 +1499,7 @@ var state = {
   logTimer: null,
   openProviders: { opencode: true },
   editingKeyId: null,
+  addingProvider: null,
   keysLoadFailed: false
 };
 
@@ -1600,6 +1605,7 @@ function openKeyEdit(key) {
   state.openProviders = {};
   state.openProviders[key.provider] = true;
   state.editingKeyId = key.id;
+  state.addingProvider = null;
   renderProviders();
   openKeySheet();
   focusEditInput(key.id);
@@ -1611,13 +1617,23 @@ function renderProviders() {
   PROVIDERS.forEach(function (p) {
     var keys = state.keys.filter(function (k) { return k.provider === p.id; });
     var open = !!state.openProviders[p.id];
+    var adding = state.addingProvider === p.id;
     html += '<div class="acc-item' + (open ? ' open' : '') + '">';
-    html += '<button type="button" class="acc-head" data-provider="' + p.id + '"><span>' + p.label + '</span>';
-    html += '<span class="badge secondary">' + keys.length + '개</span>';
-    html += '<svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></button>';
+    html += '<div class="acc-head">';
+    html += '<button type="button" class="acc-toggle" data-provider="' + p.id + '" aria-expanded="' + (open ? 'true' : 'false') + '"><span>' + p.label + '</span>';
+    html += '<span class="badge secondary">' + keys.length + '개</span></button>';
+    html += '<button type="button" class="btn oghost acc-add-btn' + (adding ? ' on' : '') + '" data-add-toggle="' + p.id + '" aria-expanded="' + (adding ? 'true' : 'false') + '" aria-label="' + esc(p.label) + ' 키 추가하기" title="키 추가하기">' + PLUS_ICON + '</button>';
+    html += '<svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+    html += '</div>';
     html += '<div class="acc-panel">';
+    // 키 추가 폼은 목록 아래가 아니라 헤더 바로 아래, 목록 위쪽에 둔다 (+ 버튼으로 열고 닫아요).
+    html += '<div class="add-form' + (adding ? ' show' : '') + '">';
+    html += '<input class="input" id="alias-' + p.id + '" placeholder="키 별칭 (선택, 예: 메인 키)" />';
+    html += '<input class="input" id="newkey-' + p.id + '" type="password" placeholder="' + p.label + ' API 키를 붙여넣어 주세요" />';
+    html += '<button type="button" class="btn secondary icon-responsive" data-add-key="' + p.id + '" aria-label="키 추가하기" title="키 추가하기">' + PLUS_ICON + '<span class="btn-label">키 추가하기</span></button>';
+    html += '</div>';
     if (keys.length === 0) {
-      html += '<div class="empty">아직 등록한 키가 없어요.<br/>아래에서 키를 추가해 주세요.</div>';
+      html += '<div class="empty">아직 등록한 키가 없어요.<br/>+ 버튼을 눌러 키를 추가해 주세요.</div>';
     }
     keys.forEach(function (key) {
       var sel = state.selectedKey && state.selectedKey.provider === key.provider && state.selectedKey.hash === key.hash && state.selectedKey.masked === key.masked;
@@ -1644,22 +1660,37 @@ function renderProviders() {
       }
     });
     html += '</div>';
-    html += '<div class="add-form">';
-    html += '<input class="input" id="alias-' + p.id + '" placeholder="키 별칭 (선택, 예: 메인 키)" />';
-    html += '<input class="input" id="newkey-' + p.id + '" type="password" placeholder="' + p.label + ' API 키를 붙여넣어 주세요" />';
-    html += '<button type="button" class="btn secondary icon-responsive" data-add-key="' + p.id + '" aria-label="키 추가하기" title="키 추가하기">' + PLUS_ICON + '<span class="btn-label">키 추가하기</span></button>';
-    html += '</div>';
     html += '</div>';
   });
   host.innerHTML = html;
-  host.querySelectorAll('.acc-head').forEach(function (btn) {
+  host.querySelectorAll('.acc-toggle').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var id = btn.getAttribute('data-provider');
       var wasOpen = !!state.openProviders[id];
       // IDE 탐색기처럼 한 섹션만 펼친다. 펼친 섹션을 다시 누르면 모두 접힌다.
       state.openProviders = {};
+      state.addingProvider = null;
       if (!wasOpen) state.openProviders[id] = true;
       renderProviders();
+    });
+  });
+  host.querySelectorAll('[data-add-toggle]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var id = btn.getAttribute('data-add-toggle');
+      if (!state.openProviders[id]) {
+        // 접힌 제공자의 + 버튼은 섹션을 펼치고 폼을 바로 열어 준다.
+        state.openProviders = {};
+        state.openProviders[id] = true;
+        state.addingProvider = id;
+      } else {
+        state.addingProvider = state.addingProvider === id ? null : id;
+      }
+      renderProviders();
+      if (state.addingProvider === id) {
+        var keyInput = el('newkey-' + id);
+        if (keyInput) keyInput.focus();
+      }
     });
   });
   host.querySelectorAll('[data-key-provider]').forEach(function (btn) {
@@ -1684,6 +1715,7 @@ function renderProviders() {
       ev.stopPropagation();
       var id = btn.getAttribute('data-edit-key');
       state.editingKeyId = state.editingKeyId === id ? null : id;
+      if (state.editingKeyId) state.addingProvider = null;
       renderProviders();
       if (state.editingKeyId) focusEditInput(id);
     });
@@ -1711,6 +1743,25 @@ function renderProviders() {
   });
   host.querySelectorAll('[data-add-key]').forEach(function (btn) {
     btn.addEventListener('click', function () { addKey(btn.getAttribute('data-add-key')); });
+  });
+  host.querySelectorAll('.add-form .input').forEach(function (input) {
+    input.addEventListener('keydown', function (ev) {
+      var id = input.id.replace(/^(alias|newkey)-/, '');
+      if (ev.key === 'Escape') {
+        state.addingProvider = null;
+        renderProviders();
+        var toggleBtn = host.querySelector('[data-add-toggle="' + id + '"]');
+        if (toggleBtn) toggleBtn.focus();
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (input.id.indexOf('newkey-') === 0) {
+          addKey(id);
+        } else {
+          var nextInput = el('newkey-' + id);
+          if (nextInput) nextInput.focus();
+        }
+      }
+    });
   });
 }
 
@@ -1747,7 +1798,10 @@ function selectKey(provider, hash, masked) {
   state.models = [];
   state.modelTypeFilter = 'all';
   // 모바일에서는 키를 고르면 목록을 접어 모델·대화 영역이 보이게 한다.
-  if (window.innerWidth <= 900) state.openProviders = {};
+  if (window.innerWidth <= 900) {
+    state.openProviders = {};
+    state.addingProvider = null;
+  }
   closeKeySheet();
   renderProviders();
   renderContext();
@@ -2629,6 +2683,11 @@ function addKey(provider) {
       keyEl.value = ''; aliasEl.value = '';
       toast('키를 저장했어요');
       return loadKeys().then(function () { return loadMatrix(); });
+    })
+    .then(function () {
+      // 다시 렌더링된 뒤에도 폼이 열려 있으면 키 입력란에 포커스를 돌려 연속 추가를 잇는다.
+      var nextKeyEl = el('newkey-' + provider);
+      if (nextKeyEl) nextKeyEl.focus();
     })
     .catch(function (e) { toast(e.message, true); });
 }

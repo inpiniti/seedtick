@@ -103,6 +103,18 @@ describe('Gateway UI route', () => {
     );
     expect(renderProvidersFn).toContain('key.alias || maskedKey(key)');
     expect(renderProvidersFn).not.toContain('key.apiKey');
+    // 키 추가 폼은 제공자 헤더의 + 버튼으로 열고, 키 목록 위쪽(헤더 바로 아래)에 나타난다.
+    expect(renderProvidersFn).toContain('data-add-toggle');
+    expect(renderProvidersFn).toContain('addingProvider');
+    expect(renderProvidersFn.indexOf('add-form')).toBeLessThan(
+      renderProvidersFn.indexOf('keys.forEach')
+    );
+    expect(renderProvidersFn).toContain("adding ? ' show' : ''");
+    // 제공자가 늘어 헤더 행을 얇게 유지해 펼친 키 목록이 차지하는 높이를 확보한다.
+    expect(html).toContain(
+      '.acc-head{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 14px'
+    );
+    expect(html).toContain('.add-form.show{display:flex}');
     const renderContextFn = html.slice(
       html.indexOf('function renderContext()'),
       html.indexOf('function currentModel()')
@@ -259,7 +271,8 @@ describe('Gateway UI route', () => {
     );
     expect(clearFn).toContain("if (!confirm('지금까지의 대화를 모두 지울까요?')) return;");
     expect(clearFn).toContain('resetChat();');
-    expect(html).toContain('if (window.innerWidth <= 900) state.openProviders = {};');
+    expect(html).toContain('state.openProviders = {};');
+    expect(html).toContain('state.addingProvider = null;');
     expect(html).toContain('.context-line .ctx-key{display:none !important}');
     expect(html).toContain('.meta-row{flex-wrap:nowrap;overflow-x:auto');
     // 모바일에서는 키 목록을 바텀시트로 열고, 메타 보조 배지는 숨긴다.
