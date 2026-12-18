@@ -21,6 +21,7 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'opencode',
   'orcarouter',
   'vaaya',
+  'sandbase',
 ];
 
 export interface KeyStoreOptions {

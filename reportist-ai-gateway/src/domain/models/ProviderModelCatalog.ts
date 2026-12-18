@@ -23,6 +23,10 @@
 // - Vaaya: OpenAI 호환 공개 목록(vaaya.ai/api/llm/v1/models)은 id만 내려주므로
 //   무료 여부는 id 기준(vaaya/free와 :free 접미사)으로 판정한다(ModelService 공유).
 //   선불 지갑 과금 제공사라 유료 티어(vaaya/cheap|mid|best)·유료 모델은 제외한다.
+// - SandBase: 인증 필수 목록(api.sandbase.ai/v1/models?type=llm)은 id만 내려주므로
+//   선택한 키로 조회해 언어 모델을 그대로 노출한다. 모델별 무료 판정은 없어(Vaaya와
+//   달리) 전부 토큰당 과금 대상이지만, 목록에 올리는 것 자체는 과금을 만들지 않으므로
+//   테스트 목록에도 싣는다. architecture가 실려 텍스트 출력이 아닌 행은 제외한다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
@@ -41,7 +45,8 @@ export type CatalogProvider =
   | 'gemini'
   | 'cline'
   | 'orcarouter'
-  | 'vaaya';
+  | 'vaaya'
+  | 'sandbase';
 
 export interface CatalogModel {
   id: string;
@@ -76,6 +81,7 @@ const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/mode
 const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
+const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
 
 // 실제 Cline 키(younginpiniti)로 chat/completions를 호출해 검증된 무료 모델만 노출한다.
 // - nvidia/nemotron-3.5-lightning: 호출 성공
@@ -205,6 +211,11 @@ export class ProviderModelCatalog {
     } else if (provider === 'vaaya') {
       const apiKey = options.resolveKey ? await options.resolveKey('vaaya', options.keyHash) : null;
       models = await this.listVaaya(apiKey);
+    } else if (provider === 'sandbase') {
+      const apiKey = options.resolveKey
+        ? await options.resolveKey('sandbase', options.keyHash)
+        : null;
+      models = await this.listSandbase(apiKey);
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -232,7 +243,9 @@ export class ProviderModelCatalog {
           // Kilo 전용 무료 모델도 Kilo 목록 소속이라 OpenRouter 목록에서는 제외한다.
           !modelService.isKiloFreeModel(model.id) &&
           // Vaaya 전용 무료 모델도 Vaaya 목록 소속이라 OpenRouter 목록에서는 제외한다.
-          !modelService.isVaayaFreeModel(model.id)
+          !modelService.isVaayaFreeModel(model.id) &&
+          // SandBase 언어 모델도 SandBase 목록 소속이라 OpenRouter 목록에서는 제외한다.
+          !modelService.isSandbaseModel(model.id)
       )
       .map((model) => ({
         id: model.id,
@@ -425,6 +438,63 @@ export class ProviderModelCatalog {
       // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
       if (models.length > 0) {
         modelService.noteVaayaFreeModels(models.map((model) => model.id));
+      }
+      return models;
+    } catch {
+      return [];
+    }
+  }
+
+  private async listSandbase(apiKey: string | null): Promise<CatalogModel[]> {
+    // 목록 조회 자체에 인증이 필요하므로 키가 없으면 빈 목록이다 (공개 조회 불가).
+    if (!apiKey) return [];
+    try {
+      const res = await this.doFetch(SANDBASE_MODELS_URL, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] } | unknown[];
+      const rows = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      const models: CatalogModel[] = [];
+      for (const raw of rows) {
+        const m = asRecord(raw);
+        const id = typeof m.id === 'string' ? m.id : '';
+        if (!id) continue;
+        const arch = asRecord(m.architecture);
+        const inputs = dedupe(
+          (asStringArray(arch.input_modalities).length
+            ? asStringArray(arch.input_modalities)
+            : ['text']
+          ).map(normalizeModality)
+        );
+        const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
+        // architecture가 실려 왔는데 텍스트 출력이 아니면 언어 모델이 아니다.
+        if (outputs.length > 0 && !outputs.includes('text')) continue;
+        const supported = asStringArray(m.supported_parameters);
+        const topProvider = asRecord(m.top_provider);
+        const contextLength =
+          typeof m.context_length === 'number'
+            ? m.context_length
+            : typeof topProvider.context_length === 'number'
+              ? topProvider.context_length
+              : 0;
+        const name = typeof m.name === 'string' && m.name ? m.name : id;
+        models.push({
+          id,
+          name,
+          inputModalities: inputs,
+          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          contextLengthFormatted: formatContext(contextLength),
+          speedTokensPerSecond: null,
+          ...this.benchmarkFields(id, name),
+          supportsTools: supported.includes('tools') || supported.includes('tool_choice'),
+          supportsReasoning:
+            supported.includes('reasoning') || supported.includes('reasoning_effort'),
+        });
+      }
+      // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
+      if (models.length > 0) {
+        modelService.noteSandbaseModels(models.map((model) => model.id));
       }
       return models;
     } catch {

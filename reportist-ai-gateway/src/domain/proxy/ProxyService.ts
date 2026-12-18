@@ -7,7 +7,11 @@ import { ErrorClassifier } from '../key-rotator/ErrorClassifier.ts';
 import { KeyRotator } from '../key-rotator/KeyRotator.ts';
 import { QuotaManager } from '../key-rotator/QuotaManager.ts';
 import { type StoredKeyEntry, SupabaseKeyStore } from '../key-rotator/SupabaseKeyStore.ts';
-import { modelService, speechLanguageOptionForModel } from '../models/ModelService.ts';
+import {
+  modelService,
+  speechLanguageOptionForModel,
+  toSandbaseUpstreamModelId,
+} from '../models/ModelService.ts';
 import { requestLogService } from '../request-log/RequestLogService.ts';
 import type {
   ChatMessage,
@@ -101,6 +105,7 @@ export class ProxyService {
   private opencodeIndex = 0;
   private geminiIndex = 0;
   private vaayaIndex = 0;
+  private sandbaseIndex = 0;
   private autoModelCursor = 0;
   // 콜드 스타트 재시도 추적 (provider:modelId)
   private readonly coldStartTried = new Set<string>();
@@ -125,7 +130,11 @@ export class ProxyService {
       { provider: 'opencode', keys: this.getOpenCodeKeys() },
       { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
       { provider: 'vaaya', keys: this.keyStore.getKeys('vaaya') },
+      { provider: 'sandbase', keys: this.keyStore.getKeys('sandbase') },
     ]);
+    // SandBase 목록 조회는 인증이 필요해 ModelService가 단독으로는 카탈로그를 만들 수 없다.
+    // 이 스토어의 첫 SandBase 키를 해석기로 등록해 getFreeModels가 /v1/models에 합치게 한다.
+    modelService.setSandbaseKeyResolver(() => this.keyStore.getKeys('sandbase')[0] ?? null);
 
     this.cooldown = new CooldownManager();
     this.classifier = new ErrorClassifier();
@@ -135,7 +144,7 @@ export class ProxyService {
     this.initializeAdapters();
 
     // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성 (Cline은 스트리밍 불안정으로 제외)
-    // Vaaya는 선불 지갑 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
+    // Vaaya/SandBase는 선불 지갑(토큰당 과금) 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
     // 라우팅할 수 있어 자동 선택/일반 요청이 지갑 잔액을 몰래 소진할 수 있다. 명시 선택만 직통한다.
     this.slots = this.buildInterleavedSlots(customProviders);
   }
@@ -308,6 +317,16 @@ export class ProxyService {
       new OpenAICompatAdapter({
         baseUrl: 'https://vaaya.ai/api/llm/v1/chat/completions',
         apiKeys: this.keyStore.getKeys('vaaya'),
+      })
+    );
+
+    // SandBase(토큰당 과금 라우터, OpenAI 호환): https://api.sandbase.ai/v1/chat/completions
+    // 통합 슬롯 풀이 아니라 명시 선택 전용 직통(chatSandbaseDirect)으로만 호출한다.
+    this.adapters.set(
+      'sandbase',
+      new OpenAICompatAdapter({
+        baseUrl: 'https://api.sandbase.ai/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('sandbase'),
       })
     );
 
@@ -984,6 +1003,151 @@ export class ProxyService {
     return null;
   }
 
+  /**
+   * SandBase 직통 대상 여부. SandBase id는 벤더/모델 표기라 타 제공사와 겹칠 수 있어
+   * 통합 슬롯 풀을 태우지 않고 명시 선택일 때만 직통한다:
+   * - `sandbase/` 접두를 붙인 명시 요청 (업스트림 id로 벗겨 호출)
+   * - SandBase 카탈로그에서 새로 합친 전용 모델(sandbaseIds)
+   */
+  private isSandbaseDirectModel(modelId: string): boolean {
+    const trimmed = modelId.trim();
+    return trimmed.startsWith('sandbase/') || modelService.isSandbaseModel(trimmed);
+  }
+
+  /** SandBase 전용 경로: 등록된 SandBase 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다. */
+  private async chatSandbaseDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[],
+    signal?: AbortSignal,
+    deadlineMs?: number
+  ): Promise<ChatResponse | null> {
+    const adapter = this.adapters.get('sandbase');
+    const keys = this.keyStore.getKeys('sandbase');
+    if (!adapter || keys.length === 0) return null;
+    const startedAt = Date.now();
+    for (const { key, index } of this.orderKeysForUse('sandbase', keys, this.sandbaseIndex)) {
+      if (signal?.aborted) break;
+      if (deadlineMs !== undefined && Date.now() - startedAt >= deadlineMs) break;
+      if (this.cooldown.isModelBlocked('sandbase', targetModel)) break;
+      if (this.quota.isExhaustedLocal('sandbase', targetModel, key)) continue;
+      if (this.cooldown.isCoolingDown('sandbase', targetModel, key)) continue;
+      this.rotator.acquireKey('sandbase', key);
+      try {
+        const attemptStartedAt = Date.now();
+        const remainingMs =
+          deadlineMs !== undefined ? Math.max(1, deadlineMs - (Date.now() - startedAt)) : 120_000;
+        const result = await this.callWithColdStartRetry(
+          adapter,
+          request,
+          targetModel,
+          key,
+          'sandbase',
+          attempts,
+          signal,
+          remainingMs
+        );
+        if (result.ok && result.response) {
+          this.logSuccess('chat', 'sandbase', targetModel, key, Date.now() - attemptStartedAt);
+          this.rehabilitate('sandbase', targetModel, key);
+          this.sandbaseIndex = (index + 1) % keys.length;
+          console.info(`[Gateway] SandBase direct success: ${targetModel} (키: ${key.slice(-8)})`);
+          return result.response;
+        }
+        const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'chat',
+          'sandbase',
+          targetModel,
+          key,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider: 'sandbase',
+          modelId: targetModel,
+          apiKeyHash: key.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        await this.handleError(category, 'sandbase', targetModel, key, keys, {
+          header: result.resetAt,
+          errorBody: result.errorBody,
+        });
+        if (this.shouldBreakModelLoop(category, 'sandbase', targetModel)) break;
+      } finally {
+        this.rotator.releaseKey('sandbase', key);
+      }
+    }
+    return null;
+  }
+
+  /** SandBase 전용 스트리밍 경로. 실패 시 상위 루프가 소진 에러로 변환한다. */
+  private async chatStreamSandbaseDirect(
+    request: ChatRequest,
+    targetModel: string,
+    attempts: GatewayAttempt[]
+  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
+    const adapter = this.adapters.get('sandbase');
+    const keys = this.keyStore.getKeys('sandbase');
+    if (!adapter?.callStream || keys.length === 0) return null;
+    for (const { key, index } of this.orderKeysForUse('sandbase', keys, this.sandbaseIndex)) {
+      if (this.cooldown.isModelBlocked('sandbase', targetModel)) break;
+      if (this.quota.isExhaustedLocal('sandbase', targetModel, key)) continue;
+      if (this.cooldown.isCoolingDown('sandbase', targetModel, key)) continue;
+      this.rotator.acquireKey('sandbase', key);
+      try {
+        const attemptStartedAt = Date.now();
+        const result = await adapter.callStream(request, targetModel, key, 120_000);
+        if (result.ok && result.stream) {
+          this.logSuccess(
+            'chat-stream',
+            'sandbase',
+            targetModel,
+            key,
+            Date.now() - attemptStartedAt
+          );
+          this.rehabilitate('sandbase', targetModel, key);
+          this.sandbaseIndex = (index + 1) % keys.length;
+          console.info(`[Gateway] SandBase stream success: ${targetModel} (키: ${key.slice(-8)})`);
+          return { ok: true, stream: result.stream };
+        }
+        const category = this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'chat-stream',
+          'sandbase',
+          targetModel,
+          key,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider: 'sandbase',
+          modelId: targetModel,
+          apiKeyHash: key.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        await this.handleError(category, 'sandbase', targetModel, key, keys, {
+          header: result.resetAt,
+          errorBody: result.errorBody,
+        });
+        if (this.shouldBreakModelLoop(category, 'sandbase', targetModel)) break;
+      } finally {
+        this.rotator.releaseKey('sandbase', key);
+      }
+    }
+    return null;
+  }
+
   private appendKoreanRule(content: ChatMessage['content']): string | MessageContentPart[] {
     const rule =
       '\n출력은 반드시 한국어로만 작성한다. 중국어 한자와 일본어 가나를 한 글자도 사용하지 마라.';
@@ -1192,6 +1356,25 @@ export class ProxyService {
             return vaayaResult;
           }
           this.recordLanguageRejection(attempts, 'vaaya', targetModel, '', vaayaResult);
+        }
+        continue;
+      }
+
+      // SandBase 카탈로그 전용 모델과 sandbase/ 접두 명시 요청은 SandBase 직통으로만 호출한다.
+      // 통합 슬롯 풀을 거치면 타 제공사 슬롯의 404/유료 라우팅이 섞일 수 있다.
+      if (this.isSandbaseDirectModel(targetModel)) {
+        const sandbaseResult = await this.chatSandbaseDirect(
+          modelRequest,
+          toSandbaseUpstreamModelId(targetModel),
+          attempts,
+          signal,
+          deadlineMs
+        );
+        if (sandbaseResult) {
+          if (!enforceLanguageGuard || isExpectedLanguageOutput(sandbaseResult, outputLanguage)) {
+            return sandbaseResult;
+          }
+          this.recordLanguageRejection(attempts, 'sandbase', targetModel, '', sandbaseResult);
         }
         continue;
       }
@@ -1526,6 +1709,16 @@ export class ProxyService {
       if (this.isVaayaDirectModel(targetModel)) {
         const vaayaResult = await this.chatStreamVaayaDirect(modelRequest, targetModel, attempts);
         if (vaayaResult) return vaayaResult;
+        continue;
+      }
+      // SandBase 전용 모델/sandbase/ 접두 명시 요청은 SandBase 직통 스트리밍으로만 호출한다.
+      if (this.isSandbaseDirectModel(targetModel)) {
+        const sandbaseResult = await this.chatStreamSandbaseDirect(
+          modelRequest,
+          toSandbaseUpstreamModelId(targetModel),
+          attempts
+        );
+        if (sandbaseResult) return sandbaseResult;
         continue;
       }
       const isGeminiDirect = targetModel.startsWith('gemini');
@@ -2892,12 +3085,13 @@ export class ProxyService {
     if (provider && modelId && this.cooldown.isModelGuardrailBlocked(provider, modelId)) {
       return true;
     }
-    // Kilo/OrcaRouter/Vaaya 전용 모델은 다른 제공사 슬롯의 404로 중단하지 않는다.
+    // Kilo/OrcaRouter/Vaaya/SandBase 전용 모델은 다른 제공사 슬롯의 404로 중단하지 않는다.
     // 출처 슬롯까지 계속 돌려야 실제로 호출할 수 있다 (슬롯별 쿨다운만 적용).
     if (category === 'model_not_found' && provider && modelId) {
       if (provider !== 'kilo' && modelService.isKiloFreeModel(modelId)) return false;
       if (provider !== 'orcarouter' && modelService.isOrcaRouterFreeModel(modelId)) return false;
       if (provider !== 'vaaya' && modelService.isVaayaFreeModel(modelId)) return false;
+      if (provider !== 'sandbase' && modelService.isSandbaseModel(modelId)) return false;
     }
     // 다음 모델로 이동해야 하는 케이스
     // timeout, network_error는 다음 키로 재시도하도록 break하지 않음
@@ -3041,6 +3235,13 @@ export class ProxyService {
         baseUrl = baseUrl || 'https://vaaya.ai/api/llm/v1/chat/completions';
         resolvedModel = resolvedModel || 'vaaya/free';
         break;
+      case 'sandbase':
+        // UI 테스트 채팅의 SandBase 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
+        baseUrl = baseUrl || 'https://api.sandbase.ai/v1/chat/completions';
+        resolvedModel = resolvedModel
+          ? toSandbaseUpstreamModelId(resolvedModel)
+          : 'deepseek/deepseek-v4-flash';
+        break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';
         resolvedModel = resolvedModel || 'deepseek-v4.1-flash';
@@ -3097,7 +3298,10 @@ export class ProxyService {
     config: UserPassThroughConfig
   ): Promise<ChatResponse | GatewayError> {
     const { adapter, model, provider } = this.resolvePassThroughAdapter(config);
-    const targetModel = request.model || model;
+    const targetModel =
+      provider === 'sandbase'
+        ? toSandbaseUpstreamModelId(request.model || model)
+        : request.model || model;
     const keyMasked =
       config.apiKey.length > 8
         ? `${config.apiKey.slice(0, 4)}...${config.apiKey.slice(-4)}`
@@ -3153,7 +3357,10 @@ export class ProxyService {
     config: UserPassThroughConfig
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
     const { adapter, model, provider } = this.resolvePassThroughAdapter(config);
-    const targetModel = request.model || model;
+    const targetModel =
+      provider === 'sandbase'
+        ? toSandbaseUpstreamModelId(request.model || model)
+        : request.model || model;
     const keyMasked =
       config.apiKey.length > 8
         ? `${config.apiKey.slice(0, 4)}...${config.apiKey.slice(-4)}`

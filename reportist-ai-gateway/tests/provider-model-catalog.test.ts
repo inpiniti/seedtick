@@ -581,3 +581,76 @@ describe('ProviderModelCatalog - Vaaya', () => {
     expect(models).toEqual([]);
   });
 });
+
+describe('ProviderModelCatalog - SandBase', () => {
+  // SandBase 목록(GET /v1/models?type=llm)의 실제 형태(id/created/owned_by만)와 같은 픽스처.
+  const sandbaseFixture = [
+    {
+      id: 'deepseek/deepseek-v4-flash',
+      object: 'model',
+      created: 1796860800,
+      owned_by: 'deepseek',
+    },
+    {
+      id: 'z-ai/glm-5.3-flash',
+      object: 'model',
+      created: 1796860800,
+      owned_by: 'z-ai',
+      context_length: 131072,
+      supported_parameters: ['tools', 'reasoning', 'temperature'],
+    },
+    // architecture 출력이 텍스트가 아닌 행은 언어 모델이 아니다.
+    {
+      id: 'google/gemini-3-pro-image',
+      object: 'model',
+      created: 1796860800,
+      owned_by: 'google',
+      architecture: { input_modalities: ['text'], output_modalities: ['image'] },
+    },
+  ];
+
+  test('선택한 키로 언어 모델을 추리고 출처를 등록한다', async () => {
+    let seenAuth: string | undefined;
+    const catalog = new ProviderModelCatalog((async (_url: unknown, init?: RequestInit) => {
+      seenAuth = (init?.headers as Record<string, string>)?.Authorization;
+      return new Response(JSON.stringify({ data: sandbaseFixture }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch);
+    const models = await catalog.listModels('sandbase', {
+      keyHash: 'sb123456',
+      resolveKey: async () => 'sb_testkey12345678',
+    });
+    expect(seenAuth).toBe('Bearer sb_testkey12345678');
+    expect(models.map((m) => m.id)).toEqual(['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3-flash']);
+    expect(models[0]?.outputModalities).toEqual(['text']);
+    expect(models[1]?.supportsTools).toBe(true);
+    expect(models[1]?.supportsReasoning).toBe(true);
+    expect(models[1]?.contextLengthFormatted).toBe('131K tokens');
+    // 공개 카탈로그(/v1/models) 쪽 출처 구분과 id 집합을 공유한다.
+    expect(modelService.isSandbaseModel('deepseek/deepseek-v4-flash')).toBe(true);
+    expect(modelService.isSandbaseModel('google/gemini-3-pro-image')).toBe(false);
+  });
+
+  test('키가 없으면 조회하지 않고 빈 목록을 반환한다', async () => {
+    let called = false;
+    const catalog = new ProviderModelCatalog((async () => {
+      called = true;
+      return new Response(JSON.stringify({ data: sandbaseFixture }), { status: 200 });
+    }) as unknown as typeof fetch);
+    const models = await catalog.listModels('sandbase', { resolveKey: async () => null });
+    expect(models).toEqual([]);
+    expect(called).toBe(false);
+  });
+
+  test('조회 실패 시 빈 목록을 반환한다', async () => {
+    const catalog = new ProviderModelCatalog(
+      (async () => new Response('boom', { status: 502 })) as unknown as typeof fetch
+    );
+    const models = await catalog.listModels('sandbase', {
+      resolveKey: async () => 'sb_testkey12345678',
+    });
+    expect(models).toEqual([]);
+  });
+});

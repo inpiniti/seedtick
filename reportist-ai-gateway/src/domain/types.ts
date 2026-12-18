@@ -11,7 +11,8 @@ export type LLMProvider =
   | 'gemini'
   | 'opencode'
   | 'orcarouter'
-  | 'vaaya';
+  | 'vaaya'
+  | 'sandbase';
 
 export type UserPassThroughProvider =
   | 'openai'
@@ -23,6 +24,7 @@ export type UserPassThroughProvider =
   | 'openrouter'
   | 'orcarouter'
   | 'vaaya'
+  | 'sandbase'
   | 'deepseek'
   | 'grok'
   | 'xai'

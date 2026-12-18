@@ -406,6 +406,8 @@ const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
+// SandBase 목록은 인증이 필요하고 type=llm 기본값이 언어 모델만 돌려준다 (문서 계약).
+const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
 const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
   id: string;
   name: string;
@@ -946,6 +948,95 @@ function buildVaayaFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
   return models;
 }
 
+/**
+ * SandBase 모델 id 정규화. 게이트웨이 카탈로그/직통 판정은 업스트림 원본 id
+ * (예: `deepseek/deepseek-v4-flash`)를 쓰지만, 명시 요청에서 `sandbase/` 접두를
+ * 붙인 경우도 같은 모델로 취급할 수 있게 접두를 벗긴다.
+ */
+export function toSandbaseUpstreamModelId(modelId: string): string {
+  const trimmed = modelId.trim();
+  return trimmed.startsWith('sandbase/') ? trimmed.slice('sandbase/'.length) : trimmed;
+}
+
+/**
+ * SandBase 언어 모델 카탈로그(GET /v1/models?type=llm)를 공개 카탈로그용 메타로 변환한다.
+ * 목록 응답은 id/object/created/owned_by만 내려주므로 메타가 없으면 보수적으로
+ * 텍스트 채팅(text->text)으로 취급하고, architecture가 있으면 그 값을 쓴다.
+ * type=llm 필터가 언어 모델만 보장하므로 무료 여부는 판정하지 않는다 — SandBase는
+ * 일 100콜 무료 쿼터가 계정 단위 공유이고 모델별 가격은 토큰당 과금이라, 카탈로그
+ * 노출 자체가 과금을 만들지는 않는다(호출해야 과금). 대신 자동 선택에서는 제외한다.
+ * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.sandbaseIds에 따로 기록한다.
+ */
+function buildSandbaseModels(now: number, rows: unknown[]): FreeModelMeta[] {
+  const models: FreeModelMeta[] = [];
+  for (const raw of rows) {
+    const m = zenRecord(raw);
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id) continue;
+    const arch = zenRecord(m.architecture);
+    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
+    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
+    // architecture가 실려 왔는데 텍스트 출력이 아니면 채팅 모델이 아니다 (이미지/비디오 등).
+    if (outputs.length > 0 && !outputs.includes('text')) continue;
+    const supported = zenStringArray(m.supported_parameters);
+    const hasSupported = 'supported_parameters' in m;
+    const topProvider = zenRecord(m.top_provider);
+    const contextLength =
+      typeof m.context_length === 'number'
+        ? m.context_length
+        : typeof topProvider.context_length === 'number'
+          ? topProvider.context_length
+          : 0;
+    const createdSec =
+      typeof m.created === 'number' && m.created > 0
+        ? Math.floor(m.created)
+        : Math.floor(now / 1000);
+    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
+    const name = typeof m.name === 'string' && m.name ? m.name : id;
+    const inputModalities = inputs.length > 0 ? inputs : ['text'];
+    const outputModalities = outputs.length > 0 ? outputs : ['text'];
+
+    models.push({
+      id,
+      name,
+      providerName: 'SandBase',
+      created: createdSec,
+      createdDate,
+      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
+      contextLength,
+      contextLengthFormatted:
+        contextLength >= 1000000
+          ? `${Math.round(contextLength / 1000000)}M tokens`
+          : contextLength >= 1000
+            ? `${Math.round(contextLength / 1000)}K tokens`
+            : `${contextLength} tokens`,
+      description: typeof m.description === 'string' ? m.description : '',
+      modality:
+        typeof arch.modality === 'string' && arch.modality
+          ? arch.modality
+          : `${inputModalities.join('+')}->${outputModalities.join('+')}`,
+      inputModalities,
+      outputModalities,
+      intelligenceIndex: null,
+      codingIndex: null,
+      agenticIndex: null,
+      supportsReasoning: hasSupported
+        ? supported.includes('reasoning') || supported.includes('reasoning_effort')
+        : undefined,
+      supportsTools: hasSupported
+        ? supported.includes('tools') || supported.includes('tool_choice')
+        : undefined,
+      supportsStructuredOutput: hasSupported
+        ? supported.includes('structured_outputs') || supported.includes('response_format')
+        : undefined,
+      intelligenceTier: 'SandBase LLM (명시 선택)',
+      parametersSummary: name,
+      supportedParameters: supported,
+    });
+  }
+  return models;
+}
+
 // Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
 // GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
 // 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
@@ -1113,6 +1204,20 @@ export class ModelService {
    */
   private readonly vaayaFreeIds = new Set<string>();
   /**
+   * SandBase 카탈로그에서 새로 합친 모델 id 집합 (OpenRouter에 같은 id가 이미 있는
+   * 모델은 제외). SandBase id는 벤더/모델 표기라 타 제공사와 겹칠 수 있어, 출처를
+   * 따로 기록해 키 매트릭스 열 구분·404 전역 제외 가드·직통 라우팅 판정에 쓴다.
+   * SandBase는 토큰당 과금 제공사라 통합 슬롯 풀에 넣지 않고 이 집합의 모델은
+   * ProxyService가 SandBase 직통으로만 호출하며, 자동 선택에서도 명시 선택 전용으로 둔다.
+   */
+  private readonly sandbaseIds = new Set<string>();
+  /**
+   * SandBase 카탈로그 조회용 키 해석기. 목록 조회는 인증이 필수라 공개 조회가 불가능하다.
+   * ProxyService가 자기 키 스토어에서 첫 번째 SandBase 키를 꺼내 등록한다.
+   * 키가 없으면 fetchSandbaseModels가 네트워크를 타지 않고 빈 목록을 돌려준다.
+   */
+  private sandbaseKeyResolver: (() => string | null) | null = null;
+  /**
    * 마지막으로 조회한 OpenRouter 전체 카탈로그(유료 포함)에서 만든 AA 지표 인덱스.
    * 무료 행에 지표가 없을 때 유료 쌍둥이 행 등 같은 모델의 지표로 채우는 데 쓴다.
    */
@@ -1144,6 +1249,23 @@ export class ModelService {
 
   isVaayaFreeModel(modelId: string): boolean {
     return this.vaayaFreeIds.has(modelId.trim());
+  }
+
+  /** SandBase 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteSandbaseModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.sandbaseIds.add(trimmed);
+    }
+  }
+
+  isSandbaseModel(modelId: string): boolean {
+    return this.sandbaseIds.has(modelId.trim());
+  }
+
+  /** SandBase 목록 조회에 쓸 키를 공급하는 해석기를 등록한다 (ProxyService가 설정). */
+  setSandbaseKeyResolver(resolver: (() => string | null) | null): void {
+    this.sandbaseKeyResolver = resolver;
   }
 
   /** AA 지표 인덱스가 이미 구축돼 있는지 (UI 테스트 목록의 성능 표시용). */
@@ -1178,6 +1300,7 @@ export class ModelService {
     if (this.isOrcaRouterFreeModel(id)) return;
     if (this.isKiloFreeModel(id)) return;
     if (this.isVaayaFreeModel(id)) return;
+    if (this.isSandbaseModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -1290,6 +1413,7 @@ export class ModelService {
         orcaLiveModels,
         kiloLiveModels,
         vaayaLiveModels,
+        sandbaseLiveModels,
       ] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
@@ -1316,6 +1440,8 @@ export class ModelService {
         this.fetchKiloFreeModels(),
         // Vaaya 무료 모델(vaaya/free 등)도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
         this.fetchVaayaFreeModels(),
+        // SandBase 언어 모델도 공개 카탈로그에 합친다 (등록 키가 없으면 빈 목록).
+        this.fetchSandbaseModels(),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
@@ -1331,7 +1457,8 @@ export class ModelService {
               orcaLiveModels
             ),
             kiloLiveModels,
-            vaayaLiveModels
+            vaayaLiveModels,
+            sandbaseLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1349,7 +1476,8 @@ export class ModelService {
               orcaLiveModels
             ),
             kiloLiveModels,
-            vaayaLiveModels
+            vaayaLiveModels,
+            sandbaseLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1506,7 +1634,8 @@ export class ModelService {
               orcaLiveModels
             ),
             kiloLiveModels,
-            vaayaLiveModels
+            vaayaLiveModels,
+            sandbaseLiveModels
           )
         );
         this.lastFetchTime = now;
@@ -1523,7 +1652,8 @@ export class ModelService {
             orcaLiveModels
           ),
           kiloLiveModels,
-          vaayaLiveModels
+          vaayaLiveModels,
+          sandbaseLiveModels
         )
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -1620,6 +1750,9 @@ export class ModelService {
       // Vaaya 무료 전용 모델도 명시 선택 전용 — 선불 지갑 무료 한도(일 200K 토큰)를
       // 모델 미지정 요청이 몰래 소진하지 않게 자동 후보에서 제외한다.
       .filter((model) => !this.vaayaFreeIds.has(model.id))
+      // SandBase 언어 모델도 명시 선택 전용 — 토큰당 과금 제공사라 모델 미지정 요청이
+      // 일 100콜 무료 쿼터와 지갑 잔액을 몰래 소진하지 않게 자동 후보에서 제외한다.
+      .filter((model) => !this.sandbaseIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -1819,6 +1952,7 @@ export class ModelService {
     if (this.isOrcaRouterFreeModel(modelId)) return 'orcarouter';
     if (this.isKiloFreeModel(modelId)) return 'kilo';
     if (this.isVaayaFreeModel(modelId)) return 'vaaya';
+    if (this.isSandbaseModel(modelId)) return 'sandbase';
     if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
@@ -1914,6 +2048,34 @@ export class ModelService {
     }
   }
 
+  /**
+   * SandBase 언어 모델 카탈로그를 조회해 메타를 만든다.
+   * 목록 조회는 인증이 필수라 등록된 SandBase 키가 없으면 네트워크를 타지 않고 빈 목록을
+   * 돌려준다 (키 해석기는 ProxyService가 등록한다). 실패해도 나머지 카탈로그를 막지 않는다.
+   */
+  async fetchSandbaseModels(apiKeyOverride?: string): Promise<FreeModelMeta[]> {
+    const apiKey = apiKeyOverride?.trim() || this.sandbaseKeyResolver?.()?.trim() || null;
+    if (!apiKey) return [];
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(SANDBASE_MODELS_URL, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'User-Agent': 'ReportistGateway/1.0',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: unknown[] } | unknown[];
+      const rows = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      return buildSandbaseModels(Date.now(), rows);
+    } catch {
+      return [];
+    }
+  }
+
   /** Vaaya 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
   private mergeVaayaFreeModels(
     models: FreeModelMeta[],
@@ -1931,15 +2093,33 @@ export class ModelService {
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
-  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya 무료 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
+  /** SandBase 언어 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeSandbaseModels(
+    models: FreeModelMeta[],
+    sandbaseModels: FreeModelMeta[]
+  ): FreeModelMeta[] {
+    if (sandbaseModels.length === 0) return models;
+    const byId = new Map<string, FreeModelMeta>();
+    for (const model of models) byId.set(model.id, model);
+    for (const model of sandbaseModels) {
+      if (!byId.has(model.id)) {
+        byId.set(model.id, model);
+        this.sandbaseIds.add(model.id);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  }
+
+  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya 무료 전용 모델과 SandBase 언어 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
   private mergeAllProviderFreeModels(
     modelsWithOrca: FreeModelMeta[],
     kiloModels: FreeModelMeta[],
-    vaayaModels: FreeModelMeta[]
+    vaayaModels: FreeModelMeta[],
+    sandbaseModels: FreeModelMeta[]
   ): FreeModelMeta[] {
-    return this.mergeVaayaFreeModels(
-      this.mergeKiloFreeModels(modelsWithOrca, kiloModels),
-      vaayaModels
+    return this.mergeSandbaseModels(
+      this.mergeVaayaFreeModels(this.mergeKiloFreeModels(modelsWithOrca, kiloModels), vaayaModels),
+      sandbaseModels
     );
   }
 
