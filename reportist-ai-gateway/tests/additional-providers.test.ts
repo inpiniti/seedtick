@@ -240,17 +240,30 @@ const resetModelCache = () => {
   state.lastFetchTime = 0;
 };
 
+// 다른 테스트 파일이 남긴 출처 집합(sandbaseIds 등)·사용 불가 집합 오염을 지운다.
+// provider-model-catalog.test.ts의 SandBase 케이스가 noteSandbaseModels로 같은 id를
+// 남겨 두면, 실행 순서에 따라 이 파일의 TokenHarbor 모델이 SandBase로 오인된다.
 const clearNewProviderIds = () => {
   const state = modelService as unknown as {
+    orcarouterFreeIds: Set<string>;
+    kiloFreeIds: Set<string>;
+    vaayaFreeIds: Set<string>;
+    sandbaseIds: Set<string>;
     tokenharborIds: Set<string>;
     moonmathIds: Set<string>;
     nagaIds: Set<string>;
     xkiroIds: Set<string>;
+    unavailableModelIds: Set<string>;
   };
+  state.orcarouterFreeIds.clear();
+  state.kiloFreeIds.clear();
+  state.vaayaFreeIds.clear();
+  state.sandbaseIds.clear();
   state.tokenharborIds.clear();
   state.moonmathIds.clear();
   state.nagaIds.clear();
   state.xkiroIds.clear();
+  state.unavailableModelIds.clear();
 };
 
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
@@ -270,6 +283,7 @@ const registerResolvers = () => {
 describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
   beforeEach(() => {
     resetModelCache();
+    clearNewProviderIds();
     seenTokenharborAuth = undefined;
     seenMoonmathAuth = undefined;
     tokenharborCatalogCalls = 0;
@@ -402,6 +416,7 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
 describe('추가 제공사 직통 라우팅', () => {
   beforeEach(() => {
     resetModelCache();
+    clearNewProviderIds();
     registerResolvers();
   });
 
