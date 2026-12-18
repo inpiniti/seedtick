@@ -24,15 +24,17 @@
 //   무료 여부는 id 기준(vaaya/free와 :free 접미사)으로 판정한다(ModelService 공유).
 //   선불 지갑 과금 제공사라 유료 티어(vaaya/cheap|mid|best)·유료 모델은 제외한다.
 // - SandBase: 인증 필수 목록(api.sandbase.ai/v1/models?type=llm)은 id만 내려주므로
-//   선택한 키로 조회해 언어 모델을 그대로 노출한다. 모델별 무료 판정은 없어(Vaaya와
-//   달리) 전부 토큰당 과금 대상이지만, 목록에 올리는 것 자체는 과금을 만들지 않으므로
-//   테스트 목록에도 싣는다. architecture가 실려 텍스트 출력이 아닌 행은 제외한다.
+//   무료 여부는 id 기준(:free 접미사)으로만 판정한다(ModelService 공유).
+//   선불 과금 제공사라 유료 모델은 제외해 테스트 클릭만으로 과금/무료 쿼터 소진이
+//   나지 않게 한다(/v1/models 노출도 같은 기준). architecture가 실려 텍스트 출력이
+//   아닌 행은 제외한다.
 
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
 import {
   isFreeKiloModel,
   isFreeOrcaRouterModel,
+  isFreeSandbaseModel,
   isFreeVaayaModel,
   modelService,
   vaayaSpecialOutput,
@@ -460,6 +462,9 @@ export class ProviderModelCatalog {
         const m = asRecord(raw);
         const id = typeof m.id === 'string' ? m.id : '';
         if (!id) continue;
+        // 무료 판정은 ModelService.isFreeSandbaseModel과 공유한다 (:free 접미사만 노출).
+        const pricing = 'pricing' in m ? asRecord(m.pricing) : undefined;
+        if (!isFreeSandbaseModel(id, pricing)) continue;
         const arch = asRecord(m.architecture);
         const inputs = dedupe(
           (asStringArray(arch.input_modalities).length

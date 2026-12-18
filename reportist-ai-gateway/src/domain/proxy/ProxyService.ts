@@ -3240,7 +3240,7 @@ export class ProxyService {
         baseUrl = baseUrl || 'https://api.sandbase.ai/v1/chat/completions';
         resolvedModel = resolvedModel
           ? toSandbaseUpstreamModelId(resolvedModel)
-          : 'deepseek/deepseek-v4-flash';
+          : 'deepseek/deepseek-v4.1-flash:free';
         break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';

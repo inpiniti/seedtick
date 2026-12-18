@@ -959,12 +959,36 @@ export function toSandbaseUpstreamModelId(modelId: string): string {
 }
 
 /**
- * SandBase 언어 모델 카탈로그(GET /v1/models?type=llm)를 공개 카탈로그용 메타로 변환한다.
+ * SandBase 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listSandbase)과
+ * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
+ * 목록 응답은 id/created/owned_by만 내려주므로 무료 신호는 id의 `:free` 접미사뿐이다.
+ * 유료 모델은 카탈로그에 올리지 않는다 — 테스트 클릭만으로 지갑 잔액/일 100콜 무료
+ * 쿼터가 과금되는 것을 막기 위함이다(Vaaya와 동일 정책). 이름으로 직접 지정하거나
+ * `sandbase/` 접두를 붙인 명시 요청은 카탈로그 밖이어도 ProxyService가 직통한다.
+ * pricing이 함께 실려 오면 0이 아닌 요금이 있는 행은 무료로 보지 않는다.
+ */
+export function isFreeSandbaseModel(id: string, pricing?: Record<string, unknown>): boolean {
+  const trimmed = id.trim();
+  if (!trimmed) return false;
+  if (pricing) {
+    const prompt = Number(pricing.prompt ?? Number.NaN);
+    const completion = Number(pricing.completion ?? Number.NaN);
+    if (
+      (Number.isFinite(prompt) && prompt !== 0) ||
+      (Number.isFinite(completion) && completion !== 0)
+    ) {
+      return false;
+    }
+  }
+  return trimmed.endsWith(':free');
+}
+
+/**
+ * SandBase 무료 언어 모델 카탈로그(GET /v1/models?type=llm)를 공개 카탈로그용 메타로 변환한다.
  * 목록 응답은 id/object/created/owned_by만 내려주므로 메타가 없으면 보수적으로
  * 텍스트 채팅(text->text)으로 취급하고, architecture가 있으면 그 값을 쓴다.
- * type=llm 필터가 언어 모델만 보장하므로 무료 여부는 판정하지 않는다 — SandBase는
- * 일 100콜 무료 쿼터가 계정 단위 공유이고 모델별 가격은 토큰당 과금이라, 카탈로그
- * 노출 자체가 과금을 만들지는 않는다(호출해야 과금). 대신 자동 선택에서는 제외한다.
+ * 무료 여부는 isFreeSandbaseModel(`:free` 접미사) 기준이며 유료 모델은 합치지 않는다.
+ * 자동 선택에서도 제외한다 (명시 선택 전용).
  * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.sandbaseIds에 따로 기록한다.
  */
 function buildSandbaseModels(now: number, rows: unknown[]): FreeModelMeta[] {
@@ -973,6 +997,9 @@ function buildSandbaseModels(now: number, rows: unknown[]): FreeModelMeta[] {
     const m = zenRecord(raw);
     const id = typeof m.id === 'string' ? m.id : '';
     if (!id) continue;
+    // 유료 모델은 카탈로그에 올리지 않는다 (무료 판정은 isFreeSandbaseModel과 공유).
+    const pricing = 'pricing' in m ? zenRecord(m.pricing) : undefined;
+    if (!isFreeSandbaseModel(id, pricing)) continue;
     const arch = zenRecord(m.architecture);
     const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
     const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
@@ -1029,7 +1056,7 @@ function buildSandbaseModels(now: number, rows: unknown[]): FreeModelMeta[] {
       supportsStructuredOutput: hasSupported
         ? supported.includes('structured_outputs') || supported.includes('response_format')
         : undefined,
-      intelligenceTier: 'SandBase LLM (명시 선택)',
+      intelligenceTier: 'SandBase 무료 (명시 선택)',
       parametersSummary: name,
       supportedParameters: supported,
     });

@@ -239,13 +239,13 @@ Vaaya([vaaya.ai](https://vaaya.ai))는 선불 지갑 잔액에서 토큰당 과�
 SandBase([sandbase.ai](https://www.sandbase.ai))는 한 키로 LLM·이미지/비디오 모델과 데이터 API를 토큰당 과금으로 호출하는 OpenAI 호환 라우터(`https://api.sandbase.ai/v1`)다. 게이트웨이는 이 중 **언어 모델(chat completions)만** 연동한다.
 
 1. SandBase 콘솔에서 발급받은 키(`sb-...` 또는 `sk-...`)를 관리 UI(`/gateway`)에서 제공자 `SandBase`로 등록한다. 먼저 `supabase/migration_sandbase_provider.sql`을 Supabase SQL Editor에서 실행해 CHECK 제약을 넓혀야 등록이 성공한다.
-2. `GET /v1/models`에는 등록된 SandBase 키로 `GET /v1/models?type=llm`을 조회해 얻은 언어 모델이 그대로 노출된다(예: `deepseek/deepseek-v4-flash`, `anthropic/claude-opus-5.5`). 목록 조회에 인증이 필수라 SandBase 키가 등록되기 전에는 카탈로그에 나타나지 않는다.
-3. 모델을 이름으로 직접 지정하면 SandBase 직통으로 호출된다. `sandbase/` 접두를 붙인 이름(`sandbase/deepseek/deepseek-v4-flash`)도 같은 모델로 취급한다.
+2. `GET /v1/models`에는 등록된 SandBase 키로 `GET /v1/models?type=llm`을 조회해 얻은 언어 모델 중 **무료 모델(`:free` 접미사)만** 노출된다(예: `deepseek/deepseek-v4.1-flash:free`, `z-ai/glm-5.3-flash:free`). 관리 UI 테스트 목록도 같은 기준이라 유료 모델은 목록에 뜨지 않는다. 목록 조회에 인증이 필수라 SandBase 키가 등록되기 전에는 카탈로그에 나타나지 않는다.
+3. 모델을 이름으로 직접 지정하면 SandBase 직통으로 호출된다. `sandbase/` 접두를 붙인 이름(`sandbase/deepseek/deepseek-v4-flash`)도 같은 모델로 취급한다 — 유료 모델도 이름으로 지정하면 호출되지만, 무료 모델은 접두 없이 이름 그대로 지정하면 된다.
 
 주의:
 
 - SandBase는 **명시 선택 전용 직통**이다. 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)에는 넣지 않았으므로 모델 미지정(자동 선택) 요청이 지갑 잔액이나 일 100콜 무료 쿼터를 몰래 소진하지 않는다. SandBase 언어 모델도 자동 후보에서 제외된다.
-- 언어 모델은 전부 토큰당 과금 대상이다(Vaaya와 달리 모델별 무료 티어는 없다). 관리 UI 테스트 목록에도 실리므로, 테스트 클릭도 실제 과금이 발생한다 — SandBase 무료 쿼터는 계정 단위 일 100콜 공유분이다.
+- 유료 모델은 카탈로그와 관리 UI 테스트 목록에서 제외한다(테스트 클릭 과금 방지). 다만 이름으로 직접 지정하면 그대로 과금 호출된다.
 - SandBase가 402(지출 한도)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 SandBase 키로 넘어간다. 등록된 SandBase 키가 없으면 SandBase 전용 모델의 명시 요청은 소진 에러로 끝난다.
 - 이미지/비디오 모델과 데이터 API는 연동하지 않는다. 언어 모델 목록(`type=llm`)만 카탈로그에 올린다.
 

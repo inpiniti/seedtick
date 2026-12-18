@@ -31,7 +31,9 @@ const OPENROUTER_FIXTURE = [
 
 // SandBase 목록(GET /v1/models?type=llm)의 실제 형태: id/object/created/owned_by만 있다.
 // 일부 행에만 architecture/supported_parameters/context_length가 실려 온다고 가정한다.
+// 무료 판정은 `:free` 접미사 기준이라 유료 행은 카탈로그에 올리지 않는다.
 const SANDBASE_FIXTURE = [
+  // 유료 모델: 카탈로그에서 제외한다 (이름으로 직접 지정하면 직통 호출은 가능).
   { id: 'deepseek/deepseek-v4-flash', object: 'model', created: 1796860800, owned_by: 'deepseek' },
   {
     id: 'anthropic/claude-opus-5.5',
@@ -39,8 +41,15 @@ const SANDBASE_FIXTURE = [
     created: 1796860800,
     owned_by: 'anthropic',
   },
+  // 무료 모델만 카탈로그에 합친다.
   {
-    id: 'z-ai/glm-5.3-flash',
+    id: 'deepseek/deepseek-v4.1-flash:free',
+    object: 'model',
+    created: 1796860800,
+    owned_by: 'deepseek',
+  },
+  {
+    id: 'z-ai/glm-5.3-flash:free',
     object: 'model',
     created: 1796860800,
     owned_by: 'z-ai',
@@ -52,9 +61,15 @@ const SANDBASE_FIXTURE = [
       output_modalities: ['text'],
     },
   },
-  // 텍스트 출력이 아닌 행은 언어 모델이 아니므로 카탈로그에서 제외한다.
   {
-    id: 'google/gemini-3-pro-image',
+    id: 'deepseek/deepseek-v4.1-flash-1214:free',
+    object: 'model',
+    created: 1796860800,
+    owned_by: 'deepseek',
+  },
+  // 무료여도 텍스트 출력이 아닌 행은 언어 모델이 아니므로 카탈로그에서 제외한다.
+  {
+    id: 'google/gemini-3-pro-image:free',
     object: 'model',
     created: 1796860800,
     owned_by: 'google',
@@ -132,33 +147,37 @@ describe('SandBase 카탈로그 병합', () => {
     clearSandbaseIds();
   });
 
-  it('등록 키로 언어 모델만 /v1/models 카탈로그에 합치고 출처를 기록한다', async () => {
+  it('등록 키로 무료 언어 모델만 /v1/models 카탈로그에 합치고 출처를 기록한다', async () => {
     const models = await modelService.getFreeModels({ forceRefresh: true });
     const ids = models.map((model) => model.id);
-    expect(ids).toContain('deepseek/deepseek-v4-flash');
-    expect(ids).toContain('anthropic/claude-opus-5.5');
-    expect(ids).toContain('z-ai/glm-5.3-flash');
-    // architecture 출력이 텍스트가 아닌 행은 제외한다.
-    expect(ids).not.toContain('google/gemini-3-pro-image');
+    expect(ids).toContain('deepseek/deepseek-v4.1-flash:free');
+    expect(ids).toContain('z-ai/glm-5.3-flash:free');
+    expect(ids).toContain('deepseek/deepseek-v4.1-flash-1214:free');
+    // 유료 모델은 카탈로그에 올리지 않는다 (테스트 클릭 과금 방지).
+    expect(ids).not.toContain('deepseek/deepseek-v4-flash');
+    expect(ids).not.toContain('anthropic/claude-opus-5.5');
+    // 무료여도 architecture 출력이 텍스트가 아닌 행은 제외한다.
+    expect(ids).not.toContain('google/gemini-3-pro-image:free');
 
     // 목록 조회는 등록 키를 Authorization으로 실어 보낸다.
     expect(seenSandbaseAuth).toBe(`Bearer ${SANDBASE_KEY}`);
 
     // 메타가 실려 온 행은 그 값을 쓰고, 없는 행은 텍스트 채팅으로 보수적으로 취급한다.
-    const glm = models.find((model) => model.id === 'z-ai/glm-5.3-flash');
+    const glm = models.find((model) => model.id === 'z-ai/glm-5.3-flash:free');
     expect(glm?.providerName).toBe('SandBase');
     expect(glm?.inputModalities).toEqual(['text', 'image']);
     expect(glm?.outputModalities).toEqual(['text']);
     expect(glm?.supportsTools).toBe(true);
     expect(glm?.supportsReasoning).toBe(true);
     expect(glm?.contextLengthFormatted).toBe('131K tokens');
-    const deepseek = models.find((model) => model.id === 'deepseek/deepseek-v4-flash');
+    const deepseek = models.find((model) => model.id === 'deepseek/deepseek-v4.1-flash:free');
     expect(deepseek?.outputModalities).toEqual(['text']);
     expect(deepseek?.supportsTools).toBeUndefined();
 
-    // 출처 추적: SandBase 전용 모델은 SandBase로 구분된다.
-    expect(modelService.isSandbaseModel('deepseek/deepseek-v4-flash')).toBe(true);
-    expect(modelService.isSandbaseModel('google/gemini-3-pro-image')).toBe(false);
+    // 출처 추적: SandBase 무료 전용 모델은 SandBase로, 유료 모델은 어디에도 속하지 않는다.
+    expect(modelService.isSandbaseModel('deepseek/deepseek-v4.1-flash:free')).toBe(true);
+    expect(modelService.isSandbaseModel('deepseek/deepseek-v4-flash')).toBe(false);
+    expect(modelService.isSandbaseModel('google/gemini-3-pro-image:free')).toBe(false);
     expect(modelService.isSandbaseModel('test/openrouter-only:free')).toBe(false);
 
     // /v1/models 응답에도 SandBase 모델이 owned_by=sandbase로 실린다.
@@ -166,16 +185,18 @@ describe('SandBase 카탈로그 병합', () => {
     const json = (await response.json()) as {
       data: Array<{ id: string; object?: string; owned_by?: string }>;
     };
-    const sandbaseModel = json.data.find((model) => model.id === 'deepseek/deepseek-v4-flash');
+    const sandbaseModel = json.data.find(
+      (model) => model.id === 'deepseek/deepseek-v4.1-flash:free'
+    );
     expect(sandbaseModel?.object).toBe('model');
     expect(sandbaseModel?.owned_by).toBe('sandbase');
-    expect(json.data.some((model) => model.id === 'google/gemini-3-pro-image')).toBe(false);
+    expect(json.data.some((model) => model.id === 'anthropic/claude-opus-5.5')).toBe(false);
 
     // SandBase 전용 모델은 타 제공사 슬롯 404로 카탈로그에서 전역 제외되지 않는다.
-    modelService.markModelUnavailable('deepseek/deepseek-v4-flash');
-    expect(modelService.isModelUnavailable('deepseek/deepseek-v4-flash')).toBe(false);
+    modelService.markModelUnavailable('deepseek/deepseek-v4.1-flash:free');
+    expect(modelService.isModelUnavailable('deepseek/deepseek-v4.1-flash:free')).toBe(false);
     const after = await modelService.getFreeModels();
-    expect(after.map((model) => model.id)).toContain('deepseek/deepseek-v4-flash');
+    expect(after.map((model) => model.id)).toContain('deepseek/deepseek-v4.1-flash:free');
 
     // 자동 선택 후보에서는 SandBase 모델을 뽑지 않는다 (명시 선택 전용).
     const best = await modelService.selectBestModel({
@@ -188,7 +209,7 @@ describe('SandBase 카탈로그 병합', () => {
   it('등록 키가 없으면 목록을 조회하지 않고 카탈로그에 합치지 않는다', async () => {
     modelService.setSandbaseKeyResolver(() => null);
     const models = await modelService.getFreeModels({ forceRefresh: true });
-    expect(models.map((model) => model.id)).not.toContain('deepseek/deepseek-v4-flash');
+    expect(models.map((model) => model.id)).not.toContain('deepseek/deepseek-v4.1-flash:free');
     expect(sandbaseCatalogCalls).toBe(0);
   });
 });
@@ -231,12 +252,12 @@ describe('SandBase 직통 라우팅', () => {
     ) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       calls.push({ url, init });
-      return chatCompletionResponse('deepseek/deepseek-v4-flash');
+      return chatCompletionResponse('deepseek/deepseek-v4.1-flash:free');
     }) as unknown as typeof fetch);
 
     const service = new ProxyService(undefined, [{ provider: 'sandbase', keys: [SANDBASE_KEY] }]);
     const result = await service.chat({
-      model: 'deepseek/deepseek-v4-flash',
+      model: 'deepseek/deepseek-v4.1-flash:free',
       messages: [{ role: 'user', content: '안녕' }],
     });
 
@@ -249,7 +270,7 @@ describe('SandBase 직통 라우팅', () => {
     const headers = (calls[0]?.init?.headers ?? {}) as Record<string, string>;
     expect(headers.Authorization).toBe(`Bearer ${SANDBASE_KEY}`);
     const body = JSON.parse(String(calls[0]?.init?.body ?? '{}')) as Record<string, unknown>;
-    expect(body.model).toBe('deepseek/deepseek-v4-flash');
+    expect(body.model).toBe('deepseek/deepseek-v4.1-flash:free');
   });
 
   it('sandbase/ 접두 명시 요청도 업스트림 id를 벗겨 직통한다 (카탈로그에 없어도)', async () => {
@@ -285,7 +306,7 @@ describe('SandBase 직통 라우팅', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       calls.push({ url });
       bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
-      return chatCompletionResponse('deepseek/deepseek-v4-flash');
+      return chatCompletionResponse('deepseek/deepseek-v4.1-flash:free');
     }) as unknown as typeof fetch);
 
     const result = await proxyService.chatPassThrough(
@@ -295,6 +316,6 @@ describe('SandBase 직통 라우팅', () => {
 
     expect('error' in result ? result.error.code : null).toBeNull();
     expect(calls[0]?.url).toBe('https://api.sandbase.ai/v1/chat/completions');
-    expect(bodies[0]?.model).toBe('deepseek/deepseek-v4-flash');
+    expect(bodies[0]?.model).toBe('deepseek/deepseek-v4.1-flash:free');
   });
 });
