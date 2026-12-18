@@ -136,6 +136,17 @@ const NAGA_FIXTURE = [
       { meter: 'output_token', price: '0.01' },
     ],
   },
+  // price가 0이어도 max_price가 있으면 호출 때 과금될 수 있어 제외한다 (실측 사례).
+  {
+    id: 'google/gemini-2.5-pro',
+    kinds: ['chat'],
+    primary_operation: 'chat',
+    availability: { status: 'served' },
+    pricing: [
+      { meter: 'input_token', price: '0', max_price: '0.0000112237668560567' },
+      { meter: 'output_token', price: '0', max_price: '0.0000897901348484569' },
+    ],
+  },
   // 무료여도 서빙 중이 아니면 제외한다.
   {
     id: 'nvidia/nemotron-3:free',
@@ -337,6 +348,9 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
     const ids = models.map((model) => model.id);
     expect(ids).toContain('z-ai/glm-5.3:free');
     expect(ids).not.toContain('openai/gpt-6.1-sol');
+    // price 0 + max_price > 0인 마켓플레이스 모델은 과금될 수 있어 제외한다.
+    expect(ids).not.toContain('google/gemini-2.5-pro');
+    expect(modelService.isNagaModel('google/gemini-2.5-pro')).toBe(false);
     expect(ids).not.toContain('nvidia/nemotron-3:free');
     expect(ids).not.toContain('text-embedding-3:free');
 

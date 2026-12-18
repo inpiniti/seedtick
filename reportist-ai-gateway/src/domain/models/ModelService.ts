@@ -1305,8 +1305,10 @@ export function toNagaUpstreamModelId(modelId: string): string {
  * Naga 무료 채팅 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listNaga)과
  * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
  * Naga 목록 행은 kinds(primary_operation)와 availability{status}, 미터별 pricing
- * 배열[{meter, price}]을 내려준다. 채팅 모델이면서 현재 서빙 중(served)이고
+ * 배열[{meter, price, max_price?}]을 내려준다. 채팅 모델이면서 현재 서빙 중(served)이고
  * 모든 가격 항목이 0인 행만 무료로 본다. 유료 모델은 카탈로그에 올리지 않는다.
+ * price가 0이어도 max_price가 붙어 있으면 실제 호출 때 지갑에서 과금될 수 있는
+ * 마켓플레이스 모델이라 무료로 보지 않는다 (gemini-2.5-pro 등이 실측 사례).
  */
 export function isFreeNagaModel(row: Record<string, unknown>): boolean {
   const id = typeof row.id === 'string' ? row.id : '';
@@ -1319,8 +1321,12 @@ export function isFreeNagaModel(row: Record<string, unknown>): boolean {
   const pricing = Array.isArray(row.pricing) ? row.pricing : [];
   if (pricing.length === 0) return false;
   return pricing.every((entry) => {
-    const price = Number(zenRecord(entry).price ?? Number.NaN);
-    return Number.isFinite(price) && price === 0;
+    const record = zenRecord(entry);
+    const price = Number(record.price ?? Number.NaN);
+    if (!Number.isFinite(price) || price !== 0) return false;
+    if (record.max_price === undefined) return true;
+    const maxPrice = Number(record.max_price);
+    return Number.isFinite(maxPrice) && maxPrice === 0;
   });
 }
 
