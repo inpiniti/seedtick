@@ -156,6 +156,14 @@ export type ReasoningEffortLevel =
   | '엑스트라'
   | '최대';
 
+/** OpenAI 구조화 출력 형식. 타입드 JSON(Decision Card 등) 스키마를 깨지지 않게 전달한다. */
+export type ChatResponseFormat =
+  | { type: 'text' | 'json_object' }
+  | {
+      type: 'json_schema';
+      json_schema: { name: string; schema: Record<string, unknown>; strict?: boolean };
+    };
+
 export interface ChatRequest {
   model?: string;
   messages: ChatMessage[];
@@ -169,6 +177,8 @@ export interface ChatRequest {
   tools?: ChatToolDefinition[];
   /** 'auto' | 'none' | 'required' 또는 제공사별 객체 형태. */
   tool_choice?: string | Record<string, unknown>;
+  /** 구조화 출력 형식. 명시한 경우에만 OpenAI 호환 upstream으로 그대로 전달한다. */
+  response_format?: ChatResponseFormat;
 }
 
 // ─────────────────────────────────────────────

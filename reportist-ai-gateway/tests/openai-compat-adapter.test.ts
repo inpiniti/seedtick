@@ -239,4 +239,74 @@ describe('OpenAICompatAdapter', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('response_format(json_object/json_schema)을 upstream 본문에 그대로 전달한다', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      return jsonResponse({
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: '{"ok":true}' },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: {},
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const schema = {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+      };
+      const r1 = await adapter.call(
+        {
+          messages: [{ role: 'user', content: 'JSON으로 답해줘' }],
+          response_format: { type: 'json_object' },
+        },
+        'test-model',
+        'test-key'
+      );
+      expect(r1.ok).toBe(true);
+      expect(bodies[0]?.response_format).toEqual({ type: 'json_object' });
+
+      const r2 = await adapter.call(
+        {
+          messages: [{ role: 'user', content: '스키마대로 답해줘' }],
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'decision', schema, strict: true },
+          },
+        },
+        'test-model',
+        'test-key'
+      );
+      expect(r2.ok).toBe(true);
+      expect(bodies[1]?.response_format).toEqual({
+        type: 'json_schema',
+        json_schema: { name: 'decision', schema, strict: true },
+      });
+
+      // 명시하지 않으면 본문에 넣지 않는다 (미지원 모델 400 방지).
+      const r3 = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕?' }] },
+        'test-model',
+        'test-key'
+      );
+      expect(r3.ok).toBe(true);
+      expect(bodies[2]?.response_format).toBeUndefined();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

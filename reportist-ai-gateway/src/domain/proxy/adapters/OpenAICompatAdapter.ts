@@ -141,6 +141,12 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       body.tool_choice = request.tool_choice;
     }
 
+    // 구조화 출력은 클라이언트가 명시한 경우에만 그대로 전달한다.
+    // (모델이 response_format을 지원하지 않으면 upstream이 400을 반환하므로 게이트웨이가 강제하지 않는다.)
+    if (request.response_format !== undefined) {
+      body.response_format = request.response_format;
+    }
+
     return body;
   }
 

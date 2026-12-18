@@ -119,6 +119,8 @@ export const chatRoute = new Elysia().post(
       // OpenAI 호환 도구 호출: 스키마에 명시하지 않으면 Elysia가 검증에서 제거한다.
       tools: t.Optional(t.Array(t.Any())),
       tool_choice: t.Optional(t.Any()),
+      // 구조화 출력: 명시하지 않으면 검증에서 제거되어 json_object/json_schema가 깨진다.
+      response_format: t.Optional(t.Any()),
     }),
     response: t.Union([
       t.Object({
