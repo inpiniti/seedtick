@@ -43,8 +43,15 @@ data/timing_model/model/*
 !data/timing_model/model/clf_model.txt
 !data/timing_model/model/reg_model.txt
 !data/timing_model/model/model_meta.json
+!data/timing_model/model/calibration.json
 !data/timing_model/model/rl_policy.npz
 !data/timing_model/model/rl_meta.json
+!data/timing_model/model_us_cs/
+data/timing_model/model_us_cs/*
+!data/timing_model/model_us_cs/clf_model.txt
+!data/timing_model/model_us_cs/reg_model.txt
+!data/timing_model/model_us_cs/model_meta.json
+!data/timing_model/model_us_cs/calibration.json
 
 # Token caches
 .*_token_cache*.json
