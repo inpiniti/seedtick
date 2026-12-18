@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from app.config.settings import settings
 from app.domains.timing import ai_player
 from app.domains.timing import llm_gate as game_llm_gate
 from app.domains.timing.models import TimingBar
@@ -33,6 +34,22 @@ def test_apply_verdict_mapping():
     assert game_llm_gate.apply_verdict("SELL", "SELL_OK") == "SELL"
     assert game_llm_gate.apply_verdict("SELL", "ABSTAIN") == "SELL"
     assert game_llm_gate.apply_verdict("PASS", "BUY_BLOCKED") == "PASS"
+
+
+def test_enabled_and_timeout_fall_back_to_settings(monkeypatch):
+    # .env/.env.local 값은 settings 경유로 읽는다 (프로세스 env가 없을 때).
+    monkeypatch.delenv("TIMING_LLM_GATE", raising=False)
+    monkeypatch.delenv("TIMING_LLM_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.setattr(settings, "TIMING_LLM_GATE", "1")
+    monkeypatch.setattr(settings, "TIMING_LLM_TIMEOUT_SECONDS", 7.5)
+    assert game_llm_gate.enabled() is True
+    assert game_llm_gate.timeout_seconds() == 7.5
+
+
+def test_process_env_takes_precedence_over_settings(monkeypatch):
+    monkeypatch.setattr(settings, "TIMING_LLM_GATE", "1")
+    monkeypatch.setenv("TIMING_LLM_GATE", "0")
+    assert game_llm_gate.enabled() is False
 
 
 def test_hard_sell_bypasses_gate():

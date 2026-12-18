@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     SWING_BATCH_TOKEN: str = ""
     # 타이밍 드릴 무로그인 게임 세션 HMAC 서명 키 (미설정 시 개발용 기본값)
     TIMING_GAME_SECRET: str = ""
+    # 타이밍 게임 LLM 감사 게이트 (기본 OFF, .env/.env.local 또는 프로세스 env로 설정)
+    TIMING_LLM_GATE: str = ""
+    TIMING_LLM_TIMEOUT_SECONDS: float = 4.0
 
     # 알림
     DISCORD_WEBHOOK_URL: str = ""

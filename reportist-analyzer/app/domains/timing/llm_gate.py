@@ -19,6 +19,7 @@ import asyncio
 import logging
 import os
 
+from app.config.settings import settings
 from app.domains.livepaper.llm_gate import GatewayAuditClient, audit_candidate, ir_decide
 from app.domains.timing import ai_player
 
@@ -36,15 +37,22 @@ def reset_cache_for_tests() -> None:
 
 
 def enabled() -> bool:
-    return os.environ.get("TIMING_LLM_GATE", "").strip() == "1"
+    # 프로세스 env(HF Space Variables)가 있으면 우선하고, 없으면 .env/.env.local 설정값(settings)을 본다.
+    raw = os.environ.get("TIMING_LLM_GATE")
+    if raw is not None:
+        return raw.strip() == "1"
+    return str(settings.TIMING_LLM_GATE).strip() == "1"
 
 
 def timeout_seconds() -> float:
     raw = os.environ.get("TIMING_LLM_TIMEOUT_SECONDS", "").strip()
-    try:
-        value = float(raw) if raw else DEFAULT_TIMEOUT_SECONDS
-    except ValueError:
-        value = DEFAULT_TIMEOUT_SECONDS
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = DEFAULT_TIMEOUT_SECONDS
+    else:
+        value = float(settings.TIMING_LLM_TIMEOUT_SECONDS)
     return min(30.0, max(0.5, value))
 
 
