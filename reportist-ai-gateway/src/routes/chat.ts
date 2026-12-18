@@ -128,7 +128,9 @@ export const chatRoute = new Elysia().post(
         textOnlyModels,
         outputLanguage,
         signal: request.signal,
-        deadlineMs: 18_000,
+        // deep-judge(감사)는 호출부 예산(60초)에 맞춰 후보 팬아웃 시간을 넉넉히 준다.
+        // 그 외 논스트리밍은 기존 18초로 빠르게 실패해 다음 후보로 넘어간다.
+        deadlineMs: routingRole === 'deep-judge' ? 55_000 : 18_000,
         routingRole,
         modelFamily,
         excludeFamilies,
