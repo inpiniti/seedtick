@@ -4,6 +4,7 @@
 감사와 결정론 IR(FBPA 괴리·Credo·sign_agree)을 거쳐 최종 실행 여부를 정한다.
 
 봉 주기(1~5초)에 맞춘 제약:
+- 감사 모델은 TIMING_LLM_MODEL로 고정한다 (기본 opencode/muse-ember-1.1-free, 빈 값이면 게이트웨이 deep-judge 자동 라우팅).
 - 감사 호출은 결정 후보에서만 1회(k=1), 타임아웃 TIMING_LLM_TIMEOUT_SECONDS(기본 60초, 상한 60초).
   실측(HF 게이트웨이 deep-judge) 성공 응답이 15~17초, 실패 시 게이트웨이 중단이 약 19초라
   4초로는 전부 기권됐다. 후보 봉에서만 호출하므로 자동 모드의 짧은 지연은 감수한다.
@@ -58,6 +59,13 @@ def timeout_seconds() -> float:
     return min(60.0, max(0.5, value))
 
 
+def audit_model() -> str | None:
+    """감사 모델 고정값. 프로세스 env가 있으면 우선하고, 빈 값이면 자동 라우팅(None)."""
+    raw = os.environ.get("TIMING_LLM_MODEL")
+    value = raw.strip() if raw is not None else str(settings.TIMING_LLM_MODEL).strip()
+    return value or None
+
+
 def is_hard_sell(pnl_pct: float | None, held_bars: int) -> bool:
     """손절·익절·만료 하드 매도 여부 (policy_action의 hard_sell과 동일 조건)."""
     return (
@@ -103,7 +111,7 @@ async def audit_decision(
         return dict(cached)
     budget = timeout_seconds()
     try:
-        client = GatewayAuditClient(timeout=budget)
+        client = GatewayAuditClient(timeout=budget, model=audit_model())
         audit = await asyncio.wait_for(
             audit_candidate(
                 client,

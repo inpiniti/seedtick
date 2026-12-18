@@ -159,6 +159,7 @@ class GatewayAuditClient:
         secret: str | None = None,
         *,
         timeout: float = 60.0,
+        model: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         raw = (base_url or settings.AI_GATEWAY_URL or "").rstrip("/")
@@ -167,6 +168,8 @@ class GatewayAuditClient:
         self.url = f"{raw}/v1/chat/completions" if raw else ""
         self.secret = secret if secret is not None else settings.AI_GATEWAY_SECRET
         self.timeout = timeout
+        # 명시 모델이 있으면 게이트웨이 자동 로테이션 대신 그 모델만 요청한다 (None이면 역할 라우팅).
+        self.model = model.strip() if model and model.strip() else None
         self.transport = transport
 
     async def chat_json(self, messages: list[dict], *, temperature: float = 0.2) -> dict:
@@ -185,6 +188,8 @@ class GatewayAuditClient:
             "stream": False,
             "response_format": {"type": "json_object"},
         }
+        if self.model:
+            payload["model"] = self.model
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
             resp = await client.post(self.url, json=payload, headers=headers)
             resp.raise_for_status()

@@ -60,6 +60,15 @@ def test_timeout_env_above_cap_is_clamped(monkeypatch):
     assert game_llm_gate.timeout_seconds() == 60.0
 
 
+def test_audit_model_default_pinned_and_env_override(monkeypatch):
+    monkeypatch.delenv("TIMING_LLM_MODEL", raising=False)
+    assert game_llm_gate.audit_model() == "opencode/muse-ember-1.1-free"
+    monkeypatch.setenv("TIMING_LLM_MODEL", "")
+    assert game_llm_gate.audit_model() is None
+    monkeypatch.setenv("TIMING_LLM_MODEL", "opencode/deepseek-v4.1-flash-free")
+    assert game_llm_gate.audit_model() == "opencode/deepseek-v4.1-flash-free"
+
+
 def test_process_env_takes_precedence_over_settings(monkeypatch):
     monkeypatch.setattr(settings, "TIMING_LLM_GATE", "1")
     monkeypatch.setenv("TIMING_LLM_GATE", "0")
@@ -90,8 +99,9 @@ _CARD = {
 
 def _fake_client_class(captured: dict, card: dict | None = None, delay: float = 0.0):
     class FakeClient:
-        def __init__(self, timeout=None):
+        def __init__(self, timeout=None, model=None):
             captured["timeout"] = timeout
+            captured["model"] = model
 
         async def chat_json(self, messages, temperature=0.2):
             captured["messages"] = messages
@@ -119,6 +129,7 @@ async def test_audit_prompt_is_anonymized_and_entry_allowed(monkeypatch):
     )
     assert result["verdict"] == "BUY_OK"
     assert captured["timeout"] == 2.0
+    assert captured["model"] == "opencode/muse-ember-1.1-free"
     prompt = "\n".join(str(m.get("content", "")) for m in captured["messages"])
     assert "비공개 종목" in prompt
     assert "TEST" not in prompt  # 실제 심볼·날짜가 새지 않는다
