@@ -62,9 +62,9 @@ class Settings(BaseSettings):
     # 타이밍 게임 LLM 감사 게이트 (기본 OFF, .env/.env.local 또는 프로세스 env로 설정)
     TIMING_LLM_GATE: str = ""
     TIMING_LLM_TIMEOUT_SECONDS: float = 60.0
-    # 감사 모델 고정값 (빈 값이면 게이트웨이 deep-judge 자동 라우팅).
-    # 실측: 지능지수 41·구조화 출력 지원 모델 중 게이트웨이 경유 200/JSON 응답 확인 (2026-12-19).
-    TIMING_LLM_MODEL: str = "opencode/muse-ember-1.1-free"
+    # 감사 모델 (빈 값이면 기본: 게이트웨이 /v1/models를 하루 한 번 조회해 최고 성능 모델 자동 선택,
+    # 조회 실패 시 마지막 선택/폴백 모델 유지). 값을 넣으면 그 모델로 고정한다.
+    TIMING_LLM_MODEL: str = ""
 
     # 알림
     DISCORD_WEBHOOK_URL: str = ""

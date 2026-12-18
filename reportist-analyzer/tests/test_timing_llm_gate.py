@@ -20,7 +20,12 @@ from app.domains.timing.service import RoundState, TimingService
 
 
 @pytest.fixture(autouse=True)
-def _reset_gate_cache():
+def _reset_gate_cache(monkeypatch):
+    async def _no_models():
+        return []
+
+    # 실네트워크 조회 방지: 기본은 빈 목록이라 폴백 모델로 떨어진다.
+    monkeypatch.setattr(game_llm_gate, "_fetch_gateway_models", _no_models)
     game_llm_gate.reset_cache_for_tests()
     yield
     game_llm_gate.reset_cache_for_tests()
@@ -60,13 +65,79 @@ def test_timeout_env_above_cap_is_clamped(monkeypatch):
     assert game_llm_gate.timeout_seconds() == 60.0
 
 
-def test_audit_model_default_pinned_and_env_override(monkeypatch):
+def test_pinned_model_env_and_settings(monkeypatch):
     monkeypatch.delenv("TIMING_LLM_MODEL", raising=False)
-    assert game_llm_gate.audit_model() == "opencode/muse-ember-1.1-free"
+    monkeypatch.setattr(settings, "TIMING_LLM_MODEL", "")
+    assert game_llm_gate.pinned_model() is None
+    monkeypatch.setattr(settings, "TIMING_LLM_MODEL", "opencode/deepseek-v4.1-flash-free")
+    assert game_llm_gate.pinned_model() == "opencode/deepseek-v4.1-flash-free"
+    monkeypatch.setenv("TIMING_LLM_MODEL", "opencode/muse-ember-1.1-free")
+    assert game_llm_gate.pinned_model() == "opencode/muse-ember-1.1-free"
     monkeypatch.setenv("TIMING_LLM_MODEL", "")
-    assert game_llm_gate.audit_model() is None
-    monkeypatch.setenv("TIMING_LLM_MODEL", "opencode/deepseek-v4.1-flash-free")
-    assert game_llm_gate.audit_model() == "opencode/deepseek-v4.1-flash-free"
+    assert game_llm_gate.pinned_model() is None
+
+
+def _catalog_model(model_id, idx, structured, ctx, created, description="", **extra):
+    return {
+        "id": model_id,
+        "intelligenceIndex": idx,
+        "supportsStructuredOutput": structured,
+        "contextLength": ctx,
+        "created": created,
+        "description": description,
+        "outputModalities": ["text"],
+        "inputModalities": ["text"],
+        **extra,
+    }
+
+
+def test_select_best_model_excludes_tiny_quota_and_prefers_structured():
+    catalog = [
+        _catalog_model("gemini-4-hydrogen", 54, None, 1_048_576, 100, "Free tier quota: 20 RPD."),
+        _catalog_model("opencode/deepseek-v4.1-flash-free", 41, True, 200_000, 99),
+        _catalog_model("opencode/muse-ember-1.1-free", 41, True, 1_048_576, 10),
+        _catalog_model("meta/muse-ember-1.1:free", 41, None, 1_048_576, 100),
+    ]
+    assert game_llm_gate.select_best_model(catalog) == "opencode/muse-ember-1.1-free"
+
+
+def test_select_best_model_relaxes_structured_when_none_available():
+    catalog = [
+        _catalog_model("model/low", 10, None, 32_768, 5),
+        _catalog_model("model/high", 30, None, 32_768, 1),
+        _catalog_model("model/speech", 99, True, 32_768, 9, isSpeechGenerationModel=True),
+    ]
+    assert game_llm_gate.select_best_model(catalog) == "model/high"
+    assert game_llm_gate.select_best_model([]) is None
+
+
+async def test_select_audit_model_fetches_once_per_day(monkeypatch):
+    monkeypatch.delenv("TIMING_LLM_MODEL", raising=False)
+    monkeypatch.setattr(settings, "TIMING_LLM_MODEL", "")
+    calls = {"n": 0}
+
+    async def fake_fetch():
+        calls["n"] += 1
+        return [
+            _catalog_model("gemini-4-hydrogen", 54, None, 1_048_576, 100, "Free tier quota: 20 RPD."),
+            _catalog_model("opencode/muse-ember-1.1-free", 41, True, 1_048_576, 10),
+        ]
+
+    monkeypatch.setattr(game_llm_gate, "_fetch_gateway_models", fake_fetch)
+    assert await game_llm_gate.select_audit_model() == "opencode/muse-ember-1.1-free"
+    assert await game_llm_gate.select_audit_model() == "opencode/muse-ember-1.1-free"
+    assert calls["n"] == 1
+
+
+async def test_select_audit_model_falls_back_when_fetch_fails(monkeypatch):
+    monkeypatch.delenv("TIMING_LLM_MODEL", raising=False)
+    monkeypatch.setattr(settings, "TIMING_LLM_MODEL", "")
+
+    async def boom():
+        raise RuntimeError("gateway down")
+
+    monkeypatch.setattr(game_llm_gate, "_fetch_gateway_models", boom)
+    assert await game_llm_gate.select_audit_model() == game_llm_gate.FALLBACK_AUDIT_MODEL
 
 
 def test_process_env_takes_precedence_over_settings(monkeypatch):
