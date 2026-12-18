@@ -92,6 +92,29 @@ describe('Gateway UI route', () => {
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
     expect(html).toContain('키 복사하기');
+    // 키는 화면에 펼치지 않는다: 목록은 별칭만(없으면 마스킹), 상세는 마스킹만 보여주고
+    // 전체 키는 복사 버튼(copyKey)이 복사할 때만 쓴다. 화면이 밖으로 나갈 때 대비한다.
+    expect(html).not.toContain('displayKey');
+    expect(html).not.toContain('key-full');
+    expect(html).toContain('function maskedKey(key)');
+    const renderProvidersFn = html.slice(
+      html.indexOf('function renderProviders()'),
+      html.indexOf('function findKey(')
+    );
+    expect(renderProvidersFn).toContain('key.alias || maskedKey(key)');
+    expect(renderProvidersFn).not.toContain('key.apiKey');
+    const renderContextFn = html.slice(
+      html.indexOf('function renderContext()'),
+      html.indexOf('function currentModel()')
+    );
+    expect(renderContextFn).toContain('maskedKey(key)');
+    expect(renderContextFn).not.toContain('key.apiKey');
+    expect(renderContextFn).toContain('data-context-copy');
+    const copyKeyFn = html.slice(
+      html.indexOf('function copyKey(key, btn)'),
+      html.indexOf('function focusEditInput(')
+    );
+    expect(copyKeyFn).toContain('copyTextToClipboard(key.apiKey)');
     // 이모지/문자 기호 대신 Lucide 인라인 SVG 아이콘을 쓴다.
     expect(html).not.toContain('💬');
     expect(html).not.toContain('✎');

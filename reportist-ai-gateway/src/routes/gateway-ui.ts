@@ -174,7 +174,8 @@ export const gatewayUiRoute = new Elysia()
   .get('/gateway/keys', async () => {
     // 오로지 DB(gateway_api_keys)에 저장된 키만 내려준다. 이 엔드포인트는
     // 게이트웨이 시크릿 인증을 거치므로 전체 키를 함께 실어 보낸다.
-    // 화면에서는 시크릿을 입력한 경우에만 전체 키를 보여주고, 평소에는 마스킹을 쓴다.
+    // 화면에는 전체 키를 절대 펼치지 않는다: 목록은 별칭만, 상세는 마스킹만 보여주고
+    // 전체 키는 복사 버튼(copyKey)이 apiKey로 복사할 때만 쓴다.
     const supabaseRows = await fetchSupabaseKeys();
     const keys = (supabaseRows ?? []).map((row) => ({
       id: row.id,
@@ -1048,7 +1049,6 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .dot.ok{background:var(--green)}
 .dot.bad{background:var(--red)}
 .key-alias{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;flex:1;min-width:0}
-.key-full{margin-left:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%}
 .key-edit{margin:4px 2px 8px;padding:10px;border:1px solid var(--border2);border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;gap:8px}
 .key-edit .input{height:32px;font-size:13px}
 .key-edit-actions{display:flex;gap:8px;align-items:center}
@@ -1505,9 +1505,10 @@ function keyStatusDot(key) {
 function keyTitle(key) {
   return key.alias || key.masked;
 }
-function displayKey(key) {
-  // 시크릿을 입력한 경우에만 전체 키를 보여준다. 평소에는 마스킹을 쓴다.
-  return key.apiKey && state.secret ? key.apiKey : key.masked;
+// 화면에는 항상 마스킹만 펼친다. 화면이 밖으로 나갈 수 있어 전체 키를 노출하지 않고,
+// 전체 키는 복사 버튼(copyKey)이 key.apiKey로 복사할 때만 쓴다.
+function maskedKey(key) {
+  return key.masked;
 }
 function copyTextToClipboard(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
@@ -1549,7 +1550,7 @@ function copyKey(key, btn) {
       btn.setAttribute('aria-label', '키 복사하기');
     }, 1600);
   }).catch(function () {
-    toast('키 복사에 실패했어요. 키를 직접 선택해서 복사해 주세요.', true);
+    toast('키 복사에 실패했어요. 복사 버튼을 다시 눌러 주세요.', true);
   });
 }
 function focusEditInput(id) {
@@ -1586,8 +1587,9 @@ function renderProviders() {
       html += '<div class="key-row-wrap">';
       html += '<button type="button" class="key-row' + (sel ? ' sel' : '') + '" data-key-provider="' + key.provider + '" data-key-hash="' + esc(key.hash) + '" data-key-masked="' + esc(key.masked) + '">';
       html += '<span class="' + keyStatusDot(key) + '"></span>';
-      html += '<span class="key-alias">' + esc(key.alias || displayKey(key)) + '</span>';
-      if (key.alias) html += '<span class="key-full">' + esc(displayKey(key)) + '</span>';
+      // 목록은 별칭만 보여준다. 별칭이 없으면 마스킹(앞 4자…뒤 4자)으로만 식별하고,
+      // 잘린 긴 별칭은 title로 확인할 수 있게 한다.
+      html += '<span class="key-alias" title="' + esc(key.alias || maskedKey(key)) + '">' + esc(key.alias || maskedKey(key)) + '</span>';
       html += '</button>';
       html += '<button type="button" class="btn oghost key-action" data-copy-key-provider="' + esc(key.provider) + '" data-copy-key-hash="' + esc(key.hash) + '" data-copy-key-masked="' + esc(key.masked) + '" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>';
       if (key.id) {
@@ -1729,10 +1731,12 @@ function renderContext() {
     host.innerHTML = '<span style="color:var(--muted)">' + guide + '</span>';
     return;
   }
+  // 상세도 전체 키를 펼치지 않는다: 별칭이 있으면 마스킹만 보조로 보여주고,
+  // 별칭이 없으면 제목이 이미 마스킹이라 중복 표시하지 않는다. 복사는 복사 버튼이 담당한다.
   host.innerHTML =
     '<span class="badge secondary">' + esc(providerLabel(key.provider)) + '</span>' +
     '<strong>' + esc(keyTitle(key)) + '</strong>' +
-    '<span class="ctx-key" style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(displayKey(key)) + '</span>' +
+    (key.alias ? '<span class="ctx-key" style="color:var(--faint);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(maskedKey(key)) + '</span>' : '') +
     '<button type="button" class="btn oghost key-action" data-context-copy="1" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>' +
     (key.id ? '<button type="button" class="btn secondary small icon-responsive" data-context-edit="1" aria-label="키·별칭 수정하기" title="키·별칭 수정하기">' + PENCIL_ICON + '<span class="btn-label">키·별칭 수정하기</span></button>' : '');
   var copyBtn = host.querySelector('[data-context-copy]');
