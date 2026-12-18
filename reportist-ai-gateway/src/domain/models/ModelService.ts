@@ -25,6 +25,32 @@ interface GetModelsOptions {
   includeAllOutputs?: boolean;
 }
 
+export type RoutingRole = 'fast-extract' | 'deep-judge';
+
+/**
+ * 모델 ID/제공자명에서 패밀리 태그를 추론한다 (ReValue 이종 3패밀리 / 교차 패밀리 감사 용).
+ * 구체 키워드를 먼저 보고, 없으면 ID prefix(예: 'nvidia/...')를 쓴다.
+ */
+export function inferModelFamily(modelId: string, providerName?: string): string {
+  const id = modelId.trim().toLowerCase();
+  const haystack = `${id} ${(providerName ?? '').toLowerCase()}`;
+  if (id.startsWith('gemini-') || haystack.includes('gemini') || id.startsWith('google/'))
+    return 'gemini';
+  if (haystack.includes('deepseek')) return 'deepseek';
+  if (haystack.includes('qwen') || id.startsWith('alibaba/')) return 'qwen';
+  if (haystack.includes('kimi') || haystack.includes('moonshot')) return 'kimi';
+  if (haystack.includes('glm') || id.startsWith('z-ai/')) return 'glm';
+  if (haystack.includes('nemotron') || id.startsWith('nvidia/')) return 'nvidia';
+  if (haystack.includes('dots')) return 'dots';
+  if (haystack.includes('llama') || haystack.includes('meta-llama')) return 'llama';
+  const prefix = id.split('/')[0]?.replace(/:free$/, '');
+  return prefix && prefix !== id ? prefix : 'unknown';
+}
+
+function familyOf(model: FreeModelMeta): string {
+  return (model.modelFamily ?? inferModelFamily(model.id, model.providerName)).toLowerCase();
+}
+
 interface SelectModelOptions {
   outputModality: 'text' | 'image' | 'audio' | 'video' | 'speech' | 'transcription';
   requiredInputs?: Array<'text' | 'image' | 'audio' | 'video'>;
@@ -38,6 +64,12 @@ interface SelectModelOptions {
   isModelBlocked?: (modelId: string) => boolean;
   /** 도구 호출 요청: 도구를 지원하지 않는 모델을 뒤로 밀고 지원 모델을 우선한다. */
   requireTools?: boolean;
+  /** 2티어 역할: fast-extract는 고속 비추론 풀, deep-judge는 고지능 풀을 우선한다. */
+  routingRole?: RoutingRole;
+  /** 지정 패밀리 모델만 후보로 삼는다 (이종 팬아웃 시 패밀리별 1개씩). */
+  modelFamily?: string;
+  /** 해당 패밀리를 후보에서 제외한다 (교차 패밀리 감사: 작성자 패밀리 제외). */
+  excludeFamilies?: string[];
 }
 
 // OpenRouter API 일시 장애 시 사용하는 기본 폴백 모델 목록.
@@ -1396,7 +1428,13 @@ export class ModelService {
   }
 
   private filterForConsumer(models: FreeModelMeta[], includeAllOutputs: boolean): FreeModelMeta[] {
-    const available = models.filter((model) => !this.unavailableModelIds.has(model.id));
+    const available = models
+      .filter((model) => !this.unavailableModelIds.has(model.id))
+      .map((model) =>
+        model.modelFamily
+          ? model
+          : { ...model, modelFamily: inferModelFamily(model.id, model.providerName) }
+      );
     if (includeAllOutputs) return available;
     return available.filter((model) => {
       if (model.isImageGenerationModel) return true;
@@ -1405,6 +1443,13 @@ export class ModelService {
         outputs.includes('text') || outputs.includes('speech') || outputs.includes('transcription')
       );
     });
+  }
+
+  /** 캐시에 이미 있는 모델만 동기 조회한다 (네트워크 fetch 없음). 응답 메타 헤더용. */
+  peekModelById(modelId: string): FreeModelMeta | null {
+    const id = modelId.trim();
+    if (!id || !this.cache) return null;
+    return this.cache.find((model) => model.id === id) ?? null;
   }
 
   /** 모델 카탈로그에서 단일 모델 메타를 찾는다. 요청 파라미터 호환성 판단에 쓴다. */
@@ -1459,12 +1504,23 @@ export class ModelService {
       })
       .filter((model) => !options.excludeIds?.includes(model.id))
       .filter((model) => !options.requireTools || model.supportsTools !== false)
+      .filter((model) => {
+        if (options.modelFamily && familyOf(model) !== options.modelFamily.toLowerCase())
+          return false;
+        if (
+          options.excludeFamilies?.length &&
+          options.excludeFamilies.map((f) => f.toLowerCase()).includes(familyOf(model))
+        )
+          return false;
+        return true;
+      })
       .sort((a, b) =>
         this.compareForAutoSelection(
           a,
           b,
-          options.preferFastNonReasoning === true,
-          options.requireTools === true
+          options.preferFastNonReasoning === true || options.routingRole === 'fast-extract',
+          options.requireTools === true,
+          options.routingRole === 'deep-judge'
         )
       );
 
@@ -1526,12 +1582,26 @@ export class ModelService {
     a: FreeModelMeta,
     b: FreeModelMeta,
     preferFastNonReasoning = false,
-    requireTools = false
+    requireTools = false,
+    preferIntelligence = false
   ): number {
     if (requireTools) {
       const toolsA = a.supportsTools === true ? 0 : 1;
       const toolsB = b.supportsTools === true ? 0 : 1;
       if (toolsA !== toolsB) return toolsA - toolsB;
+    }
+
+    if (preferIntelligence) {
+      // deep-judge: 지능지수 최우선 (속도/최신성보다 판독 품질을 본다).
+      const intelA = a.intelligenceIndex ?? -1;
+      const intelB = b.intelligenceIndex ?? -1;
+      if (intelA !== intelB) return intelB - intelA;
+      const codingA = a.codingIndex ?? -1;
+      const codingB = b.codingIndex ?? -1;
+      if (codingA !== codingB) return codingB - codingA;
+      const agenticA = a.agenticIndex ?? -1;
+      const agenticB = b.agenticIndex ?? -1;
+      if (agenticA !== agenticB) return agenticB - agenticA;
     }
 
     if (preferFastNonReasoning) {

@@ -429,7 +429,12 @@ export class ProxyService {
     outputModality: 'text' | 'image' | 'audio' | 'video',
     textOnlyModels = false,
     preferFastNonReasoning = false,
-    requireTools = false
+    requireTools = false,
+    routing?: {
+      routingRole?: 'fast-extract' | 'deep-judge';
+      modelFamily?: string;
+      excludeFamilies?: string[];
+    }
   ): Promise<string[]> {
     const direct = requestedModel?.trim();
     if (direct) {
@@ -467,6 +472,9 @@ export class ProxyService {
     const AUTO_CANDIDATE_LIMIT = 6;
     const excludeIds: string[] = [];
     const candidates: string[] = [];
+    // deep-judge 팬아웃은 패밀리 다양성을 강제한다: 이미 뽑힌 패밀리는 다음 픽에서 제외해
+    // 후보 목록이 이종 패밀리에 걸쳐 있게 한다 (ReValue 이종 3패밀리).
+    const pickedFamilies: string[] = [...(routing?.excludeFamilies ?? [])];
 
     for (let i = 0; i < AUTO_CANDIDATE_LIMIT; i++) {
       const selected = await modelService.selectBestModel({
@@ -476,11 +484,17 @@ export class ProxyService {
         textOnly: textOnlyModels,
         preferFastNonReasoning,
         requireTools,
+        routingRole: routing?.routingRole,
+        modelFamily: routing?.modelFamily,
+        excludeFamilies: pickedFamilies.length ? pickedFamilies : undefined,
         isModelBlocked: (id) => this.isModelFullyBlocked(id),
       });
       if (!selected?.id) break;
       candidates.push(selected.id);
       excludeIds.push(selected.id);
+      if (routing?.routingRole === 'deep-judge' && !routing.modelFamily && selected.modelFamily) {
+        pickedFamilies.push(selected.modelFamily);
+      }
     }
 
     if (candidates.length === 0) {
@@ -892,6 +906,9 @@ export class ProxyService {
       preferFastNonReasoning?: boolean;
       signal?: AbortSignal;
       deadlineMs?: number;
+      routingRole?: 'fast-extract' | 'deep-judge';
+      modelFamily?: string;
+      excludeFamilies?: string[];
     }
   ): Promise<ChatResponse | GatewayError> {
     this.refreshKeyPoolsInBackground();
@@ -952,6 +969,7 @@ export class ProxyService {
     const requiredInputs = this.inferRequiredInputs(effectiveRequest);
     const preferFastNonReasoning =
       options?.preferFastNonReasoning === true ||
+      options?.routingRole === 'fast-extract' ||
       (options?.textOnlyModels === true && isReasoningDisabledEffort(request.reasoning_effort));
     const targetModels = await this.resolveTargetModels(
       request.model,
@@ -959,7 +977,12 @@ export class ProxyService {
       'text',
       options?.textOnlyModels === true,
       preferFastNonReasoning,
-      Boolean(request.tools?.length)
+      Boolean(request.tools?.length),
+      {
+        routingRole: options?.routingRole,
+        modelFamily: options?.modelFamily,
+        excludeFamilies: options?.excludeFamilies,
+      }
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
     // 명시 모델이 대상에서 제외됐으면(모달리티 불일치/제공사에서 내려짐) 대체하지 않고 에러로 끝낸다.
@@ -1280,7 +1303,12 @@ export class ProxyService {
 
   async chatStream(
     request: ChatRequest,
-    opencodeKeyOverride?: string
+    opencodeKeyOverride?: string,
+    options?: {
+      routingRole?: 'fast-extract' | 'deep-judge';
+      modelFamily?: string;
+      excludeFamilies?: string[];
+    }
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
     this.refreshKeyPoolsInBackground();
     const attempts: GatewayAttempt[] = [];
@@ -1294,8 +1322,9 @@ export class ProxyService {
       requiredInputs,
       'text',
       false,
-      false,
-      Boolean(request.tools?.length)
+      options?.routingRole === 'fast-extract',
+      Boolean(request.tools?.length),
+      options
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
     // 명시 모델이 대상에서 제외됐으면(모달리티 불일치/제공사에서 내려짐) 대체하지 않고 에러로 끝낸다.

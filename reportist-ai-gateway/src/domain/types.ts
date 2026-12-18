@@ -288,6 +288,8 @@ export interface FreeModelMeta {
   supportsTools?: boolean;
   /** 구조화 출력 지원 여부 */
   supportsStructuredOutput?: boolean;
+  /** 모델 패밀리 태그 (gemini/qwen/deepseek/nvidia/glm 등). 이종 패밀리 팬아웃/교차 감사 라우팅용. */
+  modelFamily?: string;
   /** 추론 on/off 토글 지원 여부 */
   reasoningToggle?: boolean;
   /** 모델 상세 스펙 문서 URL */

@@ -1,6 +1,8 @@
 // chat.ts - POST /v1/chat/completions
 
 import { Elysia, t } from 'elysia';
+import { type RoutingRole, inferModelFamily } from '../domain/models/ModelService.ts';
+import { modelService } from '../domain/models/ModelService.ts';
 import { parseOutputLanguage } from '../domain/proxy/OutputLanguageGuard.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { ChatRequest } from '../domain/types.ts';
@@ -21,6 +23,33 @@ export const chatRoute = new Elysia().post(
     const textOnlyModels = textOnlyHeader === '1' || textOnlyHeader === 'true';
     // 다국어 배치가 보내는 출력 언어. 없으면 텍스트 전용 요청은 하위 호환으로 'ko'.
     const outputLanguage = parseOutputLanguage(headers['x-output-language']);
+    // 2티어 역할 라우팅 + 모델 패밀리 다양성/제외 (SwingState/ReValue 분업).
+    const routingRole: RoutingRole | undefined =
+      headers['x-routing-role'] === 'fast-extract' || headers['x-routing-role'] === 'deep-judge'
+        ? headers['x-routing-role']
+        : undefined;
+    const modelFamily = headers['x-model-family']?.trim().toLowerCase() || undefined;
+    const excludeFamilies = headers['x-exclude-family']
+      ? headers['x-exclude-family']
+          .split(',')
+          .map((f) => f.trim().toLowerCase())
+          .filter(Boolean)
+      : undefined;
+
+    // 실제 실행 모델/패밀리를 응답 헤더로 돌려줘 호출부가 패밀리별 편향을 누적 추적하게 한다.
+    // (스트리밍은 모델이 첫 토큰 전까지 확정되지 않아 논스트리밍에서만 붙인다.)
+    const applyGatewayMetaHeaders = async (modelId: string) => {
+      // 카탈로그 fetch를 새로 일으키지 않도록 캐시 조회만 쓴다 (요청 경로 부작용 방지).
+      const meta = modelService.peekModelById(modelId);
+      const family = meta?.modelFamily ?? inferModelFamily(modelId, meta?.providerName);
+      set.headers['x-gateway-model'] = modelId;
+      set.headers['x-gateway-model-family'] = family;
+      if (meta?.providerName) set.headers['x-gateway-provider'] = meta.providerName;
+      console.debug(
+        `[Gateway:calibration] ${JSON.stringify({ model: modelId, family, provider: meta?.providerName ?? null, role: routingRole ?? null })}`
+      );
+      return { family, providerName: meta?.providerName as string | undefined };
+    };
 
     if (userApiKey && typeof userApiKey === 'string' && userApiKey.trim()) {
       const passConfig = {
@@ -33,6 +62,7 @@ export const chatRoute = new Elysia().post(
 
       if (chatReq.stream) {
         const streamResult = await proxyService.chatStreamPassThrough(chatReq, passConfig);
+        // BYOK 스트리밍은 패스스루 응답이라 헤더를 덧붙이지 않는다.
         if ('error' in streamResult) {
           set.status = 503;
           return streamResult as unknown as Response;
@@ -50,6 +80,17 @@ export const chatRoute = new Elysia().post(
       const result = await proxyService.chatPassThrough(chatReq, passConfig);
       if ('error' in result) {
         set.status = 503;
+      } else {
+        const usedModel = passConfig.model ?? 'gateway-passthrough';
+        const meta = await applyGatewayMetaHeaders(usedModel);
+        const response = result as unknown as Response;
+        try {
+          response.headers.set('x-gateway-model', usedModel);
+          response.headers.set('x-gateway-model-family', meta.family);
+          if (meta.providerName) response.headers.set('x-gateway-provider', meta.providerName);
+        } catch {
+          // 응답 헤더가 immutable인 제공사 응답은 그대로 둔다.
+        }
       }
       return result as unknown as Response;
     }
@@ -60,7 +101,8 @@ export const chatRoute = new Elysia().post(
         chatReq,
         typeof opencodeKeyOverride === 'string' && opencodeKeyOverride.trim()
           ? opencodeKeyOverride.trim()
-          : undefined
+          : undefined,
+        { routingRole, modelFamily, excludeFamilies }
       );
       if ('error' in streamResult) {
         set.status = 503;
@@ -87,12 +129,17 @@ export const chatRoute = new Elysia().post(
         outputLanguage,
         signal: request.signal,
         deadlineMs: 18_000,
+        routingRole,
+        modelFamily,
+        excludeFamilies,
       }
     );
 
     // GatewayError인 경우 503 반환
     if ('error' in result) {
       set.status = 503;
+    } else {
+      await applyGatewayMetaHeaders(result.model);
     }
 
     return result as unknown as Response;
