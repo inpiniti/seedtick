@@ -104,6 +104,18 @@ def equity_of(state: dict, prices: dict[str, float]) -> float:
     return equity
 
 
+def _buy_gate_ok(score: dict, buy_threshold: float) -> bool:
+    """챔피언 매수 게이트: 확률 임계값 + 기대수익 양수 + 구간 나이 3일 이상(없으면 통과)."""
+    if score["prob"] < buy_threshold:
+        return False
+    if float(score.get("exp_ret", 0.0)) <= 0:
+        return False
+    seg_days = score.get("seg_days")
+    if seg_days is not None and float(seg_days) < ai_player.BUY_MIN_SEG_DAYS:
+        return False
+    return True
+
+
 def decide_run(
     state_in: dict,
     scores: list[dict],
@@ -111,7 +123,11 @@ def decide_run(
     buy_threshold: float,
     bet_fraction: float = 1.0,
 ) -> tuple[dict, dict]:
-    """스코어 리스트로 오늘의 매수/매도/보유/관망을 결정한다. 순수 함수(테스트 대상)."""
+    """스코어 리스트로 오늘의 매수/매도/보유/관망을 결정한다. 순수 함수(테스트 대상).
+
+    정책은 타이밍 게임 챔피언(R2G)과 동일 파라미터를 쓴다: 최소 보유 5일,
+    약신호 3일 연속 매도, 기대수익 양수 게이트, 구간 나이 3일 게이트.
+    """
     state = copy.deepcopy(state_in)
     by_symbol = {s["symbol"]: s for s in scores}
     actions: list[dict] = []
@@ -130,6 +146,12 @@ def decide_run(
                 pnl_pct=pnl_pct,
                 held_bars=int(pos["runs_held"]),
                 buy_prob_threshold=buy_threshold,
+                seg_days=held.get("seg_days"),
+                weak_streak=int(held.get("weak_streak", 0) or 0),
+                min_hold_bars=ai_player.MIN_HOLD_BARS,
+                sell_streak_need=ai_player.SELL_STREAK_NEED,
+                buy_exp_gate=True,
+                buy_min_seg_days=ai_player.BUY_MIN_SEG_DAYS,
             )
             if verdict == "SELL":
                 sell_price = held["price"] * (1.0 - SLIPPAGE)
@@ -156,7 +178,7 @@ def decide_run(
     if not state.get("position"):
         # 방금 손절한 종목은 같은 실행에서 되사하지 않는다 (whipsaw 방지).
         candidates = [
-            s for s in scores if s["prob"] >= buy_threshold and s["symbol"] != sold_symbol
+            s for s in scores if _buy_gate_ok(s, buy_threshold) and s["symbol"] != sold_symbol
         ]
         candidates.sort(key=lambda s: (s["prob"], s["exp_ret"]), reverse=True)
         if candidates and float(state["cash_krw"]) > 0:
@@ -359,13 +381,15 @@ class LivePaperService:
         total = len(frames)
         for idx, (symbol, frame) in enumerate(frames.items(), start=1):
             try:
-                prob, exp_ret = ai_player.scores_for_frame(bundle, frame)
+                detail = ai_player.detail_for_frame(bundle, frame)
                 scores.append(
                     {
                         "symbol": symbol,
                         "price": float(frame["close"].iloc[-1]),
-                        "prob": prob,
-                        "exp_ret": exp_ret,
+                        "prob": detail["prob"],
+                        "exp_ret": detail["exp_ret"],
+                        "seg_days": detail.get("seg_days"),
+                        "weak_streak": detail.get("weak_streak", 0),
                     }
                 )
             except Exception:

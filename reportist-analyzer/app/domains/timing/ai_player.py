@@ -42,6 +42,8 @@ class AiModelBundle:
     booster_reg: object | None = None
     kind: str = "lgbm"
     rl_weights: dict | None = None
+    # isotonic 보정 breakpoints {"x_thresholds": [...], "y_thresholds": [...]}. 없으면 원본 확률 그대로.
+    calibration: dict | None = None
 
 
 _rl_bundle: AiModelBundle | None = None
@@ -191,6 +193,7 @@ def _load_native_bundle(directory: Path) -> AiModelBundle | None:
         buy_prob_threshold=float(meta.get("buy_prob_threshold", 0.52)),
         booster_clf=lgb.Booster(model_file=str(clf_path)),
         booster_reg=lgb.Booster(model_file=str(reg_path)),
+        calibration=meta.get("calibration"),
     )
 
 
@@ -217,6 +220,7 @@ def load_bundle() -> AiModelBundle:
             regressor=artifact["regressor"],
             feature_columns=list(artifact["feature_columns"]),
             buy_prob_threshold=float(artifact.get("buy_prob_threshold", 0.52)),
+            calibration=artifact.get("calibration"),
         )
     except AiModelUnavailableError:
         raise
@@ -332,16 +336,28 @@ def _import_build_features():
     return build_features
 
 
+def _apply_calibration(bundle: AiModelBundle, prob: float) -> float:
+    """isotonic breakpoints가 있으면 선형보간으로 확률을 보정한다 (없으면 항등)."""
+    bp = bundle.calibration
+    if not bp or not bp.get("x_thresholds") or not bp.get("y_thresholds"):
+        return prob
+    import numpy as np
+
+    xs = np.asarray(bp["x_thresholds"], dtype=float)
+    ys = np.asarray(bp["y_thresholds"], dtype=float)
+    return float(np.clip(np.interp(prob, xs, ys), 0.0, 1.0))
+
+
 def _predict_scores(bundle: AiModelBundle, row) -> tuple[float, float]:
     """네이티브 부스터가 있으면 numpy 배열로, 없으면 sklearn 래퍼(DataFrame)로 예측한다."""
     if bundle.booster_clf is not None and bundle.booster_reg is not None:
         x = row[bundle.feature_columns].to_numpy(dtype=float)
         prob = float(bundle.booster_clf.predict(x)[0])  # type: ignore[attr-defined]
         expected = float(bundle.booster_reg.predict(x)[0])  # type: ignore[attr-defined]
-        return prob, expected
+        return _apply_calibration(bundle, prob), expected
     prob = float(bundle.classifier.predict_proba(row)[0, 1])  # type: ignore[attr-defined]
     expected = float(bundle.regressor.predict(row)[0])  # type: ignore[attr-defined]
-    return prob, expected
+    return _apply_calibration(bundle, prob), expected
 
 
 def scores_for_frame(bundle: AiModelBundle, frame, feat=None) -> tuple[float, float]:
@@ -416,6 +432,15 @@ def scores_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) ->
     feat = build_features(frame, benchmark=_load_benchmark())
     if feat.empty:
         raise AiModelUnavailableError()
+    detail = _detail_from_feat(bundle, feat)
+    if len(_detail_cache) > 64:
+        _detail_cache.clear()
+    _detail_cache[cache_key] = (len(bars), dict(detail))
+    return detail
+
+
+def _detail_from_feat(bundle: AiModelBundle, feat) -> dict:
+    """피처 DataFrame에서 마지막 봉 상세 점수(prob/exp_ret/seg_days/weak_streak)를 낸다."""
 
     def _score_at(idx: int) -> tuple[float, float]:
         row = feat.iloc[[idx]].reindex(columns=bundle.feature_columns, fill_value=float("nan"))
@@ -438,8 +463,13 @@ def scores_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) ->
             weak_streak += 1
         else:
             break
-    detail = {"prob": prob, "exp_ret": expected, "seg_days": seg_days, "weak_streak": weak_streak}
-    if len(_detail_cache) > 64:
-        _detail_cache.clear()
-    _detail_cache[cache_key] = (len(bars), dict(detail))
-    return detail
+    return {"prob": prob, "exp_ret": expected, "seg_days": seg_days, "weak_streak": weak_streak}
+
+
+def detail_for_frame(bundle: AiModelBundle, frame, feat=None) -> dict:
+    """일봉 DataFrame(또는 미리 계산한 피처)에서 마지막 봉 상세 점수를 반환한다 (livepaper용)."""
+    if feat is None:
+        feat = _import_build_features()(frame, benchmark=_load_benchmark())
+    if feat.empty:
+        raise AiModelUnavailableError()
+    return _detail_from_feat(bundle, feat)

@@ -14,6 +14,8 @@ import pandas as pd
 
 HORIZONS = (5, 20, 60)
 ROUNDTRIP_COST = 0.0105  # 게임 슬리피지 매수 +0.5% / 매도 -0.5% 근사(복리)
+# Vol×Liq 레짐 고정 임계값: 일별 수익률 60일 std 3% 초과를 고변동으로 본다 (연환산 약 47%).
+VOL_REGIME_THRESHOLD = 0.03
 
 
 def _rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
@@ -31,6 +33,34 @@ def _rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
     rsi = np.where((avg_loss == 0) & (avg_gain > 0), 100.0, rsi)
     rsi[:period] = np.nan
     return rsi
+
+
+def _fft_band_features(returns: np.ndarray, window: int) -> dict[str, np.ndarray]:
+    """인과적 rFFT 대역 에너지 분해 (MedalHFT): t에서 끝나는 trailing 윈도우만 쓴다.
+
+    윈도우 평균을 제거하고 DC(0번 빈)를 제외한 뒤 에너지를 저/중/고 3등분 대역으로 나눈다.
+    반환 shares는 합이 1, snr은 저주파/고주파 에너지 비. 윈도우가 부족한 앞부분은 NaN.
+    """
+    n = len(returns)
+    out = {k: np.full(n, np.nan) for k in ("low", "mid", "high", "snr")}
+    if n < window or window < 4:
+        return out
+    windows = np.lib.stride_tricks.sliding_window_view(returns, window)
+    spec = np.fft.rfft(windows - windows.mean(axis=1, keepdims=True), axis=1)
+    energy = (spec.real ** 2 + spec.imag ** 2)[:, 1:]  # DC 제외
+    total = energy.sum(axis=1)
+    bounds = np.linspace(0, energy.shape[1], 4).round().astype(int)
+    shares = []
+    for lo, hi in zip(bounds[:-1], bounds[1:], strict=True):
+        band = energy[:, lo:hi].sum(axis=1) if hi > lo else np.zeros(len(energy))
+        shares.append(np.where(total > 0, band / np.where(total == 0, 1.0, total), np.nan))
+    low_e = energy[:, bounds[0] : bounds[1]].sum(axis=1) if bounds[1] > bounds[0] else np.zeros(len(energy))
+    high_e = energy[:, bounds[2] : bounds[3]].sum(axis=1) if bounds[3] > bounds[2] else np.zeros(len(energy))
+    rows = np.arange(window - 1, n)
+    for key, share in zip(("low", "mid", "high"), shares, strict=True):
+        out[key][rows] = share
+    out["snr"][rows] = np.where(total > 0, low_e / (high_e + 1e-12), np.nan)
+    return out
 
 
 def _segment_arrays(close: np.ndarray, daily_ret: np.ndarray) -> dict[str, np.ndarray]:
@@ -145,6 +175,8 @@ def build_features(df: pd.DataFrame, benchmark: pd.DataFrame | None = None) -> p
     first_valid = int(np.argmax(valid))
     work = work.iloc[first_valid:].reset_index(drop=True)
     close = work[price_col].astype(float).to_numpy()
+    # 메우기 전 원본 유효 여부 (missing_rate_60 / n_obs_250 피처용; 메운 뒤에는 결측이 사라져 버린다).
+    raw_valid = (~np.isnan(close)) & (close > 0)
     close = pd.Series(close).ffill().bfill().to_numpy()
 
     n = len(close)
@@ -162,8 +194,20 @@ def build_features(df: pd.DataFrame, benchmark: pd.DataFrame | None = None) -> p
         out[f"ret_{w}d"] = s.pct_change(w).to_numpy()
         ma = s.rolling(w).mean().to_numpy()
         out[f"ma{w}_gap"] = np.where(ma > 0, close / np.where(ma == 0, 1, ma) - 1.0, np.nan)
-    for w in (20, 60):
+    for w in (5, 20, 60):
         out[f"vol_{w}d"] = pd.Series(daily_ret).rolling(w).std().to_numpy()
+    # --- Phase 1 (TickSSM/MedalHFT): 스케일 불변 정규화 + 로그 변동성 + 명시적 결측 피처 ---
+    for w in (5, 20, 60):
+        out[f"log_vol_{w}d"] = np.log1p(out[f"vol_{w}d"] * 100.0)
+    vol60 = out["vol_60d"]
+    out["ret_1d_asinh_norm"] = np.where(
+        (vol60 > 0) & ~np.isnan(vol60),
+        np.arcsinh(daily_ret / np.where(vol60 == 0, 1.0, vol60)),
+        np.nan,
+    )
+    valid_f = raw_valid.astype(float)
+    out["missing_rate_60"] = pd.Series(1.0 - valid_f).rolling(60, min_periods=1).mean().to_numpy()
+    out["n_obs_250"] = pd.Series(valid_f).rolling(250, min_periods=1).sum().to_numpy()
     roll_max_250 = s.rolling(250, min_periods=120).max().to_numpy()
     roll_min_250 = s.rolling(250, min_periods=120).min().to_numpy()
     out["dist_52w_high"] = np.where(roll_max_250 > 0, close / roll_max_250 - 1.0, np.nan)
@@ -246,6 +290,31 @@ def build_features(df: pd.DataFrame, benchmark: pd.DataFrame | None = None) -> p
     # 부호 런 길이(방향 포함): 상승은 +, 하락은 -
     out["signed_run_days"] = out["seg_days"] * out["seg_direction"]
 
+    # --- Phase 1: 인과적 멀티스케일 rFFT 대역 피처 (16/32/64일 로그수익률 근사=일별수익률) ---
+    for w in (16, 32, 64):
+        bands = _fft_band_features(daily_ret, w)
+        out[f"fft{w}_low_share"] = bands["low"]
+        out[f"fft{w}_mid_share"] = bands["mid"]
+        out[f"fft{w}_high_share"] = bands["high"]
+        out[f"fft{w}_snr"] = bands["snr"]
+
+    # --- Phase 1: 전역 Vol×Liq 레짐 (고/저 변동성 × 고/저 유동성, 0~3) ---
+    vol_high = np.where(
+        np.isnan(out["vol_60d"]), np.nan, (out["vol_60d"] > VOL_REGIME_THRESHOLD).astype(float)
+    )
+    if "volume" in work.columns:
+        vol_series = pd.Series(pd.to_numeric(work["volume"], errors="coerce").to_numpy(dtype=float))
+        vol_mean_20 = vol_series.rolling(20).mean().to_numpy()
+        vol_med_250 = vol_series.rolling(250, min_periods=60).median().to_numpy()
+        liq_high = np.where(
+            vol_med_250 > 0,
+            (vol_mean_20 >= vol_med_250).astype(float),
+            np.nan,
+        )
+    else:
+        liq_high = np.full(n, np.nan)
+    out["regime_vol_liq"] = 2.0 * vol_high + liq_high
+
     for h in HORIZONS:
         fut = np.full(n, np.nan)
         if n > h:
@@ -283,4 +352,13 @@ FEATURE_COLUMNS = [
     "bb_pos", "bb_width", "macd_hist_pct", "stoch_k14", "natr_pct",
     "range52_pos", "vol_z20", "gap_pct", "close_loc",
     "rs_20d", "rs_60d", "mkt_ma120_gap",
+    # Phase 1: 스케일 불변/로그변동성/명시적 결측 (TickSSM·QuantModelBench)
+    "vol_5d", "log_vol_5d", "log_vol_20d", "log_vol_60d", "ret_1d_asinh_norm",
+    "missing_rate_60", "n_obs_250",
+    # Phase 1: 인과적 rFFT 대역 에너지 (MedalHFT)
+    "fft16_low_share", "fft16_mid_share", "fft16_high_share", "fft16_snr",
+    "fft32_low_share", "fft32_mid_share", "fft32_high_share", "fft32_snr",
+    "fft64_low_share", "fft64_mid_share", "fft64_high_share", "fft64_snr",
+    # Phase 1: Vol×Liq 레짐 라벨
+    "regime_vol_liq",
 ]

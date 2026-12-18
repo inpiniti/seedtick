@@ -35,6 +35,65 @@ def load_benchmark(data_dir: Path):
     return pd.read_parquet(path) if path.exists() else None
 
 
+def market_sample_weights(df: pd.DataFrame) -> np.ndarray:
+    """시장별 샘플 가중치 w_m ∝ N_m^-0.5 (평균 1 정규화). market 컬럼이 없으면 전부 1.
+
+    대형 시장(미국 등) 쏠림을 완화한다 (TickSSM v2의 시장 균형 가중).
+    """
+    if "market" not in df.columns or df["market"].isna().all():
+        return np.ones(len(df))
+    counts = df["market"].value_counts()
+    w_map = {m: float(c) ** -0.5 for m, c in counts.items()}
+    w = df["market"].map(w_map).fillna(1.0).to_numpy(dtype=float)
+    mean = w.mean()
+    return w / mean if mean > 0 else w
+
+
+def fit_isotonic_oof(x: pd.DataFrame, y: pd.Series, dates, make_clf, n_folds: int = 2):
+    """연도순 expanding OOF 확률로 isotonic 캘리브레이터를 맞춘다 (Brier 우선, FBPA Table 4).
+
+    반환: (보정기, 전체 행 기준 OOF 확률 배열(NaN 포함), OOF가 있는 행 마스크).
+    캘리브레이터는 학습 구간 내부 OOF로만 맞춰 테스트 누수가 없다.
+    """
+    from sklearn.isotonic import IsotonicRegression
+
+    n = len(x)
+    order = np.argsort(pd.to_datetime(np.asarray(dates)).astype("datetime64[ns]"))
+    oof = np.full(n, np.nan)
+    for k in range(n_folds):
+        train_end = int(n * (k + 1) / (n_folds + 1))
+        eval_end = int(n * (k + 2) / (n_folds + 1)) if k + 1 < n_folds else n
+        if train_end <= 0 or eval_end <= train_end:
+            continue
+        tr_idx, ev_idx = order[:train_end], order[train_end:eval_end]
+        clf = make_clf()
+        clf.fit(x.iloc[tr_idx], y.iloc[tr_idx])
+        oof[ev_idx] = clf.predict_proba(x.iloc[ev_idx])[:, 1]
+    mask = ~np.isnan(oof)
+    iso = IsotonicRegression(out_of_bounds="clip")
+    iso.fit(oof[mask], y.to_numpy(dtype=float)[mask])
+    return iso, oof, mask
+
+
+def calibration_breakpoints(iso) -> dict:
+    """isotonic 보정기를 서빙용 breakpoints(x/y 임계값)로 직렬화한다."""
+    return {
+        "x_thresholds": [float(v) for v in iso.X_thresholds_],
+        "y_thresholds": [float(v) for v in iso.y_thresholds_],
+    }
+
+
+def apply_calibration(prob: np.ndarray, breakpoints: dict) -> np.ndarray:
+    """breakpoints 선형보간으로 확률을 보정한다 (서빙 ai_player와 동일 로직)."""
+    xs = np.asarray(breakpoints["x_thresholds"], dtype=float)
+    ys = np.asarray(breakpoints["y_thresholds"], dtype=float)
+    return np.clip(np.interp(prob, xs, ys), 0.0, 1.0)
+
+
+def brier_score(y: np.ndarray, p: np.ndarray) -> float:
+    return float(np.mean((np.asarray(y, dtype=float) - np.asarray(p, dtype=float)) ** 2))
+
+
 def load_dataset(data_dir: Path, stride: int, max_symbols: int) -> pd.DataFrame:
     raw_dir = data_dir / "raw"
     benchmark = load_benchmark(data_dir)
@@ -70,6 +129,7 @@ def main() -> int:
     parser.add_argument("--cutoff-days-ago", type=int, default=3 * 365, help="테스트 시작을 오늘(data max)보다 몇 일 앞당길지")
     parser.add_argument("--max-symbols", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--calib-folds", type=int, default=2, help="Brier isotonic 캘리브레이션 OOF 폴드 수 (0=캘리브레이션 생략)")
     args = parser.parse_args()
 
     import lightgbm as lgb
@@ -89,18 +149,32 @@ def main() -> int:
     x_test, y_test = test[feature_cols], test["label_profit_20d"].astype(int)
     reg_train = train["fut_ret_20d_net"].clip(-0.6, 1.5)
 
-    clf = lgb.LGBMClassifier(
-        n_estimators=600, learning_rate=0.05, num_leaves=63,
-        subsample=0.85, colsample_bytree=0.85, random_state=args.seed, n_jobs=-1, verbose=-1,
-    )
-    clf.fit(x_train, y_train)
+    def make_clf():
+        return lgb.LGBMClassifier(
+            n_estimators=600, learning_rate=0.05, num_leaves=63,
+            subsample=0.85, colsample_bytree=0.85, random_state=args.seed, n_jobs=-1, verbose=-1,
+        )
+
+    sample_weight = market_sample_weights(train)
+    clf = make_clf()
+    clf.fit(x_train, y_train, sample_weight=sample_weight)
     reg = lgb.LGBMRegressor(
         n_estimators=600, learning_rate=0.05, num_leaves=63,
         subsample=0.85, colsample_bytree=0.85, random_state=args.seed, n_jobs=-1, verbose=-1,
     )
-    reg.fit(x_train, reg_train)
+    reg.fit(x_train, reg_train, sample_weight=sample_weight)
 
-    prob = clf.predict_proba(x_test)[:, 1]
+    # Brier 캘리브레이션: 학습 내부 OOF로만 isotonic을 맞춰 테스트 누수 없이 보정한다.
+    calib_bp = None
+    if args.calib_folds > 0:
+        iso, _oof, oof_mask = fit_isotonic_oof(x_train, y_train, train["date"], make_clf, n_folds=args.calib_folds)
+        calib_bp = calibration_breakpoints(iso)
+        print(f"캘리브레이션 OOF 행 {int(oof_mask.sum())}개로 isotonic 맞춤 완료", flush=True)
+    elif args.calib_folds < 0:
+        raise SystemExit("--calib-folds는 0 이상이어야 합니다.")
+
+    prob_raw = clf.predict_proba(x_test)[:, 1]
+    prob = apply_calibration(prob_raw, calib_bp) if calib_bp else prob_raw
     reg.predict(x_test)  # 회귀기도 테스트 구간 추론이 도는지 확인
     auc = float(roc_auc_score(y_test, prob)) if y_test.nunique() > 1 else float("nan")
     base_rate = float(y_test.mean())
@@ -124,6 +198,11 @@ def main() -> int:
         "all_mean_net_ret20": all_mean_net,
         "buy_prob_threshold_top20": threshold,
         "feature_columns": feature_cols,
+        "test_brier_raw": brier_score(y_test.to_numpy(dtype=float), prob_raw),
+        "test_brier_calibrated": brier_score(y_test.to_numpy(dtype=float), prob),
+        "calibration": (
+            {"method": "isotonic_oof", "folds": args.calib_folds} if calib_bp else None
+        ),
     }
     model_dir = data_dir / "model"
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -133,6 +212,7 @@ def main() -> int:
         "feature_columns": feature_cols,
         "metrics": metrics,
         "buy_prob_threshold": threshold,
+        "calibration": calib_bp,
     }
     with (model_dir / "timing_lgbm.pkl").open("wb") as fh:
         pickle.dump(artifact, fh)
@@ -140,18 +220,24 @@ def main() -> int:
     # HF 서버(app/domains/timing/ai_player.py)는 이쪽을 우선 로드한다.
     clf.booster_.save_model(model_dir / "clf_model.txt")
     reg.booster_.save_model(model_dir / "reg_model.txt")
+    # model_meta.json의 calibration breakpoints가 있으면 서빙(ai_player)이 확률을 보정한다.
     (model_dir / "model_meta.json").write_text(
         json.dumps(
             {
                 "feature_columns": feature_cols,
                 "buy_prob_threshold": threshold,
                 "metrics": metrics,
+                "calibration": calib_bp,
             },
             indent=2,
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
+    if calib_bp:
+        (model_dir / "calibration.json").write_text(
+            json.dumps(calib_bp, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
     (model_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(metrics, indent=2, ensure_ascii=False))
     print(f"모델 저장: {model_dir / 'timing_lgbm.pkl'}")

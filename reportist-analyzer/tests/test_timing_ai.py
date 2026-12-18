@@ -65,6 +65,77 @@ def test_predict_scores_uses_native_boosters():
     assert exp == -0.01
 
 
+def test_calibration_applied_in_predict_scores():
+    import pandas as pd
+
+    class FakeBooster:
+        def __init__(self, value):
+            self.value = value
+
+        def predict(self, x):
+            return x[:, 0] * 0 + self.value
+
+    bundle = ai_player.AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=["a", "b"],
+        buy_prob_threshold=0.52,
+        booster_clf=FakeBooster(0.5),
+        booster_reg=FakeBooster(0.01),
+        calibration={"x_thresholds": [0.0, 0.5, 1.0], "y_thresholds": [0.0, 0.4, 1.0]},
+    )
+    prob, exp = ai_player._predict_scores(bundle, pd.DataFrame({"a": [1.0], "b": [2.0]}))
+    assert prob == 0.4  # 원본 0.5가 보정 breakpoints로 0.4가 된다
+    assert exp == 0.01
+    # 보정기가 없으면 항등이다.
+    bundle.calibration = None
+    prob2, _ = ai_player._predict_scores(bundle, pd.DataFrame({"a": [1.0], "b": [2.0]}))
+    assert prob2 == 0.5
+
+
+def test_detail_for_frame_returns_seg_days_and_streak(monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    monkeypatch.setattr(ai_player, "_load_benchmark", lambda: None)
+
+    class FakeBooster:
+        def __init__(self, value):
+            self.value = value
+
+        def predict(self, x):
+            return np.full(len(x), self.value)
+
+    rng = np.random.default_rng(0)
+    n = 320
+    closes = 100 * np.exp(np.cumsum(rng.normal(0.001, 0.01, n)))
+    frame = pd.DataFrame(
+        {
+            "symbol": "TEST",
+            "market": "US",
+            "date": pd.bdate_range("2023-01-01", periods=n).astype(str),
+            "open": closes,
+            "high": closes * 1.01,
+            "low": closes * 0.99,
+            "close": closes,
+            "adj_close": closes,
+            "volume": rng.integers(1_000_000, 5_000_000, n),
+        }
+    )
+    bundle = ai_player.AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=["ret_1d", "seg_days"],
+        buy_prob_threshold=0.52,
+        booster_clf=FakeBooster(0.9),
+        booster_reg=FakeBooster(0.05),
+    )
+    detail = ai_player.detail_for_frame(bundle, frame)
+    assert detail["prob"] == 0.9 and detail["exp_ret"] == 0.05
+    assert detail["weak_streak"] == 0
+    assert detail["seg_days"] is not None and detail["seg_days"] >= 1
+
+
 def test_model_unavailable_without_pickle(monkeypatch):
     ai_player.reset_cache_for_tests()
     monkeypatch.setenv("TIMING_MODEL_PATH", "Z:/nonexistent/timing_lgbm.pkl")
