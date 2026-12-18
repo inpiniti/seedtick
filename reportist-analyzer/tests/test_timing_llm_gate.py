@@ -46,10 +46,18 @@ def test_enabled_and_timeout_fall_back_to_settings(monkeypatch):
     assert game_llm_gate.timeout_seconds() == 7.5
 
 
-def test_default_timeout_covers_measured_gateway_latency():
+def test_default_timeout_covers_measured_gateway_latency(monkeypatch):
+    monkeypatch.delenv("TIMING_LLM_TIMEOUT_SECONDS", raising=False)
     # HF 게이트웨이 deep-judge 실측 성공 15~17초, 실패 중단 약 19초 (2026-12-18 측정).
-    assert game_llm_gate.DEFAULT_TIMEOUT_SECONDS == 25.0
-    assert Settings.model_fields["TIMING_LLM_TIMEOUT_SECONDS"].default == 25.0
+    # 기본·상한 60초로 프론트 aiStep 타임아웃(60초)과 정렬한다.
+    assert game_llm_gate.DEFAULT_TIMEOUT_SECONDS == 60.0
+    assert Settings.model_fields["TIMING_LLM_TIMEOUT_SECONDS"].default == 60.0
+    assert game_llm_gate.timeout_seconds() == 60.0
+
+
+def test_timeout_env_above_cap_is_clamped(monkeypatch):
+    monkeypatch.setenv("TIMING_LLM_TIMEOUT_SECONDS", "120")
+    assert game_llm_gate.timeout_seconds() == 60.0
 
 
 def test_process_env_takes_precedence_over_settings(monkeypatch):
