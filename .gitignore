@@ -59,3 +59,9 @@ docs/marketing/activity-log.md
 */.*_token_cache.json
 */.calendar_cache.json
 toss-broker/data/
+
+# Persistent Lab local state & caches
+persistent-lab/.state/
+persistent-lab/.pytest_cache/
+persistent-lab/.ruff_cache/
+persistent-lab/*.egg-info/

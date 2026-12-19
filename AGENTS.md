@@ -12,6 +12,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-ai-gateway/` | Bun, Elysia, TS, Biome | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `api-gateway/` | Bun, Elysia, TS, Biome + React Flow/shadcn 웹 (HF Space Docker, 잡 실행 서버) | `bun run typecheck && bun test && bun run build:web` (+ `npx biome check <changed-files>`) |
 | `reportist-analyzer/` | Python 3.11+, FastAPI, pytest, Ruff | `pytest -q` (+ `ruff check <changed-files>`) |
+| `persistent-lab/` | Python 3.11+, pytest, Ruff (reportist-ai-gateway 지속 연구 루프, 분석 전용) | `python -m pytest -q && ruff check .` |
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |
 | `reportist-video/` | Vite, React 19, TS | `npm run typecheck` |
