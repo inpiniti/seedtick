@@ -161,6 +161,8 @@ export interface SpeechVoiceCatalog {
   voiceType: 'enum' | 'string';
   voices: string[];
   responseFormats: string[];
+  /** 모델이 지원하는 timestamp_granularities. 게이트웨이 구버전이 필드를 안 주면 null(미확인). */
+  timestampGranularities: string[] | null;
   languages: string[];
 }
 
@@ -183,6 +185,7 @@ export async function fetchSpeechVoices(
       voice_type?: string;
       voices?: string[];
       response_formats?: string[];
+      timestamp_granularities?: string[];
       languages?: string[];
     };
     return {
@@ -190,6 +193,9 @@ export async function fetchSpeechVoices(
       voiceType: json.voice_type === 'enum' ? 'enum' : 'string',
       voices: Array.isArray(json.voices) ? json.voices.filter((v) => typeof v === 'string') : [],
       responseFormats: Array.isArray(json.response_formats) ? json.response_formats : [],
+      timestampGranularities: Array.isArray(json.timestamp_granularities)
+        ? json.timestamp_granularities.filter((v) => typeof v === 'string')
+        : null,
       languages: Array.isArray(json.languages) ? json.languages.filter((v) => typeof v === 'string') : [],
     };
   } catch {
@@ -301,41 +307,64 @@ export async function synthesizeSpeech({
   const modelId = model?.trim() || getStoredTtsModel();
   let effectiveVoice = voice?.trim() || getStoredTtsVoice();
   let responseFormat = 'mp3';
+  let wantWordTimestamps = true;
   try {
     const catalog = await fetchSpeechVoices(modelId, config, signal);
     if (catalog) {
+      // 카탈로그가 단어 타임스탬프 미지원을 명시하면 처음부터 요청하지 않는다 (게이트웨이 구버전의 null은 미확인으로 보고 일단 요청).
+      if (catalog.timestampGranularities !== null) {
+        wantWordTimestamps = catalog.timestampGranularities.includes('word');
+      }
       if (catalog.responseFormats.length > 0) {
         responseFormat = catalog.responseFormats.includes('mp3')
           ? 'mp3'
           : catalog.responseFormats[0];
       }
-      if (!effectiveVoice && catalog.voiceType === 'enum' && catalog.voices.length > 0) {
-        effectiveVoice = catalog.voices[0];
+      if (catalog.voiceType === 'enum' && catalog.voices.length > 0) {
+        // 저장된 음성이 이 모델에서 안 통하면(모델을 바꾼 뒤 남은 값) 첫 지원 음성으로 교체한다.
+        if (!effectiveVoice || !catalog.voices.includes(effectiveVoice)) {
+          effectiveVoice = catalog.voices[0];
+        }
       }
     }
   } catch {
     // 카탈로그 조회 실패 시 기존 기본값(mp3)으로 진행한다.
   }
 
-  const res = await fetch(`${config.baseUrl.replace(/\/+$/, '')}/v1/audio/speech`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...buildAuthHeaders(config),
-    },
-    body: JSON.stringify({
-      model: modelId,
-      input: trimmed,
-      ...(effectiveVoice ? { voice: effectiveVoice } : {}),
-      ...(language?.trim() ? { language: language.trim() } : {}),
-      ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
-      response_format: responseFormat,
-      // 단어 타임스탬프를 요청한다. 지원 모델은 JSON({audio: base64, media_type, words})을 돌려주고,
-      // 미지원 모델은 무시하고 오디오 바이트를 그대로 돌려준다.
-      timestamp_granularities: ['word'],
-    }),
-    signal,
+  const speechUrl = `${config.baseUrl.replace(/\/+$/, '')}/v1/audio/speech`;
+  const buildSpeechBody = (withTimestamps: boolean) => ({
+    model: modelId,
+    input: trimmed,
+    ...(effectiveVoice ? { voice: effectiveVoice } : {}),
+    ...(language?.trim() ? { language: language.trim() } : {}),
+    ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
+    response_format: responseFormat,
+    // 단어 타임스탬프를 요청한다. 지원 모델은 JSON({audio: base64, media_type, words})을 돌려주고,
+    // 미지원 모델은 무시하고 오디오 바이트를 그대로 돌려준다.
+    ...(withTimestamps ? { timestamp_granularities: ['word'] } : {}),
   });
+  const postSpeech = (withTimestamps: boolean) =>
+    fetch(speechUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...buildAuthHeaders(config),
+      },
+      body: JSON.stringify(buildSpeechBody(withTimestamps)),
+      signal,
+    });
+
+  let res = await postSpeech(wantWordTimestamps);
+  if (wantWordTimestamps && !res.ok && !signal?.aborted) {
+    // 일부 제공사/모델은 타임스탬프 요청을 거절하는데 게이트웨이는 "키 없음"으로 뭉뚱그린다.
+    // 타임스탬프 없이 한 번 더 시도해 (자막 비례 추정으로) 합성 자체는 살린다.
+    try {
+      const retryRes = await postSpeech(false);
+      if (retryRes.ok) res = retryRes;
+    } catch {
+      // 재시도 네트워크 오류 시 첫 응답의 오류 메시지를 그대로 노출한다.
+    }
+  }
 
   if (!res.ok) {
     let message = `음성 합성 실패 (HTTP ${res.status})`;
