@@ -1,7 +1,8 @@
 """타이밍 게임용 LLM 감사 게이트 (livepaper Phase 3 게이트의 게임판).
 
 퀀트(OLD31+R2G)가 매 틱 판정하되, BUY/SELL 후보가 나온 봉에서만 게이트웨이 LLM
-감사와 결정론 IR(FBPA 괴리·Credo·sign_agree)을 거쳐 최종 실행 여부를 정한다.
+감사와 타이밍 전용 결정론 IR(거부권 veto: LLM sell·FBPA 과열·최악 기대순익)을 거쳐
+최종 실행 여부를 정한다. livepaper처럼 LLM의 buy 확인을 요구하지 않는다.
 
 봉 주기(1~5초)에 맞춘 제약:
 - 감사 모델은 기본으로 게이트웨이 /v1/models를 하루 한 번 조회해 최고 성능 모델을 자동 선택한다
@@ -29,7 +30,11 @@ import time
 import httpx
 
 from app.config.settings import settings
-from app.domains.livepaper.llm_gate import GatewayAuditClient, audit_candidate, ir_decide
+from app.domains.livepaper.llm_gate import (
+    ROUNDTRIP_COST,
+    GatewayAuditClient,
+    audit_candidate,
+)
 from app.domains.timing import ai_player
 
 logger = logging.getLogger(__name__)
@@ -43,6 +48,10 @@ MAX_SAMPLES = 5
 SAMPLE_DEADLINE_RATIO = 0.7
 # 보유 중 퀀트가 WAIT이어도 선제 점검하는 약신호 연속 봉 수.
 PROACTIVE_WEAK_STREAK = 2
+# 타이밍 게임은 퀀트(OLD31+R2G)가 주도하고 LLM은 거부권만 갖는다 (livepaper의
+# "LLM buy 필수" 게이트를 쓰면 퀀트 매수의 대부분이 막혀 AI 플레이어가 논다).
+VETO_OVERHEAT_HYPE = 0.4
+VETO_MIN_EXPECTED_NET = -ROUNDTRIP_COST
 # /v1/models 조회 실패 시 쓰는 마지막 보루 (실측 동작 확인된 모델).
 FALLBACK_AUDIT_MODEL = "opencode/muse-ember-1.1-free"
 MODEL_CACHE_TTL_SECONDS = 24 * 60 * 60
@@ -273,6 +282,56 @@ def apply_proactive_verdict(action: str, verdict: str) -> str:
     return action
 
 
+def _direction_sign(direction: str) -> int:
+    return {"buy": 1, "sell": -1}.get(direction, 0)
+
+
+def timing_ir_decide(quant: dict, audit: dict | None, *, held: bool) -> dict:
+    """타이밍 게임용 결정론 IR (거부권 전용). 반환: {verdict, trace[]}.
+
+    livepaper `ir_decide`는 LLM buy 확인 + 최악 기대순익 > 비용 2배를 요구하지만,
+    타이밍 게임에서는 퀀트가 매수 후보를 냈을 때 LLM은 다음 사유로만 거부권을 쓴다:
+    - LLM 방향이 sell
+    - FBPA 과열 (delta_hype > 0.4)
+    - 최악 기대순익 <= -왕복비용
+    LLM hold/abstain·중립은 퀀트 매수를 허용한다. 보유 중 매도는 퀀트가 매도 후보를
+    냈을 때만 SELL_OK(펀더멘털 훼손 확인)나 HOLD(패닉 매도 차단)를 판정한다.
+    """
+    trace: list[str] = []
+    if audit is None or audit.get("abstain"):
+        trace.append("LLM 감사 기권/실패 → 퀀트 단독 판정 유지")
+        return {"verdict": "ABSTAIN", "trace": trace}
+
+    llm_dir = _direction_sign(str(audit.get("direction", "")))
+    gaps = audit.get("gaps") or {}
+    if held:
+        if llm_dir < 0 and float(audit.get("fact_score", 0.0)) < 0.4:
+            trace.append("보유 종목 펀더멘털 훼손 확인 (fact_score<0.4) → 매도 허용")
+            return {"verdict": "SELL_OK", "trace": trace}
+        if llm_dir < 0:
+            trace.append("LLM 매도 의견이나 팩트 훼손 미확인 → 패닉 매도 차단 (Credo)")
+            return {"verdict": "HOLD", "trace": trace}
+        trace.append("LLM 매도 의견 없음 → 매도 차단 (HOLD)")
+        return {"verdict": "HOLD", "trace": trace}
+
+    # 신규 진입 거부권 체인: 하나라도 걸리면 퀀트 BUY를 막는다.
+    if llm_dir < 0:
+        trace.append("LLM 매도 의견 → 신규 진입 거부 (veto)")
+        return {"verdict": "BUY_BLOCKED", "trace": trace}
+    delta_hype = float(gaps.get("delta_hype", 0.0))
+    if delta_hype > VETO_OVERHEAT_HYPE:
+        trace.append(f"FBPA 과열(delta_hype={delta_hype}) → 추격 차단 (veto)")
+        return {"verdict": "BUY_BLOCKED", "trace": trace}
+    min_expected_net = float(audit.get("min_expected_net", 0.0))
+    if min_expected_net <= VETO_MIN_EXPECTED_NET:
+        trace.append(
+            f"최악 기대순익({min_expected_net:.4f}) <= -왕복비용({-VETO_MIN_EXPECTED_NET:.4f}) → 진입 거부 (veto)"
+        )
+        return {"verdict": "BUY_BLOCKED", "trace": trace}
+    trace.append("LLM 거부권 없음 → 퀀트 진입 허용")
+    return {"verdict": "BUY_OK", "trace": trace}
+
+
 def _abstain(trace: list[str]) -> dict:
     return {"verdict": "ABSTAIN", "trace": trace, "direction": "abstain", "abstain": True}
 
@@ -287,6 +346,7 @@ async def audit_decision(
 ) -> dict:
     """결정 후보 1건에 대해 LLM 감사+IR을 실행한다. 절대 예외를 던지지 않는다.
 
+    `buy_threshold`는 호출부 호환용으로 남긴다 (거부권 전용 IR은 임계값 비교를 하지 않는다).
     반환: {"verdict", "trace", "direction", "abstain"}. 실패·타임아웃·기권은 ABSTAIN.
     """
     cached = _audit_cache.get(cache_key)
@@ -314,11 +374,9 @@ async def audit_decision(
             ),
             timeout=budget,
         )
-        ir = ir_decide(
+        ir = timing_ir_decide(
             quant,
             audit,
-            buy_threshold=buy_threshold,
-            earnings_in_days=None,
             held=held,
         )
         result = {

@@ -237,7 +237,7 @@ def ensure_available() -> AiModelBundle:
 
 PASS_AFTER_BARS = 5  # 판단 창: 5봉 안에 신호가 없으면 패스하고 다음 라운드로 넘어간다
 PASS_PROB_THRESHOLD = 0.45
-PASS_FORCE_AFTER_BARS = 5
+PASS_FORCE_AFTER_BARS = 10  # 약확률(<0.45)은 5봉에 패스, 그 이상 확률도 10봉이면 패스
 
 # 챌린지 검증에서 우세했던 정책 파라미터 (iterate_v3 sweep2/confirm2):
 # 기대수익 양수 게이트 + 구간 나이 3일 이상에서만 매수, 약신호 매도는 최소 보유 5봉 이후 3봉 연속일 때만.

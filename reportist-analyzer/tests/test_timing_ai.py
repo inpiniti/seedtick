@@ -15,10 +15,13 @@ def test_policy_buy_wait_sell():
     # 검증 규칙(확률 상위 20%)과 동일하게 확률만으로 매수한다. 기대값 음수여도 확률이 높으면 매수.
     assert ai_player.policy_action(0.6, -0.01, holding=False) == "BUY"
     assert ai_player.policy_action(0.4, 0.03, holding=False) == "WAIT"
-    # 판단 창(5봉) 안에 신호가 없으면 패스한다. 5봉째에도 확률이 임계값 이상이면 매수가 우선.
+    # 판단 창(5봉) 안에 신호가 없으면 패스한다. 5봉째에도 확률이 임계값(0.45) 이상이면 더 기다리고,
+    # 0.45 이상 확률은 10봉째에 강제 패스한다. 임계값 이상 확률이면 매수가 우선.
     assert ai_player.policy_action(0.4, 0.03, holding=False, elapsed_bars=4) == "WAIT"
     assert ai_player.policy_action(0.4, 0.03, holding=False, elapsed_bars=5) == "PASS"
-    assert ai_player.policy_action(0.47, 0.03, holding=False, elapsed_bars=5) == "PASS"
+    assert ai_player.policy_action(0.47, 0.03, holding=False, elapsed_bars=5) == "WAIT"
+    assert ai_player.policy_action(0.47, 0.03, holding=False, elapsed_bars=9) == "WAIT"
+    assert ai_player.policy_action(0.47, 0.03, holding=False, elapsed_bars=10) == "PASS"
     assert ai_player.policy_action(0.5, 0.03, holding=False, elapsed_bars=5) == "BUY"
     assert ai_player.policy_action(0.6, 0.03, holding=True, pnl_pct=2.0, held_bars=10) == "WAIT"
     assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0) == "SELL"
@@ -224,3 +227,53 @@ def test_ai_step_waits_when_model_weak(monkeypatch):
     assert resp.ai_action == "WAIT"
     assert resp.status == "playing"
     assert len(resp.new_bars) == 1  # 수동 모드: 봉 한 개 전진
+
+
+def _patch_weak_quant(monkeypatch, prob: float = 0.4):
+    bundle = ai_player.AiModelBundle(
+        classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.52
+    )
+    monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player,
+        "scores_detail_for_bars",
+        lambda bundle, bars, key: {
+            "prob": prob,
+            "exp_ret": 0.03,
+            "seg_days": 99.0,
+            "weak_streak": 0,
+        },
+    )
+
+
+def test_ai_step_manual_mid_round_toggle_starts_elapsed_at_ai_start(monkeypatch):
+    """AI를 중간에 켜면 판단 경과 봉은 decision_idx가 아니라 AI 시작 시점부터 센다."""
+    service = TimingService()
+    state = _state(service)
+    state.cursor = 251  # 사람이 이미 11봉 진행한 뒤 AI 토글
+    _patch_weak_quant(monkeypatch)
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert state.ai_start_idx == 251
+    assert state.cursor == 252
+    # 기존처럼 decision_idx 기준이면 elapsed=12라 즉시 PASS되던 상황
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "playing"
+    assert len(resp.new_bars) == 1
+
+
+def test_ai_step_auto_first_call_ignores_clock_drift_before_toggle(monkeypatch):
+    """자동 모드에서 AI 토글 전 흘러간 시계는 판단 창을 소진하지 않는다."""
+    service = TimingService()
+    state = _state(service)
+    now = time.monotonic()
+    state.mode = "auto"
+    state.is_manual = False
+    state.speed_ms = 1000
+    state.created_at = now - 50.0  # decision_idx=240에서 50봉 흘러 allowed=290
+    state.cursor = 240
+    _patch_weak_quant(monkeypatch)
+    resp = asyncio.run(service.ai_step("ai-test-round", now=now))
+    assert state.cursor == 290
+    assert state.ai_start_idx == 289
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "playing"

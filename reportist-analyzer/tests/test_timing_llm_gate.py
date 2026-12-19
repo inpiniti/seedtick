@@ -32,6 +32,52 @@ def _reset_gate_cache(monkeypatch):
     game_llm_gate.reset_cache_for_tests()
 
 
+def test_timing_ir_is_veto_only_for_quant_buy():
+    # LLM hold/중립은 퀀트 매수를 허용한다 (livepaper처럼 buy 확인을 요구하지 않음).
+    hold_audit = {"direction": "hold", "fact_score": 0.5, "belief_score": 0.4, "min_expected_net": 0.0}
+    ir = game_llm_gate.timing_ir_decide({"prob": 0.6, "exp_ret": 0.03}, hold_audit, held=False)
+    assert ir["verdict"] == "BUY_OK"
+    neutral = {"direction": "abstain", "abstain": False, "min_expected_net": 0.0}
+    assert game_llm_gate.timing_ir_decide({}, neutral, held=False)["verdict"] == "BUY_OK"
+    # LLM sell·FBPA 과열·최악 기대순익 <= -왕복비용은 거부권으로 차단한다.
+    sell_audit = {**hold_audit, "direction": "sell"}
+    assert game_llm_gate.timing_ir_decide({}, sell_audit, held=False)["verdict"] == "BUY_BLOCKED"
+    hot_audit = {
+        "direction": "buy",
+        "fact_score": 0.2,
+        "belief_score": 0.8,
+        "gaps": {"delta_hype": 0.6},  # > 0.4
+        "min_expected_net": 0.05,
+    }
+    assert game_llm_gate.timing_ir_decide({}, hot_audit, held=False)["verdict"] == "BUY_BLOCKED"
+    cost_audit = {"direction": "buy", "min_expected_net": -0.02}
+    assert game_llm_gate.timing_ir_decide({}, cost_audit, held=False)["verdict"] == "BUY_BLOCKED"
+    # 기권은 퀀트 단독(ABSTAIN) 유지.
+    assert game_llm_gate.timing_ir_decide({}, {"abstain": True}, held=False)["verdict"] == "ABSTAIN"
+    # 보유 중 매도 판정: 팩트 훼손(<0.4) 확인 시에만 SELL_OK, 아니면 HOLD.
+    panic = {"direction": "sell", "fact_score": 0.2}
+    assert game_llm_gate.timing_ir_decide({}, panic, held=True)["verdict"] == "SELL_OK"
+    assert game_llm_gate.timing_ir_decide({}, {**panic, "fact_score": 0.6}, held=True)["verdict"] == "HOLD"
+    assert game_llm_gate.timing_ir_decide({}, hold_audit, held=True)["verdict"] == "HOLD"
+
+
+async def test_audit_decision_llm_hold_allows_quant_buy(monkeypatch):
+    hold_card = {**_CARD, "direction": "hold"}
+    captured: dict = {}
+    monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", _fake_client_class(captured, hold_card))
+    monkeypatch.setenv("TIMING_LLM_K", "1")
+    result = await game_llm_gate.audit_decision(
+        quant={"prob": 0.7, "exp_ret": 0.03, "rs_20d_pct": 5.0},
+        held=False,
+        pnl_pct=None,
+        buy_threshold=0.4755,
+        cache_key="hold-allow-1",
+    )
+    assert result["verdict"] == "BUY_OK"
+    assert result["direction"] == "hold"
+    assert captured["calls"] == 1
+
+
 def test_apply_verdict_mapping():
     assert game_llm_gate.apply_verdict("BUY", "BUY_BLOCKED") == "WAIT"
     assert game_llm_gate.apply_verdict("BUY", "BUY_OK") == "BUY"
@@ -271,7 +317,7 @@ async def test_audit_decision_k3_uses_worst_expected_net(monkeypatch):
     cards = iter(
         [
             {**_CARD, "min_expected_net": 0.05},
-            {**_CARD, "min_expected_net": 0.02},
+            {**_CARD, "min_expected_net": -0.02},
             {**_CARD, "min_expected_net": 0.06},
         ]
     )
@@ -292,9 +338,9 @@ async def test_audit_decision_k3_uses_worst_expected_net(monkeypatch):
         quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="k3-1"
     )
     assert calls["n"] == 3
-    # 최악 샘플 0.02는 비용 2배(0.021)를 넘지 못해 히스테리시스에서 차단된다
+    # 최악 샘플 -0.02는 -왕복비용(-0.0105) 이하라 거부권(veto)에서 차단된다
     assert result["verdict"] == "BUY_BLOCKED"
-    assert any("히스테리시스" in line for line in result["trace"])
+    assert any("기대순익" in line and "veto" in line for line in result["trace"])
 
 
 async def test_audit_candidate_deadline_skips_extra_samples(monkeypatch):

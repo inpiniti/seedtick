@@ -219,6 +219,8 @@ class RoundState:
     cursor: int
     end_idx: int
     created_at: float
+    # AI 플레이어가 판단을 시작한 기준 봉. 재개/중간 토글 시 판단 창을 새로 센다.
+    ai_start_idx: int | None = None
     capital_krw: int = CAPITAL_KRW
     status: Literal["playing", "long", "revealed"] = "playing"
     entry_idx: int | None = None
@@ -1622,6 +1624,10 @@ class TimingService:
         bundle = ai_player.ensure_available()
 
         current_now = now if now is not None else time.monotonic()
+        first_ai_step = state.ai_start_idx is None
+        if first_ai_step:
+            # AI를 켜기 전 사람이 이미 여러 봉을 넘겼어도 판단 창은 AI 시작 시점부터 센다.
+            state.ai_start_idx = state.cursor
         catchup: list[TimingBar] = []
         if state.is_manual:
             start = state.cursor + 1
@@ -1635,6 +1641,9 @@ class TimingService:
             self._close_if_finished(state, start)
         else:
             allowed = self._allowed_idx(state, current_now)
+            if first_ai_step and allowed - 1 > state.ai_start_idx:
+                # 자동 모드에서 AI 토글 전 흘러간 시계가 판단 창을 소진하지 않게 현재 봉부터 센다.
+                state.ai_start_idx = allowed - 1
             start = state.cursor + 1
             catchup = mask_bars(state.bars[start : allowed + 1], start, state.decision_idx)
             state.cursor = allowed
@@ -1657,13 +1666,14 @@ class TimingService:
         cache_key = f"{round_id}:{state.cursor}:{state.entry_idx}"
         detail = await asyncio.to_thread(ai_player.scores_detail_for_bars, bundle, visible, cache_key)
         prob, exp_ret = float(detail["prob"]), float(detail["exp_ret"])
+        elapsed_bars = max(0, state.cursor - (state.ai_start_idx if state.ai_start_idx is not None else state.decision_idx))
         action = ai_player.policy_action(
             prob,
             exp_ret,
             holding=holding,
             pnl_pct=pnl_pct,
             held_bars=held_bars,
-            elapsed_bars=state.cursor - state.decision_idx,
+            elapsed_bars=elapsed_bars,
             buy_prob_threshold=bundle.buy_prob_threshold,
             seg_days=detail.get("seg_days"),
             weak_streak=int(detail.get("weak_streak", 0)),
@@ -1682,7 +1692,7 @@ class TimingService:
                 holding=holding,
                 entry_price=float(state.entry_price or 0.0),
                 held_bars=held_bars,
-                elapsed_bars=state.cursor - state.decision_idx,
+                elapsed_bars=elapsed_bars,
                 cache_key=cache_key,
             )
         # LLM 감사 게이트(TIMING_LLM_GATE=1): BUY/SELL 후보에서 감사+IR을 거쳐 실행을 정한다.
