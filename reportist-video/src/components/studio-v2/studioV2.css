@@ -25,9 +25,10 @@
   --sv2-radius: 10px;
   --sv2-radius-sm: 9px;
   --sv2-topbar-h: 54px;
-  /* 룰러(24px) + 영상·음악 2개 트랙(각 40px) + 간격/여백 + 가로 스크롤바 예약 여백(12px).
+  /* 룰러(24px) + 영상·자막·보이스·음악 4개 트랙(각 40px) + 간격/여백 + 가로 스크롤바 예약 여백(12px).
+     패널 높이가 고정이라 트랙이 늘면 아래 행이 잘리므로 행 수에 맞춰 함께 늘려야 한다.
      미리보기 max-height도 이 값을 참조한다. */
-  --sv2-timeline-h: 165px;
+  --sv2-timeline-h: 255px;
   --sv2-dock-w: 264px;
   --sv2-inspector-w: 360px;
 
