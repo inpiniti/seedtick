@@ -1685,22 +1685,35 @@ class TimingService:
                 elapsed_bars=state.cursor - state.decision_idx,
                 cache_key=cache_key,
             )
-        # LLM 감사 게이트(TIMING_LLM_GATE=1): BUY/SELL 후보에서만 감사+IR을 거쳐 실행을 정한다.
+        # LLM 감사 게이트(TIMING_LLM_GATE=1): BUY/SELL 후보에서 감사+IR을 거쳐 실행을 정한다.
         # 하드 매도(손절·익절·만료)는 게이트를 거치지 않고, 감사 실패·타임아웃은 퀀트 단독 유지.
+        # 보유 중이고 퀀트가 아직 WAIT이지만 약신호가 연속이면 선제 점검해 SELL_OK일 때만 매도.
         # 차단된 BUY를 WAIT로 내리면 다음 봉에 신호가 잔존하는 한 재평가되며 (buy_ok 우선),
         # 신호가 사라지면 기존 결정 창 규칙대로 PASS된다.
         llm_info: dict | None = None
-        if action in ("BUY", "SELL") and game_llm_gate.enabled():
+        weak_streak = int(detail.get("weak_streak", 0))
+        if game_llm_gate.enabled():
             hard_sell = action == "SELL" and game_llm_gate.is_hard_sell(pnl_pct, held_bars)
-            if not hard_sell:
+            proactive = action == "WAIT" and game_llm_gate.proactive_sell_due(
+                holding=holding,
+                weak_streak=weak_streak,
+                held_bars=held_bars,
+                pnl_pct=pnl_pct,
+            )
+            if (action in ("BUY", "SELL") and not hard_sell) or proactive:
                 rs_20d = detail.get("rs_20d")
                 quant = {
                     "prob": prob,
                     "exp_ret": exp_ret,
                     "seg_days": detail.get("seg_days"),
+                    "seg_cum_pct": detail.get("seg_cum_pct"),
                     "ret_20d": detail.get("ret_20d"),
                     "rs_20d": rs_20d,
                     "rs_20d_pct": (float(rs_20d) * 100.0) if rs_20d is not None else None,
+                    "vol_60d": detail.get("vol_60d"),
+                    "weak_streak": weak_streak,
+                    "held_bars": held_bars,
+                    "segments": ai_player.segment_sequence_for_bars(visible),
                 }
                 llm_info = await game_llm_gate.audit_decision(
                     quant=quant,
@@ -1709,7 +1722,11 @@ class TimingService:
                     buy_threshold=bundle.buy_prob_threshold,
                     cache_key=cache_key,
                 )
-                action = game_llm_gate.apply_verdict(action, str(llm_info.get("verdict", "ABSTAIN")), hard_sell=hard_sell)
+                verdict = str(llm_info.get("verdict", "ABSTAIN"))
+                if proactive:
+                    action = game_llm_gate.apply_proactive_verdict(action, verdict)
+                else:
+                    action = game_llm_gate.apply_verdict(action, verdict, hard_sell=hard_sell)
         if action in ("BUY", "SELL", "PASS"):
             resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
             return self._attach_ai(resp, action, prob, exp_ret, llm_info)

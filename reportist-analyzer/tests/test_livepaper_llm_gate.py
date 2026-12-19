@@ -75,6 +75,57 @@ def test_parse_decision_card_rejects_bad_direction():
         llm_gate.parse_decision_card('{"direction": "moon"}')
 
 
+def test_format_segment_sequence_marks_last_as_ongoing():
+    segments = [
+        {"direction": -1, "days": 3, "cum_pct": -4.4},
+        {"direction": 1, "days": 2, "cum_pct": 2.1},
+        {"direction": 1, "days": 6, "cum_pct": 15.0},
+    ]
+    text = llm_gate.format_segment_sequence(segments)
+    assert text == "하락구간 (3일, -4.40%), 상승구간 (2일, +2.10%), 상승 진행중 (6일, +15.00%)"
+    assert llm_gate.format_segment_sequence([]) == "정보 없음"
+    assert llm_gate.format_segment_sequence(None) == "정보 없음"
+    assert "보합 진행중 (2일, 0.00%)" in llm_gate.format_segment_sequence(
+        [{"direction": 0, "days": 2, "cum_pct": 0.0}]
+    )
+
+
+def test_build_audit_prompt_includes_segment_sequence_and_risk_fields():
+    quant = {
+        "prob": 0.62,
+        "exp_ret": 0.03,
+        "seg_days": 4.0,
+        "seg_cum_pct": 6.5,
+        "ret_20d": 0.1,
+        "rs_20d": 0.02,
+        "vol_60d": 0.025,
+        "weak_streak": 2,
+        "held_bars": 7,
+        "segments": [
+            {"direction": -1, "days": 3, "cum_pct": -4.4},
+            {"direction": 1, "days": 4, "cum_pct": 6.5},
+        ],
+    }
+    messages = llm_gate.build_audit_prompt(
+        "비공개 종목", quant, held=True, pnl_pct=-1.5, earnings_in_days=None
+    )
+    prompt = "\n".join(str(m["content"]) for m in messages)
+    assert "하락구간 (3일, -4.40%), 상승 진행중 (4일, +6.50%)" in prompt
+    assert "현재 구간 누적=+6.50%" in prompt
+    assert "20일 수익=+10.00%" in prompt
+    assert "시장대비 20일 초과=+2.00%" in prompt
+    assert "60일 일간변동성(1σ)=+2.50%" in prompt
+    assert "약신호 연속=2봉" in prompt
+    assert "보유=7봉" in prompt
+    # 값이 없으면 지어내지 않고 '정보 없음'으로 둔다
+    missing = "\n".join(
+        str(m["content"])
+        for m in llm_gate.build_audit_prompt("비공개 종목", {"prob": 0.6}, held=False, pnl_pct=None, earnings_in_days=None)
+    )
+    assert "가격 구간 시퀀스 (오래된 구간 → 현재 진행 중): 정보 없음" in missing
+    assert "60일 일간변동성(1σ)=정보 없음" in missing
+
+
 @pytest.mark.asyncio
 async def test_audit_candidate_majority_and_min():
     client = FakeClient(

@@ -475,6 +475,32 @@ def _detail_from_feat(bundle: AiModelBundle, feat) -> dict:
     return detail
 
 
+def segment_sequence_for_bars(bars: list, limit: int = 5) -> list[dict]:
+    """보이는 봉 종가에서 최근 부호-런 구간 시퀀스를 뽑는다 (마지막은 진행 중 구간).
+
+    반환: [{"direction": +1/-1/0, "days": int, "cum_pct": float}, ...] 최대 limit개.
+    LLM 감사 프롬프트의 '가격 구간 시퀀스' 입력에 쓴다.
+    """
+    closes = [float(bar.close) for bar in bars if getattr(bar, "close", None) is not None]
+    closes = [c for c in closes if c > 0]
+    if len(closes) < 2:
+        return []
+    if str(_FEATURES_DIR) not in sys.path:
+        sys.path.insert(0, str(_FEATURES_DIR))
+    import segments as _segments
+
+    runs = _segments.sign_runs(closes)
+    tail = runs[-max(1, int(limit)) :]
+    return [
+        {
+            "direction": int(run.direction),
+            "days": int(run.days),
+            "cum_pct": round(float(run.cum_return_pct), 2),
+        }
+        for run in tail
+    ]
+
+
 def build_frame_features(frame):
     """일봉 DataFrame에서 피처 DataFrame을 만든다 (livepaper 배치 스코어링 공용)."""
     return _import_build_features()(frame, benchmark=_load_benchmark())

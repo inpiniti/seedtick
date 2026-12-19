@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     # 타이밍 게임 LLM 감사 게이트 (기본 OFF, .env/.env.local 또는 프로세스 env로 설정)
     TIMING_LLM_GATE: str = ""
     TIMING_LLM_TIMEOUT_SECONDS: float = 60.0
+    # 감사 1건당 LLM 샘플 수 (다수결 + 최악 기대순익 히스테리시스). 1이면 단일 샘플.
+    TIMING_LLM_K: int = 3
     # 감사 모델 (빈 값이면 기본: 게이트웨이 /v1/models를 하루 한 번 조회해 최고 성능 모델 자동 선택,
     # 조회 실패 시 마지막 선택/폴백 모델 유지). 값을 넣으면 그 모델로 고정한다.
     TIMING_LLM_MODEL: str = ""

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 
 import httpx
 
@@ -104,6 +105,44 @@ def parse_decision_card(text: str) -> dict:
     }
 
 
+def _fmt_pct(value: object, *, ratio: bool) -> str:
+    """값을 부호 포함 퍼센트 문자열로 바꾼다. ratio=True면 소수 비율(0.1)을 10%로 환산한다."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "정보 없음"
+    if number != number:  # NaN
+        return "정보 없음"
+    if ratio:
+        number *= 100.0
+    return f"{number:+.2f}%"
+
+
+def format_segment_sequence(segments: list[dict] | None) -> str:
+    """부호-런 구간 시퀀스를 한 줄로 만든다. 마지막 구간은 진행 중으로 표시한다."""
+    if not segments:
+        return "정보 없음"
+    parts: list[str] = []
+    last = len(segments) - 1
+    for index, segment in enumerate(segments):
+        try:
+            direction = int(segment.get("direction", 0) or 0)
+            days = int(segment.get("days", 0) or 0)
+            cum = float(segment.get("cum_pct", 0.0) or 0.0)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if direction > 0:
+            word = "상승"
+        elif direction < 0:
+            word = "하락"
+        else:
+            word = "보합"
+        label = f"{word} 진행중" if index == last else f"{word}구간"
+        sign = "+" if cum > 0 else ""
+        parts.append(f"{label} ({days}일, {sign}{cum:.2f}%)")
+    return ", ".join(parts) if parts else "정보 없음"
+
+
 def build_audit_prompt(
     symbol: str,
     quant: dict,
@@ -124,10 +163,14 @@ def build_audit_prompt(
         if earnings_in_days is not None
         else "다음 실적 발표일 정보 없음"
     )
+    weak_streak = quant.get("weak_streak")
+    held_bars = quant.get("held_bars")
     system = (
         "너는 퀀트 모델이 뽑은 후보를 감사하는 최종 PM이다. 새로운 종목을 추천하지 마라. "
         "아래 정량 지표와 가격·실적 맥락만으로 팩트 강도(fact_score)와 시장 신념 강도(belief_score)를 -1~1로 평가하고, "
-        "반증 증거를 먼저 탐색한 뒤 direction을 정하라. 출력은 JSON 하나만."
+        "반증 증거를 먼저 탐색한 뒤 direction을 정하라. "
+        "가격 구간 시퀀스의 마지막 구간은 아직 진행 중이며, 연장되거나 반전될 수 있다. "
+        "출력은 JSON 하나만."
     )
     user = "\n".join(
         [
@@ -135,8 +178,15 @@ def build_audit_prompt(
             f"실적 스케줄: {earnings_line}",
             "퀀트 앵커 (LightGBM): "
             f"20일 플러스 확률={quant.get('prob')}, 기대 순수익={quant.get('exp_ret')}, "
-            f"구간 나이={quant.get('seg_days')}일, 20일 수익={quant.get('ret_20d')}, "
-            f"시장대비 20일 초과={quant.get('rs_20d')}",
+            f"현재 구간 나이={quant.get('seg_days')}일, "
+            f"현재 구간 누적={_fmt_pct(quant.get('seg_cum_pct'), ratio=False)}, "
+            f"20일 수익={_fmt_pct(quant.get('ret_20d'), ratio=True)}, "
+            f"시장대비 20일 초과={_fmt_pct(quant.get('rs_20d'), ratio=True)}, "
+            f"60일 일간변동성(1σ)={_fmt_pct(quant.get('vol_60d'), ratio=True)}, "
+            f"약신호 연속={int(weak_streak) if weak_streak is not None else 0}봉, "
+            f"보유={int(held_bars) if held_bars is not None else 0}봉",
+            "가격 구간 시퀀스 (오래된 구간 → 현재 진행 중): "
+            + format_segment_sequence(quant.get("segments")),
             "",
             "Credo 원칙:",
             credo_lines,
@@ -264,13 +314,20 @@ async def audit_candidate(
     earnings_in_days: float | None = None,
     k: int = 3,
     temperature: float = 0.7,
+    deadline: float | None = None,
 ) -> dict:
-    """K회 샘플링 감사: 다수결 방향 + 최악치(min) 기대순익 + FBPA 괴리를 묶는다."""
+    """K회 샘플링 감사: 다수결 방향 + 최악치(min) 기대순익 + FBPA 괴리를 묶는다.
+
+    deadline(time.monotonic 기준)이 주어지면 첫 샘플 이후 남은 예산이 없을 때 추가
+    샘플링을 건너뛰고 이미 받은 카드로 판정한다 (최소 1회는 항상 시도).
+    """
     messages = build_audit_prompt(
         symbol, quant, held=held, pnl_pct=pnl_pct, earnings_in_days=earnings_in_days
     )
     cards: list[dict] = []
-    for _ in range(max(1, k)):
+    for index in range(max(1, k)):
+        if index > 0 and deadline is not None and time.monotonic() >= deadline:
+            break
         try:
             cards.append(await client.chat_json(messages, temperature=temperature))
         except Exception:

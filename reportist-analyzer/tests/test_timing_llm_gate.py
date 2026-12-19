@@ -1,9 +1,10 @@
 """타이밍 게임 LLM 감사 게이트(ai-step 연동) 테스트.
 
-- apply_verdict/is_hard_sell 순수 매핑
-- 익명 프롬프트(실제 심볼·날짜 없음) + k=1 감사 후 IR 판정
+- apply_verdict/is_hard_sell/선제 점검 순수 매핑
+- 익명 프롬프트(실제 심볼·날짜 없음) + 구간 시퀀스 + K회 샘플 감사 후 IR 판정
 - 타임아웃 시 ABSTAIN 폴백으로 ai-step이 막히지 않음
-- ai_step 통합: BUY 차단→WAIT, BUY 허용→실행, 하드 매도는 게이트 미적용, 패닉 매도 차단
+- ai_step 통합: BUY 차단→WAIT, BUY 허용→실행, 하드 매도는 게이트 미적용, 패닉 매도 차단,
+  보유 약신호 선제 점검(SELL_OK만 매도)
 """
 from __future__ import annotations
 
@@ -63,6 +64,63 @@ def test_default_timeout_covers_measured_gateway_latency(monkeypatch):
 def test_timeout_env_above_cap_is_clamped(monkeypatch):
     monkeypatch.setenv("TIMING_LLM_TIMEOUT_SECONDS", "120")
     assert game_llm_gate.timeout_seconds() == 60.0
+
+
+def test_audit_samples_defaults_to_three_and_clamps(monkeypatch):
+    monkeypatch.delenv("TIMING_LLM_K", raising=False)
+    assert Settings.model_fields["TIMING_LLM_K"].default == 3
+    assert game_llm_gate.audit_samples() == 3
+    monkeypatch.setenv("TIMING_LLM_K", "1")
+    assert game_llm_gate.audit_samples() == 1
+    monkeypatch.setenv("TIMING_LLM_K", "99")
+    assert game_llm_gate.audit_samples() == game_llm_gate.MAX_SAMPLES
+    monkeypatch.setenv("TIMING_LLM_K", "abc")
+    assert game_llm_gate.audit_samples() == 3
+    monkeypatch.setenv("TIMING_LLM_K", "")
+    assert game_llm_gate.audit_samples() == 3
+
+
+def test_proactive_sell_due_only_for_held_weak_streak():
+    # 최소 보유 5봉을 넘기고 약신호가 2봉 연속이면 선제 점검 대상
+    assert game_llm_gate.proactive_sell_due(holding=True, weak_streak=2, held_bars=5, pnl_pct=1.0)
+    assert game_llm_gate.proactive_sell_due(holding=True, weak_streak=3, held_bars=6, pnl_pct=-1.0)
+    # 미보유·약신호 부족·최소 보유 전·하드 매도(손절/익절/만료)는 제외
+    assert not game_llm_gate.proactive_sell_due(holding=False, weak_streak=2, held_bars=9, pnl_pct=None)
+    assert not game_llm_gate.proactive_sell_due(holding=True, weak_streak=1, held_bars=9, pnl_pct=0.0)
+    assert not game_llm_gate.proactive_sell_due(holding=True, weak_streak=2, held_bars=4, pnl_pct=0.0)
+    assert not game_llm_gate.proactive_sell_due(holding=True, weak_streak=2, held_bars=9, pnl_pct=-8.0)
+    assert not game_llm_gate.proactive_sell_due(holding=True, weak_streak=2, held_bars=9, pnl_pct=25.0)
+    assert not game_llm_gate.proactive_sell_due(
+        holding=True, weak_streak=2, held_bars=ai_player.MAX_HOLD_BARS, pnl_pct=0.0
+    )
+
+
+def test_apply_proactive_verdict_only_sell_ok_escalates():
+    assert game_llm_gate.apply_proactive_verdict("WAIT", "SELL_OK") == "SELL"
+    assert game_llm_gate.apply_proactive_verdict("WAIT", "HOLD") == "WAIT"
+    assert game_llm_gate.apply_proactive_verdict("WAIT", "ABSTAIN") == "WAIT"
+    assert game_llm_gate.apply_proactive_verdict("WAIT", "BUY_BLOCKED") == "WAIT"
+
+
+def test_segment_sequence_for_bars_marks_ongoing_last_segment():
+    closes = [100.0, 101.0, 102.0, 103.0, 102.0, 101.0, 100.0]
+    bars = [
+        TimingBar(
+            time=1_700_000_000 + i * 86400,
+            label=f"2024-01-{i + 1:02d}",
+            open=c,
+            high=c,
+            low=c,
+            close=c,
+            volume=1000,
+        )
+        for i, c in enumerate(closes)
+    ]
+    seq = ai_player.segment_sequence_for_bars(bars, limit=5)
+    assert [(s["direction"], s["days"]) for s in seq] == [(1, 3), (-1, 3)]
+    assert seq[-1]["cum_pct"] == pytest.approx((100.0 / 103.0 - 1.0) * 100.0, abs=0.01)
+    assert len(ai_player.segment_sequence_for_bars(bars, limit=1)) == 1
+    assert ai_player.segment_sequence_for_bars(bars[:1]) == []
 
 
 def test_pinned_model_env_and_settings(monkeypatch):
@@ -176,6 +234,7 @@ def _fake_client_class(captured: dict, card: dict | None = None, delay: float = 
 
         async def chat_json(self, messages, temperature=0.2):
             captured["messages"] = messages
+            captured["calls"] = captured.get("calls", 0) + 1
             if delay:
                 await asyncio.sleep(delay)
             return dict(card or _CARD)
@@ -187,6 +246,7 @@ async def test_audit_prompt_is_anonymized_and_entry_allowed(monkeypatch):
     captured: dict = {}
     monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", _fake_client_class(captured))
     monkeypatch.setenv("TIMING_LLM_TIMEOUT_SECONDS", "2")
+    monkeypatch.delenv("TIMING_LLM_K", raising=False)
     quant = {
         "prob": 0.9,
         "exp_ret": 0.05,
@@ -201,9 +261,62 @@ async def test_audit_prompt_is_anonymized_and_entry_allowed(monkeypatch):
     assert result["verdict"] == "BUY_OK"
     assert captured["timeout"] == 2.0
     assert captured["model"] == "opencode/muse-ember-1.1-free"
+    assert captured["calls"] == 3  # 기본 K=3 샘플링
     prompt = "\n".join(str(m.get("content", "")) for m in captured["messages"])
     assert "비공개 종목" in prompt
     assert "TEST" not in prompt  # 실제 심볼·날짜가 새지 않는다
+
+
+async def test_audit_decision_k3_uses_worst_expected_net(monkeypatch):
+    cards = iter(
+        [
+            {**_CARD, "min_expected_net": 0.05},
+            {**_CARD, "min_expected_net": 0.02},
+            {**_CARD, "min_expected_net": 0.06},
+        ]
+    )
+    calls = {"n": 0}
+
+    class MultiClient:
+        def __init__(self, timeout=None, model=None):
+            pass
+
+        async def chat_json(self, messages, temperature=0.2):
+            calls["n"] += 1
+            return dict(next(cards))
+
+    monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", MultiClient)
+    monkeypatch.setenv("TIMING_LLM_K", "3")
+    quant = {"prob": 0.9, "exp_ret": 0.05, "rs_20d_pct": 5.0}
+    result = await game_llm_gate.audit_decision(
+        quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="k3-1"
+    )
+    assert calls["n"] == 3
+    # 최악 샘플 0.02는 비용 2배(0.021)를 넘지 못해 히스테리시스에서 차단된다
+    assert result["verdict"] == "BUY_BLOCKED"
+    assert any("히스테리시스" in line for line in result["trace"])
+
+
+async def test_audit_candidate_deadline_skips_extra_samples(monkeypatch):
+    from app.domains.livepaper import llm_gate as livepaper_llm_gate
+
+    calls = {"n": 0}
+
+    class SlowishClient:
+        async def chat_json(self, messages, temperature=0.2):
+            calls["n"] += 1
+            return dict(_CARD)
+
+    audit = await livepaper_llm_gate.audit_candidate(
+        SlowishClient(),
+        "비공개 종목",
+        {"prob": 0.9, "exp_ret": 0.05, "rs_20d_pct": 5.0},
+        held=False,
+        k=3,
+        deadline=time.monotonic() - 1.0,
+    )
+    assert calls["n"] == 1  # 첫 샘플 후 예산 소진 → 추가 샘플 생략
+    assert not audit["abstain"]
 
 
 async def test_audit_timeout_falls_back_to_abstain(monkeypatch):
@@ -237,6 +350,7 @@ async def test_concurrent_audits_same_round_are_serialized(monkeypatch):
             return dict(_CARD)
 
     monkeypatch.setattr(game_llm_gate, "GatewayAuditClient", SlowClient)
+    monkeypatch.delenv("TIMING_LLM_K", raising=False)
     quant = {"prob": 0.9, "exp_ret": 0.05, "rs_20d_pct": 5.0}
     first, second = await asyncio.gather(
         game_llm_gate.audit_decision(
@@ -246,11 +360,12 @@ async def test_concurrent_audits_same_round_are_serialized(monkeypatch):
             quant=quant, held=False, pnl_pct=None, buy_threshold=0.52, cache_key="round-1:11:None"
         ),
     )
-    assert calls["n"] == 1
+    assert calls["n"] == game_llm_gate.audit_samples()  # 한 감사(K=3)만 게이트웨이를 호출한다
     assert {first["verdict"], second["verdict"]} == {"BUY_OK", "ABSTAIN"}
 
 
 async def test_failed_audit_is_not_cached_and_retries_next_poll(monkeypatch):
+    monkeypatch.setenv("TIMING_LLM_K", "1")
     calls = {"n": 0}
 
     class FlakyClient:
@@ -403,3 +518,64 @@ def test_ai_step_llm_gate_skips_hard_sell(monkeypatch):
     assert calls.get("n", 0) == 0  # 하드 매도는 감사 자체를 하지 않는다
     assert resp.ai_action == "SELL"
     assert resp.ai_llm_verdict is None
+
+
+def test_ai_step_proactive_audit_sells_on_sell_ok(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 234  # 커서 241 기준 보유 7봉 (최소 보유 5봉 이상)
+    state.entry_price = state.bars[241].close / 1.05  # 손익 +5% (하드 매도 아님)
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.30, "exp_ret": -0.05, "seg_days": 5.0, "weak_streak": 2},
+        {"verdict": "SELL_OK", "trace": ["보유 종목 펀더멘털 훼손"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls["n"] == 1
+    assert calls["quant"]["weak_streak"] == 2
+    assert calls["quant"]["held_bars"] == 7
+    assert calls["quant"]["segments"]  # 구간 시퀀스가 게이트로 전달된다
+    assert resp.ai_action == "SELL"
+    assert resp.ai_llm_verdict == "SELL_OK"
+
+
+def test_ai_step_proactive_audit_keeps_wait_on_hold(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 234
+    state.entry_price = state.bars[241].close / 1.05
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.30, "exp_ret": -0.05, "seg_days": 5.0, "weak_streak": 2},
+        {"verdict": "HOLD", "trace": ["패닉 매도 차단"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls["n"] == 1
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "long"
+    assert resp.ai_llm_verdict == "HOLD"
+
+
+def test_ai_step_proactive_audit_respects_min_hold(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 238  # 커서 241 기준 보유 3봉 (< 최소 보유 5봉)
+    state.entry_price = state.bars[241].close
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.30, "exp_ret": -0.05, "seg_days": 5.0, "weak_streak": 2},
+        {"verdict": "SELL_OK", "trace": ["보유 종목 훼손"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls.get("n", 0) == 0
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "long"

@@ -6,13 +6,14 @@
 봉 주기(1~5초)에 맞춘 제약:
 - 감사 모델은 기본으로 게이트웨이 /v1/models를 하루 한 번 조회해 최고 성능 모델을 자동 선택한다
   (TIMING_LLM_MODEL을 넣으면 그 모델로 고정, 조회 실패 시 마지막 선택/폴백 모델 유지).
-- 감사 호출은 결정 후보에서만 1회(k=1), 타임아웃 TIMING_LLM_TIMEOUT_SECONDS(기본 60초, 상한 60초).
-  실측(HF 게이트웨이 deep-judge) 성공 응답이 15~17초, 실패 시 게이트웨이 중단이 약 19초라
-  4초로는 전부 기권됐다. 후보 봉에서만 호출하므로 자동 모드의 짧은 지연은 감수한다.
+- 감사 호출은 결정 후보에서만 K회 샘플링(기본 K=3, TIMING_LLM_K로 조정), 타임아웃
+  TIMING_LLM_TIMEOUT_SECONDS(기본 60초, 상한 60초). 남은 예산이 부족하면 샘플 수를 줄인다.
+- 보유 중이고 퀀트가 아직 WAIT이지만 약신호가 연속(PROACTIVE_WEAK_STREAK)일 때도
+  선제 점검한다. IR이 SELL_OK를 낼 때만 매도로 올리고, 나머지(HOLD·기권)는 WAIT 유지.
 - 타임아웃·실패·기권이면 퀀트 단독 판정을 그대로 따른다 (ABSTAIN).
 - 같은 커서 반복 폴링은 (round, cursor, entry) 키 감사 캐시를 재사용한다.
 - 게임은 종목·날짜 비공개가 전제라 프롬프트에 실제 심볼/날짜를 넣지 않고
-  퀀트 지표만 익명 종목으로 전달한다. 실적 가드는 블라인드라 중립(None)으로 둔다.
+  퀀트 지표·구간 시퀀스만 익명 종목으로 전달한다. 실적 가드는 블라인드라 중립(None)으로 둔다.
 - 손절(-8%)·익절(+25%)·60봉 만료 하드 매도는 LLM이 막지 않는다.
 
 기본 OFF(env TIMING_LLM_GATE=1 일 때만). 게이트웨이 미설정 시에도 퀀트만으로 동작한다.
@@ -35,6 +36,13 @@ logger = logging.getLogger(__name__)
 
 ANON_SYMBOL = "비공개 종목"
 DEFAULT_TIMEOUT_SECONDS = 60.0
+# 감사 1건당 샘플 수 상한 (기본 K=3은 settings.TIMING_LLM_K).
+# K=3 다수결 + 최악 기대순익 히스테리시스(논문 IR)를 복원한다.
+MAX_SAMPLES = 5
+# 결정론 IR 판정까지 남겨둘 시간 비율 (남은 예산이 부족하면 추가 샘플을 건너뛴다).
+SAMPLE_DEADLINE_RATIO = 0.7
+# 보유 중 퀀트가 WAIT이어도 선제 점검하는 약신호 연속 봉 수.
+PROACTIVE_WEAK_STREAK = 2
 # /v1/models 조회 실패 시 쓰는 마지막 보루 (실측 동작 확인된 모델).
 FALLBACK_AUDIT_MODEL = "opencode/muse-ember-1.1-free"
 MODEL_CACHE_TTL_SECONDS = 24 * 60 * 60
@@ -73,6 +81,19 @@ def timeout_seconds() -> float:
     else:
         value = float(settings.TIMING_LLM_TIMEOUT_SECONDS)
     return min(60.0, max(0.5, value))
+
+
+def audit_samples() -> int:
+    """감사 1건당 LLM 샘플 수. 프로세스 env(TIMING_LLM_K)가 있으면 우선하고, 없으면 settings."""
+    raw = os.environ.get("TIMING_LLM_K", "").strip()
+    if raw:
+        try:
+            number = int(raw)
+        except ValueError:
+            number = int(settings.TIMING_LLM_K)
+    else:
+        number = int(settings.TIMING_LLM_K)
+    return max(1, min(MAX_SAMPLES, number))
 
 
 def pinned_model() -> str | None:
@@ -225,6 +246,33 @@ def apply_verdict(action: str, verdict: str, hard_sell: bool = False) -> str:
     return action
 
 
+def proactive_sell_due(
+    *,
+    holding: bool,
+    weak_streak: int,
+    held_bars: int,
+    pnl_pct: float | None,
+) -> bool:
+    """보유 중, 퀀트가 아직 WAIT이지만 약신호가 연속일 때 선제 LLM 점검을 할지 정한다.
+
+    최소 보유 봉을 넘겼고 하드 매도(손절·익절·만료)가 아닐 때만 대상이다.
+    """
+    if not holding:
+        return False
+    if int(weak_streak) < PROACTIVE_WEAK_STREAK:
+        return False
+    if int(held_bars) < ai_player.MIN_HOLD_BARS:
+        return False
+    return not is_hard_sell(pnl_pct, held_bars)
+
+
+def apply_proactive_verdict(action: str, verdict: str) -> str:
+    """선제 점검 결과가 SELL_OK일 때만 WAIT를 SELL로 올린다 (HOLD·기권·차단은 WAIT 유지)."""
+    if action == "WAIT" and verdict == "SELL_OK":
+        return "SELL"
+    return action
+
+
 def _abstain(trace: list[str]) -> dict:
     return {"verdict": "ABSTAIN", "trace": trace, "direction": "abstain", "abstain": True}
 
@@ -250,6 +298,7 @@ async def audit_decision(
         return _abstain(["동일 라운드 감사 진행 중 → 퀀트 단독 판정 유지"])
     _inflight_rounds.add(round_id)
     budget = timeout_seconds()
+    started = time.monotonic()
     try:
         client = GatewayAuditClient(timeout=budget, model=await select_audit_model())
         audit = await asyncio.wait_for(
@@ -260,7 +309,8 @@ async def audit_decision(
                 held=held,
                 pnl_pct=pnl_pct,
                 earnings_in_days=None,
-                k=1,
+                k=audit_samples(),
+                deadline=started + budget * SAMPLE_DEADLINE_RATIO,
             ),
             timeout=budget,
         )
