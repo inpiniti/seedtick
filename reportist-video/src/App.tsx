@@ -29,10 +29,6 @@ import {
   parseDateTimeFromString,
 } from './services/videoMetadata.ts';
 import type { VideoSortMode } from './components/studio-v2/types.ts';
-import {
-  refineSubtitlesWithContext,
-  getStoredSubtitleTone,
-} from './services/subtitleRefineService.ts';
 import { primeAudioContext } from './services/audioPrimer.ts';
 import { backgroundGuard } from './services/backgroundKeepAlive.ts';
 import { computeBridgeDurationMap } from './services/chapterBridgeModel.ts';
@@ -1578,11 +1574,12 @@ export function App() {
 
       // 2. 실시간 타임라인 시퀀스 구성 (초기 인코딩 없이 즉시 실시간 프리뷰 진입)
       // 영상별 AI 추론 미리보기가 남아 있으면 후처리 단계 안내 문구를 가려 99%에서 멈춘 것처럼 보이므로 비운다.
+      // AI 컷 분석은 자막을 만들지 않는다. 화면 자막은 사용자가 쓴 글의 나레이션(TTS)에서만 온다.
       setProgress((prev) => ({
         ...prev,
         liveReasoning: '',
         liveContent: '',
-        statusMessage: ui('전체 흐름에 맞춰 자막을 다듬고 있어요...'),
+        statusMessage: ui('타임라인을 준비하고 있어요...'),
       }));
 
       const rawSegments = updatedVideos.flatMap((v) => v.segments);
@@ -1592,51 +1589,6 @@ export function App() {
       const allSegments = getStoredAutoSortByRecordedTime()
         ? sortSegmentsByRecordedTime(rawSegments, new Map(updatedVideos.map((v) => [v.id, v])))
         : rawSegments;
-
-      // 2-1. 전체 맥락 기반 자막 브이로그화 정제 (감성 브이로그 디폴트 톤 적용)
-      try {
-        const storedTone = getStoredSubtitleTone();
-        addLog(`✨ 전체 맥락을 분석하여 브이로그 자막으로 다듬는 중... (${storedTone})`);
-        let refineFailedBatches = 0;
-        const refinedMap = await refineSubtitlesWithContext({
-          segments: allSegments,
-          tone: storedTone,
-          videoTitle: aiDiscoveredTitle || '',
-          locale,
-          model: selectedModel,
-          signal,
-          highlightMode,
-          onProgress: (done, total) =>
-            setProgress((prev) => ({
-              ...prev,
-              statusMessage: ui('자막을 다듬고 있어요... ({done}/{total})', { done, total }),
-            })),
-          onFallback: (info) => {
-            refineFailedBatches = info.failedBatches;
-          },
-        });
-
-        for (const seg of allSegments) {
-          if (refinedMap[seg.id]) {
-            seg.subtitleTitle = refinedMap[seg.id];
-          }
-        }
-        for (const uv of updatedVideos) {
-          for (const s of uv.segments) {
-            if (refinedMap[s.id]) {
-              s.subtitleTitle = refinedMap[s.id];
-            }
-          }
-        }
-        setVideos([...updatedVideos]);
-        if (refineFailedBatches > 0) {
-          addLog(`⚠️ 자막 AI 다듬기에 실패한 구간이 ${refineFailedBatches}개 있어 원문 기준으로 정리했어요.`);
-        } else {
-          addLog('✨ 전체 맥락에 어울리는 자연스러운 브이로그 자막으로 다듬었습니다.');
-        }
-      } catch (refineErr) {
-        console.warn('[Subtitle] Contextual refine error:', refineErr);
-      }
 
       // AI가 추천한 제목이 있고, 사용자가 직접 수정한 제목이 없으면 자동 적용
       const isDefaultOrEmptyTitle =
@@ -1831,7 +1783,7 @@ export function App() {
         const resumeNotice = analyzedCount > 0
           ? `\n\n💡 총 ${totalVideos}개 중 ${analyzedCount}개 영상의 분석 결과가 안전하게 보존되어 있어요. 다시 시작하시면 완료된 영상은 0초 만에 건너뛰고 남은 영상부터 다시 분석해요.`
           : '';
-        setErrorMessage(`${fatalAnalysisError.message}${resumeNotice}`);
+        setErrorMessage(`${(fatalAnalysisError as Error).message}${resumeNotice}`);
         setCurrentStep(finalResult ? 'result' : 'upload');
       } else if (signal.aborted) {
         console.info('Processing cancelled by user.');
@@ -1944,7 +1896,8 @@ export function App() {
     bgmVolume = 0.35,
     customAudioFile?: File | null,
     overlayOptions?: VideoOverlayOptions,
-    resolution?: ExportResolution
+    resolution?: ExportResolution,
+    narration?: import('./types/video.ts').NarrationClip | null
   ): Promise<FinalVideoResult | null> => {
     if (updatedSegments.length === 0) return null;
     // 중복 내보내기(이전 인코딩이 아직 정리 중인 경우)를 막는다.
@@ -1988,6 +1941,7 @@ export function App() {
         bgmPresetId,
         bgmVolume,
         customAudioFile,
+        narration: narration ?? null,
         overlayOptions,
         resolution,
         orientation: currentOrientation,

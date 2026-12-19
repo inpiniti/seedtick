@@ -4,6 +4,7 @@ import type {
   ExportResolution,
   FinalVideoResult,
   HighlightSegment,
+  NarrationClip,
   PortraitPlatform,
   VideoItem,
   VideoOrientation,
@@ -37,6 +38,7 @@ import {
 import { isWebCodecsSupported, stitchVideosWebCodecs } from './videoStitcherWebCodecs.ts';
 import { getSharedAudioContext } from './audioPrimer.ts';
 import { translateServiceUi } from '../i18n/serviceUi.ts';
+import { narrationCueTextAt, resolveNarrationOffsetSec } from './speechService.ts';
 
 export interface StitchVideosParams {
   videos: VideoItem[];
@@ -47,6 +49,8 @@ export interface StitchVideosParams {
   bgmPresetId?: string;
   bgmVolume?: number;
   customAudioFile?: File | null;
+  /** 사용자가 쓴 글의 TTS 나레이션 (음성 + 자막 큐). 인트로 뒤에 배치한다. */
+  narration?: NarrationClip | null;
   overlayOptions?: VideoOverlayOptions;
   resolution?: ExportResolution;
   orientation?: VideoOrientation;
@@ -233,6 +237,7 @@ export async function stitchHighlightedSegments({
   bgmPresetId,
   bgmVolume = 0.35,
   customAudioFile,
+  narration,
   overlayOptions,
   resolution,
   orientation,
@@ -254,6 +259,7 @@ export async function stitchHighlightedSegments({
         bgmPresetId,
         bgmVolume,
         customAudioFile,
+        narration,
         overlayOptions,
         resolution,
         orientation,
@@ -584,10 +590,48 @@ export async function stitchHighlightedSegments({
     }
   }
 
+  // 나레이션(TTS) 준비: 녹화 시작 시점에 인트로 오프셋을 두고 재생한다.
+  let narrationSourceNode: AudioBufferSourceNode | null = null;
+  const narrationDelaySec = resolveNarrationOffsetSec(
+    overlayOptions?.showIntro ?? false,
+    overlayOptions?.introDurationSec
+  );
+  if (narration?.audioBlob && narration.audioBlob.size > 0 && audioCtx && audioDest) {
+    try {
+      const arrayBufferResult = await raceWithTimeout(narration.audioBlob.arrayBuffer(), 8000);
+      if (arrayBufferResult.status === 'ok') {
+        const decodedResult = await raceWithTimeout(audioCtx.decodeAudioData(arrayBufferResult.value), 15000);
+        if (decodedResult.status === 'ok') {
+          narrationSourceNode = audioCtx.createBufferSource();
+          narrationSourceNode.buffer = decodedResult.value;
+          const gainNode = audioCtx.createGain();
+          const narrationVol =
+            typeof narration.volume === 'number' && Number.isFinite(narration.volume)
+              ? Math.min(1.5, Math.max(0, narration.volume))
+              : 1;
+          gainNode.gain.setValueAtTime(narrationVol, audioCtx.currentTime);
+          narrationSourceNode.connect(gainNode);
+          gainNode.connect(masterAudioBus ?? audioDest);
+        } else {
+          console.warn('[VideoStitcher] 나레이션 디코딩 실패:', decodedResult.status);
+        }
+      }
+    } catch (err) {
+      console.warn('[VideoStitcher] 나레이션 준비 실패:', err);
+    }
+  }
+
   let bgmStarted = false;
   const startBgmPlayback = () => {
     if (bgmStarted) return;
     bgmStarted = true;
+    if (narrationSourceNode && audioCtx) {
+      try {
+        narrationSourceNode.start(audioCtx.currentTime + narrationDelaySec);
+      } catch (err) {
+        console.warn('[VideoStitcher] 나레이션 시작 실패:', err);
+      }
+    }
     if (customSourceNode) {
       try {
         customSourceNode.start(0);
@@ -658,18 +702,39 @@ export async function stitchHighlightedSegments({
   const sharedOverlayCtx = sharedOverlayCanvas.getContext('2d');
   let cachedOverlaySegmentId: string | null = null;
   let cachedOverlayResult: HTMLCanvasElement | null = null;
+  let cachedOverlayCueKey: string | null = null;
+  // 인트로 실제 재생 길이는 뒤늦게 확정되므로 호출 시점에 읽는 가변 오프셋을 둔다.
+  let narrationOffsetSec = narrationDelaySec;
 
-  const getSegmentOverlayCanvas = (currentSegment?: HighlightSegment): HTMLCanvasElement | null => {
+  const getSegmentOverlayCanvas = (
+    currentSegment?: HighlightSegment,
+    timelineSec?: number
+  ): HTMLCanvasElement | null => {
     if (!overlayOptions || !sharedOverlayCtx) return null;
-    if (currentSegment?.id && cachedOverlaySegmentId === currentSegment.id) {
+    const cueText = narration
+      ? narrationCueTextAt(narration, timelineSec ?? 0, narrationOffsetSec)
+      : undefined;
+    const cueKey = cueText ?? '';
+    if (
+      currentSegment?.id &&
+      cachedOverlaySegmentId === currentSegment.id &&
+      cachedOverlayCueKey === cueKey
+    ) {
       return cachedOverlayResult;
     }
 
     const oCtx = sharedOverlayCtx;
     oCtx.clearRect(0, 0, targetWidth, targetHeight);
-    const hasAnyOverlay = drawCompositorSegmentOverlay(oCtx, overlayOptions, currentSegment, frame);
+    const hasAnyOverlay = drawCompositorSegmentOverlay(
+      oCtx,
+      overlayOptions,
+      currentSegment,
+      frame,
+      narration ? { subtitleText: cueText } : undefined
+    );
 
     cachedOverlaySegmentId = currentSegment?.id ?? null;
+    cachedOverlayCueKey = cueKey;
     cachedOverlayResult = hasAnyOverlay ? sharedOverlayCanvas : null;
     return cachedOverlayResult;
   };
@@ -1186,6 +1251,8 @@ export async function stitchHighlightedSegments({
       }
     }
 
+    narrationOffsetSec = actualIntroDuration;
+
     // 1. 첫 번째 구간을 workerA에 준비
     reportProgress(
       0,
@@ -1199,7 +1266,12 @@ export async function stitchHighlightedSegments({
 
     const firstVideoItem = videoMap.get(allSegments[0].sourceVideoId);
     if (firstVideoItem) {
-      renderFrameWithOverlay(workerA, firstVideoItem, allSegments[0], getSegmentOverlayCanvas(allSegments[0]));
+      renderFrameWithOverlay(
+        workerA,
+        firstVideoItem,
+        allSegments[0],
+        getSegmentOverlayCanvas(allSegments[0], actualIntroDuration)
+      );
     }
 
     // 시크 기반 프레임 스텝 렌더링 (저전력 모드 또는 실시간 재생 차단 환경을 위한 무결점 폴백)
@@ -1238,7 +1310,14 @@ export async function stitchHighlightedSegments({
         await pauseRecorder();
         await seekVideo(worker, time, 2500);
 
-        renderFrameWithOverlay(worker, videoItem, segment, overlayCanvas);
+        renderFrameWithOverlay(
+          worker,
+          videoItem,
+          segment,
+          narration
+            ? getSegmentOverlayCanvas(segment, actualIntroDuration + recordedDurationSoFar + frame / fps)
+            : overlayCanvas
+        );
 
         // 프레임이 준비된 후 레코더를 켜고 1프레임 시간 동안 녹화
         await startOrResumeRecorder();
@@ -1380,7 +1459,12 @@ export async function stitchHighlightedSegments({
 
           const currentSegment = allSegments[currentSegmentIdx];
           const currentVideoItem = videoMap.get(currentSegment.sourceVideoId);
-          const currentOverlay = getSegmentOverlayCanvas(currentSegment);
+          const currentOverlay = getSegmentOverlayCanvas(
+            currentSegment,
+            actualIntroDuration +
+              recordedDurationSoFar +
+              Math.max(0, Math.min(currentSegment.duration, workerA.currentTime - currentSegment.start))
+          );
 
           // 실제 비디오가 시크 중이 아니고 정상 재생 중일 때만 프레임을 그리고 실제 재생 시간을 누적
           if (currentVideoItem && !workerA.seeking) {
@@ -1444,7 +1528,10 @@ export async function stitchHighlightedSegments({
             if (currentSegmentIdx < allSegments.length) {
               const nextSegment = allSegments[currentSegmentIdx];
               const nextVideoItem = videoMap.get(nextSegment.sourceVideoId);
-              const nextOverlay = getSegmentOverlayCanvas(nextSegment);
+              const nextOverlay = getSegmentOverlayCanvas(
+                nextSegment,
+                actualIntroDuration + recordedDurationSoFar + currentSegment.duration
+              );
               const bridgeEval = evaluateChapterBridge(prevSegment, nextSegment, currentSegmentIdx, allSegments.length, overlayOptions);
 
               if (bridgeEval.shouldBridge) {

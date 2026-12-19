@@ -11,12 +11,13 @@ import {
   FileText,
   Clock,
 } from 'lucide-react';
-import type { HighlightSegment } from '../../types/video.ts';
+import type { HighlightSegment, NarrationCue } from '../../types/video.ts';
 import type { Locale, LocaleInfo } from '../../i18n/types.ts';
 import { LOCALES } from '../../i18n/types.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import {
   formatSrtTimestamp,
+  buildSrtFromNarrationCues,
   buildSrtFromSegments,
   translateSubtitles,
   downloadSrtFile,
@@ -30,6 +31,8 @@ export interface SubtitleDownloadModalProps {
   isOpen: boolean;
   onClose: () => void;
   segments: HighlightSegment[];
+  /** 나레이션 자막 큐가 있으면 컷 자막 대신 이 큐로 SRT를 만든다. */
+  narrationCues?: NarrationCue[];
   introDuration?: number;
   bridgeDurationMap?: Record<string, number>;
   videoTitle?: string;
@@ -39,10 +42,12 @@ export const SubtitleDownloadModal: React.FC<SubtitleDownloadModalProps> = ({
   isOpen,
   onClose,
   segments,
+  narrationCues,
   introDuration = 0,
   bridgeDurationMap,
   videoTitle = 'highlight',
 }) => {
+  const hasNarrationCues = Boolean(narrationCues && narrationCues.length > 0);
   const { dict, locale: currentAppLocale, interpolate, ui } = useI18n();
   const overlayRef = useRef<HTMLDivElement>(null);
 
@@ -67,7 +72,7 @@ export const SubtitleDownloadModal: React.FC<SubtitleDownloadModalProps> = ({
       // Pre-fill current app locale with existing segment texts
       const initialMap: Record<string, string> = {};
       segments.forEach((s) => {
-        initialMap[s.id] = (s.subtitleTitle || s.reason || '').trim();
+        initialMap[s.id] = (s.subtitleTitle || '').trim();
       });
       setTranslationsCache((prev) => ({
         ...prev,
@@ -91,7 +96,7 @@ export const SubtitleDownloadModal: React.FC<SubtitleDownloadModalProps> = ({
     async (targetLoc: Locale) => {
       if (translationsCache[targetLoc]) return;
 
-      const rawTexts = segments.map((s) => (s.subtitleTitle || s.reason || '').trim());
+      const rawTexts = segments.map((s) => (s.subtitleTitle || '').trim());
       setIsTranslating(true);
       try {
         const translatedArray = await translateSubtitles(rawTexts, targetLoc);
@@ -126,8 +131,11 @@ export const SubtitleDownloadModal: React.FC<SubtitleDownloadModalProps> = ({
 
   // Generate current SRT content
   const currentSrtContent = useMemo(() => {
+    if (hasNarrationCues && narrationCues) {
+      return buildSrtFromNarrationCues(narrationCues, introDuration);
+    }
     return buildSrtFromSegments(segments, introDuration, currentTranslations, bridgeDurationMap);
-  }, [segments, introDuration, currentTranslations, bridgeDurationMap]);
+  }, [segments, narrationCues, hasNarrationCues, introDuration, currentTranslations, bridgeDurationMap]);
 
   // Copy to clipboard
   const handleCopySrt = async () => {
@@ -154,9 +162,25 @@ export const SubtitleDownloadModal: React.FC<SubtitleDownloadModalProps> = ({
     setIsDownloadingAll(true);
     try {
       for (const locInfo of LOCALES) {
+        if (hasNarrationCues && narrationCues) {
+          const cueTexts = narrationCues.map((c) => c.text.trim());
+          const translatedArray =
+            locInfo.code === currentAppLocale
+              ? cueTexts
+              : await translateSubtitles(cueTexts, locInfo.code);
+          const translatedCues = narrationCues.map((cue, idx) => ({
+            ...cue,
+            text: translatedArray[idx] || cue.text,
+          }));
+          const srt = buildSrtFromNarrationCues(translatedCues, introDuration);
+          const fileName = getSubtitleFileName(videoTitle, locInfo.code);
+          downloadSrtFile(srt, fileName);
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
         let trans: Record<string, string> = translationsCache[locInfo.code] || {};
         if (Object.keys(trans).length === 0) {
-          const rawTexts = segments.map((s) => (s.subtitleTitle || s.reason || '').trim());
+          const rawTexts = segments.map((s) => (s.subtitleTitle || '').trim());
           const translatedArray = await translateSubtitles(rawTexts, locInfo.code);
           const newTrans: Record<string, string> = {};
           segments.forEach((s, idx) => {
@@ -187,20 +211,29 @@ export const SubtitleDownloadModal: React.FC<SubtitleDownloadModalProps> = ({
 
   // Timeline preview cues
   let offsetAcc = Math.max(0, introDuration);
-  const previewCues = segments.map((seg, idx) => {
-    offsetAcc += Math.max(0, bridgeDurationMap?.[seg.id] || 0);
-    const startSec = offsetAcc;
-    const endSec = offsetAcc + seg.duration;
-    offsetAcc = endSec;
-    const text = currentTranslations[seg.id] ?? (seg.subtitleTitle || seg.reason || '');
-    return {
-      index: idx + 1,
-      startFormatted: formatSrtTimestamp(startSec),
-      endFormatted: formatSrtTimestamp(endSec),
-      text,
-      duration: seg.duration,
-    };
-  });
+  const previewCues =
+    hasNarrationCues && narrationCues
+      ? narrationCues.map((cue, idx) => ({
+          index: idx + 1,
+          startFormatted: formatSrtTimestamp(introDuration + cue.start),
+          endFormatted: formatSrtTimestamp(introDuration + cue.end),
+          text: cue.text,
+          duration: cue.end - cue.start,
+        }))
+      : segments.map((seg, idx) => {
+          offsetAcc += Math.max(0, bridgeDurationMap?.[seg.id] || 0);
+          const startSec = offsetAcc;
+          const endSec = offsetAcc + seg.duration;
+          offsetAcc = endSec;
+          const text = currentTranslations[seg.id] ?? (seg.subtitleTitle || '');
+          return {
+            index: idx + 1,
+            startFormatted: formatSrtTimestamp(startSec),
+            endFormatted: formatSrtTimestamp(endSec),
+            text,
+            duration: seg.duration,
+          };
+        });
 
   return (
     <div

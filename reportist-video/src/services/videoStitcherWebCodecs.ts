@@ -7,6 +7,7 @@ import type {
   ExportResolution,
   FinalVideoResult,
   HighlightSegment,
+  NarrationClip,
   PortraitPlatform,
   VideoItem,
   VideoOrientation,
@@ -41,6 +42,7 @@ import {
   timeStretchAudioBuffer,
 } from './audioMixUtils.ts';
 import { translateServiceUi } from '../i18n/serviceUi.ts';
+import { narrationCueTextAt } from './speechService.ts';
 
 export interface StitchVideosWebCodecsParams {
   videos: VideoItem[];
@@ -51,6 +53,8 @@ export interface StitchVideosWebCodecsParams {
   bgmPresetId?: string;
   bgmVolume?: number;
   customAudioFile?: File | null;
+  /** 사용자가 쓴 글의 TTS 나레이션 (음성 + 자막 큐). 인트로 뒤에 배치한다. */
+  narration?: NarrationClip | null;
   overlayOptions?: VideoOverlayOptions;
   resolution?: ExportResolution;
   orientation?: VideoOrientation;
@@ -343,6 +347,7 @@ export async function stitchVideosWebCodecs({
   bgmPresetId,
   bgmVolume = 0.35,
   customAudioFile,
+  narration,
   overlayOptions,
   resolution,
   orientation,
@@ -461,13 +466,38 @@ export async function stitchVideosWebCodecs({
   sharedOverlayCanvas.height = targetHeight;
   const sharedOverlayCtx = sharedOverlayCanvas.getContext('2d');
 
-  const renderSegmentOverlayToSharedCanvas = (currentSegment?: HighlightSegment): HTMLCanvasElement | null => {
+  const renderSegmentOverlayToSharedCanvas = (
+    currentSegment?: HighlightSegment,
+    subtitleText?: string | null
+  ): HTMLCanvasElement | null => {
     if (!overlayOptions || !sharedOverlayCtx) return null;
     const oCtx = sharedOverlayCtx;
     oCtx.clearRect(0, 0, targetWidth, targetHeight);
-    const hasAnyOverlay = drawCompositorSegmentOverlay(oCtx, overlayOptions, currentSegment, frame);
+    const hasAnyOverlay = drawCompositorSegmentOverlay(
+      oCtx,
+      overlayOptions,
+      currentSegment,
+      frame,
+      subtitleText !== undefined ? { subtitleText } : undefined
+    );
     return hasAnyOverlay ? sharedOverlayCanvas : null;
   };
+
+  // 나레이션 자막은 큐가 바뀔 때만 공유 오버레이 캔버스를 다시 그린다.
+  // (overlayCanvas가 sharedOverlayCanvas 참조라, drawImage 전에 갱신하면 그대로 찍힌다.)
+  const createNarrationOverlayRefresher = (segment: HighlightSegment | undefined, timelineStartSec: number) => {
+    let lastCueKey: string | null = null;
+    return (elapsedSec: number) => {
+      if (!narration || !segment) return;
+      const cueText = narrationCueTextAt(narration, timelineStartSec + elapsedSec, narrationOffsetSec);
+      const cueKey = cueText ?? '';
+      if (cueKey === lastCueKey) return;
+      lastCueKey = cueKey;
+      renderSegmentOverlayToSharedCanvas(segment, cueText);
+    };
+  };
+  // 인트로 실제 길이는 렌더링 뒤에 확정되므로 가변 변수로 둔다 (호출 시점에 읽는다).
+  let narrationOffsetSec = 0;
 
   // 프레임(가로 16:9 / 세로 9:16) 맞춤 스마트 크롭 드로잉
   const drawCoverFrame = (video: HTMLVideoElement, vItem?: VideoItem, segment?: HighlightSegment) => {
@@ -670,6 +700,7 @@ export async function stitchVideosWebCodecs({
     videoItem?: VideoItem;
     segment?: HighlightSegment;
     overlayCanvas?: HTMLCanvasElement | null;
+    timelineStartSec?: number;
     forceFirstKeyFrame?: boolean;
     keepPlayingOnEnd?: boolean;
     onFrameProgress?: (elapsedSec: number) => void;
@@ -680,10 +711,12 @@ export async function stitchVideosWebCodecs({
       videoItem,
       segment,
       overlayCanvas,
+      timelineStartSec = 0,
       forceFirstKeyFrame = false,
       keepPlayingOnEnd = false,
       onFrameProgress,
     } = params;
+    const refreshNarrationOverlay = createNarrationOverlayRefresher(segment, timelineStartSec);
 
     const duration = Math.max(0.05, rangeEnd - rangeStart);
     const segFrames = Math.max(2, Math.round(duration * targetFps));
@@ -700,6 +733,7 @@ export async function stitchVideosWebCodecs({
 
     // 첫 프레임 즉시 합성
     drawCoverFrame(workerVideo, videoItem, segment);
+    refreshNarrationOverlay(0);
     if (overlayCanvas) {
       ctx.drawImage(overlayCanvas, 0, 0);
     }
@@ -836,6 +870,7 @@ export async function stitchVideosWebCodecs({
 
           // 현재 하드웨어 디코더가 출력 중인 최신 프레임을 캔버스에 합성 후 인코딩
           drawCoverFrame(workerVideo, videoItem, segment);
+          refreshNarrationOverlay(targetElapsedSec);
           if (overlayCanvas) {
             ctx.drawImage(overlayCanvas, 0, 0);
           }
@@ -872,6 +907,7 @@ export async function stitchVideosWebCodecs({
         );
         await seekVideoElement(workerVideo, targetMediaTime, 2500);
         drawCoverFrame(workerVideo, videoItem, segment);
+        refreshNarrationOverlay(f * segTimeStep);
         if (overlayCanvas) {
           ctx.drawImage(overlayCanvas, 0, 0);
         }
@@ -938,6 +974,7 @@ export async function stitchVideosWebCodecs({
     videoItem?: VideoItem;
     segment?: HighlightSegment;
     overlayCanvas?: HTMLCanvasElement | null;
+    timelineStartSec?: number;
     forceFirstKeyFrame?: boolean;
     onFrameProgress?: (elapsedSec: number) => void;
   }): Promise<void> => {
@@ -948,9 +985,11 @@ export async function stitchVideosWebCodecs({
       videoItem,
       segment,
       overlayCanvas,
+      timelineStartSec = 0,
       forceFirstKeyFrame = false,
       onFrameProgress,
     } = params;
+    const refreshNarrationOverlay = createNarrationOverlayRefresher(segment, timelineStartSec);
 
     const duration = Math.max(0.05, rangeEnd - rangeStart);
     const segFrames = Math.max(2, Math.round(duration * targetFps));
@@ -969,6 +1008,7 @@ export async function stitchVideosWebCodecs({
         if (decoded) {
           drawOfflineFrame(ctx, decoded, videoItem, segment);
         }
+        refreshNarrationOverlay(targetElapsedSec);
         if (overlayCanvas) {
           ctx.drawImage(overlayCanvas, 0, 0);
         }
@@ -1064,6 +1104,7 @@ export async function stitchVideosWebCodecs({
     // STEP B. 하이라이트 세그먼트 프레임 렌더링 (실시간 프리뷰와 동일한 순차 하드웨어 디코딩)
     // -------------------------------------------------------------------------
     let totalSegmentTimeProcessed = 0;
+    narrationOffsetSec = actualIntroDuration;
 
     for (let segIdx = 0; segIdx < allSegments.length; segIdx++) {
       if (signal?.aborted) throw new Error('작업 취소');
@@ -1201,6 +1242,7 @@ export async function stitchVideosWebCodecs({
           videoItem,
           segment,
           overlayCanvas,
+          timelineStartSec: actualIntroDuration + totalSegmentTimeProcessed,
           forceFirstKeyFrame: segIdx === 0 && actualIntroDuration === 0,
           onFrameProgress: reportSegFrameProgress,
         });
@@ -1211,6 +1253,7 @@ export async function stitchVideosWebCodecs({
           videoItem,
           segment,
           overlayCanvas,
+          timelineStartSec: actualIntroDuration + totalSegmentTimeProcessed,
           forceFirstKeyFrame: segIdx === 0 && actualIntroDuration === 0,
           keepPlayingOnEnd: canKeepPlayingToNext,
           onFrameProgress: reportSegFrameProgress,
@@ -1487,6 +1530,42 @@ export async function stitchVideosWebCodecs({
             );
           } catch (synthErr) {
             console.warn('[WebCodecs] BGM 프리셋 신스 믹싱 경고:', synthErr);
+          }
+        }
+
+        // 3) 나레이션(TTS) 믹싱: 인트로 뒤 오프셋에 배치한다.
+        if (narration?.audioBlob && narration.audioBlob.size > 0) {
+          try {
+            let ab = await narration.audioBlob.arrayBuffer();
+            let decoded: AudioBuffer | null = null;
+            try {
+              decoded = await offlineAudioCtx.decodeAudioData(ab);
+            } catch {
+              const AudioCtxCtor =
+                window.AudioContext ||
+                (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+              if (AudioCtxCtor) {
+                ab = await narration.audioBlob.arrayBuffer();
+                const stdCtx = new AudioCtxCtor({ sampleRate: audioSampleRate });
+                decoded = await stdCtx.decodeAudioData(ab);
+                void stdCtx.close().catch(() => {});
+              }
+            }
+            if (decoded) {
+              const srcNode = offlineAudioCtx.createBufferSource();
+              srcNode.buffer = decoded;
+              const gain = offlineAudioCtx.createGain();
+              const narrationVol =
+                typeof narration.volume === 'number' && Number.isFinite(narration.volume)
+                  ? Math.min(1.5, Math.max(0, narration.volume))
+                  : 1;
+              gain.gain.value = narrationVol;
+              srcNode.connect(gain);
+              gain.connect(masterBus);
+              srcNode.start(Math.max(0, actualIntroDuration));
+            }
+          } catch (narrationErr) {
+            console.warn('[WebCodecs] 나레이션 믹싱 경고:', narrationErr);
           }
         }
 

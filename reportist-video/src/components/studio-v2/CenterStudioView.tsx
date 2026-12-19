@@ -36,8 +36,21 @@ import type {
   ExportResolution,
   HighlightMode,
   HighlightSegment,
+  NarrationClip,
   VideoOverlayOptions,
 } from '../../types/video.ts';
+import {
+  buildNarrationCues,
+  getStoredNarrationText,
+  getStoredNarrationVolume,
+  getStoredTtsModel,
+  getStoredTtsVoice,
+  narrationCueTextAt,
+  resolveNarrationOffsetSec,
+  setStoredNarrationText,
+  setStoredNarrationVolume,
+  synthesizeSpeech,
+} from '../../services/speechService.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import {
   clearStudioOnboardingStep,
@@ -113,7 +126,7 @@ const SubtitleDownloadModal = lazy(() =>
  * App의 상태/핸들러를 그대로 재사용하고, UI 레이아웃·상태 전이만 새로 구현한다.
  */
 export const CenterStudioView = (props: StudioV2Props) => {
-  const { ui, dict } = useI18n();
+  const { ui, dict, locale } = useI18n();
   const {
     result,
     videos,
@@ -479,6 +492,80 @@ export const CenterStudioView = (props: StudioV2Props) => {
     [bgmVolume, onBgmChange, onCustomAudioChange, removeMusic]
   );
 
+  // ---------- 나레이션 (글 → TTS 음성 + 자막 큐) ----------
+  const [narrationText, setNarrationText] = useState<string>(getStoredNarrationText);
+  const [narrationClip, setNarrationClip] = useState<NarrationClip | null>(null);
+  const [narrationVolume, setNarrationVolume] = useState<number>(getStoredNarrationVolume);
+  const [isSynthesizingNarration, setIsSynthesizingNarration] = useState(false);
+  const [narrationError, setNarrationError] = useState<string | null>(null);
+  const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const synthesizeNarration = useCallback(async () => {
+    const text = narrationText.trim();
+    if (!text || isSynthesizingNarration) return;
+    setIsSynthesizingNarration(true);
+    setNarrationError(null);
+    try {
+      const modelId = getStoredTtsModel();
+      const voice = getStoredTtsVoice() || undefined;
+      const { blob, duration } = await synthesizeSpeech({
+        text,
+        model: modelId,
+        voice,
+        language: locale.split('-')[0],
+      });
+      if (duration <= 0) {
+        throw new Error(ui('합성된 음성의 길이를 확인하지 못했어요. 다시 시도해 주세요.'));
+      }
+      const cues = buildNarrationCues(text, duration);
+      const url = URL.createObjectURL(blob);
+      setNarrationClip((prev) => {
+        if (prev) {
+          try {
+            URL.revokeObjectURL(prev.audioUrl);
+          } catch {
+            // ignore
+          }
+        }
+        return {
+          text,
+          modelId,
+          voice,
+          audioBlob: blob,
+          audioUrl: url,
+          duration,
+          cues,
+          volume: narrationVolume,
+        };
+      });
+    } catch (err) {
+      setNarrationError(err instanceof Error ? err.message : ui('음성 합성에 실패했어요.'));
+    } finally {
+      setIsSynthesizingNarration(false);
+    }
+  }, [narrationText, isSynthesizingNarration, locale, ui, narrationVolume]);
+
+  const removeNarration = useCallback(() => {
+    setNarrationClip((prev) => {
+      if (prev) {
+        try {
+          URL.revokeObjectURL(prev.audioUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return null;
+    });
+    setNarrationError(null);
+  }, []);
+
+  const changeNarrationVolume = useCallback((volume: number) => {
+    const safe = Math.min(1.5, Math.max(0, volume));
+    setNarrationVolume(safe);
+    setStoredNarrationVolume(safe);
+    setNarrationClip((prev) => (prev ? { ...prev, volume: safe } : prev));
+  }, []);
+
   // ---------- 인스펙터 / 선택 ----------
   const [activeInspector, setActiveInspector] = useState<InspectorTarget>(null);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
@@ -775,6 +862,56 @@ export const CenterStudioView = (props: StudioV2Props) => {
     isMuted,
   });
 
+  // 나레이션 미리보기: 인트로 오프셋을 빼고 플레이헤드에 맞춰 보이스를 재생한다.
+  const narrationOffsetSec = resolveNarrationOffsetSec(
+    overlayOptions.showIntro ?? false,
+    overlayOptions.introDurationSec
+  );
+  const narrationAudioUrl = narrationClip?.audioUrl;
+  useEffect(() => {
+    const old = narrationAudioRef.current;
+    if (old) {
+      old.pause();
+      narrationAudioRef.current = null;
+    }
+    if (!narrationAudioUrl) return;
+    const audio = new Audio(narrationAudioUrl);
+    audio.preload = 'auto';
+    narrationAudioRef.current = audio;
+    return () => {
+      audio.pause();
+      if (narrationAudioRef.current === audio) narrationAudioRef.current = null;
+    };
+  }, [narrationAudioUrl]);
+
+  useEffect(() => {
+    const audio = narrationAudioRef.current;
+    if (!audio || !narrationClip) return;
+    const target = playhead - narrationOffsetSec;
+    audio.volume = isMuted ? 0 : Math.min(1, Math.max(0, narrationClip.volume));
+    if (!isPlaying || isMuted || target < 0 || target >= narrationClip.duration) {
+      if (!audio.paused) audio.pause();
+      return;
+    }
+    if (Math.abs(audio.currentTime - target) > 0.3) {
+      try {
+        audio.currentTime = target;
+      } catch {
+        // 아직 seek 불가
+      }
+    }
+    if (audio.paused) void audio.play().catch(() => {});
+  }, [playhead, isPlaying, isMuted, narrationClip, narrationOffsetSec]);
+
+  // 현재 재생 위치의 나레이션 자막 문구 (없으면 undefined = 기존 수동 자막 모드)
+  const narrationSubtitleText = useMemo(
+    () =>
+      narrationClip
+        ? narrationCueTextAt(narrationClip, playhead, narrationOffsetSec)
+        : undefined,
+    [narrationClip, playhead, narrationOffsetSec]
+  );
+
   // 내보내기 시작 시 미리보기 재생을 즉시 멈춘다. 프리뷰 <video>의 디코더 점유와
   // requestAnimationFrame 갱신이 내보내기 합성 루프와 GPU/메인 스레드를 경합한다.
   useEffect(() => {
@@ -1042,6 +1179,21 @@ export const CenterStudioView = (props: StudioV2Props) => {
     }
     openMusic();
   }, [activeInspector, clearPreview, openMusic]);
+
+  // 자막/보이스 트랙을 누르면 나레이션 인스펙터를 연다.
+  const openNarration = useCallback(() => {
+    clearPreview();
+    setActiveInspector({ type: 'narration' });
+  }, [clearPreview]);
+
+  const toggleNarration = useCallback(() => {
+    if (activeInspector?.type === 'narration') {
+      setActiveInspector(null);
+      clearPreview();
+      return;
+    }
+    openNarration();
+  }, [activeInspector, clearPreview, openNarration]);
 
   // 하단 전체 재생 버튼은 구간 미리보기를 해제하고 타임라인 전체를 재생한다.
   const togglePlay = useCallback(() => {
@@ -1322,8 +1474,9 @@ export const CenterStudioView = (props: StudioV2Props) => {
     );
     if (!confirmed) return;
     setIsSettingsOpen(false);
+    removeNarration();
     onReset?.();
-  }, [onReset, ui]);
+  }, [onReset, ui, removeNarration]);
 
   const confirmExport = useCallback(
     async (res: ExportResolution) => {
@@ -1335,7 +1488,8 @@ export const CenterStudioView = (props: StudioV2Props) => {
         bgmVolume,
         customAudioFile,
         overlayOptions,
-        res
+        res,
+        narrationClip
       );
       if (stitched?.url) {
         const a = document.createElement('a');
@@ -1357,6 +1511,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
       customAudioFile,
       overlayOptions,
       result?.suggestedTitle,
+      narrationClip,
     ]
   );
 
@@ -1378,6 +1533,25 @@ export const CenterStudioView = (props: StudioV2Props) => {
     onFitChange: changeFit,
     onPickFile: pickAudioFile,
     onRemove: removeMusic,
+  };
+
+  const narrationPanelProps = {
+    text: narrationText,
+    onTextChange: (next: string) => {
+      setNarrationText(next);
+      setStoredNarrationText(next);
+    },
+    clip: narrationClip,
+    modelLabel: getStoredTtsModel(),
+    voiceLabel: getStoredTtsVoice(),
+    isSynthesizing: isSynthesizingNarration,
+    error: narrationError,
+    volume: narrationVolume,
+    onVolumeChange: changeNarrationVolume,
+    onSynthesize: () => {
+      void synthesizeNarration();
+    },
+    onRemove: removeNarration,
   };
 
   return (
@@ -1486,6 +1660,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
                 previewRange={previewRange}
                 isExporting={isReStitching}
                 isProcessing={progress?.step === 'processing'}
+                narrationSubtitleText={narrationSubtitleText}
                 isMuted={isMuted}
                 onToggleMute={toggleMute}
                 onTogglePlay={togglePlay}
@@ -1516,6 +1691,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
           onOverlayChange={updateOverlay}
           onPreviewRequest={handlePreviewRequest}
           music={musicPanelProps}
+          narration={narrationPanelProps}
           onClose={() => {
             setActiveInspector(null);
             clearPreview();
@@ -1629,6 +1805,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
               isOpen={isSubtitleDownloadOpen}
               onClose={() => setIsSubtitleDownloadOpen(false)}
               segments={displaySegments}
+              narrationCues={narrationClip?.cues}
               introDuration={overlayOptions.showIntro ? overlayOptions.introDurationSec ?? 2 : 0}
               bridgeDurationMap={result?.bridgeDurationMap}
               videoTitle={projectName}
@@ -1658,6 +1835,10 @@ export const CenterStudioView = (props: StudioV2Props) => {
         onOpenMusic={openMusic}
         onToggleMusic={toggleMusic}
         musicInspectorOpen={activeInspector?.type === 'music'}
+        narration={narrationClip}
+        onOpenNarration={openNarration}
+        onToggleNarration={toggleNarration}
+        narrationInspectorOpen={activeInspector?.type === 'narration'}
         onSelect={openCutInspector}
         onUpdateSegment={updateSegment}
         onDelete={deleteCut}

@@ -649,8 +649,11 @@ function drawLandscapeOverlay(
 
   // 3. 하단 중앙 씬 제목 자막 — 실제 박스 좌표는 computeSubtitleOverlayBounds가 계산한다.
   // 인라인 편집 중에는 DOM 입력창이 같은 자리에 그려지므로 캔버스 자막만 숨긴다.
+  // 나레이션이 있으면 그 자막 큐(options.subtitleText)를 쓰고, 없으면 수동 입력값만 쓴다.
+  // AI 내부 라벨(reason)은 화면 자막으로 쓰지 않는다.
   if (overlayOptions.showSubtitle && !options?.hideSubtitle) {
-    const titlePart = currentSegment?.subtitleTitle ?? currentSegment?.reason ?? '';
+    const titlePart =
+      options?.subtitleText !== undefined ? (options.subtitleText ?? '') : (currentSegment?.subtitleTitle ?? '');
     const bounds = computeSubtitleOverlayBounds(titlePart, frame, oCtx);
     if (bounds) {
       hasAnyOverlay = true;
@@ -752,7 +755,8 @@ function drawPortraitOverlay(
   // 4. 씬 제목 자막 — 화면 2/3 높이(세이프 영역 clamping)의 실제 박스 좌표를 공유 헬퍼로 계산한다.
   // 인라인 편집 중에는 DOM 입력창이 같은 자리에 그려지므로 캔버스 자막만 숨긴다.
   if (overlayOptions.showSubtitle && !options?.hideSubtitle) {
-    const titlePart = currentSegment?.subtitleTitle ?? currentSegment?.reason ?? '';
+    const titlePart =
+      options?.subtitleText !== undefined ? (options.subtitleText ?? '') : (currentSegment?.subtitleTitle ?? '');
     const bounds = computeSubtitleOverlayBounds(titlePart, frame, oCtx);
     if (bounds) {
       hasAnyOverlay = true;
@@ -769,6 +773,11 @@ export interface SegmentOverlayDrawOptions {
   captionOnly?: boolean;
   /** true면 자막 박스만 숨긴다. DOM 인라인 편집창이 같은 자리를 대체할 때 사용한다. */
   hideSubtitle?: boolean;
+  /**
+   * 표시할 자막 문구를 직접 지정한다 (나레이션 큐). undefined면 세그먼트의 수동 자막을 쓰고,
+   * null/빈 문자열이면 자막을 그리지 않는다.
+   */
+  subtitleText?: string | null;
   /** true면 좌상단 제목 박스만 숨긴다. DOM 인라인 편집창이 같은 자리를 대체할 때 사용한다. */
   hideTitle?: boolean;
 }

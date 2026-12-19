@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type {
   HighlightSegment,
+  NarrationClip,
   VideoItem,
   VideoOverlayOptions,
 } from '../../types/video.ts';
@@ -22,6 +23,7 @@ import {
 } from './timelineModel.ts';
 import { TimelineVideoTrack } from './TimelineVideoTrack.tsx';
 import { TimelineMusicTrack } from './TimelineMusicTrack.tsx';
+import { TimelineNarrationTracks } from './TimelineNarrationTracks.tsx';
 
 // components/studio-v2/TimelineDock.tsx — 하단 트랙 타임라인 + 룰러/플레이헤드.
 // 트랙 라벨(72px, 영어/프랑스어 등 긴 이름 대응) + 행 간격(8px).
@@ -59,6 +61,11 @@ interface TimelineDockProps {
   onToggleMusic: () => void;
   /** 음악 인스펙터가 열려 있는지 (칩 활성 상태 표시). */
   musicInspectorOpen: boolean;
+  /** 나레이션(자막+보이스) 클립. 없으면 추가 버튼만 보인다. */
+  narration: NarrationClip | null;
+  onOpenNarration: () => void;
+  onToggleNarration: () => void;
+  narrationInspectorOpen: boolean;
   onSelect: (id: string) => void;
   onUpdateSegment: (id: string, patch: Partial<HighlightSegment>) => void;
   onDelete: (id: string) => void;
@@ -211,7 +218,7 @@ export const TimelineDock = (props: TimelineDockProps) => {
       <div className="sv2-timeline-head">
         <span className="sv2-timeline-label">{ui('타임라인')}</span>
         <span className="sv2-timeline-hint">
-          {ui('컷을 클릭하면 오른쪽에서 회전·삭제하고 미리보기에서 자막·위치를 바로 수정할 수 있어요 · 룰러를 드래그해 재생 위치를 옮기세요')}
+          {ui('컷을 클릭하면 오른쪽에서 회전·삭제할 수 있어요 · 룰러를 드래그해 재생 위치를 옮기세요')}
         </span>
       </div>
       {hasSegments ? (
@@ -249,6 +256,16 @@ export const TimelineDock = (props: TimelineDockProps) => {
 
             <div className="sv2-track-lanes">
               <TimelineVideoTrack {...props} layout={layout} playhead={playhead} onSeek={onSeek} />
+              <TimelineNarrationTracks
+                narration={props.narration}
+                overlayOptions={props.overlayOptions}
+                layout={layout}
+                playhead={playhead}
+                narrationInspectorOpen={props.narrationInspectorOpen}
+                onOpenNarration={props.onOpenNarration}
+                onToggleNarration={props.onToggleNarration}
+                onSeek={onSeek}
+              />
               <TimelineMusicTrack
                 {...props}
                 layout={layout}
@@ -283,8 +300,17 @@ export const TimelineDock = (props: TimelineDockProps) => {
             bgmFitToVideo={props.overlayOptions?.bgmFitToVideo ?? false}
             onRemove={props.onRemoveMusic}
           />
+          <TimelineNarrationTracks
+            narration={props.narration}
+            overlayOptions={props.overlayOptions}
+            playhead={playhead}
+            narrationInspectorOpen={props.narrationInspectorOpen}
+            onOpenNarration={props.onOpenNarration}
+            onToggleNarration={props.onToggleNarration}
+            onSeek={onSeek}
+          />
           <div className="sv2-timeline-empty">
-            {ui('AI 컷 분석이 끝나면 영상 트랙이 채워지고, 미리보기에서 자막을 바로 수정할 수 있어요. 음악은 미리 넣어둘 수 있어요.')}
+            {ui('AI 컷 분석이 끝나면 영상 트랙이 채워져요. 글은 미리 써둘 수 있고, 합성하면 자막과 보이스가 함께 들어가요. 음악도 미리 넣어둘 수 있어요.')}
           </div>
         </div>
       )}

@@ -892,5 +892,43 @@ export const uiEn: Record<string, string> = {
   '모두 끄기': 'Hide all',
   '모두 켜기': 'Show all',
   '{label} {action}': '{label}: {action}',
+  '타임라인을 준비하고 있어요...': 'Preparing your timeline...',
+  '보이스': 'Voice',
+  '나레이션 자막 추가': 'Add narration captions',
+  '보이스 추가': 'Add voice',
+  '나레이션': 'Narration',
+  '나레이션 글': 'Narration script',
+  '영상에 실릴 글을 적어 주세요. 합성하면 음성과 자막이 함께 들어가요.':
+    'Write the text for your video. Synthesize it to add voice and captions together.',
+  '모델': 'Model',
+  '{count}자': '{count} chars',
+  '모델과 음성은 설정의 음성 (TTS)에서 바꿀 수 있어요.':
+    'You can change the model and voice in Settings > Voice (TTS).',
+  '음성 합성 중…': 'Synthesizing voice…',
+  '음성 합성하기': 'Synthesize voice',
+  '합성 완료 · {count}큐 자막': 'Synthesized · {count} caption cues',
+  '보이스 볼륨': 'Voice volume',
+  '나레이션 지우기': 'Remove narration',
+  'AI 컷 분석이 끝나면 영상 트랙이 채워져요. 글은 미리 써둘 수 있고, 합성하면 자막과 보이스가 함께 들어가요. 음악도 미리 넣어둘 수 있어요.':
+    'After AI cut analysis, the video track fills up. You can write ahead — synthesizing adds captions and voice together. Music can be added early too.',
+  '컷을 클릭하면 오른쪽에서 회전·삭제할 수 있어요 · 룰러를 드래그해 재생 위치를 옮기세요':
+    'Click a cut to rotate or delete it on the right · Drag the ruler to move playback',
+  '원본 영상을 올리면 컷을 여기서 확인할 수 있어요': 'Upload source clips to check cuts here',
+  '{count}개 컷 · 제목·날짜·위치는 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요':
+    '{count} cuts · Edit title, date and location inline; click the video to edit a cut',
+  '음성 (TTS)': 'Voice (TTS)',
+  '음성 합성 모델': 'Speech model',
+  '나레이션 글을 소리로 바꿀 모델을 골라요.': 'Pick the model that turns narration text into speech.',
+  '음성': 'Voice',
+  '음성 목록을 불러오는 중…': 'Loading voices…',
+  '이 모델이 지원하는 음성 중에서 골라요.': 'Choose from voices this model supports.',
+  '직접 입력해요. 비워두면 모델 기본 음성을 써요.': 'Type a voice ID, or leave empty for the model default.',
+  '모델 기본 음성': 'Model default voice',
+  '모델과 음성 선택은 브라우저에 저장돼요.': 'Your model and voice choices are saved in this browser.',
+  '화면 자막은 더 이상 AI가 자동으로 만들지 않아요. 나레이션 글을 합성하면 그 글에 맞춰 자막이 함께 들어가요.':
+    'AI no longer generates on-screen captions. Synthesize narration text and matching captions are added with the voice.',
+  '합성된 음성의 길이를 확인하지 못했어요. 다시 시도해 주세요.':
+    'Could not measure the synthesized audio length. Please try again.',
+  '음성 합성에 실패했어요.': 'Voice synthesis failed.',
 };
 

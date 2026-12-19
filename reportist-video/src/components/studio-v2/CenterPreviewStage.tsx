@@ -54,6 +54,11 @@ interface CenterPreviewStageProps {
   revision?: number;
   /** 미리보기 소리 on/off. 원본 영상 현장음과 BGM에 함께 적용된다. */
   isMuted: boolean;
+  /**
+   * 나레이션 자막 문구 (현재 재생 위치 큐). 나레이션이 있을 때만 전달되며,
+   * undefined면 기존 수동 자막, null/빈 문자열이면 자막을 그리지 않는다.
+   */
+  narrationSubtitleText?: string | null;
   onToggleMute: () => void;
   onTogglePlay: () => void;
   onPause: () => void;
@@ -79,6 +84,7 @@ const CenterPreviewStageImpl = ({
   isProcessing = false,
   revision = 0,
   isMuted,
+  narrationSubtitleText,
   onToggleMute,
   onTogglePlay,
   onPause,
@@ -643,6 +649,7 @@ const CenterPreviewStageImpl = ({
       drawCompositorSegmentOverlay(ctx, overlayOptions, seg, frame, {
         hideSubtitle: isEditingCaption,
         hideTitle: isEditingTitle,
+        ...(narrationSubtitleText !== undefined ? { subtitleText: narrationSubtitleText } : {}),
       });
       return;
     }
@@ -680,13 +687,14 @@ const CenterPreviewStageImpl = ({
     failedVideoIds,
     bumpRedraw,
     isPlaying,
+    narrationSubtitleText,
     logPreviewDecision,
   ]);
 
   const hasContent = model.items.length > 0;
   const locationLabel = activeSegment?.locationName || overlayOptions.subtitleLocationText || '';
-  // 캔버스와 같은 폴백을 사용한다. 빈 문자열로 지운 컷은 reason으로 되돌아가지 않고 '자막 추가'만 보인다.
-  const captionLabel = activeSegment?.subtitleTitle ?? activeSegment?.reason ?? '';
+  // AI 내부 라벨(reason)은 자막이 아니다. 수동 입력값이 없으면 빈 자막으로 둔다.
+  const captionLabel = activeSegment?.subtitleTitle ?? '';
   // 위치 히트 영역이 실제 캔버스 텍스트와 픽셀 단위로 같은 자리에 오도록 배치를 공유한다.
   const metaLayout = useMemo(() => {
     const { dateText, locationText } = resolveMetaTexts(overlayOptions, activeSegment ?? undefined);
@@ -716,7 +724,7 @@ const CenterPreviewStageImpl = ({
         </Tilt>
         <div className="sv2-preview-empty-copy">
           <strong>{ui('영상을 추가하면 미리보기가 나타나요')}</strong>
-          <span>{ui('원본 영상을 올리면 컷과 자막을 여기서 확인할 수 있어요')}</span>
+          <span>{ui('원본 영상을 올리면 컷을 여기서 확인할 수 있어요')}</span>
         </div>
       </div>
     );
@@ -726,7 +734,7 @@ const CenterPreviewStageImpl = ({
     <>
       <div className="sv2-stage-meta">
         <div className="sv2-stage-meta-sub">
-          {ui('{count}개 컷 · 제목·날짜·위치·자막은 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요', {
+          {ui('{count}개 컷 · 제목·날짜·위치는 바로 수정, 영상 클릭 시 컷 편집을 열 수 있어요', {
             count: model.items.filter((i) => i.kind === 'segment').length,
           })}
         </div>
@@ -826,7 +834,7 @@ const CenterPreviewStageImpl = ({
               if (kind === 'title') setIsEditingTitle(editing);
               else setIsEditingCaption(editing);
             }}
-            showSubtitle={overlayOptions.showSubtitle !== false}
+            showSubtitle={overlayOptions.showSubtitle !== false && narrationSubtitleText === undefined}
             showLocation={overlayOptions.showLocation !== false}
           />
         )}

@@ -10,6 +10,7 @@ import { CutInspectorPanel } from './CutInspectorPanel.tsx';
 import { LocationInspectorPanel } from './LocationInspectorPanel.tsx';
 import { IntroOutroInspectorPanel } from './IntroOutroInspectorPanel.tsx';
 import { MusicInspectorPanel, type MusicInspectorProps } from './MusicInspectorPanel.tsx';
+import { NarrationInspectorPanel, type NarrationInspectorProps } from './NarrationInspectorPanel.tsx';
 import { ReferenceLocationMap } from './ReferenceLocationMap.tsx';
 
 // ReferenceLocationMap은 정적 import 한다.
@@ -34,6 +35,8 @@ interface RightInspectorDrawerProps {
   onPreviewRequest: (request: PreviewRequest) => void;
   /** 음악 패널 상태·액션 (타임라인 음악 트랙과 동일한 값을 공유). */
   music: MusicInspectorProps;
+  /** 나레이션 패널 상태·액션 (타임라인 자막/보이스 트랙과 동일한 값을 공유). */
+  narration: NarrationInspectorProps;
   onClose: () => void;
 }
 
@@ -52,6 +55,7 @@ export const RightInspectorDrawer = ({
   onOverlayChange,
   onPreviewRequest,
   music,
+  narration,
   onClose,
 }: RightInspectorDrawerProps) => {
   const { ui, t } = useI18n();
@@ -66,7 +70,9 @@ export const RightInspectorDrawer = ({
       ? ui('아웃트로 설정')
       : target?.type === 'music'
       ? t('audioLibrary.title')
-      : '';
+      : target?.type === 'narration'
+        ? ui('나레이션')
+        : '';
 
   return (
     // 닫힌 인스펙터를 aria-hidden으로 숨기면, '닫기' 클릭 직후 포커스가 내부 버튼에
@@ -111,6 +117,7 @@ export const RightInspectorDrawer = ({
           />
         )}
         {target?.type === 'music' && <MusicInspectorPanel {...music} />}
+        {target?.type === 'narration' && <NarrationInspectorPanel {...narration} />}
       </div>
     </aside>
   );

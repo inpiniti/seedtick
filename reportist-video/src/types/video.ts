@@ -29,7 +29,9 @@ export interface HighlightSegment {
   cropOffsetXRatio?: number; // 가로 영상 → 세로 프레임 크롭 좌우 편향 (0.0 ~ 1.0, 기본값 0.5 = 중앙)
   // 씬별 자막 및 위치 속성
   subtitleDate?: string;    // 씬 촬영 날짜 (예: '9월 10일')
-  subtitleTitle?: string;   // 씬 제목/자막 문구 (AI 추천 또는 사용자 입력)
+  // 씬 제목/자막 문구. AI 컷 분석은 더 이상 자막을 생성하지 않으므로 신규 컷에서는 비어 있다.
+  // (구 프로젝트의 수동 입력값 호환용으로만 유지하며, 화면 자막은 나레이션 큐가 우선한다.)
+  subtitleTitle?: string;
   locationName?: string;    // 씬 위치 명칭 (예: '해운대 해수욕장')
   latitude?: number;        // GPS 위도
   longitude?: number;       // GPS 경도
@@ -240,5 +242,36 @@ export interface CustomAudioTrack {
   url: string;
   name: string;
   duration: number;
+}
+
+/** 나레이션(TTS) 자막 큐 1개. start/end는 오디오 시작 기준 상대 초(인트로 오프셋 제외). */
+export interface NarrationCue {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * 사용자가 입력한 글로 합성한 나레이션 1클립.
+ * 오디오는 타임라인에서 인트로 뒤(오프셋)에 배치되며, cues는 그 오디오 길이에 맞춰 분배된다.
+ */
+export interface NarrationClip {
+  /** 합성에 사용한 원문 */
+  text: string;
+  /** 음성 합성 모델 ID (게이트웨이 /v1/audio/speech) */
+  modelId: string;
+  /** 모델이 지원하는 음성 ID (없으면 모델 기본값) */
+  voice?: string;
+  /** 합성된 오디오 Blob (mp3) */
+  audioBlob: Blob;
+  /** 미리보기 재생용 Object URL */
+  audioUrl: string;
+  /** 오디오 길이(초) */
+  duration: number;
+  /** 오디오 상대 시간 기준 자막 큐 */
+  cues: NarrationCue[];
+  /** 나레이션 볼륨 배율 (0~1.5, 기본 1) */
+  volume: number;
 }
 

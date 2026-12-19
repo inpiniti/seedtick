@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
+  AudioLines,
   CalendarDays,
   Captions,
   CircleHelp,
@@ -34,10 +35,17 @@ import {
   setStoredHighlightMode,
 } from '../../services/highlightModeStorage.ts';
 import {
-  getStoredSubtitleTone,
-  setStoredSubtitleTone,
-} from '../../services/subtitleRefineService.ts';
-import type { HighlightMode, SubtitleTone, VideoOverlayOptions } from '../../types/video.ts';
+  FALLBACK_SPEECH_MODELS,
+  fetchSpeechModels,
+  fetchSpeechVoices,
+  getStoredTtsModel,
+  getStoredTtsVoice,
+  setStoredTtsModel,
+  setStoredTtsVoice,
+  type SpeechVoiceCatalog,
+} from '../../services/speechService.ts';
+import type { FreeModelMeta } from '../../types/gateway.ts';
+import type { HighlightMode, VideoOverlayOptions } from '../../types/video.ts';
 import type { StudioModelDisplay } from './types.ts';
 import { Tooltip } from '../ui/Tooltip.tsx';
 
@@ -54,7 +62,7 @@ const FeedbackView = lazy(() =>
 // 전역·표시·도구·안내(가이드·패치노트·피드백) 항목만 여기에 모은다.
 // 좌측 섹션 메뉴를 고르면 우측 영역에 해당 설정만 보여준다.
 
-type SettingsSection = 'ai' | 'subtitle' | 'display' | 'tools' | 'guide' | 'patch' | 'feedback';
+type SettingsSection = 'ai' | 'subtitle' | 'voice' | 'display' | 'tools' | 'guide' | 'patch' | 'feedback';
 
 interface StudioV2SettingsModalProps {
   isOpen: boolean;
@@ -108,7 +116,11 @@ export const StudioV2SettingsModal = ({
 
   const [activeSection, setActiveSection] = useState<SettingsSection>('ai');
   const [highlightMode, setHighlightMode] = useState<HighlightMode>(getStoredHighlightMode);
-  const [subtitleTone, setSubtitleTone] = useState<SubtitleTone>(getStoredSubtitleTone);
+  const [ttsModel, setTtsModel] = useState<string>(getStoredTtsModel);
+  const [ttsVoice, setTtsVoice] = useState<string>(getStoredTtsVoice);
+  const [speechModels, setSpeechModels] = useState<FreeModelMeta[]>(FALLBACK_SPEECH_MODELS);
+  const [voiceCatalog, setVoiceCatalog] = useState<SpeechVoiceCatalog | null>(null);
+  const [isLoadingVoices, setIsLoadingVoices] = useState(false);
   const [autoSort, setAutoSort] = useState<boolean>(getStoredAutoSortByRecordedTime);
   const [showDate, setShowDate] = useState<boolean>(getStoredShowDate);
   const [showSubtitle, setShowSubtitle] = useState<boolean>(getStoredShowSubtitle);
@@ -124,7 +136,8 @@ export const StudioV2SettingsModal = ({
     if (!isOpen) return;
     setActiveSection('ai');
     setHighlightMode(getStoredHighlightMode());
-    setSubtitleTone(getStoredSubtitleTone());
+    setTtsModel(getStoredTtsModel());
+    setTtsVoice(getStoredTtsVoice());
     setAutoSort(getStoredAutoSortByRecordedTime());
     setShowDate(getStoredShowDate());
     setShowSubtitle(getStoredShowSubtitle());
@@ -132,6 +145,39 @@ export const StudioV2SettingsModal = ({
     setShowAge(getStoredShowAge());
     setBirthDate(getStoredBirthDate());
   }, [isOpen]);
+
+  // 음성 합성 모델 목록 로드 (모달을 열 때마다 최신 목록으로 갱신)
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    void fetchSpeechModels().then((models) => {
+      if (!cancelled) setSpeechModels(models);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // 선택한 모델이 쓸 수 있는 음성 목록 로드
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    setIsLoadingVoices(true);
+    void fetchSpeechVoices(ttsModel, undefined, controller.signal)
+      .then((catalog) => {
+        setVoiceCatalog(catalog);
+        // enum 모델인데 저장된 음성이 목록에 없으면 첫 음성으로 맞춘다.
+        if (catalog && catalog.voiceType === 'enum' && catalog.voices.length > 0) {
+          setTtsVoice((prev) => {
+            if (prev && catalog.voices.includes(prev)) return prev;
+            setStoredTtsVoice(catalog.voices[0]);
+            return catalog.voices[0];
+          });
+        }
+      })
+      .finally(() => setIsLoadingVoices(false));
+    return () => controller.abort();
+  }, [isOpen, ttsModel]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -149,22 +195,20 @@ export const StudioV2SettingsModal = ({
     { id: 'quick-cut', label: ui('1초 컷 편집') },
   ];
 
-  const toneOptions: Array<{ id: SubtitleTone; label: string }> = [
-    { id: 'vlog', label: t('dramaticClips.toneVlog') },
-    { id: 'shorts', label: t('dramaticClips.toneShorts') },
-    { id: 'natural', label: t('dramaticClips.toneNatural') },
-    { id: 'minimal', label: t('dramaticClips.toneMinimal') },
-  ];
-
   const chooseHighlight = (mode: HighlightMode) => {
     setStoredHighlightMode(mode);
     setHighlightMode(mode);
     onHighlightModeChange?.(mode);
   };
 
-  const chooseTone = (tone: SubtitleTone) => {
-    setStoredSubtitleTone(tone);
-    setSubtitleTone(tone);
+  const chooseTtsModel = (model: string) => {
+    setStoredTtsModel(model);
+    setTtsModel(model);
+  };
+
+  const chooseTtsVoice = (voice: string) => {
+    setStoredTtsVoice(voice);
+    setTtsVoice(voice);
   };
 
   const toggleDate = () => {
@@ -201,6 +245,7 @@ export const StudioV2SettingsModal = ({
   const navSections = [
     { id: 'ai' as const, label: ui('AI 분석'), icon: Sparkles },
     { id: 'subtitle' as const, label: ui('자막'), icon: Captions },
+    { id: 'voice' as const, label: ui('음성 (TTS)'), icon: AudioLines },
     { id: 'display' as const, label: ui('화면 표시'), icon: CalendarDays },
     { id: 'tools' as const, label: ui('작업 & 도구'), icon: Download },
     { id: 'guide' as const, label: ui('사용 가이드 다시 보기'), icon: CircleHelp },
@@ -344,27 +389,6 @@ export const StudioV2SettingsModal = ({
 
             <div className="sv2-settings-row">
               <div className="sv2-settings-row-text">
-                <strong>{t('settingsModal.subtitleTone')}</strong>
-                <span>{t('settingsModal.subtitleToneDesc')}</span>
-              </div>
-              <div className="sv2-settings-chips">
-                {toneOptions.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className="sv2-settings-chip"
-                    data-active={subtitleTone === opt.id}
-                    aria-pressed={subtitleTone === opt.id}
-                    onClick={() => chooseTone(opt.id)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="sv2-settings-row">
-              <div className="sv2-settings-row-text">
                 <strong>{t('settingsModal.subtitleOption')}</strong>
                 <span>{t('settingsModal.subtitleOptionDesc')}</span>
               </div>
@@ -376,6 +400,78 @@ export const StudioV2SettingsModal = ({
                 onClick={toggleSubtitle}
               />
             </div>
+
+            <p className="sv2-settings-hint">
+              {ui('화면 자막은 더 이상 AI가 자동으로 만들지 않아요. 나레이션 글을 합성하면 그 글에 맞춰 자막이 함께 들어가요.')}
+            </p>
+          </section>
+
+          <section className="sv2-settings-section" hidden={activeSection !== 'voice'}>
+            <h3>
+              <AudioLines size={14} /> {ui('음성 (TTS)')}
+            </h3>
+
+            <div className="sv2-settings-row">
+              <div className="sv2-settings-row-text">
+                <strong>{ui('음성 합성 모델')}</strong>
+                <span>{ui('나레이션 글을 소리로 바꿀 모델을 골라요.')}</span>
+              </div>
+              <select
+                className="sv2-select"
+                value={ttsModel}
+                onChange={(e) => chooseTtsModel(e.target.value)}
+                aria-label={ui('음성 합성 모델')}
+              >
+                {!speechModels.some((m) => m.id === ttsModel) && (
+                  <option value={ttsModel}>{ttsModel}</option>
+                )}
+                {speechModels.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.name || model.id}
+                    {model.providerName ? ` · ${model.providerName}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sv2-settings-row">
+              <div className="sv2-settings-row-text">
+                <strong>{ui('음성')}</strong>
+                <span>
+                  {isLoadingVoices
+                    ? ui('음성 목록을 불러오는 중…')
+                    : voiceCatalog && voiceCatalog.voices.length > 0
+                      ? ui('이 모델이 지원하는 음성 중에서 골라요.')
+                      : ui('직접 입력해요. 비워두면 모델 기본 음성을 써요.')}
+                </span>
+              </div>
+              {voiceCatalog && voiceCatalog.voiceType === 'enum' && voiceCatalog.voices.length > 0 ? (
+                <select
+                  className="sv2-select"
+                  value={ttsVoice}
+                  onChange={(e) => chooseTtsVoice(e.target.value)}
+                  aria-label={ui('음성')}
+                >
+                  {voiceCatalog.voices.map((voice) => (
+                    <option key={voice} value={voice}>
+                      {voice}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  className="sv2-input"
+                  style={{ maxWidth: 240 }}
+                  value={ttsVoice}
+                  placeholder={ui('모델 기본 음성')}
+                  onChange={(e) => chooseTtsVoice(e.target.value)}
+                  aria-label={ui('음성')}
+                />
+              )}
+            </div>
+
+            <p className="sv2-settings-hint">{ui('모델과 음성 선택은 브라우저에 저장돼요.')}</p>
           </section>
 
           <section className="sv2-settings-section" hidden={activeSection !== 'display'}>

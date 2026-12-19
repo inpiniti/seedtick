@@ -1,5 +1,5 @@
 // src/services/subtitleService.ts - YouTube-compatible SRT subtitle generator and translation service
-import type { HighlightSegment } from '../types/video.ts';
+import type { HighlightSegment, NarrationCue } from '../types/video.ts';
 import type { Locale } from '../i18n/types.ts';
 import { LOCALES } from '../i18n/types.ts';
 
@@ -43,11 +43,12 @@ export function buildSrtFromSegments(
     const endSec = currentOffset + Math.max(0.5, seg.duration);
     currentOffset = endSec;
 
-    const rawText = translations?.[seg.id] ?? (seg.subtitleTitle || seg.reason || '');
+    const rawText = translations?.[seg.id] ?? (seg.subtitleTitle || '');
     const cleanText = rawText.trim();
 
-    // YouTube requires non-empty subtitle cue text
-    const cueText = cleanText || `Highlight #${cueIndex}`;
+    // AI 내부 라벨(reason)은 자막이 아니므로, 문구가 없는 컷은 자막 큐를 만들지 않는다.
+    if (!cleanText) continue;
+    const cueText = cleanText;
 
     cues.push(
       `${cueIndex}\r\n${formatSrtTimestamp(startSec)} --> ${formatSrtTimestamp(endSec)}\r\n${cueText}`
@@ -56,6 +57,23 @@ export function buildSrtFromSegments(
   }
 
   return cues.join('\r\n\r\n') + '\r\n';
+}
+
+/**
+ * 나레이션 자막 큐를 SRT로 만든다. cue 시각은 오디오 상대시간이라 인트로 오프셋을 더한다.
+ */
+export function buildSrtFromNarrationCues(cues: NarrationCue[], introDuration = 0): string {
+  if (!cues || cues.length === 0) return '';
+  const offset = Math.max(0, introDuration);
+  const lines: string[] = [];
+  cues.forEach((cue, index) => {
+    const text = cue.text.trim();
+    if (!text) return;
+    lines.push(
+      `${index + 1}\r\n${formatSrtTimestamp(offset + cue.start)} --> ${formatSrtTimestamp(offset + cue.end)}\r\n${text}`
+    );
+  });
+  return lines.length > 0 ? lines.join('\r\n\r\n') + '\r\n' : '';
 }
 
 /**

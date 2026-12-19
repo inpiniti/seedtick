@@ -660,31 +660,28 @@ export async function analyzeVideoHighlights({
     ? storyMinInterval
     : Math.max(1.8, Math.min(maxBudget - 0.5, Math.round(roundedDuration * 0.15 * 10) / 10));
 
-  const getLanguageRule = (loc?: string) => {
-    switch (loc) {
-      case 'ko':
-        return `6. Provide a natural, warm vlog-style scene title in Korean for 'reason' (e.g. '카드 쥐고 신나게 움직이기', '케이크 묻히고 활짝 웃는 얼굴', '조심조심 걷다가 털썩!'). NEVER use robotic clichés like '클라이맥스', '순간', '장면', '액션 순간', '최고의 순간'! This will be directly shown as the vlog subtitle.
-7. Suggest a catchy, attractive YouTube title in Korean for 'videoTitle' (e.g. '눈부신 바다와 함께한 찬란한 하루', '우리들의 소중한 일상 하이라이트').`;
-      case 'ja':
-        return `6. Provide a natural, engaging vlog caption in Japanese for 'reason' (e.g. 'カードを持って楽しそうに動く', 'ケーキをほおばる笑顔', 'よちよち歩いて座り込む'). NEVER use robotic phrases like 'クライマックス', '瞬間', 'シーン'! This will be used as the scene subtitle!
-7. Suggest an attractive YouTube title in Japanese for 'videoTitle'.`;
-      case 'zh':
-        return `6. Provide a natural, warm vlog-style scene title in Chinese for 'reason' (e.g. '抓着卡片兴奋地挥动', '沾着蛋糕灿烂微笑', '摇摇晃晃走着坐下'). NEVER use robotic words like '高光时刻', '瞬间', '高潮'! This will be used as the scene subtitle!
-7. Suggest an attractive YouTube title in Chinese for 'videoTitle'.`;
-      case 'es':
-        return `6. Provide a natural, lively vlog caption in Spanish for 'reason' (e.g. 'Moviéndose emocionado con la tarjeta', 'Sonrisa radiante con pastel', 'Caminando con cuidado y sentándose'). NEVER use robotic clichés like 'clímax', 'momento cumbre'!
-7. Suggest an attractive YouTube title in Spanish for 'videoTitle'.`;
-      case 'fr':
-        return `6. Provide a natural, charming vlog caption in French for 'reason' (e.g. 'S\\'agitant joyeusement avec la carte', 'Sourire éclatant plein de gâteau', 'Marchant doucement avant de s\\'asseoir'). NEVER use robotic clichés like 'climax', 'moment fort'!
-7. Suggest an attractive YouTube title in French for 'videoTitle'.`;
-      case 'de':
-        return `6. Provide a natural, lively vlog caption in German for 'reason' (e.g. 'Begeistert mit der Karte in der Hand', 'Strahlendes Lächeln mit Kuchen', 'Vorsichtig gelaufen und hingesetzt'). NEVER use robotic words like 'Höhepunkt', 'Moment'!
-7. Suggest an attractive YouTube title in German for 'videoTitle'.`;
-      default:
-        return `6. Provide a natural, warm vlog caption for 'reason' (e.g. 'Excitedly waving the card', 'Bright cake-covered smile', 'Waddling along and plopping down'). NEVER use robotic clichés like 'climax', 'action moment', 'peak scene'! This will be used as the scene subtitle!
-7. Suggest a catchy, attractive YouTube title for 'videoTitle' (e.g. 'Golden Hours and Precious Memories').`;
-    }
+  // AI는 더 이상 컷마다 화면 자막을 만들지 않는다 (자막은 사용자가 쓴 글의 나레이션에서 온다).
+  // reason은 내부 라벨/툴팁용 짧은 설명만 받고, videoTitle만 로케일 언어로 요청한다.
+  const getTitleRule = (loc?: string) => {
+    const langName =
+      loc === 'ko'
+        ? 'Korean'
+        : loc === 'ja'
+          ? 'Japanese'
+          : loc === 'zh'
+            ? 'Chinese'
+            : loc === 'es'
+              ? 'Spanish'
+              : loc === 'fr'
+                ? 'French'
+                : loc === 'de'
+                  ? 'German'
+                  : 'English';
+    return `Suggest a catchy, attractive YouTube title in ${langName} for 'videoTitle' (e.g. '눈부신 바다와 함께한 찬란한 하루').`;
   };
+
+  // 영상이 옆으로 누워 찍힌 경우 시계 방향 회전각을 함께 판정한다.
+  const rotationRule = `ROTATION CORRECTION: Inspect the orientation of the subject in the keyframes. If the scene is upright, set 'rotation' to 0. If the subject is sideways, decide the CLOCKWISE rotation that makes it upright: 90 = rotate the frame 90 degrees clockwise to fix it, 270 = rotate the frame 270 degrees clockwise (90 degrees counter-clockwise) to fix it. Judge by faces, horizon, text and gravity cues. When in doubt, use 0. Only return 0, 90 or 270.`;
 
   const storyDurationRule = isShortStoryClip
     ? `1. TARGET BUDGET (SHORT CLIP): Because this clip is short (${roundedDuration}s), pick the single best highlight interval of ${minBudget}s to ${maxBudget}s.\n2. MANDATORY MINIMUM: The user explicitly uploaded this clip to include it in their video. You MUST return AT LEAST 1 interval in 'segments' — NEVER return an empty 'segments' array.`
@@ -703,7 +700,9 @@ ${storyDurationRule}
 3. INTERVAL COUNT (MANDATORY >= 1): Return 1 to 3 peak intervals (1 single climax interval is preferred; maximum 3). NEVER return an empty 'segments' array — the user uploaded this clip to use it, so AT LEAST 1 interval MUST be returned.
 4. INDIVIDUAL INTERVAL LENGTH: Each interval MUST be between ${storyMinInterval} seconds and ${storyMaxInterval} seconds. NEVER return an interval longer than 5.0 seconds.
 5. NO OVERLAPPING: Intervals MUST NOT overlap.
-${getLanguageRule(locale)}
+6. 'reason' is a short internal label only (max ~6 words, plain descriptive phrase like 'kid waving a card'). Do NOT write on-screen subtitles or captions — the user writes their own narration text.
+7. ${getTitleRule(locale)}
+${rotationRule}
 8. Analyze human faces and main subject position in these keyframes to choose 'cropPosition' (for vertical source videos that get cropped into a wide 16:9 frame):
    - "top": Person's face or eyes are located in the upper area (protects face from getting cropped in 16:9)
    - "center": Subject is centered or panoramic landscape
@@ -724,7 +723,7 @@ Format:
   "bestThumbnailTimestamp": 3.8,
   "bestThumbnailReason": "가장 생동감 넘치고 환하게 웃는 표정",
   "segments": [
-    {"start": 3.2, "end": 6.5, "reason": "Joyful smiling climax", "cropPosition": "top", "horizontalPosition": "center"}
+    {"start": 3.2, "end": 6.5, "reason": "Joyful smiling moment", "rotation": 0, "cropPosition": "top", "horizontalPosition": "center"}
   ]
 }`;
 
@@ -747,9 +746,9 @@ STRICT DURATION & SELECTION RULES:
 ${quickCutBudgetRule}
 5. VARIETY: Choose visibly different moments — a change in expression, an action transition, a shift in gaze or composition, a new subject, or a punchy reaction.
 6. NO OVERLAPPING: Intervals MUST NOT overlap.
-CAPTION STYLE FOR 1-SECOND CUTS:
-- 'reason' is shown directly as the on-screen subtitle. Keep it to 2-4 words (short enough to read within one second).
-${getLanguageRule(locale)}
+7. 'reason' is a short internal label only (2-4 words, plain descriptive phrase). Do NOT write on-screen subtitles or captions — the user writes their own narration text.
+${getTitleRule(locale)}
+${rotationRule}
 8. Analyze human faces and main subject position in these keyframes to choose 'cropPosition' (for vertical source videos that get cropped into a wide 16:9 frame):
    - "top": Person's face or eyes are located in the upper area (protects face from getting cropped in 16:9)
    - "center": Subject is centered or panoramic landscape
@@ -770,8 +769,8 @@ Format:
   "bestThumbnailTimestamp": 3.8,
   "bestThumbnailReason": "가장 생동감 넘치고 환하게 웃는 표정",
   "segments": [
-    {"start": 3.2, "end": 4.2, "reason": "Joyful smile", "cropPosition": "top", "horizontalPosition": "center"},
-    {"start": 7.8, "end": 8.8, "reason": "Tiny happy steps", "cropPosition": "center", "horizontalPosition": "center"}
+    {"start": 3.2, "end": 4.2, "reason": "Joyful smile", "rotation": 0, "cropPosition": "top", "horizontalPosition": "center"},
+    {"start": 7.8, "end": 8.8, "reason": "Tiny happy steps", "rotation": 270, "cropPosition": "center", "horizontalPosition": "center"}
   ]
 }`;
 
@@ -968,6 +967,8 @@ type RawSegmentItem = {
   start: number;
   end: number;
   reason?: string;
+  /** AI가 판정한 시계 방향 회전 보정각 (0 | 90 | 270). 없으면 0으로 본다. */
+  rotation?: number;
   cropPosition?: 'top' | 'center' | 'bottom' | string;
   horizontalPosition?: 'left' | 'center' | 'right' | string;
 };
@@ -1116,6 +1117,15 @@ export function parseAndValidateSegments(
       }
 
       const sceneReason = item.reason || 'AI가 감지한 극적 순간';
+      // AI 회전 판정 정규화: 90도 단위로 반올림해 0/90/180/270만 인정하고 그 외는 0으로 본다.
+      const rawRotation = Number(item.rotation);
+      const normalizedRotation = Number.isFinite(rawRotation)
+        ? ((Math.round(rawRotation / 90) * 90) % 360 + 360) % 360
+        : 0;
+      const aiRotation =
+        normalizedRotation === 90 || normalizedRotation === 180 || normalizedRotation === 270
+          ? normalizedRotation
+          : 0;
       const roundedStart = Math.round(start * 10) / 10;
       const roundedEnd = Math.min(safeDuration, Math.round(end * 10) / 10);
       const segDuration = Math.round((roundedEnd - roundedStart) * 10) / 10;
@@ -1132,7 +1142,8 @@ export function parseAndValidateSegments(
         cropOffsetYRatio,
         cropOffsetXRatio,
         subtitleDate: metadataDate || '',
-        subtitleTitle: sceneReason,
+        // AI는 자막을 만들지 않는다. subtitleTitle은 수동 입력 호환용으로 비워 둔다.
+        ...(aiRotation ? { rotation: aiRotation } : {}),
         locationName,
         latitude,
         longitude,
@@ -1193,7 +1204,7 @@ export function parseAndValidateSegments(
         prev.end = Math.max(prev.end, seg.end);
         prev.duration = Math.round((prev.end - prev.start) * 10) / 10;
         prev.reason = `${prev.reason} + ${seg.reason}`;
-        prev.subtitleTitle = prev.reason;
+        if (!prev.rotation && seg.rotation) prev.rotation = seg.rotation;
         prev.id = `${videoId}-${prev.start.toFixed(1)}-${prev.end.toFixed(1)}`;
       } else {
         mergedSegments.push(seg);
@@ -1221,7 +1232,6 @@ export function parseAndValidateSegments(
   // AI 추천 타이틀 및 썸네일 타임스탬프 메타데이터 첨부
   const resolvedTitle =
     analysisData?.videoTitle?.trim() ||
-    mergedSegments[0]?.subtitleTitle ||
     mergedSegments[0]?.reason ||
     videoName.replace(/\.[^/.]+$/, '');
 
@@ -1234,7 +1244,6 @@ export function parseAndValidateSegments(
 
   const resolvedThumbReason =
     analysisData?.bestThumbnailReason?.trim() ||
-    mergedSegments[0]?.subtitleTitle ||
     mergedSegments[0]?.reason ||
     'AI가 추천한 베스트 순간';
 

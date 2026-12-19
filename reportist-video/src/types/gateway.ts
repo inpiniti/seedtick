@@ -26,6 +26,8 @@ export interface FreeModelMeta {
   outputModalities?: string[];
   /** 텍스트 프롬프트로 이미지를 생성하는 모델 여부 */
   isImageGenerationModel?: boolean;
+  /** 텍스트를 음성(speech)으로 합성하는 TTS 모델 여부 */
+  isSpeechGenerationModel?: boolean;
   intelligenceIndex?: number | null;
   codingIndex?: number | null;
   agenticIndex?: number | null;

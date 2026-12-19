@@ -7,6 +7,7 @@ import type {
   FinalVideoResult,
   HighlightMode,
   HighlightSegment,
+  NarrationClip,
   PortraitPlatform,
   ProcessingProgress,
   VideoItem,
@@ -85,7 +86,8 @@ export interface StudioV2Props {
     bgmVolume: number,
     customAudioFile?: File | null,
     overlayOptions?: VideoOverlayOptions,
-    resolution?: ExportResolution
+    resolution?: ExportResolution,
+    narration?: NarrationClip | null
   ) => Promise<FinalVideoResult | null>;
   /** 진행 중인 내보내기 인코딩을 취소한다. */
   onCancelReStitch?: () => void;
@@ -120,6 +122,7 @@ export type InspectorTarget =
   | { type: 'intro' }
   | { type: 'outro' }
   | { type: 'music' }
+  | { type: 'narration' }
   | null;
 
 /** 인스펙터가 중앙 미리보기에 요청하는 인트로/아웃트로 구간 동작. */
