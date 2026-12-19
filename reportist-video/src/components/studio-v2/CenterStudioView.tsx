@@ -45,6 +45,7 @@ import {
   getStoredNarrationVolume,
   getStoredTtsModel,
   getStoredTtsVoice,
+  setStoredTtsVoice,
   narrationCueTextAt,
   resolveNarrationOffsetSec,
   setStoredNarrationText,
@@ -508,7 +509,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
     try {
       const modelId = getStoredTtsModel();
       const voice = getStoredTtsVoice() || undefined;
-      const { blob, duration } = await synthesizeSpeech({
+      const { blob, duration, voice: effectiveVoice } = await synthesizeSpeech({
         text,
         model: modelId,
         voice,
@@ -517,6 +518,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
       if (duration <= 0) {
         throw new Error(ui('합성된 음성의 길이를 확인하지 못했어요. 다시 시도해 주세요.'));
       }
+      if (effectiveVoice && effectiveVoice !== voice) setStoredTtsVoice(effectiveVoice);
       const cues = buildNarrationCues(text, duration);
       const url = URL.createObjectURL(blob);
       setNarrationClip((prev) => {
@@ -530,7 +532,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
         return {
           text,
           modelId,
-          voice,
+          voice: effectiveVoice,
           audioBlob: blob,
           audioUrl: url,
           duration,

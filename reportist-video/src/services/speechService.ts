@@ -226,7 +226,53 @@ export interface SynthesizeSpeechParams {
   signal?: AbortSignal;
 }
 
-/** 게이트웨이 /v1/audio/speech로 음성을 합성해 Blob과 길이를 돌려준다. */
+/**
+ * 원본 PCM(16-bit signed LE)에 WAV 헤더를 씌워 일반 오디오 Blob으로 만든다.
+ * HeyGen처럼 pcm만 지원하는 모델의 응답은 컨테이너가 없어 그대로는 재생/길이 측정이 안 된다.
+ */
+export function pcmToWavBlob(pcm: ArrayBuffer, sampleRate: number, channels: number): Blob {
+  const bitsPerSample = 16;
+  const blockAlign = channels * (bitsPerSample / 8);
+  const byteRate = sampleRate * blockAlign;
+  const dataLength = pcm.byteLength;
+  const buffer = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataLength, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataLength, true);
+  new Uint8Array(buffer, 44).set(new Uint8Array(pcm));
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function parsePcmParams(contentType: string): { sampleRate: number; channels: number } {
+  const rateMatch = /rate=(\d+)/i.exec(contentType);
+  const channelsMatch = /channels=(\d+)/i.exec(contentType);
+  return {
+    sampleRate: rateMatch ? Number(rateMatch[1]) : 44100,
+    channels: channelsMatch ? Number(channelsMatch[1]) : 1,
+  };
+}
+
+/**
+ * 게이트웨이 /v1/audio/speech로 음성을 합성해 Blob과 길이를 돌려준다.
+ *
+ * 모델마다 지원하는 응답 형식과 음성 지정 여부가 다르다 (예: HeyGen은 음성 필수 + pcm만 지원).
+ * mp3를 강제하면 게이트웨이가 업스트림 400을 전부 소진한 뒤 "키 없음"으로 뭉뚱그려 돌려주므로,
+ * 합성 전에 모델 카탈로그로 형식을 고르고, 음성이 비어 있으면 첫 지원 음성을 자동으로 넣어 보낸다.
+ */
 export async function synthesizeSpeech({
   text,
   model,
@@ -235,9 +281,28 @@ export async function synthesizeSpeech({
   speed,
   config = DEFAULT_CONFIG,
   signal,
-}: SynthesizeSpeechParams): Promise<{ blob: Blob; duration: number }> {
+}: SynthesizeSpeechParams): Promise<{ blob: Blob; duration: number; voice?: string }> {
   const trimmed = text.trim();
   if (!trimmed) throw new Error('합성할 글을 입력해 주세요.');
+
+  const modelId = model?.trim() || getStoredTtsModel();
+  let effectiveVoice = voice?.trim() || getStoredTtsVoice();
+  let responseFormat = 'mp3';
+  try {
+    const catalog = await fetchSpeechVoices(modelId, config, signal);
+    if (catalog) {
+      if (catalog.responseFormats.length > 0) {
+        responseFormat = catalog.responseFormats.includes('mp3')
+          ? 'mp3'
+          : catalog.responseFormats[0];
+      }
+      if (!effectiveVoice && catalog.voiceType === 'enum' && catalog.voices.length > 0) {
+        effectiveVoice = catalog.voices[0];
+      }
+    }
+  } catch {
+    // 카탈로그 조회 실패 시 기존 기본값(mp3)으로 진행한다.
+  }
 
   const res = await fetch(`${config.baseUrl.replace(/\/+$/, '')}/v1/audio/speech`, {
     method: 'POST',
@@ -246,12 +311,12 @@ export async function synthesizeSpeech({
       ...buildAuthHeaders(config),
     },
     body: JSON.stringify({
-      model: model?.trim() || getStoredTtsModel(),
+      model: modelId,
       input: trimmed,
-      ...(voice?.trim() ? { voice: voice.trim() } : {}),
+      ...(effectiveVoice ? { voice: effectiveVoice } : {}),
       ...(language?.trim() ? { language: language.trim() } : {}),
       ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
-      response_format: 'mp3',
+      response_format: responseFormat,
     }),
     signal,
   });
@@ -267,10 +332,15 @@ export async function synthesizeSpeech({
     throw new Error(message);
   }
 
-  const blob = await res.blob();
+  const contentType = res.headers.get('content-type') ?? '';
+  let blob = await res.blob();
   if (!blob || blob.size === 0) throw new Error('음성 합성 결과가 비어 있어요. 다시 시도해 주세요.');
+  if (responseFormat === 'pcm' || contentType.includes('audio/pcm')) {
+    const { sampleRate, channels } = parsePcmParams(contentType);
+    blob = pcmToWavBlob(await blob.arrayBuffer(), sampleRate, channels);
+  }
   const duration = await measureAudioDuration(blob);
-  return { blob, duration };
+  return { blob, duration, voice: effectiveVoice || undefined };
 }
 
 /** 긴 문장을 자막으로 읽기 좋게 나눈다 (45자 초과 시 공백 기준 분할). */
