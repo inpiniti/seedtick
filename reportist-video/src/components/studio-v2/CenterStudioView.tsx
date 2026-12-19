@@ -41,6 +41,7 @@ import type {
 } from '../../types/video.ts';
 import {
   buildNarrationCues,
+  buildNarrationCuesFromWords,
   getStoredNarrationText,
   getStoredNarrationVolume,
   getStoredTtsModel,
@@ -509,7 +510,7 @@ export const CenterStudioView = (props: StudioV2Props) => {
     try {
       const modelId = getStoredTtsModel();
       const voice = getStoredTtsVoice() || undefined;
-      const { blob, duration, voice: effectiveVoice } = await synthesizeSpeech({
+      const { blob, duration, voice: effectiveVoice, wordTimings } = await synthesizeSpeech({
         text,
         model: modelId,
         voice,
@@ -519,7 +520,11 @@ export const CenterStudioView = (props: StudioV2Props) => {
         throw new Error(ui('합성된 음성의 길이를 확인하지 못했어요. 다시 시도해 주세요.'));
       }
       if (effectiveVoice && effectiveVoice !== voice) setStoredTtsVoice(effectiveVoice);
-      const cues = buildNarrationCues(text, duration);
+      // 모델이 단어 타임스탬프를 돌려주면 실제 발화 구간으로 정확히 정렬하고, 아니면 글자 비례로 추정한다.
+      const cues =
+        wordTimings && wordTimings.length > 0
+          ? buildNarrationCuesFromWords(text, wordTimings, duration)
+          : buildNarrationCues(text, duration);
       const url = URL.createObjectURL(blob);
       setNarrationClip((prev) => {
         if (prev) {

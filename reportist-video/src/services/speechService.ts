@@ -273,6 +273,13 @@ function parsePcmParams(contentType: string): { sampleRate: number; channels: nu
  * mp3를 강제하면 게이트웨이가 업스트림 400을 전부 소진한 뒤 "키 없음"으로 뭉뚱그려 돌려주므로,
  * 합성 전에 모델 카탈로그로 형식을 고르고, 음성이 비어 있으면 첫 지원 음성을 자동으로 넣어 보낸다.
  */
+/** 단어 타임스탬프를 지원하는 모델이 돌려주는 단어별 발화 구간 (초). */
+export interface WordTiming {
+  text: string;
+  start: number;
+  end: number;
+}
+
 export async function synthesizeSpeech({
   text,
   model,
@@ -281,7 +288,13 @@ export async function synthesizeSpeech({
   speed,
   config = DEFAULT_CONFIG,
   signal,
-}: SynthesizeSpeechParams): Promise<{ blob: Blob; duration: number; voice?: string }> {
+}: SynthesizeSpeechParams): Promise<{
+  blob: Blob;
+  duration: number;
+  voice?: string;
+  /** 모델이 단어 타임스탬프를 돌려준 경우에만 존재 (자막 싱크 정확 정렬용) */
+  wordTimings?: WordTiming[];
+}> {
   const trimmed = text.trim();
   if (!trimmed) throw new Error('합성할 글을 입력해 주세요.');
 
@@ -317,6 +330,9 @@ export async function synthesizeSpeech({
       ...(language?.trim() ? { language: language.trim() } : {}),
       ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
       response_format: responseFormat,
+      // 단어 타임스탬프를 요청한다. 지원 모델은 JSON({audio: base64, media_type, words})을 돌려주고,
+      // 미지원 모델은 무시하고 오디오 바이트를 그대로 돌려준다.
+      timestamp_granularities: ['word'],
     }),
     signal,
   });
@@ -333,6 +349,53 @@ export async function synthesizeSpeech({
   }
 
   const contentType = res.headers.get('content-type') ?? '';
+
+  // 타임스탬프 지원 모델의 JSON 응답: base64 오디오 + media_type + 단어 구간.
+  if (contentType.includes('json')) {
+    const json = (await res.json().catch(() => null)) as {
+      audio?: string;
+      media_type?: string;
+      words?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
+      error?: { message?: string };
+    } | null;
+    if (json?.error?.message) throw new Error(json.error.message);
+    if (json && typeof json.audio === 'string' && json.audio.length > 0) {
+      const mediaType = typeof json.media_type === 'string' ? json.media_type : '';
+      const bytes = base64ToBytes(json.audio);
+      let blob: Blob;
+      if (mediaType.includes('audio/pcm') || responseFormat === 'pcm') {
+        const { sampleRate, channels } = parsePcmParams(mediaType);
+        blob = pcmToWavBlob(
+          bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+          sampleRate,
+          channels
+        );
+      } else {
+        blob = new Blob([bytes], { type: mediaType || 'audio/mpeg' });
+      }
+      const wordTimings: WordTiming[] = [];
+      if (Array.isArray(json.words)) {
+        for (const w of json.words) {
+          const wordText = typeof w?.text === 'string' ? w.text : '';
+          const start = Number(w?.start);
+          const end = Number(w?.end);
+          if (wordText && Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+            wordTimings.push({ text: wordText, start, end });
+          }
+        }
+      }
+      const duration = await measureAudioDuration(blob);
+      return {
+        blob,
+        duration,
+        voice: effectiveVoice || undefined,
+        wordTimings: wordTimings.length > 0 ? wordTimings : undefined,
+      };
+    }
+    // JSON인데 오디오가 없으면 아래 바이트 경로로 떨어지지 않도록 명시적으로 실패시킨다.
+    throw new Error('음성 합성 결과가 비어 있어요. 다시 시도해 주세요.');
+  }
+
   let blob = await res.blob();
   if (!blob || blob.size === 0) throw new Error('음성 합성 결과가 비어 있어요. 다시 시도해 주세요.');
   if (responseFormat === 'pcm' || contentType.includes('audio/pcm')) {
@@ -341,6 +404,142 @@ export async function synthesizeSpeech({
   }
   const duration = await measureAudioDuration(blob);
   return { blob, duration, voice: effectiveVoice || undefined };
+}
+
+/** base64 문자열을 바이트 배열로 푼다 (청크 단위 디코딩으로 긴 오디오에서도 안전). */
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes: Uint8Array<ArrayBuffer> = new Uint8Array(binary.length);
+  const CHUNK = 0x8000;
+  for (let i = 0; i < binary.length; i += CHUNK) {
+    const slice = binary.slice(i, i + CHUNK);
+    for (let j = 0; j < slice.length; j++) bytes[i + j] = slice.charCodeAt(j);
+  }
+  return bytes;
+}
+
+/** 단어 비교용 정규화: 소문자화하고 글자·숫자만 남긴다 (구두점·공백 차이 흡수). */
+function normalizeWord(word: string): string {
+  return word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+/**
+ * 모델이 돌려준 단어 구간으로 문장별 자막 큐를 정확히 맞춘다.
+ * 원문 단어와 순서대로 대조해 문장 시작·끝을 실제 발화 구간으로 잡고,
+ * 매칭되지 않은 문장은 이웃 큐 사이를 글자 수 비례로 보간한다 (전부 실패하면 기존 비례 분배와 동일).
+ */
+/**
+ * 단어 타임스탬프 정렬용 문장 분리.
+ * 종결부호가 없는 조각(예: "그리고")은 다음 문장과 잇고, 짧아도 종결부호가 있으면 독립 문장으로 둔다.
+ * (비례 분배용 splitNarrationSentences의 짧은 조각 병합과 달리 실제 발화 구간이 있으므로 뭉치지 않는다.)
+ */
+function splitSentencesForAlignment(text: string): string[] {
+  const parts: string[] = [];
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const matches = trimmed.match(/[^.!?。！？…]+[.!?。！？…]*/g) ?? [trimmed];
+    for (const match of matches) {
+      const sentence = match.trim();
+      if (!sentence) continue;
+      for (const chunk of splitLongSentence(sentence)) parts.push(chunk);
+    }
+  }
+  const sentences: string[] = [];
+  for (const part of parts) {
+    const prev = sentences[sentences.length - 1];
+    const prevEndsSentence = prev ? /[.!?。！？…]$/.test(prev) : true;
+    if (prev && !prevEndsSentence) {
+      sentences[sentences.length - 1] = `${prev} ${part}`;
+    } else {
+      sentences.push(part);
+    }
+  }
+  return sentences;
+}
+
+export function buildNarrationCuesFromWords(
+  text: string,
+  words: WordTiming[],
+  totalDuration: number
+): NarrationCue[] {
+  const sentences = splitSentencesForAlignment(text);
+  const duration = Number.isFinite(totalDuration) && totalDuration > 0 ? totalDuration : 0;
+  if (sentences.length === 0 || duration <= 0 || words.length === 0) {
+    return buildNarrationCues(text, duration);
+  }
+
+  const scriptWords: Array<{ norm: string; sentenceIndex: number }> = [];
+  sentences.forEach((sentence, sentenceIndex) => {
+    for (const token of sentence.split(/\s+/).filter(Boolean)) {
+      scriptWords.push({ norm: normalizeWord(token), sentenceIndex });
+    }
+  });
+
+  const starts: Array<number | null> = sentences.map(() => null);
+  const ends: Array<number | null> = sentences.map(() => null);
+  let pointer = 0;
+  for (const word of words) {
+    const norm = normalizeWord(word.text);
+    if (!norm) continue;
+    // 토큰화 차이(붙여 읽기 등)를 흡수하려고 다음 후보 몇 개까지만 탐색한다.
+    let found = -1;
+    const limit = Math.min(scriptWords.length, pointer + 4);
+    for (let k = pointer; k < limit; k++) {
+      if (scriptWords[k].norm === norm) {
+        found = k;
+        break;
+      }
+    }
+    if (found === -1) continue;
+    const sentenceIndex = scriptWords[found].sentenceIndex;
+    if (starts[sentenceIndex] === null) starts[sentenceIndex] = word.start;
+    ends[sentenceIndex] = word.end;
+    pointer = found + 1;
+  }
+
+  // 매칭 안 된 문장은 앞뒤 확정 큐 사이를 글자 수 비례로 메꾼다.
+  const weights = sentences.map((s) => Math.max(1, s.length));
+  const cues: NarrationCue[] = sentences.map((sentence, index) => {
+    const start = starts[index];
+    const end = ends[index];
+    if (start !== null && end !== null && end >= start) {
+      return { id: `narration-cue-${index}`, text: sentence, start, end: Math.min(duration, end) };
+    }
+    return { id: `narration-cue-${index}`, text: sentence, start: -1, end: -1 };
+  });
+  for (let i = 0; i < cues.length; i++) {
+    if (cues[i].start >= 0) continue;
+    const prevEnd = i > 0 && cues[i - 1].end >= 0 ? cues[i - 1].end : 0;
+    let nextStart = duration;
+    for (let j = i + 1; j < cues.length; j++) {
+      if (cues[j].start >= 0) {
+        nextStart = cues[j].start;
+        break;
+      }
+    }
+    // i부터 다음 확정 문장 직전까지의 글자 비례 구간을 나눠 갖는다.
+    let runEnd = i;
+    while (runEnd + 1 < cues.length && cues[runEnd + 1].start < 0) runEnd++;
+    const runWeight = weights.slice(i, runEnd + 1).reduce((sum, w) => sum + w, 0);
+    let cursor = prevEnd;
+    for (let k = i; k <= runEnd; k++) {
+      const span = (weights[k] / runWeight) * Math.max(0, nextStart - prevEnd);
+      cues[k].start = cursor;
+      cues[k].end = k === runEnd ? nextStart : cursor + span;
+      cursor = cues[k].end;
+    }
+    i = runEnd;
+  }
+  // 단조성 보장: 겹침/역전을 정리한다.
+  for (let i = 1; i < cues.length; i++) {
+    if (cues[i].start < cues[i - 1].end) cues[i].start = cues[i - 1].end;
+    if (cues[i].end < cues[i].start) cues[i].end = cues[i].start;
+  }
+  const last = cues[cues.length - 1];
+  if (last && last.end > duration) last.end = duration;
+  if (last && last.end < last.start) last.end = last.start;
+  return cues;
 }
 
 /** 긴 문장을 자막으로 읽기 좋게 나눈다 (45자 초과 시 공백 기준 분할). */
