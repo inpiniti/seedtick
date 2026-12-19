@@ -1618,6 +1618,8 @@ export interface SpeechVoiceCatalog {
   voiceType: 'enum' | 'string';
   voices: string[];
   responseFormats: string[];
+  /** 모델이 지원하는 timestamp_granularities 값 (예: ['word', 'character']). 미지원이거나 디스커버리가 발행하지 않으면 빈 배열. */
+  timestampGranularities: string[];
   /** 디스커버리가 발행한 언어(BCP 47) 목록. 아직 실리지 않는 모델이 많아 빈 배열일 수 있다. */
   languages: string[];
   /** 언어를 provider option으로 받는 모델이면 그 매핑, 아니면 null(텍스트/음성에서 자동 감지). */
@@ -1873,6 +1875,7 @@ export class ModelService {
         voiceType: 'enum',
         voices: [...GEMINI_TTS_VOICES],
         responseFormats: ['wav'],
+        timestampGranularities: [],
         languages: [],
         languageOption: null,
       };
@@ -1915,6 +1918,7 @@ export class ModelService {
         voiceType: voices.length ? 'enum' : 'string',
         voices,
         responseFormats: enumValues('response_format'),
+        timestampGranularities: enumValues('timestamp_granularities'),
         languages,
         languageOption: speechLanguageOptionForModel(model),
       };

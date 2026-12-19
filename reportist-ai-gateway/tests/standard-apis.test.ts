@@ -361,6 +361,123 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
     }
   });
 
+  it('generateSpeech retries without timestamp_granularities on the same key when upstream rejects them', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['test-openrouter-key-1', 'test-openrouter-key-2'] },
+    ]);
+    const bodies: Array<Record<string, unknown>> = [];
+    const auths: Array<string | undefined> = [];
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech/models/')) {
+        return jsonResponse({
+          output_modalities: [
+            {
+              type: 'speech',
+              supported_parameters: {
+                voice: { type: 'enum', values: ['nadine'] },
+                response_format: { type: 'enum', values: ['pcm'] },
+                timestamp_granularities: { type: 'enum', values: ['word', 'character'] },
+              },
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/audio/speech')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        bodies.push(body);
+        auths.push((init?.headers as Record<string, string> | undefined)?.Authorization);
+        if (body.timestamp_granularities) {
+          return jsonResponse(
+            { error: { message: 'timestamp_granularities is not supported by this endpoint' } },
+            400
+          );
+        }
+        return new Response(new Uint8Array([1, 2, 3]), {
+          headers: { 'Content-Type': 'audio/L16' },
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.generateSpeech({
+        model: 'heygen/heygen-voice-1-turbo:free',
+        input: '안녕하세요',
+        voice: 'nadine',
+        response_format: 'pcm',
+        timestamp_granularities: ['word'],
+      });
+      if ('error' in result) throw new Error(result.error.message);
+      expect(result.contentType).toBe('audio/L16');
+      expect(new Uint8Array(result.body)).toEqual(new Uint8Array([1, 2, 3]));
+      expect(bodies.length).toBe(2);
+      expect(bodies[0].timestamp_granularities).toEqual(['word']);
+      expect(bodies[1].timestamp_granularities).toBeUndefined();
+      // 두 번째 키는 건드리지 않고 첫 키로만 재시도한다.
+      expect(auths[0]).toContain('test-openrouter-key-1');
+      expect(auths[1]).toBe(auths[0]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('generateSpeech does not rotate keys after an upstream 400 and surfaces the rejection', async () => {
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['test-openrouter-key-1', 'test-openrouter-key-2'] },
+    ]);
+    const auths: Array<string | undefined> = [];
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: unknown,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      if (url.includes('/api/v1/audio/speech/models/')) {
+        return jsonResponse({
+          output_modalities: [
+            {
+              type: 'speech',
+              supported_parameters: {
+                voice: { type: 'enum', values: ['nadine'] },
+                response_format: { type: 'enum', values: ['pcm'] },
+                timestamp_granularities: { type: 'enum', values: ['word'] },
+              },
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/audio/speech')) {
+        auths.push((init?.headers as Record<string, string> | undefined)?.Authorization);
+        return jsonResponse({ error: { message: 'voice nadine is not available' } }, 400);
+      }
+      return jsonResponse({ data: [] });
+    }) as unknown as typeof fetch);
+
+    try {
+      const result = await service.generateSpeech({
+        model: 'heygen/heygen-voice-1-turbo:free',
+        input: '안녕하세요',
+        voice: 'nadine',
+        response_format: 'pcm',
+        timestamp_granularities: ['word'],
+      });
+      if (!('error' in result)) throw new Error('expected a gateway error');
+      expect(result.error.message).toContain('거부됐어요');
+      expect(result.error.message).toContain('voice nadine is not available');
+      expect(result.error.attempts?.length).toBe(1);
+      expect(result.error.attempts?.[0]?.httpStatus).toBe(400);
+      // 타임스탬프 포함 1회 + 걷어낸 재시도 1회, 둘 다 첫 키에서만 일어났다.
+      expect(auths.length).toBe(2);
+      expect(auths[1]).toBe(auths[0]);
+      expect(auths[0]).toContain('test-openrouter-key-1');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('getSpeechVoices parses the OpenRouter discovery enum voices', async () => {
     const service = new ModelService();
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown) => {
@@ -389,6 +506,7 @@ describe('Audio service (mocked OpenRouter upstream)', () => {
         voiceType: 'enum',
         voices: ['nadine', 'bram'],
         responseFormats: ['pcm'],
+        timestampGranularities: [],
         languages: [],
         languageOption: { provider: 'heygen', field: 'language' },
       });
@@ -579,6 +697,7 @@ describe('Audio routes', () => {
       voiceType: 'enum',
       voices: ['bram', 'nadine'],
       responseFormats: ['pcm'],
+      timestampGranularities: ['word'],
       languages: ['en', 'ko'],
       languageOption: { provider: 'heygen', field: 'language' },
     });

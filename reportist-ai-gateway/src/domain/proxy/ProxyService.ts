@@ -2391,6 +2391,43 @@ export class ProxyService {
       } as GatewayError;
     }
 
+    // 모델이 지원하지 않는 파라미터를 얹으면 업스트림이 키와 무관하게 400을 낸다.
+    // 카탈로그(10분 캐시)로 지원 형식만 남기고, 나머지 요청은 원본 그대로 둔다.
+    let effectiveRequest = request;
+    if (provider === 'openrouter') {
+      try {
+        const catalog = await modelService.getSpeechVoices(model);
+        if (catalog) {
+          const supportedGranularities = request.timestamp_granularities?.filter((g) =>
+            catalog.timestampGranularities.includes(g)
+          );
+          const unsupportedFormat =
+            request.response_format &&
+            catalog.responseFormats.length > 0 &&
+            !catalog.responseFormats.includes(request.response_format);
+          const normalizedFormat = unsupportedFormat
+            ? catalog.responseFormats.includes('mp3')
+              ? 'mp3'
+              : catalog.responseFormats[0]
+            : request.response_format;
+          if (
+            normalizedFormat !== request.response_format ||
+            supportedGranularities?.length !== request.timestamp_granularities?.length
+          ) {
+            effectiveRequest = {
+              ...request,
+              response_format: normalizedFormat,
+              timestamp_granularities: supportedGranularities?.length
+                ? supportedGranularities
+                : undefined,
+            };
+          }
+        }
+      } catch {
+        // 카탈로그 조회 실패 시 원본 요청으로 진행한다 (400 시 아래에서 타임스탬프를 걷어내고 재시도).
+      }
+    }
+
     for (let attempt = 1; attempt <= keys.length; attempt++) {
       const apiKey = keys[(attempt - 1) % keys.length];
       const keyMasked = apiKey.length > 12 ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}` : '***';
@@ -2399,10 +2436,26 @@ export class ProxyService {
 
       try {
         const attemptStartedAt = Date.now();
-        const result =
+        let result =
           provider === 'gemini'
-            ? await this.callGeminiSpeechApi(request, model, apiKey, 120_000)
-            : await this.callSpeechApi(request, model, apiKey, 120_000);
+            ? await this.callGeminiSpeechApi(effectiveRequest, model, apiKey, 120_000)
+            : await this.callSpeechApi(effectiveRequest, model, apiKey, 120_000);
+        // 타임스탬프를 얹은 요청이 거부되면 다른 키를 순회하지 말고 같은 키로 타임스탬프만 걷어내고 한 번 더 시도한다.
+        // (게이트웨이가 400마다 키를 바꿔 열 번 재시도하면 합성 하나에 1분 넘게 걸리고, 자막은 비례 추정으로 대체된다.)
+        if (
+          !result.ok &&
+          result.status === 400 &&
+          provider !== 'gemini' &&
+          effectiveRequest.timestamp_granularities?.length
+        ) {
+          const retryResult = await this.callSpeechApi(
+            { ...effectiveRequest, timestamp_granularities: undefined },
+            model,
+            apiKey,
+            120_000
+          );
+          result = retryResult;
+        }
         if (result.ok && result.response) {
           this.logSuccess('speech', provider, model, apiKey, Date.now() - attemptStartedAt);
           console.info(`[Gateway] Speech success: [${provider}] ${model} (키: ${keyMasked})`);
@@ -2434,6 +2487,8 @@ export class ProxyService {
         console.warn(
           `[Gateway] 음성 합성 실패 ([${provider}], 키: ${keyMasked}) HTTP ${result.status}: ${result.errorBody.slice(0, 180)} (시도 ${attempt}/${keys.length})`
         );
+        // 400은 모델·음성·형식 같은 요청 자체의 문제라 다른 키로 바꿔도 결과가 같다. 남은 키를 태우지 않고 즉시 반환한다.
+        if (result.status === 400) break;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.logAttempt('speech', provider, model, apiKey, 0, 'network_error', null, msg);
@@ -2450,12 +2505,19 @@ export class ProxyService {
     }
 
     const creditExhausted = attempts.some((attempt) => attempt.httpStatus === 402);
+    const lastAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : undefined;
+    const lastSnippet = lastAttempt?.errorSnippet ?? '';
+    const rejectedRequest = lastAttempt?.httpStatus === 400;
     return {
       error: {
         code: 'GATEWAY_ALL_EXHAUSTED',
         message: creditExhausted
           ? 'OpenRouter 계정에 오디오용 크레딧이 부족해요. 오디오 요청에는 최소 $0.50 이상 잔액이 필요할 수 있어요. 크레딧을 충전한 뒤 다시 시도해 주세요.'
-          : '사용 가능한 음성 합성 키가 없어요. 잠시 후 다시 시도해 주세요.',
+          : rejectedRequest && lastSnippet
+            ? `음성 합성 요청이 업스트림에서 거부됐어요: ${lastSnippet}`
+            : lastSnippet
+              ? `사용 가능한 음성 합성 키가 없어요. 마지막 오류: ${lastSnippet}`
+              : '사용 가능한 음성 합성 키가 없어요. 잠시 후 다시 시도해 주세요.',
         type: 'gateway_error',
         attempts,
       },

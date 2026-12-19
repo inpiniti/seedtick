@@ -60,6 +60,7 @@ export const audioRoute = new Elysia()
       voice_type: catalog.voiceType,
       voices: catalog.voices,
       response_formats: catalog.responseFormats,
+      timestamp_granularities: catalog.timestampGranularities,
       languages: catalog.languages,
       language_option: catalog.languageOption
         ? { provider: catalog.languageOption.provider, field: catalog.languageOption.field }
