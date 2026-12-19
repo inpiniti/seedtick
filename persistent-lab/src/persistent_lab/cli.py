@@ -6,6 +6,7 @@
 - `step`: 실행을 1스텝(기본) 진행한다.
 - `status`: 실행/챔피언/최근 실험 기록을 조회한다.
 - `models`: 게이트웨이 `/v1/models`와 자동 선택 모델을 조회한다.
+- `review`: 실행/챔피언/실험/기억/실패 분석을 7항목 쉬운 진단 리포트로 요약한다.
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from persistent_lab.config import LabConfig
+from persistent_lab.failure_analysis import analyze_failures
 from persistent_lab.gateway import GatewayClient, select_best_model
 from persistent_lab.loop import PersistentLoop
+from persistent_lab.master_prompt import build_easy_report
 from persistent_lab.projects import PROJECT_NAMES, create_adapter
 from persistent_lab.store import StateStore
 from persistent_lab.types import PersistentLabError, dumps_json
@@ -26,6 +29,13 @@ from persistent_lab.types import PersistentLabError, dumps_json
 DEFAULT_PROJECT = "timing_drill"
 DEFAULT_GOAL = "타이밍 전략/모델을 반복 개선해 S&P 500 대비 초과수익을 극대화한다"
 DEFAULT_STATUS_LIMIT = 10
+DEFAULT_LOOP_CONFIG: dict[str, Any] = {
+    "target_metric": None,
+    "target_value": None,
+    "auto_resume": False,
+    "max_consecutive_errors": 3,
+    "retry_sleep_s": 1.0,
+}
 
 
 def _add_state_args(parser: argparse.ArgumentParser) -> None:
@@ -76,6 +86,44 @@ def _add_adapter_args(parser: argparse.ArgumentParser, *, for_init: bool) -> Non
         default=None,
         help="승격에 필요한 주 지표 최소 개선폭 (프로젝트 기본값 덮어쓰기)",
     )
+    parser.add_argument(
+        "--walk-forward-folds",
+        type=int,
+        default=None,
+        help="모델 검증 walk-forward expanding OOF fold 수 (2 이상)",
+    )
+
+
+def _add_loop_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--target-metric",
+        default=None,
+        help="목표 지표 이름 (target-value와 함께 지정 시 도달하면 completed 종료)",
+    )
+    parser.add_argument(
+        "--target-value",
+        type=float,
+        default=None,
+        help="목표 지표 도달 기준값 (target-metric과 함께 지정)",
+    )
+    parser.add_argument(
+        "--auto-resume",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="게이트웨이/무효 제안/평가 오류 시 한도까지 자동 재시도",
+    )
+    parser.add_argument(
+        "--max-consecutive-errors",
+        type=int,
+        default=None,
+        help="auto-resume 연속 오류 허용 한도 (기본 3)",
+    )
+    parser.add_argument(
+        "--retry-sleep-s",
+        type=float,
+        default=None,
+        help="auto-resume 재시도 전 대기 초 (기본 1.0)",
+    )
 
 
 def _add_selection_args(parser: argparse.ArgumentParser) -> None:
@@ -102,12 +150,14 @@ def build_parser() -> argparse.ArgumentParser:
     init_parser = sub.add_parser("init", help="새 실행 생성 + 기본 챔피언 부트스트랩")
     init_parser.add_argument("--goal", default=DEFAULT_GOAL, help="연구 목표")
     _add_adapter_args(init_parser, for_init=True)
+    _add_loop_args(init_parser)
     _add_state_args(init_parser)
     init_parser.set_defaults(func=_cmd_init)
 
     run_parser = sub.add_parser("run", help="제안→평가→승격 루프 실행")
     _add_selection_args(run_parser)
     _add_adapter_args(run_parser, for_init=False)
+    _add_loop_args(run_parser)
     _add_gateway_args(run_parser)
     _add_state_args(run_parser)
     run_parser.set_defaults(func=_cmd_run)
@@ -115,6 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     step_parser = sub.add_parser("step", help="실행을 한 스텝 진행")
     _add_selection_args(step_parser)
     _add_adapter_args(step_parser, for_init=False)
+    _add_loop_args(step_parser)
     _add_gateway_args(step_parser)
     _add_state_args(step_parser)
     step_parser.set_defaults(func=_cmd_run)
@@ -134,6 +185,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_state_args(models_parser)
     models_parser.set_defaults(func=_cmd_models)
 
+    review_parser = sub.add_parser("review", help="실행/실패/기억을 7항목 쉬운 진단 리포트로 요약")
+    review_parser.add_argument(
+        "--project", default=DEFAULT_PROJECT, help=f"프로젝트 이름 (기본: {DEFAULT_PROJECT})"
+    )
+    review_parser.add_argument("--run-id", type=int, default=None, help="리뷰할 실행 id")
+    review_parser.add_argument("--limit", type=int, default=DEFAULT_STATUS_LIMIT, help="표시 개수")
+    _add_state_args(review_parser)
+    review_parser.set_defaults(func=_cmd_review)
+
     return parser
 
 
@@ -147,8 +207,34 @@ def _lab_config(args: argparse.Namespace) -> LabConfig:
     )
 
 
+def _resolve_loop_config(
+    args: argparse.Namespace, stored_config: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    resolved = dict(DEFAULT_LOOP_CONFIG)
+    stored = stored_config.get("loop") if isinstance(stored_config, Mapping) else None
+    if isinstance(stored, Mapping):
+        for key in resolved:
+            if key in stored:
+                resolved[key] = stored[key]
+    overrides = {
+        "target_metric": getattr(args, "target_metric", None),
+        "target_value": getattr(args, "target_value", None),
+        "auto_resume": getattr(args, "auto_resume", None),
+        "max_consecutive_errors": getattr(args, "max_consecutive_errors", None),
+        "retry_sleep_s": getattr(args, "retry_sleep_s", None),
+    }
+    for key, value in overrides.items():
+        if value is not None:
+            resolved[key] = value
+    return resolved
+
+
 def _adapter_config(args: argparse.Namespace, stored: dict[str, Any] | None = None) -> dict[str, Any]:
-    config = dict(stored or {})
+    config = {
+        key: value
+        for key, value in dict(stored or {}).items()
+        if key != "loop"
+    }
     overrides: dict[str, Any] = {
         "mode": getattr(args, "mode", None),
         "data_dir": getattr(args, "timing_data_dir", None),
@@ -163,6 +249,7 @@ def _adapter_config(args: argparse.Namespace, stored: dict[str, Any] | None = No
         "max_estimators": getattr(args, "max_estimators", None),
         "n_jobs": getattr(args, "n_jobs", None),
         "min_delta": getattr(args, "min_delta", None),
+        "walk_forward_folds": getattr(args, "walk_forward_folds", None),
     }
     for key, value in overrides.items():
         if value is not None:
@@ -255,10 +342,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
     project = args.project or DEFAULT_PROJECT
     config = _lab_config(args)
     adapter_config = _adapter_config(args)
+    loop_config = _resolve_loop_config(args)
     with StateStore(config.state_dir) as store:
         adapter = create_adapter(project, adapter_config)
-        loop = PersistentLoop(store, adapter, None, project=project)
-        result = loop.init_run(args.goal, adapter.to_config())
+        loop = PersistentLoop(store, adapter, None, project=project, **loop_config)
+        result = loop.init_run(args.goal, {**adapter.to_config(), "loop": loop_config})
     if args.json:
         _print_json(result)
     else:
@@ -284,13 +372,22 @@ def _cmd_run(args: argparse.Namespace) -> int:
             stored_config = run.get("config") if isinstance(run.get("config"), dict) else {}
             run_id = chosen
         adapter = create_adapter(project, _adapter_config(args, stored_config))
+        loop_config = _resolve_loop_config(args, stored_config)
+        if run_id is not None and isinstance(stored_config, Mapping):
+            stored_loop = stored_config.get("loop")
+            if stored_loop != loop_config:
+                updated_config = dict(stored_config)
+                updated_config["loop"] = loop_config
+                store.update_run_config(run_id, updated_config)
         client = GatewayClient(config)
         try:
-            loop = PersistentLoop(store, adapter, client, project=project)
+            loop = PersistentLoop(store, adapter, client, project=project, **loop_config)
             created: dict[str, Any] | None = None
             if run_id is None:
                 goal = args.goal or DEFAULT_GOAL
-                created = loop.init_run(goal, adapter.to_config())
+                created = loop.init_run(
+                    goal, {**adapter.to_config(), "loop": loop_config}
+                )
                 run_id = int(created["run_id"])
             outcome = loop.run_steps(
                 run_id,
@@ -375,6 +472,50 @@ def _cmd_models(args: argparse.Namespace) -> int:
         _print_json(payload)
     else:
         _print_models(payload)
+    return 0
+
+
+def _cmd_review(args: argparse.Namespace) -> int:
+    config = _lab_config(args)
+    limit = max(int(args.limit), 0)
+    with StateStore(config.state_dir) as store:
+        if args.run_id is not None:
+            run = store.get_run(args.run_id)
+            if run is None:
+                raise PersistentLabError(f"run {args.run_id}을 찾을 수 없습니다")
+            if run.get("project") != args.project:
+                raise PersistentLabError(
+                    f"run {args.run_id}의 프로젝트({run.get('project')})가 "
+                    f"요청({args.project})과 다릅니다"
+                )
+        else:
+            run = store.latest_run(args.project)
+            if run is None:
+                raise PersistentLabError(
+                    f"프로젝트 {args.project}의 실행 기록이 없습니다"
+                )
+        champion = store.get_champion(args.project)
+        experiments = (
+            store.list_experiments(project=args.project, limit=limit) if limit else []
+        )
+        memories = (
+            store.list_memories(args.project, limit=max(limit, 20)) if limit else []
+        )
+    failure_analysis = analyze_failures(memories)
+    report_payload = build_easy_report(
+        {
+            "project": args.project,
+            "run": run,
+            "champion": champion,
+            "experiments": experiments,
+            "memories": memories,
+            "failure_analysis": failure_analysis,
+        }
+    )
+    if args.json:
+        _print_json(report_payload)
+    else:
+        print(report_payload["report"])
     return 0
 
 

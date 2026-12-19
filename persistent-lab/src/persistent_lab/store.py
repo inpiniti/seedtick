@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS events (
     payload_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, id);
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    run_id INTEGER,
+    experiment_id INTEGER,
+    kind TEXT NOT NULL,
+    signature TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_project ON memories(project, id);
 """
 
 
@@ -142,6 +154,8 @@ class StateStore:
     def update_run(self, run_id: int, **fields: Any) -> None:
         allowed = {"status", "stop_reason", "steps_done"}
         updates = {key: value for key, value in fields.items() if key in allowed}
+        if "config" in fields and isinstance(fields["config"], Mapping):
+            updates["config_json"] = dumps_json(dict(fields["config"]))
         if not updates:
             return
         updates["updated_at"] = utc_now()
@@ -151,6 +165,10 @@ class StateStore:
                 f"UPDATE runs SET {columns} WHERE id = ?",
                 (*updates.values(), int(run_id)),
             )
+
+    def update_run_config(self, run_id: int, config: Mapping[str, Any]) -> None:
+        """실행 설정 JSON을 교체한다 (loop 옵션 등 재개용 설정 보존)."""
+        self.update_run(run_id, config=config)
 
     def increment_run_steps(self, run_id: int, delta: int = 1) -> None:
         with self._conn:
@@ -356,3 +374,96 @@ class StateStore:
             item["payload"] = loads_json(item.pop("payload_json", None), default={})
             out.append(item)
         return out
+
+    # --- memories -------------------------------------------------------------
+    def add_memory(
+        self,
+        project: str,
+        kind: str,
+        summary: str,
+        *,
+        signature: str = "",
+        run_id: int | None = None,
+        experiment_id: int | None = None,
+        detail: Mapping[str, Any] | None = None,
+    ) -> int:
+        """장기 실험 기억(성공/거절/실패/무효)을 저장한다."""
+        kind_text = str(kind).strip()
+        if not kind_text:
+            raise ValueError("memory kind는 비어 있을 수 없습니다")
+        now = utc_now()
+        with self._conn:
+            cursor = self._conn.execute(
+                "INSERT INTO memories(project, run_id, experiment_id, kind, signature, "
+                "summary, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(project),
+                    int(run_id) if run_id is not None else None,
+                    int(experiment_id) if experiment_id is not None else None,
+                    kind_text,
+                    str(signature or ""),
+                    str(summary or ""),
+                    dumps_json(jsonable(dict(detail or {}))),
+                    now,
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def _decode_memory(self, row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["detail"] = loads_json(item.pop("detail_json", None), default={})
+        return item
+
+    def list_memories(
+        self,
+        project: str | None = None,
+        *,
+        run_id: int | None = None,
+        kind: str | None = None,
+        limit: int = 20,
+        order: str = "desc",
+    ) -> list[dict[str, Any]]:
+        direction = "DESC" if order.lower() == "desc" else "ASC"
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project is not None:
+            clauses.append("project = ?")
+            params.append(str(project))
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(int(run_id))
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(str(kind))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        if int(limit) <= 0:
+            return []
+        rows = self._conn.execute(
+            f"SELECT * FROM memories {where} ORDER BY id {direction} LIMIT ?",
+            (*params, int(limit)),
+        ).fetchall()
+        return [self._decode_memory(row) for row in rows]
+
+    def count_memories(
+        self,
+        project: str | None = None,
+        *,
+        run_id: int | None = None,
+        kind: str | None = None,
+    ) -> int:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project is not None:
+            clauses.append("project = ?")
+            params.append(str(project))
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(int(run_id))
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(str(kind))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        row = self._conn.execute(
+            f"SELECT COUNT(*) AS n FROM memories {where}", tuple(params)
+        ).fetchone()
+        return int(row["n"]) if row is not None else 0

@@ -7,6 +7,8 @@
   원자적으로 교체하고, 탈락 후보의 산출물은 삭제한다 (챔피언만 보존).
 - 게이트웨이/LLM 오류 또는 예산 종료는 상태를 보존한 채 `paused`/stop_reason으로
   멈추고 다음 실행에서 이어서 진행할 수 있다.
+- v2부터 장기 실험 기억을 저장하고, 선택적으로 목표 지표 도달 시 `completed`로
+  자동 종료하며, 오류 발생 시 `auto_resume`으로 연속 오류 한도까지 재시도한다.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from persistent_lab.failure_analysis import analyze_failures, failure_signature
 from persistent_lab.gateway import GatewayError, GatewayResponseError, extract_json_object
 from persistent_lab.projects.base import ProjectAdapter
 from persistent_lab.prompts import build_proposal_messages
@@ -32,6 +35,9 @@ from persistent_lab.types import (
 )
 
 DEFAULT_HISTORY_LIMIT = 8
+DEFAULT_MEMORY_LIMIT = 100
+DEFAULT_MAX_CONSECUTIVE_ERRORS = 3
+DEFAULT_RETRY_SLEEP_S = 1.0
 LLM_TEMPERATURE = 0.2
 LLM_MAX_TOKENS = 2048
 REPAIR_TEMPERATURE = 0.0
@@ -89,12 +95,54 @@ class PersistentLoop:
         *,
         project: str | None = None,
         clock: Callable[[], float] = time.monotonic,
+        target_metric: str | None = None,
+        target_value: float | None = None,
+        auto_resume: bool = False,
+        max_consecutive_errors: int = DEFAULT_MAX_CONSECUTIVE_ERRORS,
+        retry_sleep_s: float = DEFAULT_RETRY_SLEEP_S,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
+        if (target_metric is None) != (target_value is None):
+            raise ValueError("target_metric와 target_value는 함께 지정해야 합니다")
+        if target_metric is not None:
+            if not isinstance(target_metric, str) or not target_metric.strip():
+                raise ValueError("target_metric은 비어 있지 않은 문자열이어야 합니다")
+            target_metric = target_metric.strip()
+        if target_value is not None:
+            if (
+                isinstance(target_value, bool)
+                or not isinstance(target_value, (int, float))
+                or not math.isfinite(float(target_value))
+            ):
+                raise ValueError("target_value는 유한한 숫자여야 합니다")
+            target_value = float(target_value)
+        if isinstance(max_consecutive_errors, bool):
+            raise ValueError("max_consecutive_errors는 1 이상의 정수여야 합니다")
+        try:
+            parsed_max_errors = int(max_consecutive_errors)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("max_consecutive_errors는 1 이상의 정수여야 합니다") from exc
+        if parsed_max_errors != max_consecutive_errors or parsed_max_errors < 1:
+            raise ValueError("max_consecutive_errors는 1 이상의 정수여야 합니다")
+        if (
+            isinstance(retry_sleep_s, bool)
+            or not isinstance(retry_sleep_s, (int, float))
+            or not math.isfinite(float(retry_sleep_s))
+            or float(retry_sleep_s) < 0
+        ):
+            raise ValueError("retry_sleep_s는 0 이상의 유한한 숫자여야 합니다")
+
         self.store = store
         self.adapter = adapter
         self.gateway = gateway
         self.project = project or getattr(adapter, "name", "project")
         self.clock = clock
+        self.target_metric = target_metric
+        self.target_value = target_value
+        self.auto_resume = bool(auto_resume)
+        self.max_consecutive_errors = parsed_max_errors
+        self.retry_sleep_s = float(retry_sleep_s)
+        self._sleep = sleep or time.sleep
         self.project_dir = Path(store.state_dir) / "projects" / self.project
         self.champion_dir = self.project_dir / "champion"
         self.staging_root = self.project_dir / "staging"
@@ -193,6 +241,30 @@ class PersistentLoop:
             pass
         return str(self.champion_dir)
 
+    def _record_memory(
+        self,
+        run_id: int,
+        experiment_id: int | None,
+        kind: str,
+        summary: str,
+        *,
+        signature: str = "",
+        detail: Mapping[str, Any] | None = None,
+    ) -> None:
+        try:
+            self.store.add_memory(
+                self.project,
+                kind,
+                summary,
+                signature=signature,
+                run_id=run_id,
+                experiment_id=experiment_id,
+                detail=detail,
+            )
+        except Exception:
+            # 기억 기록 실패가 연구 루프 본 흐름을 중단시키지 않게 한다.
+            pass
+
     def _evaluate_candidate(
         self,
         run_id: int,
@@ -232,6 +304,19 @@ class PersistentLoop:
                 run_id,
                 "experiment_failed",
                 {"experiment_id": experiment_id, "error": error, "is_baseline": is_baseline},
+            )
+            self._record_memory(
+                run_id,
+                experiment_id,
+                "failed",
+                error,
+                signature=failure_signature("failed", error),
+                detail={
+                    "stage": "evaluate",
+                    "error": error,
+                    "proposal": proposal,
+                    "is_baseline": is_baseline,
+                },
             )
             return {
                 "experiment_id": experiment_id,
@@ -279,6 +364,14 @@ class PersistentLoop:
                     "promotion_failed",
                     {"experiment_id": experiment_id, "error": error},
                 )
+                self._record_memory(
+                    run_id,
+                    experiment_id,
+                    "failed",
+                    error,
+                    signature=failure_signature("failed", error),
+                    detail={"stage": "promote", "error": error, "proposal": proposal},
+                )
                 return {
                     "experiment_id": experiment_id,
                     "status": "failed",
@@ -317,6 +410,20 @@ class PersistentLoop:
                     "reason": decision.reason,
                     "primary_improvement": decision.primary_improvement,
                     "guardrails": decision.guardrails,
+                    "is_baseline": is_baseline,
+                },
+            )
+            self._record_memory(
+                run_id,
+                experiment_id,
+                "promoted",
+                f"승격: {decision.reason}",
+                detail={
+                    "reason": decision.reason,
+                    "proposal": proposal,
+                    "metrics": metrics,
+                    "summary": summary,
+                    "score": score_value,
                     "is_baseline": is_baseline,
                 },
             )
@@ -361,6 +468,21 @@ class PersistentLoop:
                 "is_baseline": is_baseline,
             },
         )
+        self._record_memory(
+            run_id,
+            experiment_id,
+            "rejected",
+            decision.reason,
+            signature=failure_signature("rejected", decision.reason),
+            detail={
+                "reason": decision.reason,
+                "proposal": proposal,
+                "metrics": metrics,
+                "summary": summary,
+                "score": score_value,
+                "is_baseline": is_baseline,
+            },
+        )
         return {
             "experiment_id": experiment_id,
             "status": "rejected",
@@ -398,6 +520,8 @@ class PersistentLoop:
         history = self.store.list_experiments(
             project=self.project, limit=DEFAULT_HISTORY_LIMIT
         )
+        memories = self.store.list_memories(self.project, limit=DEFAULT_MEMORY_LIMIT)
+        failure_analysis = analyze_failures(memories)
         goal = str(run.get("goal") or "")
         guidance = self.adapter.proposal_guidance()
         messages = build_proposal_messages(
@@ -406,6 +530,8 @@ class PersistentLoop:
             guidance=guidance,
             champion=champion,
             history=history,
+            memories=memories,
+            failure_analysis=failure_analysis,
         )
         for attempt in range(2):
             temperature = LLM_TEMPERATURE if attempt == 0 else REPAIR_TEMPERATURE
@@ -456,6 +582,144 @@ class PersistentLoop:
                 ) from exc
         raise ProposalInvalidError("제안 생성에 실패했습니다")
 
+    # --- 목표/자동 재개 -------------------------------------------------------
+    def _target_mode(self, metric: str) -> str:
+        try:
+            policy = self.adapter.scoring_policy()
+        except Exception:
+            return "max"
+        if getattr(policy, "primary_metric", None) == metric:
+            return str(getattr(policy, "primary_mode", "max"))
+        for guard in getattr(policy, "guardrails", ()):
+            if getattr(guard, "metric", None) == metric:
+                return str(getattr(guard, "mode", "max"))
+        return "max"
+
+    def _target_status(self) -> dict[str, Any] | None:
+        if self.target_metric is None or self.target_value is None:
+            return None
+        champion = self.store.get_champion(self.project)
+        metrics = champion.get("metrics") if champion else None
+        if not isinstance(metrics, Mapping):
+            return None
+        raw = metrics.get(self.target_metric)
+        if isinstance(raw, bool) or raw is None:
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value):
+            return None
+        mode = self._target_mode(self.target_metric)
+        if mode == "min":
+            reached = value <= self.target_value
+            op = "<="
+        else:
+            mode = "max"
+            reached = value >= self.target_value
+            op = ">="
+        if not reached:
+            return None
+        return {
+            "metric": self.target_metric,
+            "value": value,
+            "target": self.target_value,
+            "mode": mode,
+            "stop_reason": (
+                f"target_reached: {self.target_metric}={value:.6g} "
+                f"{op} {self.target_value:.6g}"
+            ),
+        }
+
+    @staticmethod
+    def _target_event_payload(target: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "metric": target["metric"],
+            "value": target["value"],
+            "target": target["target"],
+            "mode": target["mode"],
+            "stop_reason": target["stop_reason"],
+        }
+
+    def _emit_auto_resume(self, run_id: int, *, kind: str, error: str, attempt: int) -> None:
+        self.store.add_event(
+            run_id,
+            "auto_resume",
+            {
+                "kind": kind,
+                "error": error,
+                "attempt": attempt,
+                "max_consecutive_errors": self.max_consecutive_errors,
+                "sleep_s": self.retry_sleep_s,
+            },
+        )
+
+    def _sleep_before_retry(self) -> None:
+        if self.retry_sleep_s > 0:
+            self._sleep(self.retry_sleep_s)
+
+    def _result_payload(
+        self,
+        run_id: int,
+        *,
+        status: str,
+        stop_reason: str,
+        steps_run: int,
+        evaluated: int,
+        promoted: int,
+        invalid: int,
+        errors: list[str],
+    ) -> dict[str, Any]:
+        champion = self.store.get_champion(self.project)
+        return {
+            "run_id": int(run_id),
+            "project": self.project,
+            "status": status,
+            "stop_reason": stop_reason,
+            "steps_run": steps_run,
+            "evaluated": evaluated,
+            "promoted": promoted,
+            "invalid": invalid,
+            "errors": errors,
+            "champion_experiment_id": champion.get("experiment_id") if champion else None,
+            "champion_score": champion.get("score") if champion else None,
+            "champion_metrics": champion.get("metrics") if champion else None,
+        }
+
+    def _complete_for_target(
+        self,
+        run_id: int,
+        target: Mapping[str, Any],
+        *,
+        steps_run: int,
+        evaluated: int,
+        promoted: int,
+        invalid: int,
+        errors: list[str],
+    ) -> dict[str, Any]:
+        stop_reason = str(target["stop_reason"])
+        payload = {
+            "stop_reason": stop_reason,
+            "steps_run": steps_run,
+            "evaluated": evaluated,
+            "promoted": promoted,
+            "invalid": invalid,
+        }
+        self.store.update_run(run_id, status="completed", stop_reason=stop_reason)
+        self.store.add_event(run_id, "target_reached", self._target_event_payload(target))
+        self.store.add_event(run_id, "run_completed", payload)
+        return self._result_payload(
+            run_id,
+            status="completed",
+            stop_reason=stop_reason,
+            steps_run=steps_run,
+            evaluated=evaluated,
+            promoted=promoted,
+            invalid=invalid,
+            errors=errors,
+        )
+
     # --- 스텝 실행 ------------------------------------------------------------
     def run_steps(
         self,
@@ -479,6 +743,18 @@ class PersistentLoop:
                 f"run {run_id}의 프로젝트({run.get('project')})가 어댑터({self.project})와 다릅니다"
             )
 
+        initial_target = self._target_status()
+        if initial_target is not None:
+            return self._complete_for_target(
+                run_id,
+                initial_target,
+                steps_run=0,
+                evaluated=0,
+                promoted=0,
+                invalid=0,
+                errors=[],
+            )
+
         self.store.update_run(run_id, status="active", stop_reason=None)
         self.store.add_event(
             run_id,
@@ -495,6 +771,19 @@ class PersistentLoop:
         errors: list[str] = []
         stop_reason = "step_budget"
         status = "paused"
+        consecutive_errors = 0
+
+        baseline_target = self._target_status()
+        if baseline_target is not None:
+            return self._complete_for_target(
+                run_id,
+                baseline_target,
+                steps_run=0,
+                evaluated=0,
+                promoted=0,
+                invalid=0,
+                errors=[],
+            )
 
         while True:
             if max_seconds is not None and (self.clock() - started) >= max_seconds:
@@ -506,11 +795,33 @@ class PersistentLoop:
             try:
                 rationale, proposal, model_used = self._generate_proposal(run)
             except GatewayCallError as exc:
-                stop_reason = f"gateway_error: {exc}"
-                errors.append(str(exc))
-                self.store.add_event(
-                    run_id, "gateway_error", {"error": str(exc), "stop_reason": stop_reason}
+                error_text = str(exc)
+                errors.append(error_text)
+                consecutive_errors += 1
+                will_retry = bool(
+                    self.auto_resume and consecutive_errors < self.max_consecutive_errors
                 )
+                terminal_reason = f"gateway_error: {error_text}"
+                self.store.add_event(
+                    run_id,
+                    "gateway_error",
+                    {
+                        "error": error_text,
+                        "stop_reason": None if will_retry else terminal_reason,
+                        "attempt": consecutive_errors,
+                        "will_retry": will_retry,
+                    },
+                )
+                if will_retry:
+                    self._emit_auto_resume(
+                        run_id,
+                        kind="gateway_error",
+                        error=error_text,
+                        attempt=consecutive_errors,
+                    )
+                    self._sleep_before_retry()
+                    continue
+                stop_reason = terminal_reason
                 break
             except ProposalInvalidError as exc:
                 invalid_payload = exc.raw_payload or {
@@ -537,21 +848,89 @@ class PersistentLoop:
                     "proposal_invalid",
                     {"experiment_id": experiment_id, "error": str(exc)},
                 )
-                steps_run += 1
                 invalid += 1
+                error_text = str(exc)
+                errors.append(error_text)
+                self._record_memory(
+                    run_id,
+                    experiment_id,
+                    "invalid",
+                    error_text,
+                    signature=failure_signature("invalid", error_text),
+                    detail={
+                        "error": error_text,
+                        "rationale": exc.rationale,
+                        "model_used": exc.model_used,
+                    },
+                )
+                consecutive_errors += 1
+                will_retry = bool(
+                    self.auto_resume and consecutive_errors < self.max_consecutive_errors
+                )
+                if will_retry:
+                    self._emit_auto_resume(
+                        run_id,
+                        kind="proposal_invalid",
+                        error=error_text,
+                        attempt=consecutive_errors,
+                    )
+                    self._sleep_before_retry()
+                    continue
+                steps_run += 1
                 self.store.increment_run_steps(run_id, 1)
-                errors.append(str(exc))
                 stop_reason = f"proposal_invalid: {exc}"
                 break
 
             outcome = self._evaluate_candidate(run_id, proposal, rationale, model_used)
+            if outcome.get("status") == "failed":
+                error_text = str(outcome.get("error") or "experiment failed")
+                errors.append(error_text)
+                if self.auto_resume:
+                    consecutive_errors += 1
+                    will_retry = consecutive_errors < self.max_consecutive_errors
+                    if will_retry:
+                        self._emit_auto_resume(
+                            run_id,
+                            kind="experiment_failed",
+                            error=error_text,
+                            attempt=consecutive_errors,
+                        )
+                        self._sleep_before_retry()
+                        continue
+                    steps_run += 1
+                    evaluated += 1
+                    self.store.increment_run_steps(run_id, 1)
+                    self.store.add_event(
+                        run_id,
+                        "step_completed",
+                        {
+                            "experiment_id": outcome.get("experiment_id"),
+                            "status": outcome.get("status"),
+                            "promoted": bool(outcome.get("promoted")),
+                        },
+                    )
+                    stop_reason = f"experiment_failed: {error_text}"
+                    break
+                steps_run += 1
+                evaluated += 1
+                self.store.increment_run_steps(run_id, 1)
+                self.store.add_event(
+                    run_id,
+                    "step_completed",
+                    {
+                        "experiment_id": outcome.get("experiment_id"),
+                        "status": outcome.get("status"),
+                        "promoted": bool(outcome.get("promoted")),
+                    },
+                )
+                continue
+
+            consecutive_errors = 0
             steps_run += 1
             evaluated += 1
             self.store.increment_run_steps(run_id, 1)
             if outcome.get("status") == "promoted":
                 promoted += 1
-            if outcome.get("status") == "failed":
-                errors.append(str(outcome.get("error") or "experiment failed"))
             self.store.add_event(
                 run_id,
                 "step_completed",
@@ -561,31 +940,33 @@ class PersistentLoop:
                     "promoted": bool(outcome.get("promoted")),
                 },
             )
+            target = self._target_status()
+            if target is not None:
+                status = "completed"
+                stop_reason = str(target["stop_reason"])
+                self.store.add_event(run_id, "target_reached", self._target_event_payload(target))
+                break
 
-        self.store.update_run(run_id, status=status, stop_reason=stop_reason)
-        self.store.add_event(
-            run_id,
-            "run_paused",
-            {
-                "stop_reason": stop_reason,
-                "steps_run": steps_run,
-                "evaluated": evaluated,
-                "promoted": promoted,
-                "invalid": invalid,
-            },
-        )
-        champion = self.store.get_champion(self.project)
-        return {
-            "run_id": int(run_id),
-            "project": self.project,
-            "status": status,
+        summary_payload = {
             "stop_reason": stop_reason,
             "steps_run": steps_run,
             "evaluated": evaluated,
             "promoted": promoted,
             "invalid": invalid,
-            "errors": errors,
-            "champion_experiment_id": champion.get("experiment_id") if champion else None,
-            "champion_score": champion.get("score") if champion else None,
-            "champion_metrics": champion.get("metrics") if champion else None,
         }
+        if status == "completed":
+            self.store.update_run(run_id, status="completed", stop_reason=stop_reason)
+            self.store.add_event(run_id, "run_completed", summary_payload)
+        else:
+            self.store.update_run(run_id, status=status, stop_reason=stop_reason)
+            self.store.add_event(run_id, "run_paused", summary_payload)
+        return self._result_payload(
+            run_id,
+            status=status,
+            stop_reason=stop_reason,
+            steps_run=steps_run,
+            evaluated=evaluated,
+            promoted=promoted,
+            invalid=invalid,
+            errors=errors,
+        )

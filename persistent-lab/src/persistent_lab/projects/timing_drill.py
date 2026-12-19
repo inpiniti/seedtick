@@ -7,6 +7,9 @@
 - `model` 모드: `v5_dataset.parquet`에서 LightGBM 분류기를 학습/평가한다.
   학습은 cutoff 이전, 검증은 [cutoff, val_end), 홀드아웃은 val_end 이후이며
   동일 기간 SPY 순수익 대비 초과수익과 AUC/Brier를 함께 기록한다.
+  v2부터 LLM이 안전한 `feature_code` 파생 피처를 제안할 수 있고, 검증은
+  [cutoff, val_end) 구간의 expanding walk-forward OOF 예측으로 계산한다.
+  최종 모델은 cutoff 이전 데이터로 학습하고 잠금된 홀드아웃은 최종 확인에만 쓴다.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from persistent_lab.feature_sandbox import apply_feature_code, validate_feature_code
 from persistent_lab.projects.base import ProjectAdapter
 from persistent_lab.projects.timing_sim import (
     build_policy_series,
@@ -46,6 +50,7 @@ DEFAULT_VAL_END = "2025-06-01"
 DEFAULT_POLICY_SEEDS = 30
 DEFAULT_LATE_SEEDS = 30
 DEFAULT_MAX_ESTIMATORS = 600
+DEFAULT_WALK_FORWARD_FOLDS = 3
 FULL_SEED_OFFSET = 5000
 LATE_SEED_OFFSET = 6000
 ROUNDTRIP_COST = 0.0105
@@ -182,6 +187,10 @@ def _normalize_date(value: Any, name: str) -> str:
 
 def _day_int(value: str) -> int:
     return int(np.datetime64(value, "D").astype(np.int64))
+
+
+def _day_label(day: int) -> str:
+    return str(np.datetime64(int(day), "D"))[:10]
 
 
 def resolve_timing_data_dir(
@@ -333,6 +342,7 @@ class TimingDrillAdapter(ProjectAdapter):
         max_estimators: int = DEFAULT_MAX_ESTIMATORS,
         n_jobs: int = -1,
         min_delta: float | None = None,
+        walk_forward_folds: int = DEFAULT_WALK_FORWARD_FOLDS,
     ) -> None:
         if mode not in MODE_CHOICES:
             raise ValueError(f"mode는 {MODE_CHOICES} 중 하나여야 합니다: {mode!r}")
@@ -358,7 +368,17 @@ class TimingDrillAdapter(ProjectAdapter):
         if self.max_estimators < 10:
             raise ValueError("max_estimators는 10 이상이어야 합니다")
         self.n_jobs = int(n_jobs)
-        if min_delta is not None and (not math.isfinite(float(min_delta)) or float(min_delta) < 0):
+        if isinstance(walk_forward_folds, bool) or not isinstance(walk_forward_folds, int):
+            raise ValueError("walk_forward_folds는 2 이상의 정수여야 합니다")
+        self.walk_forward_folds = walk_forward_folds
+        if self.walk_forward_folds < 2:
+            raise ValueError("walk_forward_folds는 2 이상이어야 합니다")
+        if min_delta is not None and (
+            isinstance(min_delta, bool)
+            or not isinstance(min_delta, (int, float))
+            or not math.isfinite(float(min_delta))
+            or float(min_delta) < 0
+        ):
             raise ValueError("min_delta는 0 이상의 유한한 수여야 합니다")
         self.min_delta = float(min_delta) if min_delta is not None else None
 
@@ -388,6 +408,7 @@ class TimingDrillAdapter(ProjectAdapter):
             "max_estimators": self.max_estimators,
             "n_jobs": self.n_jobs,
             "min_delta": self.min_delta,
+            "walk_forward_folds": self.walk_forward_folds,
         }
 
     def _require_file(self, relative: str) -> Path:
@@ -732,12 +753,17 @@ class TimingDrillAdapter(ProjectAdapter):
         return self._dataset, self._dataset_arrays
 
     def _validate_model_proposal(self, proposal: Mapping[str, Any]) -> dict[str, Any]:
-        allowed_top = {"label", "features", "top_quantile", "params"}
+        allowed_top = {"label", "features", "top_quantile", "params", "feature_code"}
         unknown = set(proposal) - allowed_top
         if unknown:
             raise ProposalError(f"모델 제안에 허용되지 않은 키가 있습니다: {sorted(unknown)}")
         feature_columns = self._dataset_feature_columns()
-        feature_set = set(feature_columns)
+        feature_code = validate_feature_code(
+            proposal.get("feature_code"),
+            base_features=feature_columns,
+            reserved_names=sorted(EXCLUDED_DATASET_COLUMNS),
+        )
+        feature_set = set(feature_columns) | set(feature_code)
         label_raw = proposal.get("label", "label_profit_20d")
         if label_raw not in LABELS:
             raise ProposalError(f"label은 {LABELS} 중 하나여야 합니다: {label_raw!r}")
@@ -796,7 +822,7 @@ class TimingDrillAdapter(ProjectAdapter):
         reg_lambda = _as_float(merged["reg_lambda"], "reg_lambda", lambda_low, lambda_high)
         seed_low, seed_high = MODEL_PARAM_BOUNDS["seed"]
         seed = _as_int(merged["seed"], "seed", int(seed_low), int(seed_high))
-        return {
+        normalized: dict[str, Any] = {
             "label": str(label_raw),
             "features": features,
             "top_quantile": top_quantile,
@@ -811,6 +837,9 @@ class TimingDrillAdapter(ProjectAdapter):
                 "seed": seed,
             },
         }
+        if feature_code:
+            normalized["feature_code"] = feature_code
+        return normalized
 
     def _spy_forward_net(self, sample_days: np.ndarray, horizon: int) -> tuple[np.ndarray, np.ndarray]:
         if self._spy_days is None or self._spy_close is None:
@@ -840,9 +869,35 @@ class TimingDrillAdapter(ProjectAdapter):
         params = proposal["params"]
         top_quantile = float(proposal["top_quantile"])
         feature_columns = self._dataset_feature_columns()
-        missing = [c for c in features if c not in feature_columns or c not in frame.columns]
+        feature_code = dict(proposal.get("feature_code") or {})
+        derived_names = set(feature_code)
+        missing = [
+            name
+            for name in features
+            if not (
+                (name in feature_columns and name in frame.columns)
+                or name in derived_names
+            )
+        ]
         if missing:
             raise EvaluationError(f"데이터셋에 없는 피처입니다: {missing[:5]}")
+
+        eval_frame = frame
+        if feature_code:
+            try:
+                eval_frame = apply_feature_code(
+                    frame,
+                    feature_code,
+                    base_features=feature_columns,
+                    reserved_names=sorted(EXCLUDED_DATASET_COLUMNS),
+                )
+            except ProposalError as exc:
+                raise EvaluationError(f"feature_code 적용 실패: {exc}") from exc
+            missing_derived = [name for name in features if name not in eval_frame.columns]
+            if missing_derived:
+                raise EvaluationError(
+                    f"파생 피처 생성 후 누락된 컬럼입니다: {missing_derived[:5]}"
+                )
 
         day = arrays["day"]
         fut20 = arrays["fut20"]
@@ -885,38 +940,36 @@ class TimingDrillAdapter(ProjectAdapter):
             valid_spy, spy_net = self._spy_forward_net(day[clean_pos], horizon)
             return clean_pos[valid_spy], spy_net[valid_spy]
 
+        def _cap_rows(pos: np.ndarray, cap: int, seed: int) -> np.ndarray:
+            if cap and len(pos) > cap:
+                rng = np.random.default_rng(seed)
+                picked = np.sort(rng.choice(len(pos), size=cap, replace=False))
+                return pos[picked]
+            return pos
+
         val_eligible, val_spy = _eligible(val_pos)
         hold_eligible, hold_spy = _eligible(holdout_pos)
         if len(val_eligible) == 0 or len(hold_eligible) == 0:
             raise EvaluationError("SPY 정렬 후 검증/홀드아웃 유효 행이 없습니다")
 
-        train_used = train_pos
-        if self.max_train_rows and len(train_used) > self.max_train_rows:
-            rng = np.random.default_rng(_TRAIN_SAMPLE_SEED)
-            picked = np.sort(rng.choice(len(train_used), size=self.max_train_rows, replace=False))
-            train_used = train_used[picked]
+        train_used = _cap_rows(train_pos, self.max_train_rows, _TRAIN_SAMPLE_SEED)
+        val_used = _cap_rows(val_eligible, self.max_val_rows, _VAL_SAMPLE_SEED)
+        val_spy_used = val_spy[np.isin(val_eligible, val_used)]
+        hold_used = _cap_rows(hold_eligible, self.max_holdout_rows, _HOLDOUT_SAMPLE_SEED)
+        hold_spy_used = hold_spy[np.isin(hold_eligible, hold_used)]
 
-        val_used, val_spy_used = val_eligible, val_spy
-        if self.max_val_rows and len(val_used) > self.max_val_rows:
-            rng = np.random.default_rng(_VAL_SAMPLE_SEED)
-            picked = np.sort(rng.choice(len(val_used), size=self.max_val_rows, replace=False))
-            val_used = val_used[picked]
-            val_spy_used = val_spy_used[picked]
-
-        hold_used, hold_spy_used = hold_eligible, hold_spy
-        if self.max_holdout_rows and len(hold_used) > self.max_holdout_rows:
-            rng = np.random.default_rng(_HOLDOUT_SAMPLE_SEED)
-            picked = np.sort(rng.choice(len(hold_used), size=self.max_holdout_rows, replace=False))
-            hold_used = hold_used[picked]
-            hold_spy_used = hold_spy_used[picked]
+        def _matrix(rows: np.ndarray) -> np.ndarray:
+            try:
+                return eval_frame.iloc[rows][features].to_numpy(dtype=np.float32)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise EvaluationError(f"학습/평가 행렬 구성 실패: {exc}") from exc
 
         try:
-            x_train = frame.iloc[train_used][features].to_numpy(dtype=np.float32)
+            x_train = _matrix(train_used)
             y_train = y_all[train_used].astype(int)
-            x_val = frame.iloc[val_used][features].to_numpy(dtype=np.float32)
-            x_hold = frame.iloc[hold_used][features].to_numpy(dtype=np.float32)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise EvaluationError(f"학습/평가 행렬 구성 실패: {exc}") from exc
+            x_hold = _matrix(hold_used)
+        except EvaluationError:
+            raise
 
         subsample = float(params["subsample"])
         effective_params = {
@@ -935,14 +988,88 @@ class TimingDrillAdapter(ProjectAdapter):
         try:
             clf = lgb.LGBMClassifier(**effective_params)
             clf.fit(x_train, y_train)
-            prob_val = np.asarray(clf.predict_proba(x_val)[:, 1], dtype=np.float64)
             prob_hold = np.asarray(clf.predict_proba(x_hold)[:, 1], dtype=np.float64)
         except Exception as exc:
             raise EvaluationError(f"LightGBM 학습/평가 실패: {exc}") from exc
 
+        # 검증 지표는 [cutoff, val_end) 구간의 expanding walk-forward OOF 예측으로 계산한다.
+        val_days = day[val_used]
+        unique_val_days = np.unique(val_days)
+        planned_folds = min(self.walk_forward_folds, int(len(unique_val_days)))
+        oof_prob = np.full(len(val_used), np.nan, dtype=np.float64)
+        fold_results: list[dict[str, Any]] = []
+        if planned_folds > 0:
+            for fold_index, bucket in enumerate(np.array_split(unique_val_days, planned_folds)):
+                lo_day = int(bucket[0])
+                hi_day = int(bucket[-1])
+                fold_mask = (val_days >= lo_day) & (val_days <= hi_day)
+                if not fold_mask.any():
+                    continue
+                fold_val = val_used[fold_mask]
+                fold_spy = val_spy_used[fold_mask]
+                train_before_day = cutoff_day if fold_index == 0 else lo_day
+                fold_train_pos = np.flatnonzero((day < train_before_day) & finite_y)
+                if len(fold_train_pos) == 0:
+                    raise EvaluationError(
+                        f"walk-forward fold {fold_index} 학습 행이 없습니다"
+                    )
+                fold_train_used = _cap_rows(
+                    fold_train_pos,
+                    self.max_train_rows,
+                    _TRAIN_SAMPLE_SEED + fold_index,
+                )
+                x_fold_train = _matrix(fold_train_used)
+                x_fold_val = _matrix(fold_val)
+                if fold_index == 0:
+                    fold_clf = clf
+                else:
+                    try:
+                        fold_clf = lgb.LGBMClassifier(**effective_params)
+                        fold_clf.fit(x_fold_train, y_all[fold_train_used].astype(int))
+                    except Exception as exc:
+                        raise EvaluationError(
+                            f"walk-forward fold {fold_index} LightGBM 학습 실패: {exc}"
+                        ) from exc
+                try:
+                    fold_prob = np.asarray(
+                        fold_clf.predict_proba(x_fold_val)[:, 1], dtype=np.float64
+                    )
+                except Exception as exc:
+                    raise EvaluationError(
+                        f"walk-forward fold {fold_index} 예측 실패: {exc}"
+                    ) from exc
+                oof_prob[fold_mask] = fold_prob
+                fold_metrics = _split_metrics(
+                    y_all[fold_val],
+                    fold_prob,
+                    net_all[fold_val],
+                    fold_spy,
+                    top_quantile,
+                )
+                fold_results.append(
+                    {
+                        "fold": fold_index,
+                        "train_before": (
+                            self.cutoff if fold_index == 0 else _day_label(lo_day)
+                        ),
+                        "val_start": _day_label(lo_day),
+                        "val_end": _day_label(hi_day),
+                        "train_rows_used": int(len(fold_train_used)),
+                        "n": fold_metrics["n"],
+                        "auc": fold_metrics["auc"],
+                        "brier": fold_metrics["brier"],
+                        "top_mean_excess_pct": fold_metrics["top_mean_excess_pct"],
+                        "metrics": fold_metrics,
+                    }
+                )
+        if not fold_results:
+            raise EvaluationError("walk-forward 검증 fold를 구성하지 못했습니다")
+        if not np.isfinite(oof_prob).all():
+            raise EvaluationError("walk-forward OOF 예측이 일부 누락되었습니다")
+
         val_metrics = _split_metrics(
             y_all[val_used],
-            prob_val,
+            oof_prob,
             net_all[val_used],
             val_spy_used,
             top_quantile,
@@ -973,12 +1100,21 @@ class TimingDrillAdapter(ProjectAdapter):
         for prefix, split_metrics in (("val", val_metrics), ("holdout", hold_metrics)):
             for key, value in split_metrics.items():
                 metrics[f"{prefix}_{key}"] = value
+        for key, value in val_metrics.items():
+            metrics[f"walk_forward_{key}"] = value
+        metrics["walk_forward_folds"] = int(self.walk_forward_folds)
+        metrics["walk_forward_folds_completed"] = int(len(fold_results))
+        for fold_result in fold_results:
+            fold_idx = int(fold_result["fold"])
+            for key, value in fold_result["metrics"].items():
+                metrics[f"walk_forward_fold_{fold_idx}_{key}"] = value
 
         summary = (
             f"[타이밍 모델] label={label}({horizon}일) features={len(features)} "
             f"trees={params['n_estimators']} lr={params['learning_rate']} leaves={params['num_leaves']} "
             f"top_q={top_quantile:.2f}\n"
-            f"- 검증({self.cutoff}~{self.val_end}, n={val_metrics['n']}): "
+            f"- 검증(walk-forward OOF {self.cutoff}~{self.val_end}, "
+            f"folds={len(fold_results)}/{self.walk_forward_folds}, n={val_metrics['n']}): "
             f"AUC={val_metrics['auc']}, Brier={val_metrics['brier']}, "
             f"top_mean_net={val_metrics['top_mean_net_pct']}%, "
             f"top_mean_excess={val_metrics['top_mean_excess_pct']}%, "
@@ -1021,8 +1157,21 @@ class TimingDrillAdapter(ProjectAdapter):
             "effective_params": effective_params,
             "lightgbm_version": str(getattr(lgb, "__version__", "unknown")),
             "model_file": "model.txt",
+            "walk_forward": {
+                "method": "expanding_oof",
+                "folds": int(self.walk_forward_folds),
+                "folds_completed": int(len(fold_results)),
+                "n": int(val_metrics["n"]),
+                "auc": val_metrics["auc"],
+                "brier": val_metrics["brier"],
+                "top_mean_excess_pct": val_metrics["top_mean_excess_pct"],
+                "top_excess_win_rate": val_metrics["top_excess_win_rate"],
+                "fold_results": fold_results,
+            },
             "metrics": metrics,
         }
+        if feature_code:
+            metadata["feature_code"] = dict(feature_code)
         (work_dir / "metadata.json").write_text(
             dumps_json(metadata, indent=2) + "\n", encoding="utf-8"
         )
@@ -1090,9 +1239,18 @@ class TimingDrillAdapter(ProjectAdapter):
                 '{"label": "label_profit_20d" | "label_profit_5d", "features": ["피처", ...], '
                 '"top_quantile": float, "params": {"n_estimators": int, "learning_rate": float, '
                 '"num_leaves": int, "subsample": float, "colsample_bytree": float, '
-                '"min_child_samples": int, "reg_lambda": float, "seed": int}}',
-                f"- features는 아래 {len(feature_columns)}개 데이터셋 피처의 비어 있지 않은 중복 없는 부분집합:",
+                '"min_child_samples": int, "reg_lambda": float, "seed": int}, '
+                '"feature_code": {"새_피처명": "수식 문자열"}}',
+                f"- features는 아래 {len(feature_columns)}개 데이터셋 피처와 feature_code로 만든 파생 피처의 비어 있지 않은 중복 없는 부분집합:",
                 "  " + ", ".join(feature_columns),
+                '- feature_code는 선택 사항이며 `{"새_피처명": "수식"}` 최대 8개까지 정의할 수 있다. '
+                "파생 피처명은 기존 피처/예약 열 이름과 겹칠 수 없고, 정의한 파생 피처명을 features에 넣을 수 있다.",
+                "- feature_code 수식에는 기준 피처 열, 허용 함수(abs, sign, log, log1p, sqrt, tanh, clip, "
+                "minimum, maximum, where), np, Series 메서드(abs, between, clip, diff, ewm, expanding, fillna, "
+                "rolling, shift, pct_change, mean, std, sum, min, max, median, rank, clip 등)만 쓸 수 있다. "
+                "import/lambda/속성 남용/dunder/inplace/문자열 상수는 금지된다.",
+                "- 미래 정보 누수 차단: shift/diff 기간은 0 이상, pct_change 기간은 1 이상이어야 하며 "
+                "rolling/expanding 창은 리터럴 정수여야 한다. inf 결과는 NaN으로 정리된다.",
                 "- label_profit_5d는 fut_ret_5d에서 왕복비용 1.05%를 차감한 순수익>0 라벨이다.",
                 "- top_quantile 범위 0.05..0.30 (상위 분위수 선택 비율, 기본 0.20).",
                 f"- params 범위: n_estimators 10..{self.max_estimators}, learning_rate 0.005..0.2, "
@@ -1100,6 +1258,9 @@ class TimingDrillAdapter(ProjectAdapter):
                 "min_child_samples 5..500, reg_lambda 0..50, seed 0..1000000 (생략 시 기본값 사용).",
                 f"- 분할: 학습 date < {self.cutoff}, 검증 [{self.cutoff}, {self.val_end}), "
                 f"홀드아웃 >= {self.val_end}. {cap_note}.",
+                f"- 검증(val_*)은 [{self.cutoff}, {self.val_end}) 구간을 expanding walk-forward "
+                f"{self.walk_forward_folds}개 fold OOF 예측으로 계산한다. 최종 모델은 cutoff 이전 데이터로 "
+                "학습하고, 잠금 홀드아웃은 최종 확인용으로만 쓰므로 홀드아웃 수치를 튜닝에 쓰지 말라.",
                 "- 지표는 이상치(|20일 순수익|>500% 또는 |5일 순수익|>200%) 제외 후 "
                 "AUC/Brier, 상위 분위수의 실현 순수익과 동일기간 SPY 순수익 대비 초과수익/승률.",
                 f"- 승격 게이트: 주 지표 {policy.primary_metric}가 챔피언 대비 "

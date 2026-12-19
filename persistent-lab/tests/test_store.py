@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from persistent_lab.store import StateStore
 
@@ -158,3 +159,83 @@ def test_champion_upsert_and_events(tmp_path: Path) -> None:
         ]
         assert store.list_events(limit=10)[0]["kind"] == "global"
         assert len(store.list_events(run_id=run_id, limit=1)) == 1
+
+
+def test_memories_store_list_count_and_filters(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    with StateStore(state_dir) as store:
+        run_a = store.create_run("proj_a", "goal", {})
+        run_b = store.create_run("proj_b", "goal", {})
+        first = store.add_memory(
+            "proj_a",
+            "rejected",
+            "가드레일 위반",
+            signature="rejected: 가드레일 위반",
+            run_id=run_a,
+            experiment_id=2,
+            detail={"reason": "risk 악화", "metrics": {"score": 1.0}},
+        )
+        second = store.add_memory(
+            "proj_a",
+            "promoted",
+            "승격: score 개선",
+            run_id=run_a,
+            experiment_id=3,
+            detail={"nested": {"ok": True}},
+        )
+        third = store.add_memory(
+            "proj_b",
+            "failed",
+            "평가 실패",
+            signature="failed: 평가 실패",
+            run_id=run_b,
+            experiment_id=1,
+        )
+        assert first < second < third
+        assert store.count_memories() == 3
+        assert store.count_memories("proj_a") == 2
+        assert store.count_memories("proj_a", kind="rejected") == 1
+        assert store.count_memories(run_id=run_b) == 1
+
+        memories = store.list_memories("proj_a")
+        assert [m["kind"] for m in memories] == ["promoted", "rejected"]
+        assert memories[0]["summary"] == "승격: score 개선"
+        assert memories[0]["detail"] == {"nested": {"ok": True}}
+        assert memories[0]["experiment_id"] == 3
+        assert memories[1]["signature"] == "rejected: 가드레일 위반"
+        assert memories[1]["detail"]["reason"] == "risk 악화"
+        assert [m["kind"] for m in store.list_memories("proj_a", order="asc")] == [
+            "rejected",
+            "promoted",
+        ]
+        assert [m["kind"] for m in store.list_memories("proj_a", kind="rejected")] == [
+            "rejected"
+        ]
+        assert store.list_memories("proj_a", limit=1)[0]["kind"] == "promoted"
+        assert store.list_memories("proj_a", limit=0) == []
+        assert store.list_memories("missing") == []
+        with pytest.raises(ValueError):
+            store.add_memory("proj_a", "  ", "요약")
+
+    with StateStore(state_dir) as reopened:
+        memories = reopened.list_memories("proj_a")
+        assert len(memories) == 2
+        assert memories[0]["detail"] == {"nested": {"ok": True}}
+        assert memories[1]["signature"] == "rejected: 가드레일 위반"
+
+
+def test_update_run_config_preserves_other_fields(tmp_path: Path) -> None:
+    with StateStore(tmp_path) as store:
+        run_id = store.create_run("proj", "goal", {"mode": "policy"})
+        store.update_run(run_id, status="paused", stop_reason="initialized")
+        store.increment_run_steps(run_id, 2)
+        store.update_run_config(run_id, {"mode": "policy", "loop": {"auto_resume": True}})
+        run = store.get_run(run_id)
+        assert run is not None
+        assert run["config"] == {"mode": "policy", "loop": {"auto_resume": True}}
+        assert run["status"] == "paused"
+        assert run["stop_reason"] == "initialized"
+        assert run["steps_done"] == 2
+        store.update_run(run_id, config={"only": "config"})
+        assert store.get_run(run_id)["config"] == {"only": "config"}  # type: ignore[index]
+
