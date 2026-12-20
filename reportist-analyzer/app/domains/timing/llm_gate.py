@@ -15,7 +15,7 @@
 - 같은 커서 반복 폴링은 (round, cursor, entry) 키 감사 캐시를 재사용한다.
 - 게임은 종목·날짜 비공개가 전제라 프롬프트에 실제 심볼/날짜를 넣지 않고
   퀀트 지표·구간 시퀀스만 익명 종목으로 전달한다. 실적 가드는 블라인드라 중립(None)으로 둔다.
-- 손절(-8%)·익절(+25%)·60봉 만료 하드 매도는 LLM이 막지 않는다.
+- 손절(-8%)·익절(+25%)·60봉 만료·흐름 꺾임 이익 보호 하드 매도는 LLM이 막지 않는다.
 
 기본 OFF(env TIMING_LLM_GATE=1 일 때만). 게이트웨이 미설정 시에도 퀀트만으로 동작한다.
 """
@@ -231,10 +231,11 @@ async def select_audit_model() -> str:
     return FALLBACK_AUDIT_MODEL
 
 
-def is_hard_sell(pnl_pct: float | None, held_bars: int) -> bool:
-    """손절·익절·만료 하드 매도 여부 (policy_action의 hard_sell과 동일 조건)."""
+def is_hard_sell(pnl_pct: float | None, held_bars: int, *, profit_protect: bool = False) -> bool:
+    """손절·익절·만료·흐름 꺾임 이익 보호 하드 매도 여부 (policy_action의 hard_sell과 동일 조건)."""
     return (
-        (pnl_pct is not None and pnl_pct <= ai_player.STOP_LOSS_PCT)
+        profit_protect
+        or (pnl_pct is not None and pnl_pct <= ai_player.STOP_LOSS_PCT)
         or (pnl_pct is not None and pnl_pct >= ai_player.TAKE_PROFIT_PCT)
         or held_bars >= ai_player.MAX_HOLD_BARS
     )

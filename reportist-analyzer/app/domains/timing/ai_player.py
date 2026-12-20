@@ -244,6 +244,37 @@ PASS_FORCE_AFTER_BARS = 10  # 약확률(<0.45)은 5봉에 패스, 그 이상 확
 MIN_HOLD_BARS = 5
 SELL_STREAK_NEED = 3
 BUY_MIN_SEG_DAYS = 3
+# 흐름 꺾임 이익 보호(iterate_v8_exit 확정): 이익 구간에서 모델의 확률/기대수익이 약해지면
+# 3봉 연속 약신호를 기다리지 않고 즉시 청산해 고점 이익 반납과 손실 전환을 줄인다.
+# 최소 2봉 보유 + 2% 초과 이익에서만 작동해 진입 직후 잦은 휩쏘를 막는다.
+PROFIT_PROTECT_MIN_HOLD_BARS = 2
+PROFIT_PROTECT_MIN_PROFIT_PCT = 2.0
+
+
+def weak_signal_now(prob: float, expected_ret: float) -> bool:
+    """현재 봉이 약신호(확률 또는 기대수익 기준 미달)인지."""
+    return prob < SELL_PROB_THRESHOLD or expected_ret < SELL_EXPECTED_RET_THRESHOLD
+
+
+def profit_protect_due(
+    prob: float,
+    expected_ret: float,
+    *,
+    pnl_pct: float | None,
+    held_bars: int,
+    min_profit_pct: float = PROFIT_PROTECT_MIN_PROFIT_PCT,
+    min_hold_bars: int = PROFIT_PROTECT_MIN_HOLD_BARS,
+) -> bool:
+    """보유 중 이익 구간에서 모델 흐름이 약해지면 즉시 이익 보호 청산할지.
+
+    현재 봉의 prob/exp_ret만 사용한다(미래 봉 없음). 손익이 min_profit_pct를 초과하고
+    보유가 min_hold_bars 이상일 때만 작동한다.
+    """
+    if pnl_pct is None or int(held_bars) < int(min_hold_bars):
+        return False
+    if float(pnl_pct) <= float(min_profit_pct):
+        return False
+    return weak_signal_now(prob, expected_ret)
 
 
 def policy_action(
@@ -261,12 +292,15 @@ def policy_action(
     sell_streak_need: int = 1,
     buy_exp_gate: bool = False,
     buy_min_seg_days: int = 0,
+    profit_protect: bool = False,
+    profit_protect_min_pct: float = PROFIT_PROTECT_MIN_PROFIT_PCT,
+    profit_protect_min_hold: int = PROFIT_PROTECT_MIN_HOLD_BARS,
 ) -> str:
     """모델 점수 + 고정 규칙으로 BUY/SELL/PASS/WAIT를 정한다 (순수 함수, 단위 테스트 대상).
 
     기본값은 기존 규칙과 동일하다(확률만으로 매수, 단일봉 약신호 매도).
     게임 서버는 챌린지 검증 우세 파라미터(기대수익 게이트, 구간 나이 게이트,
-    약신호 3봉 연속 + 최소 보유)를 명시 인자로 넘긴다.
+    약신호 3봉 연속 + 최소 보유, 흐름 꺾임 이익 보호)를 명시 인자로 넘긴다.
     """
     if holding:
         hard_sell = (
@@ -274,10 +308,18 @@ def policy_action(
             or (pnl_pct is not None and pnl_pct >= TAKE_PROFIT_PCT)
             or held_bars >= MAX_HOLD_BARS
         )
-        weak_now = prob < SELL_PROB_THRESHOLD or expected_ret < SELL_EXPECTED_RET_THRESHOLD
+        weak_now = weak_signal_now(prob, expected_ret)
         eff_streak = max(int(weak_streak), 1) if weak_now else 0
         signal_sell = weak_now and held_bars >= min_hold_bars and eff_streak >= sell_streak_need
-        if hard_sell or signal_sell:
+        profit_sell = profit_protect and profit_protect_due(
+            prob,
+            expected_ret,
+            pnl_pct=pnl_pct,
+            held_bars=held_bars,
+            min_profit_pct=profit_protect_min_pct,
+            min_hold_bars=profit_protect_min_hold,
+        )
+        if hard_sell or signal_sell or profit_sell:
             return "SELL"
         return "WAIT"
     buy_ok = prob >= buy_prob_threshold

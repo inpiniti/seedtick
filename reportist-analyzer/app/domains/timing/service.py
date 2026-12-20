@@ -1667,6 +1667,9 @@ class TimingService:
         detail = await asyncio.to_thread(ai_player.scores_detail_for_bars, bundle, visible, cache_key)
         prob, exp_ret = float(detail["prob"]), float(detail["exp_ret"])
         elapsed_bars = max(0, state.cursor - (state.ai_start_idx if state.ai_start_idx is not None else state.decision_idx))
+        profit_protect_due = ai_player.profit_protect_due(
+            prob, exp_ret, pnl_pct=pnl_pct, held_bars=held_bars
+        )
         action = ai_player.policy_action(
             prob,
             exp_ret,
@@ -1681,6 +1684,9 @@ class TimingService:
             sell_streak_need=ai_player.SELL_STREAK_NEED,
             buy_exp_gate=True,
             buy_min_seg_days=ai_player.BUY_MIN_SEG_DAYS,
+            profit_protect=True,
+            profit_protect_min_pct=ai_player.PROFIT_PROTECT_MIN_PROFIT_PCT,
+            profit_protect_min_hold=ai_player.PROFIT_PROTECT_MIN_HOLD_BARS,
         )
         # RL 정책이 활성화(TIMING_AI_POLICY=rl)되어 있으면 규칙 대신 RL 행동을 쓴다.
         rl_bundle = ai_player.load_rl_policy()
@@ -1695,15 +1701,18 @@ class TimingService:
                 elapsed_bars=elapsed_bars,
                 cache_key=cache_key,
             )
+        profit_protect_sell = rl_bundle is None and holding and action == "SELL" and profit_protect_due
         # LLM 감사 게이트(TIMING_LLM_GATE=1): BUY/SELL 후보에서 감사+IR을 거쳐 실행을 정한다.
-        # 하드 매도(손절·익절·만료)는 게이트를 거치지 않고, 감사 실패·타임아웃은 퀀트 단독 유지.
+        # 하드 매도(손절·익절·만료·흐름 꺾임 이익 보호)는 게이트를 거치지 않고, 감사 실패·타임아웃은 퀀트 단독 유지.
         # 보유 중이고 퀀트가 아직 WAIT이지만 약신호가 연속이면 선제 점검해 SELL_OK일 때만 매도.
         # 차단된 BUY를 WAIT로 내리면 다음 봉에 신호가 잔존하는 한 재평가되며 (buy_ok 우선),
         # 신호가 사라지면 기존 결정 창 규칙대로 PASS된다.
         llm_info: dict | None = None
         weak_streak = int(detail.get("weak_streak", 0))
         if game_llm_gate.enabled():
-            hard_sell = action == "SELL" and game_llm_gate.is_hard_sell(pnl_pct, held_bars)
+            hard_sell = action == "SELL" and game_llm_gate.is_hard_sell(
+                pnl_pct, held_bars, profit_protect=profit_protect_sell
+            )
             proactive = action == "WAIT" and game_llm_gate.proactive_sell_due(
                 holding=holding,
                 weak_streak=weak_streak,

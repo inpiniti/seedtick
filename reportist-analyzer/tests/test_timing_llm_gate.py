@@ -255,6 +255,8 @@ def test_hard_sell_bypasses_gate():
     assert game_llm_gate.is_hard_sell(-8.0, 10)  # 손절 경계
     assert game_llm_gate.is_hard_sell(25.0, 10)  # 익절 경계
     assert game_llm_gate.is_hard_sell(0.0, ai_player.MAX_HOLD_BARS)
+    assert game_llm_gate.is_hard_sell(5.0, 7, profit_protect=True)  # 흐름 꺾임 이익 보호
+    assert not game_llm_gate.is_hard_sell(5.0, 7)
     assert not game_llm_gate.is_hard_sell(-7.9, 10)
     assert not game_llm_gate.is_hard_sell(None, 10)
 
@@ -566,12 +568,31 @@ def test_ai_step_llm_gate_skips_hard_sell(monkeypatch):
     assert resp.ai_llm_verdict is None
 
 
+def test_ai_step_llm_gate_skips_profit_protect_sell(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 234  # 커서 241 기준 보유 7봉
+    state.entry_price = state.bars[241].close / 1.05  # 손익 +5%, 약신호 1봉
+    calls: dict = {}
+    _patch_quant(
+        monkeypatch,
+        {"prob": 0.30, "exp_ret": 0.03, "seg_days": 5.0, "weak_streak": 1},
+        {"verdict": "HOLD", "trace": ["패닉 매도 차단"], "direction": "sell", "abstain": False},
+        calls,
+    )
+    resp = asyncio.run(service.ai_step("llm-gate-round"))
+    assert calls.get("n", 0) == 0  # 흐름 꺾임 이익 보호는 하드 매도처럼 감사를 생략한다
+    assert resp.ai_action == "SELL"
+    assert resp.ai_llm_verdict is None
+
+
 def test_ai_step_proactive_audit_sells_on_sell_ok(monkeypatch):
     service = TimingService()
     state = _state(service)
     state.status = "long"
     state.entry_idx = 234  # 커서 241 기준 보유 7봉 (최소 보유 5봉 이상)
-    state.entry_price = state.bars[241].close / 1.05  # 손익 +5% (하드 매도 아님)
+    state.entry_price = state.bars[241].close / 1.01  # 손익 +1% (하드 매도·이익 보호 아님)
     calls: dict = {}
     _patch_quant(
         monkeypatch,
@@ -593,7 +614,7 @@ def test_ai_step_proactive_audit_keeps_wait_on_hold(monkeypatch):
     state = _state(service)
     state.status = "long"
     state.entry_idx = 234
-    state.entry_price = state.bars[241].close / 1.05
+    state.entry_price = state.bars[241].close / 1.01  # 손익 +1% (하드 매도·이익 보호 아님)
     calls: dict = {}
     _patch_quant(
         monkeypatch,

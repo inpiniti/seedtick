@@ -43,6 +43,51 @@ def test_policy_champion_gates():
     assert ai_player.policy_action(0.9, 0.03, holding=True, pnl_pct=-9.0, held_bars=1, weak_streak=0, min_hold_bars=5, sell_streak_need=3) == "SELL"
 
 
+def test_policy_profit_protect_exit():
+    # 흐름 꺾임 이익 보호: 이익 구간에서 약신호면 3봉 연속/최소 5봉을 기다리지 않고 즉시 매도
+    assert ai_player.profit_protect_due(0.30, 0.03, pnl_pct=5.0, held_bars=2)
+    assert ai_player.profit_protect_due(0.60, -0.03, pnl_pct=5.0, held_bars=7)
+    assert not ai_player.profit_protect_due(0.60, 0.03, pnl_pct=5.0, held_bars=7)
+    assert not ai_player.profit_protect_due(0.30, -0.03, pnl_pct=2.0, held_bars=7)  # 2% 초과만
+    assert not ai_player.profit_protect_due(0.30, -0.03, pnl_pct=5.0, held_bars=1)  # 최소 2봉 보유
+    assert not ai_player.profit_protect_due(0.30, -0.03, pnl_pct=None, held_bars=7)
+    sell = ai_player.policy_action(
+        0.30,
+        -0.03,
+        holding=True,
+        pnl_pct=5.0,
+        held_bars=2,
+        weak_streak=1,
+        min_hold_bars=5,
+        sell_streak_need=3,
+        profit_protect=True,
+    )
+    assert sell == "SELL"
+    wait = ai_player.policy_action(
+        0.30,
+        -0.03,
+        holding=True,
+        pnl_pct=5.0,
+        held_bars=2,
+        weak_streak=1,
+        min_hold_bars=5,
+        sell_streak_need=3,
+    )
+    assert wait == "WAIT"  # 기본값은 기존 동작 유지(라이브페이퍼 등)
+    small_profit = ai_player.policy_action(
+        0.30,
+        -0.03,
+        holding=True,
+        pnl_pct=1.0,
+        held_bars=2,
+        weak_streak=1,
+        min_hold_bars=5,
+        sell_streak_need=3,
+        profit_protect=True,
+    )
+    assert small_profit == "WAIT"
+
+
 def test_predict_scores_uses_native_boosters():
     import pandas as pd
 
@@ -227,6 +272,26 @@ def test_ai_step_waits_when_model_weak(monkeypatch):
     assert resp.ai_action == "WAIT"
     assert resp.status == "playing"
     assert len(resp.new_bars) == 1  # 수동 모드: 봉 한 개 전진
+
+
+def test_ai_step_sells_on_profit_protect(monkeypatch):
+    """보유 중 이익 구간에서 약신호가 나오면 연속 조건 없이 즉시 익절한다."""
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 234  # 커서 241 기준 보유 7봉
+    state.entry_price = state.bars[241].close / 1.05  # 손익 +5%
+    bundle = ai_player.AiModelBundle(classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.52)
+    monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player,
+        "scores_detail_for_bars",
+        lambda bundle, bars, key: {"prob": 0.30, "exp_ret": 0.03, "seg_days": 5.0, "weak_streak": 0},
+    )
+
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "SELL"
+    assert resp.status == "revealed"
 
 
 def _patch_weak_quant(monkeypatch, prob: float = 0.4):
