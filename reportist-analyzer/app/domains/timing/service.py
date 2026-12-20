@@ -1683,7 +1683,7 @@ class TimingService:
             min_hold_bars=ai_player.MIN_HOLD_BARS,
             sell_streak_need=ai_player.SELL_STREAK_NEED,
             buy_exp_gate=True,
-            buy_min_seg_days=ai_player.BUY_MIN_SEG_DAYS,
+            buy_min_seg_days=ai_player.TIMING_BUY_MIN_SEG_DAYS,
             profit_protect=True,
             profit_protect_min_pct=ai_player.PROFIT_PROTECT_MIN_PROFIT_PCT,
             profit_protect_min_hold=ai_player.PROFIT_PROTECT_MIN_HOLD_BARS,

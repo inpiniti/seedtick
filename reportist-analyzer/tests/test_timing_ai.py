@@ -33,9 +33,26 @@ def test_policy_buy_wait_sell():
 def test_policy_champion_gates():
     # 챌린지 검증 우세 정책: 기대수익 게이트 + 구간 나이 게이트로 매수 차단
     assert ai_player.policy_action(0.6, -0.01, holding=False, buy_exp_gate=True) == "WAIT"
+    # 라이브페이퍼 기본값(R2G)은 구간 나이 3일 미만을 막는다.
+    assert ai_player.BUY_MIN_SEG_DAYS == 3
     assert ai_player.policy_action(0.6, 0.03, holding=False, seg_days=2, buy_min_seg_days=3) == "WAIT"
     assert ai_player.policy_action(0.6, 0.03, holding=False, seg_days=3, buy_min_seg_days=3) == "BUY"
     assert ai_player.policy_action(0.6, 0.03, holding=False, seg_days=None, buy_min_seg_days=3) == "BUY"
+    # 타이밍 게임 게이트는 1일 이상: 신선한 상승 전환(seg_days 1~2)에서도 매수한다.
+    assert ai_player.TIMING_BUY_MIN_SEG_DAYS == 1
+    assert ai_player.policy_action(
+        0.50, 0.005, holding=False, buy_exp_gate=True, seg_days=1, buy_min_seg_days=ai_player.TIMING_BUY_MIN_SEG_DAYS
+    ) == "BUY"
+    assert ai_player.policy_action(
+        0.50, 0.005, holding=False, buy_exp_gate=True, seg_days=2, buy_min_seg_days=ai_player.TIMING_BUY_MIN_SEG_DAYS
+    ) == "BUY"
+    assert ai_player.policy_action(
+        0.50, 0.005, holding=False, buy_exp_gate=True, seg_days=0, buy_min_seg_days=ai_player.TIMING_BUY_MIN_SEG_DAYS
+    ) == "WAIT"
+    # 판단 창 패스 규칙은 그대로: 5봉째 약확률(<0.45)이면 패스, 10봉째는 강제 패스.
+    assert ai_player.policy_action(0.44, 0.005, holding=False, elapsed_bars=5) == "PASS"
+    assert ai_player.policy_action(0.47, 0.005, holding=False, elapsed_bars=9) == "WAIT"
+    assert ai_player.policy_action(0.47, 0.005, holding=False, elapsed_bars=10) == "PASS"
     # 약신호 매도는 최소 보유 이후 3봉 연속일 때만, 손절은 즉시
     assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0, held_bars=10, weak_streak=3, min_hold_bars=5, sell_streak_need=3) == "SELL"
     assert ai_player.policy_action(0.3, 0.03, holding=True, pnl_pct=2.0, held_bars=10, weak_streak=2, min_hold_bars=5, sell_streak_need=3) == "WAIT"
@@ -252,6 +269,40 @@ def test_ai_step_buys_when_model_confident(monkeypatch):
     assert resp.ai_action == "BUY"
     assert resp.status == "long"
     assert resp.ai_prob_profit_20d == 0.9
+
+
+def test_ai_step_buys_on_fresh_segment_signal(monkeypatch):
+    """구간 나이 1~2일의 신선한 신호에서도 매수한다 (기존 3일 게이트의 1년 0거래 회귀 방지)."""
+    service = TimingService()
+    _state(service)
+    bundle = ai_player.AiModelBundle(classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.4755)
+    monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player,
+        "scores_detail_for_bars",
+        lambda bundle, bars, key: {"prob": 0.50, "exp_ret": 0.005, "seg_days": 2.0, "weak_streak": 0},
+    )
+
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "BUY"
+    assert resp.status == "long"
+
+
+def test_ai_step_skips_flat_segment(monkeypatch):
+    """구간 나이 0(방향 없는 구간)은 매수하지 않고 대기한다."""
+    service = TimingService()
+    _state(service)
+    bundle = ai_player.AiModelBundle(classifier=None, regressor=None, feature_columns=[], buy_prob_threshold=0.4755)
+    monkeypatch.setattr(ai_player, "ensure_available", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player,
+        "scores_detail_for_bars",
+        lambda bundle, bars, key: {"prob": 0.50, "exp_ret": 0.005, "seg_days": 0.0, "weak_streak": 0},
+    )
+
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "playing"
 
 
 def test_ai_step_waits_when_model_weak(monkeypatch):
