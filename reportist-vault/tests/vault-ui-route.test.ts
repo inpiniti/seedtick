@@ -161,27 +161,13 @@ describe('Vault UI route', () => {
     expect(await res.text()).toContain('<title>계정 볼트</title>');
   });
 
-  test('GET /vault 는 인증 없이 계정 볼트 페이지를 반환한다', async () => {
+  test('GET /vault 는 페이지 경로로 지원하지 않는다', async () => {
     const res = await req('/vault');
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain('계정 볼트');
-    expect(html).toContain('Supabase');
-    expect(html).toContain('Vercel');
-    expect(html).toContain('Railway');
-    expect(html).toContain('계정 별칭');
-    expect(html).toContain('비밀값 추가하기');
-    expect(html).toContain('프로젝트 추가하기');
-    expect(html).toContain('function addAccount(serviceId)');
-    expect(html).toContain('function copySecret(secret, btn)');
-    expect(html).toContain('/vault/secrets/');
-    expect(html).toContain('/reveal');
-    expect(html).toContain('Vault 접속 시크릿');
-    expect(html).not.toContain('href="/gateway"');
+    expect(res.status).toBe(404);
   });
 
-  test('GET /vault 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
-    const res = await req('/vault');
+  test('GET / 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
+    const res = await req('/');
     const html = await res.text();
     const start = html.indexOf('<script>') + '<script>'.length;
     const script = html.slice(start, html.lastIndexOf('</script>'));

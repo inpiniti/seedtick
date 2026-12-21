@@ -3,6 +3,10 @@
   "bunVersion": "1.4.x",
   "rewrites": [
     {
+      "source": "/",
+      "destination": "/api/index"
+    },
+    {
       "source": "/(.*)",
       "destination": "/api/index"
     }
