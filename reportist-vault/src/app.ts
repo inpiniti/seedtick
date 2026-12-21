@@ -20,7 +20,7 @@ export const app = new Elysia()
     if (request.method === 'OPTIONS') return;
 
     const { pathname } = new URL(request.url);
-    if (pathname === '/vault' || pathname === '/health') return;
+    if (pathname === '/' || pathname === '/vault' || pathname === '/health') return;
     if (isAuthorized(headers.authorization)) return;
 
     set.status = 401;
