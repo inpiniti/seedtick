@@ -31,6 +31,8 @@ describe('Gateway UI route', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('AI 게이트웨이 관리');
+    expect(html).not.toContain('계정 볼트');
+    expect(html).not.toContain('href="/vault"');
     expect(html).toContain('키·모델 테스트');
     expect(html).toContain('요청 로그');
     expect(html).toContain('OpenCode');
