@@ -11,7 +11,6 @@ import { healthRoute } from './routes/health.ts';
 import { imagesRoute } from './routes/images.ts';
 import { messagesRoute } from './routes/messages.ts';
 import { modelsRoute } from './routes/models.ts';
-import { vaultUiRoute } from './routes/vault-ui.ts';
 
 const ALLOWED_HEADERS = [
   'Content-Type',
@@ -58,5 +57,4 @@ export const app = new Elysia()
   .use(messagesRoute)
   .use(chatRoute)
   .use(debugRoute)
-  .use(gatewayUiRoute)
-  .use(vaultUiRoute);
+  .use(gatewayUiRoute);

@@ -14,7 +14,7 @@ Supabase, Vercel, Railway, GitHub, Hugging Face, Cloudflare, Fly.io, Render, 기
 
 ## 보안·운영 조건
 
-- 게이트웨이의 기존 `GATEWAY_SECRET`으로 모든 Vault API를 인증합니다. 사용자별 로그인은 범위에 포함하지 않습니다.
+- Vault 전용 `VAULT_ACCESS_SECRET`으로 모든 데이터 API를 인증합니다. AI Gateway의 `GATEWAY_SECRET`과 분리하고 사용자별 로그인을 추가하지 않습니다.
 - 로그인 ID와 비밀값은 `VAULT_ENCRYPTION_KEY`를 이용한 AES-256-GCM 암호문으로 저장합니다.
 - 목록 API는 비밀값을 마스킹하고, 클립보드 복사 동작만 전체 값을 받아옵니다.
 - 키가 없거나 복호화에 실패하면 오류를 반환합니다. 평문 저장으로 폴백하지 않습니다.

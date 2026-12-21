@@ -14,6 +14,7 @@ const originalSupabase = {
   url: env.supabaseUrl,
   key: env.supabaseServiceKey,
   vaultEncryptionKey: env.vaultEncryptionKey,
+  vaultAccessSecret: env.vaultAccessSecret,
 };
 
 function mockVaultFetch() {
@@ -137,6 +138,7 @@ function mockVaultFetch() {
 
 describe('Vault UI route', () => {
   beforeEach(() => {
+    env.vaultAccessSecret = '';
     env.supabaseUrl = '';
     env.supabaseServiceKey = '';
     env.vaultEncryptionKey = Buffer.alloc(32, 7).toString('base64');
@@ -144,6 +146,7 @@ describe('Vault UI route', () => {
   });
 
   afterEach(() => {
+    env.vaultAccessSecret = originalSupabase.vaultAccessSecret;
     env.supabaseUrl = originalSupabase.url;
     env.supabaseServiceKey = originalSupabase.key;
     env.vaultEncryptionKey = originalSupabase.vaultEncryptionKey;
@@ -165,7 +168,8 @@ describe('Vault UI route', () => {
     expect(html).toContain('function copySecret(secret, btn)');
     expect(html).toContain('/vault/secrets/');
     expect(html).toContain('/reveal');
-    expect(html).toContain('href="/gateway"');
+    expect(html).toContain('Vault 접속 시크릿');
+    expect(html).not.toContain('href="/gateway"');
   });
 
   test('GET /vault 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
@@ -178,6 +182,13 @@ describe('Vault UI route', () => {
 
   test('GET /vault/state 는 시크릿 없이 401을 반환한다', async () => {
     const res = await req('/vault/state');
+    expect(res.status).toBe(401);
+  });
+
+  test('게이트웨이 시크릿은 Vault 데이터 API 인증에 사용할 수 없다', async () => {
+    const res = await req('/vault/state', {
+      headers: { authorization: 'Bearer test-gateway-secret' },
+    });
     expect(res.status).toBe(401);
   });
 

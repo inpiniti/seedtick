@@ -1,6 +1,6 @@
 # Account Vault 스키마
 
-마이그레이션: `reportist-ai-gateway/supabase/migration_vault_accounts.sql`
+마이그레이션: `reportist-vault/supabase/migration_vault_accounts.sql`
 
 | 테이블 | 필드 | 설명 |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Account Vault API
 
-모든 데이터 API는 `Authorization: Bearer <GATEWAY_SECRET>` 인증이 필요합니다. `/vault`는 비밀값을 포함하지 않는 HTML 화면입니다.
+모든 데이터 API는 `Authorization: Bearer <VAULT_ACCESS_SECRET>` 인증이 필요합니다. AI Gateway 시크릿과 별개이며, `/vault`는 비밀값을 포함하지 않는 HTML 화면입니다.
 
 | Method | Path | 기능 |
 |---|---|---|

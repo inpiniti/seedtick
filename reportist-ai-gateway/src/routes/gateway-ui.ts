@@ -1257,7 +1257,6 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 <div class="app">
   <header class="top">
     <h1>AI 게이트웨이 관리</h1>
-    <a href="/vault" style="color:var(--muted);text-decoration:none;font-size:13px;font-weight:600;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);white-space:nowrap" onmouseover="this.style.color='var(--text)'" onmouseout="this.style.color='var(--muted)'">계정 볼트</a>
     <div class="tabs" role="tablist">
       <button id="tabTest" class="tab" role="tab" aria-selected="true" type="button" aria-label="키·모델 테스트" title="키·모델 테스트"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg><span class="btn-label">키·모델 테스트</span></button>
       <button id="tabLogs" class="tab" role="tab" aria-selected="false" type="button" aria-label="요청 로그" title="요청 로그"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg><span class="btn-label">요청 로그</span></button>

@@ -5,7 +5,6 @@ export interface EnvConfig {
   opencodeAllowPublic: boolean;
   supabaseUrl: string;
   supabaseServiceKey: string;
-  vaultEncryptionKey: string;
 }
 
 export function loadEnv(): EnvConfig {
@@ -17,7 +16,6 @@ export function loadEnv(): EnvConfig {
     opencodeAllowPublic: process.env.OPENCODE_ALLOW_PUBLIC !== 'false',
     supabaseUrl: process.env.SUPABASE_URL?.trim() ?? '',
     supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '',
-    vaultEncryptionKey: process.env.VAULT_ENCRYPTION_KEY?.trim() ?? '',
   };
 }
 

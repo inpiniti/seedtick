@@ -1,6 +1,5 @@
 // vault-ui.ts - 계정 볼트 관리 페이지(/vault) + 계정/비밀값/프로젝트 API
-// 게이트웨이 관리 UI(/gateway)와 같은 셸·인증 방식을 쓴다: 페이지는 공개(/vault 정확 일치만
-// 인증 우회), 데이터 API는 전역 인증(게이트웨이 시크릿)을 요구한다.
+// 페이지는 공개(/vault 정확 일치만 인증 우회), 데이터 API는 Vault 전용 시크릿을 요구한다.
 // 비밀값(비밀번호·키·토큰)은 목록에서 절대 펼치지 않는다: 목록은 마스킹만 반환하고
 // 전체 값은 복사 버튼이 인증된 reveal 엔드포인트를 호출할 때만 가져온다.
 
@@ -240,10 +239,9 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 <div class="app">
   <header class="top">
     <h1>계정 볼트</h1>
-    <a class="navlink" href="/gateway">게이트웨이 관리</a>
     <div class="spacer"></div>
     <div class="secret">
-      <input id="secretInput" class="input" type="password" placeholder="게이트웨이 시크릿" />
+      <input id="secretInput" class="input" type="password" placeholder="Vault 접속 시크릿" />
       <button id="secretSave" class="btn secondary icon-responsive" type="button" aria-label="저장하기" title="저장하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0-1 1h7"/></svg><span class="btn-label">저장하기</span></button>
     </div>
   </header>
@@ -280,7 +278,7 @@ var TRASH_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" st
 var PLUS_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
 var EXTERNAL_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
 var state = {
-  secret: sessionStorage.getItem('gw_secret') || '',
+  secret: sessionStorage.getItem('vault_access_secret') || '',
   accounts: [],
   secrets: [],
   projects: [],
@@ -314,7 +312,7 @@ function api(path, opts) {
       return res.json().catch(function () { return {}; }).then(function (json) {
         if (!res.ok) {
           var msg = (json.error && json.error.message) || ('HTTP ' + res.status);
-          if (res.status === 401) msg = '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.';
+          if (res.status === 401) msg = '시크릿이 맞지 않아요. 상단에 Vault 접속 시크릿을 입력해 주세요.';
           var err = new Error(msg);
           err.status = res.status;
           err.payload = json;
@@ -465,7 +463,7 @@ function renderDetail() {
   var acc = selectedAccount();
   if (!acc) {
     var guide = !state.secret
-      ? '상단에 게이트웨이 시크릿을 입력하고 저장하면 계정 목록이 나타나요'
+      ? '상단에 Vault 접속 시크릿을 입력하고 저장하면 계정 목록이 나타나요'
       : state.loadFailed
         ? '시크릿이 맞지 않거나 목록을 불러오지 못했어요. 시크릿을 확인해 주세요'
         : '왼쪽에서 계정을 선택하거나, 서비스별로 별칭만 추가해 주세요';
@@ -789,7 +787,7 @@ function deleteProject(id) {
 el('secretInput').value = state.secret;
 el('secretSave').addEventListener('click', function () {
   state.secret = el('secretInput').value.trim();
-  sessionStorage.setItem('gw_secret', state.secret);
+  sessionStorage.setItem('vault_access_secret', state.secret);
   toast(state.secret ? '시크릿을 저장했어요' : '시크릿을 지웠어요');
   loadState();
 });

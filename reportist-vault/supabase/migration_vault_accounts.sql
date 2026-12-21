@@ -4,7 +4,7 @@
 -- 적용 방법: Supabase 대시보드 → SQL Editor에서 이 파일 전체를 붙여넣어 실행하세요.
 -- (PostgREST API로는 DDL을 만들 수 없습니다.)
 --
--- 보안: 로그인 ID와 비밀값은 게이트웨이가 VAULT_ENCRYPTION_KEY로 AES-256-GCM 암호화해 저장합니다.
+-- 보안: 로그인 ID와 비밀값은 reportist-vault가 VAULT_ENCRYPTION_KEY로 AES-256-GCM 암호화해 저장합니다.
 -- RLS를 켜고 공개 정책을 만들지 않습니다. service_role 키와 암호화 키 모두 서버에서만 사용합니다.
 -- 화면 목록 API는 비밀값의 마스킹만 내려보내고, 전체 값은 인증된 reveal 엔드포인트에서 복호화합니다.
 
