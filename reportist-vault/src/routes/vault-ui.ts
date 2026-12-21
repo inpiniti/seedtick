@@ -19,6 +19,7 @@ function vaultPageResponse(): Response {
 
 export const vaultUiRoute = new Elysia()
   .get('/', vaultPageResponse)
+  .get('/vault', vaultPageResponse)
   .get('/vault/state', async ({ set }) => respond(set, await vaultService.getState()))
   .post(
     '/vault/accounts',

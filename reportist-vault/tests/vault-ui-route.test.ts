@@ -161,9 +161,11 @@ describe('Vault UI route', () => {
     expect(await res.text()).toContain('<title>계정 볼트</title>');
   });
 
-  test('GET /vault 는 페이지 경로로 지원하지 않는다', async () => {
+  test('GET /vault 는 인증 없이 계정 볼트 페이지를 반환한다', async () => {
     const res = await req('/vault');
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(await res.text()).toContain('<title>계정 볼트</title>');
   });
 
   test('GET / 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {
