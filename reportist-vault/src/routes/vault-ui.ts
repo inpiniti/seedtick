@@ -11,15 +11,14 @@ function respond<T>(set: { status?: number | string }, result: VaultResult<T>) {
   return result.ok ? result.data : { error: { message: result.message } };
 }
 
-function vaultPageResponse(): Response {
-  return new Response(VAULT_PAGE, {
-    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' },
-  });
-}
-
 export const vaultUiRoute = new Elysia()
-  .get('/', vaultPageResponse)
-  .get('/vault', vaultPageResponse)
+  .get(
+    '/vault',
+    () =>
+      new Response(VAULT_PAGE, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' },
+      })
+  )
   .get('/vault/state', async ({ set }) => respond(set, await vaultService.getState()))
   .post(
     '/vault/accounts',
