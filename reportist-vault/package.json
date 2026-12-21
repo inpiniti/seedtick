@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
-    "build": "bun build src/index.ts --target bun --outfile api/index.js --minify",
+    "build": "bun run typecheck",
     "test": "bun test",
     "lint": "biome check ./src ./tests",
     "lint:fix": "biome check --write ./src ./tests",
