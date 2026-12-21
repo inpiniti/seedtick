@@ -42,6 +42,52 @@ def _model_adapter(data_dir: Path, **overrides: Any) -> TimingDrillAdapter:
     return TimingDrillAdapter(**kwargs)
 
 
+def test_sequence_mode_trains_and_saves_live_outcome_model(
+    synthetic_timing_dir: Path,
+    tmp_path: Path,
+) -> None:
+    adapter = TimingDrillAdapter(
+        mode="sequence",
+        data_dir=synthetic_timing_dir,
+        cutoff="2023-01-01",
+        val_end="2025-01-01",
+    )
+    proposal = adapter.validate_proposal(adapter.baseline_proposal())
+
+    result = adapter.evaluate(proposal, tmp_path)
+
+    assert proposal == {"order": 4, "smoothing": 0.5}
+    assert result.metrics["mode"] == "sequence"
+    assert result.metrics["val_samples"] > 0
+    assert result.metrics["holdout_samples"] > 0
+    assert result.metrics["val_mean_log_probability"] < 0
+    assert (tmp_path / "sequence_model.json").is_file()
+    assert (tmp_path / "metrics.json").is_file()
+    assert (tmp_path / "evaluation.json").is_file()
+    assert set(result.artifacts) == {"model", "metrics", "evaluation", "summary"}
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        {"order": 0, "smoothing": 0.5},
+        {"order": 17, "smoothing": 0.5},
+        {"order": True, "smoothing": 0.5},
+        {"order": 4, "smoothing": 0.0},
+        {"order": 4, "smoothing": float("inf")},
+        {"order": 4, "smoothing": 0.5, "unexpected": True},
+    ],
+)
+def test_sequence_mode_rejects_invalid_model_proposals(
+    synthetic_timing_dir: Path,
+    proposal: dict[str, Any],
+) -> None:
+    adapter = TimingDrillAdapter(mode="sequence", data_dir=synthetic_timing_dir)
+
+    with pytest.raises(ProposalError):
+        adapter.validate_proposal(proposal)
+
+
 def test_policy_config_roundtrip_and_scoring_policy(
     synthetic_timing_dir: Path,
 ) -> None:

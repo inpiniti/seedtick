@@ -123,6 +123,77 @@ def test_cli_init_and_status_json(
     assert any(e["kind"] == "run_initialized" for e in status["events"])
 
 
+def test_sequence_mode_cli_init_run_and_live_prediction(
+    tmp_path: Path,
+    synthetic_timing_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+    fake_gateway: type[FakeGatewayClient],
+) -> None:
+    state = tmp_path / "sequence-state"
+    rc = main(
+        _init_args(
+            state,
+            synthetic_timing_dir,
+            "--mode",
+            "sequence",
+            "--cutoff",
+            "2023-01-01",
+            "--val-end",
+            "2025-01-01",
+            "--json",
+        )
+    )
+    assert rc == 0
+    initialized = json.loads(capsys.readouterr().out)
+    assert initialized["run_id"] == 1
+    assert initialized["champion"]["metrics"]["mode"] == "sequence"
+
+    fake_gateway.responses = [
+        json.dumps(
+            {
+                "rationale": "문맥 차수를 유지해 기준 모델을 재평가한다.",
+                "proposal": {"order": 4, "smoothing": 0.5},
+            },
+            ensure_ascii=False,
+        )
+    ]
+    rc = main(["run", "--run-id", "1", "--steps", "1", "--state-dir", str(state), "--json"])
+    assert rc == 0
+    run_result = json.loads(capsys.readouterr().out)
+    assert run_result["run_id"] == 1
+    assert run_result["steps_run"] == 1
+    assert fake_gateway.instances[-1].closed is True
+
+    input_path = tmp_path / "live.json"
+    input_path.write_text(
+        json.dumps(
+            {
+                "history": [
+                    {"holding_days": 3, "net_return_pct": 1.2},
+                    {"holding_days": 7, "net_return_pct": -2.4},
+                ],
+                "elapsed_days": 2,
+                "unrealized_return_pct": 0.8,
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc = main(
+        [
+            "predict-sequence",
+            "--input-json",
+            str(input_path),
+            "--state-dir",
+            str(state),
+            "--json",
+        ]
+    )
+    assert rc == 0
+    prediction = json.loads(capsys.readouterr().out)
+    assert 2 <= prediction["best"]["holding_days"] <= 60
+    assert sum(pair["probability"] for pair in prediction["distribution"]) == pytest.approx(1.0)
+
+
 def test_cli_run_latest_and_auto_new_run(
     tmp_path: Path,
     synthetic_timing_dir: Path,

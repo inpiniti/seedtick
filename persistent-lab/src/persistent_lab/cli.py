@@ -12,9 +12,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from persistent_lab.config import LabConfig
@@ -23,6 +25,7 @@ from persistent_lab.gateway import GatewayClient, select_best_model
 from persistent_lab.loop import PersistentLoop
 from persistent_lab.master_prompt import build_easy_report
 from persistent_lab.projects import PROJECT_NAMES, create_adapter
+from persistent_lab.projects.sequence_model import SequenceOutcomeModel
 from persistent_lab.store import StateStore
 from persistent_lab.types import PersistentLabError, dumps_json
 
@@ -68,7 +71,12 @@ def _add_adapter_args(parser: argparse.ArgumentParser, *, for_init: bool) -> Non
         default=DEFAULT_PROJECT if for_init else None,
         help=f"프로젝트 이름 (기본: {DEFAULT_PROJECT}; 지원: {', '.join(PROJECT_NAMES)})",
     )
-    parser.add_argument("--mode", choices=("policy", "model"), default=None, help="timing_drill 모드")
+    parser.add_argument(
+        "--mode",
+        choices=("policy", "model", "sequence"),
+        default=None,
+        help="timing_drill 모드",
+    )
     parser.add_argument("--timing-data-dir", default=None, help="타이밍 데이터 디렉터리")
     parser.add_argument("--policy-seeds", type=int, default=None, help="전체 정책 평가 시드 수")
     parser.add_argument("--late-seeds", type=int, default=None, help="후반 정책 평가 시드 수")
@@ -193,6 +201,20 @@ def build_parser() -> argparse.ArgumentParser:
     review_parser.add_argument("--limit", type=int, default=DEFAULT_STATUS_LIMIT, help="표시 개수")
     _add_state_args(review_parser)
     review_parser.set_defaults(func=_cmd_review)
+
+    predict_parser = sub.add_parser(
+        "predict-sequence",
+        help="챔피언 시퀀스 모델로 진행 중 거래의 최종 결과 분포 예측",
+    )
+    predict_parser.add_argument("--input-json", required=True, help="history/live prefix JSON 파일")
+    predict_parser.add_argument(
+        "--max-holding-days",
+        type=int,
+        default=60,
+        help="예측 기간 상한 (기본 60 거래일)",
+    )
+    _add_state_args(predict_parser)
+    predict_parser.set_defaults(func=_cmd_predict_sequence)
 
     return parser
 
@@ -516,6 +538,70 @@ def _cmd_review(args: argparse.Namespace) -> int:
         _print_json(report_payload)
     else:
         print(report_payload["report"])
+    return 0
+
+
+def _cmd_predict_sequence(args: argparse.Namespace) -> int:
+    config = _lab_config(args)
+    model_path = (
+        Path(config.state_dir)
+        / "projects"
+        / DEFAULT_PROJECT
+        / "champion"
+        / "sequence_model.json"
+    )
+    if not model_path.is_file():
+        raise PersistentLabError(
+            f"챔피언 시퀀스 모델을 찾지 못했습니다: {model_path} "
+            "(init --mode sequence 실행 필요)"
+        )
+    raw_model = json.loads(model_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(raw_model, Mapping):
+        raise ValueError("챔피언 시퀀스 모델 JSON 형식이 올바르지 않습니다")
+    model = SequenceOutcomeModel.from_dict(raw_model)
+
+    raw_input = json.loads(Path(args.input_json).read_text(encoding="utf-8-sig"))
+    if not isinstance(raw_input, Mapping):
+        raise ValueError("입력 JSON은 객체여야 합니다")
+    raw_history = raw_input.get("history")
+    if not isinstance(raw_history, list) or len(raw_history) > 99_999:
+        raise ValueError("history는 0..99,999개의 쌍 객체 리스트여야 합니다")
+    history: list[tuple[int, float]] = []
+    for index, item in enumerate(raw_history):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"history[{index}]는 객체여야 합니다")
+        days = item.get("holding_days")
+        return_pct = item.get("net_return_pct")
+        if isinstance(days, bool) or not isinstance(days, int):
+            raise ValueError(f"history[{index}].holding_days는 정수여야 합니다")
+        if isinstance(return_pct, bool) or not isinstance(return_pct, (int, float)):
+            raise ValueError(f"history[{index}].net_return_pct는 숫자여야 합니다")
+        history.append((days, float(return_pct) / 100.0))
+
+    elapsed_days = raw_input.get("elapsed_days")
+    unrealized_return_pct = raw_input.get("unrealized_return_pct")
+    if isinstance(elapsed_days, bool) or not isinstance(elapsed_days, int):
+        raise ValueError("elapsed_days는 정수여야 합니다")
+    if isinstance(unrealized_return_pct, bool) or not isinstance(
+        unrealized_return_pct, (int, float)
+    ):
+        raise ValueError("unrealized_return_pct는 숫자여야 합니다")
+    prediction = model.predict(
+        history,
+        elapsed_days=elapsed_days,
+        unrealized_return=float(unrealized_return_pct) / 100.0,
+        max_holding_days=args.max_holding_days,
+    )
+    if args.json:
+        _print_json(prediction)
+    else:
+        best = prediction["best"]
+        print(
+            f"예측 결과: 보유 {best['holding_days']}거래일, "
+            f"예상 순수익률 {best['expected_net_return_pct']:.1f}%, "
+            f"기대 로그성장률/일 {best['expected_log_growth_per_day']:.6f}"
+        )
+        print(f"확률 쌍 수: {len(prediction['distribution'])}")
     return 0
 
 

@@ -1,11 +1,12 @@
 # Persistent Lab
 
-`reportist-ai-gateway`에 연결해 **현재 챔피언만 유지하면서** 개선 제안을 생성·평가·승격하는 독립형 지속 연구 루프 패키지입니다. 기본으로 `reportist-analyzer`의 타이밍 모델 연구 자산(`timing_drill`)에 연결되어, 정책 설정 또는 LightGBM 타이밍 모델을 반복 개선하며 S&P 500(SPY) 대비 초과수익을 추구합니다.
+`reportist-ai-gateway`에 연결해 **현재 챔피언만 유지하면서** 개선 제안을 생성·평가·승격하는 독립형 지속 연구 루프 패키지입니다. 기본으로 `reportist-analyzer`의 타이밍 모델 연구 자산(`timing_drill`)에 연결되어, 정책 설정, LightGBM 타이밍 모델 또는 종목별 거래 결과 시퀀스 모델을 반복 개선하며 S&P 500(SPY) 대비 초과수익을 추구합니다.
 
 - **분석·연구 전용**: 브로커 연동, 주문/체결, 매매 실행 로직은 포함하지 않습니다.
 - **비밀값은 환경 변수로만**: API 키/시크릿을 코드, 상태 파일, 커밋에 남기지 않습니다.
 - **SQLite WAL 영속 상태**: 중단 후에도 실행/실험/이벤트/챔피언/장기 기억 기록을 이어서 연구합니다.
 - **챔피언 전용 보존**: 탈락 후보 산출물은 임시(staging) 디렉터리에서 평가 후 삭제하고, 승격된 챔피언 산출물만 보존합니다.
+- **거래 결과 시퀀스(`sequence`)**: 종목별 가격 이력에 고정된 기본 timing 정책을 순차 적용해 `(총 보유 거래일, 순수익률)` 거래를 생성하고, 희소 autoregressive n-그램 모델로 다음 결과의 확률분포를 학습합니다. 진행 중 거래의 경과 거래일·미실현 수익률을 prefix로 받아 완료 결과를 예측할 수 있습니다.
 - **v2 지속 개선**: 장기 실험 기억(`memories`)과 결정론적 실패 분석을 프롬프트에 반영하고, 안전한 `feature_code` 파생 피처 샌드박스·expanding walk-forward OOF 검증·잠금 홀드아웃 리댁션·목표 달성 자동 종료(`completed`)·오류 자동 재시도(`auto_resume`)·7항목 쉬운 진단 리포트(`review`)를 제공합니다.
 
 ## 요구 사항
@@ -70,6 +71,26 @@ python -m persistent_lab run --run-id 1 --steps 3 --json
 # 시간 예산까지 무제한 스텝
 python -m persistent_lab run --run-id 1 --steps 0 --max-seconds 3600
 
+# 종목별 거래 결과 시퀀스 모델 연구
+python -m persistent_lab init --state-dir .state-sequence --mode sequence `
+  --goal "종목별 보유 기간과 순수익률 분포를 개선"
+python -m persistent_lab run --state-dir .state-sequence --run-id 1 `
+  --steps 0 --max-seconds 86400 --auto-resume
+
+# 학습된 시퀀스 챔피언에 완료 이력과 현재 거래 prefix를 넣어 분포 예측
+@'
+{
+  "history": [
+    {"holding_days": 2, "net_return_pct": -5.0},
+    {"holding_days": 5, "net_return_pct": 10.0}
+  ],
+  "elapsed_days": 3,
+  "unrealized_return_pct": 1.2
+}
+'@ | Set-Content -Encoding utf8 .\live-trade.json
+python -m persistent_lab predict-sequence --state-dir .state-sequence `
+  --input-json .\live-trade.json --json
+
 # 4) 현황 조회 / 모델 카탈로그 조회
 python -m persistent_lab status --run-id 1 --json
 python -m persistent_lab models --json
@@ -90,12 +111,22 @@ python -m persistent_lab review --run-id 1 --json
 - `--state-dir PATH`, `--json`
 - `--project timing_drill`
 - 게이트웨이: `--gateway-url`, `--model`, `--timeout`, `--retries`
-- 타이밍 어댑터: `--mode policy|model`, `--timing-data-dir`, `--policy-seeds`, `--late-seeds`, `--cutoff`, `--eval-start`, `--val-end`, `--max-train-rows`, `--max-val-rows`, `--max-holdout-rows`, `--max-estimators`, `--n-jobs`, `--min-delta`, `--walk-forward-folds`
+- 타이밍 어댑터: `--mode policy|model|sequence`, `--timing-data-dir`, `--policy-seeds`, `--late-seeds`, `--cutoff`, `--eval-start`, `--val-end`, `--max-train-rows`, `--max-val-rows`, `--max-holdout-rows`, `--max-estimators`, `--n-jobs`, `--min-delta`, `--walk-forward-folds`
+- 시퀀스 예측: `predict-sequence --input-json PATH`, 선택적 `--max-holding-days` (최대 60)
 - 루프 v2: `--target-metric`, `--target-value`, `--auto-resume/--no-auto-resume`, `--max-consecutive-errors`, `--retry-sleep-s`
 - 실행 선택: `--new-run`, `--run-id`, `--goal`, `--steps`(0=무제한, 이때 `--max-seconds` 필수), `--max-seconds`
 - `review`: `--project`, `--run-id`, `--limit`
 
 `run`/`step`은 `--new-run`이 없으면 `--run-id` 또는 해당 프로젝트의 최신 실행을 이어서 진행합니다. 실행 설정은 상태 DB에 저장된 어댑터 설정을 기본으로 하고, 이번 명령에서 명시한 옵션만 덮어씁니다. 루프 v2 옵션은 `init`/`run`/`step`에서 실행 설정의 `loop` 객체로 저장·병합되며(`--no-auto-resume`으로 해제 가능), 어댑터 생성자에는 전달되지 않습니다. `review`는 게이트웨이를 호출하지 않고 저장된 상태만 읽습니다.
+
+### 종목별 결과 시퀀스 모드 (`--mode sequence`)
+
+- 게이트웨이 LLM 자체의 가중치를 학습하는 기능은 아닙니다. LLM은 `order`·`smoothing` 설정을 제안하고, 로컬 희소 n-그램 모델이 완료 거래 쌍을 토큰처럼 학습합니다. PyTorch 등 추가 의존성은 필요하지 않습니다.
+- 종목별 캐시의 `days`/`closes`와 V5 확률·기대값에 고정된 기본 정책을 과거순 적용합니다. 거래 종목·진입일·청산일·중간 미실현 수익률을 기록하고, 완료 거래가 서로 겹치지 않게 다음 거래를 생성합니다.
+- 모델은 완료 쌍을 `D:<1..60>`과 `R:<0.1%포인트 bin>`으로 인코딩하고, 현재 거래의 경과일(0..60)·미실현 수익률을 live prefix로 학습합니다. 순수익률 범위는 -100%..+100%를 0.1%포인트 간격으로 표현하고 바깥은 꼬리 bin으로 묶습니다. 꼬리 분포는 `net_return_pct: null`과 `return_range_pct`로 표시하며, 정확한 단일 수익률처럼 반환하지 않습니다.
+- 입력은 0..99,999개 과거 쌍을 순서대로 스트리밍 집계합니다. 전체 이력의 거래 수·평균 보유일·평균 수익률·승률 요약과 최근 문맥을 결합하며, 후보 `order`는 1..16입니다. 학습은 각 거래에서 최대 3개의 진행 중(prefix) 시점을 표본으로 사용하고 청산 시점은 입력에서 제외해 미래 결과 누수를 막습니다. 이 모델은 전체 과거 토큰을 그대로 LLM에 보내는 Transformer가 아니라, 전체 이력 요약 및 희소 n-그램 백오프를 사용하는 로컬 확률 모델입니다.
+- 기본 정책은 기준값으로 고정되어 LLM이 만든 정책에 따라 학습 정답이 달라지지 않습니다. 학습/검증/홀드아웃은 청산·관측 날짜로 시간 순 분리하며, validation 평균 로그 확률을 개선하는 설정만 후보로 승격합니다.
+- `predict-sequence` 입력 JSON은 `history`의 각 항목에 `holding_days`와 퍼센트 단위 `net_return_pct`, 현재 상태에 `elapsed_days`(0..60)와 `unrealized_return_pct`를 받습니다. 모델은 확률분포와 함께 조건부 기대 로그성장률/일이 가장 높은 추천 기간을 반환합니다. 꼬리 수익률은 범위 밖의 크기를 알 수 없으므로, 순위 계산에서 경계값을 보수적으로 사용하고 `has_tail_return`으로 알립니다. 이 예측은 분석 전용이며 주문을 실행하지 않습니다.
 
 ## 타이밍 연구 어댑터 (`timing_drill`)
 

@@ -146,6 +146,77 @@ def test_play_episode_pass_and_buy_paths() -> None:
     assert stopped["steps"] < 60
 
 
+def test_play_episode_records_completed_trade_and_live_prefix() -> None:
+    n = 400
+    days = coerce_days(pd.bdate_range("2022-01-03", periods=n).to_numpy())
+    closes = 100.0 * np.power(1.01, np.arange(n))
+    rising = _tiny_series(n, prob=1.0, exp=0.1, closes=closes, days=days)
+
+    outcome = _play_episode(
+        rising,
+        240,
+        cfg=BASE_CFG,
+        threshold=0.5,
+        record_path=True,
+    )
+
+    trade = outcome["trade"]
+    assert trade["symbol"] == "TEST"
+    assert trade["entry_day"] == rising.day_strings[240]
+    assert trade["exit_day"] == rising.day_strings[outcome["end_index"]]
+    assert trade["holding_days"] == len(trade["path"])
+    assert 1 <= trade["holding_days"] <= 60
+    assert trade["net_return"] == pytest.approx(outcome["equity"] - 1.0)
+    assert trade["path"][0]["elapsed_days"] == 1
+    assert trade["path"][-1]["elapsed_days"] == trade["holding_days"]
+    assert trade["path"][-1]["unrealized_return"] == pytest.approx(trade["net_return"])
+
+
+def test_play_episode_caps_trade_duration_at_sixty_bars() -> None:
+    series = _tiny_series(n=500, prob=1.0, exp=0.1)
+
+    outcome = _play_episode(
+        series,
+        240,
+        cfg=BASE_CFG,
+        threshold=0.5,
+        record_path=True,
+    )
+
+    assert outcome["trade"]["holding_days"] == 60
+
+
+def test_collect_chronological_trades_keeps_each_ticker_sequence_separate() -> None:
+    from persistent_lab.projects.timing_sim import collect_chronological_trades
+
+    n = 420
+    days = coerce_days(pd.bdate_range("2022-01-03", periods=n).to_numpy())
+    rising = 100.0 * np.power(1.01, np.arange(n))
+    series = [
+        _tiny_series(n, prob=1.0, exp=0.1, closes=rising, days=days),
+        PolicySeries(
+            **{
+                **_tiny_series(n, prob=1.0, exp=0.1, closes=rising, days=days).__dict__,
+                "symbol": "OTHER",
+            }
+        ),
+    ]
+
+    trades = collect_chronological_trades(series, cfg=BASE_CFG, threshold=0.5)
+
+    assert {trade["symbol"] for trade in trades} == {"TEST", "OTHER"}
+    for symbol in ("TEST", "OTHER"):
+        symbol_trades = [trade for trade in trades if trade["symbol"] == symbol]
+        assert len(symbol_trades) >= 2
+        assert [trade["entry_day"] for trade in symbol_trades] == sorted(
+            trade["entry_day"] for trade in symbol_trades
+        )
+        assert all(
+            left["exit_day"] < right["entry_day"]
+            for left, right in zip(symbol_trades, symbol_trades[1:], strict=False)
+        )
+
+
 def test_simulate_challenge_deterministic_and_metrics(
     synthetic_timing_dir: Path,
 ) -> None:

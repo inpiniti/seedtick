@@ -26,9 +26,16 @@ import pandas as pd
 
 from persistent_lab.feature_sandbox import apply_feature_code, validate_feature_code
 from persistent_lab.projects.base import ProjectAdapter
+from persistent_lab.projects.sequence_model import (
+    MAX_DURATION,
+    MAX_ORDER,
+    SequenceOutcomeModel,
+)
 from persistent_lab.projects.timing_sim import (
+    PolicySeries,
     build_policy_series,
     coerce_days,
+    iter_chronological_trades,
     simulate_challenge,
 )
 from persistent_lab.scoring import Guardrail, ScoringPolicy
@@ -42,7 +49,8 @@ from persistent_lab.types import (
 
 MODE_POLICY = "policy"
 MODE_MODEL = "model"
-MODE_CHOICES = (MODE_POLICY, MODE_MODEL)
+MODE_SEQUENCE = "sequence"
+MODE_CHOICES = (MODE_POLICY, MODE_MODEL, MODE_SEQUENCE)
 
 DEFAULT_CUTOFF = "2023-11-19"
 DEFAULT_EVAL_START = "2025-06-01"
@@ -272,6 +280,19 @@ def _round_metric(value: Any, digits: int) -> float | None:
     return round(number, digits)
 
 
+def _representative_live_points(
+    path: list[dict[str, Any]],
+    final_days: int,
+) -> list[dict[str, Any]]:
+    active_prefixes = [
+        point for point in path if int(point["elapsed_days"]) < final_days
+    ]
+    if len(active_prefixes) <= 3:
+        return active_prefixes
+    indices = sorted({0, len(active_prefixes) // 2, len(active_prefixes) - 1})
+    return [active_prefixes[index] for index in indices]
+
+
 def _split_metrics(
     y: np.ndarray,
     prob: np.ndarray,
@@ -357,8 +378,8 @@ class TimingDrillAdapter(ProjectAdapter):
         self.cutoff = _normalize_date(cutoff, "cutoff")
         self.eval_start = _normalize_date(eval_start, "eval_start")
         self.val_end = _normalize_date(val_end, "val_end")
-        if mode == MODE_MODEL and _day_int(self.cutoff) >= _day_int(self.val_end):
-            raise ValueError("model 모드는 cutoff < val_end 여야 합니다")
+        if mode in (MODE_MODEL, MODE_SEQUENCE) and _day_int(self.cutoff) >= _day_int(self.val_end):
+            raise ValueError("model/sequence 모드는 cutoff < val_end 여야 합니다")
         self.max_train_rows = int(max_train_rows)
         self.max_val_rows = int(max_val_rows)
         self.max_holdout_rows = int(max_holdout_rows)
@@ -391,6 +412,7 @@ class TimingDrillAdapter(ProjectAdapter):
         self._dataset: pd.DataFrame | None = None
         self._feature_columns: list[str] | None = None
         self._dataset_arrays: dict[str, np.ndarray] | None = None
+        self._sequence_series_cache: list[PolicySeries] | None = None
 
     # --- 공통 -----------------------------------------------------------------
     def to_config(self) -> dict[str, Any]:
@@ -423,6 +445,8 @@ class TimingDrillAdapter(ProjectAdapter):
                 "cache_model": BASELINE_POLICY_MODEL,
                 "policy": dict(BASELINE_POLICY_CONFIG),
             }
+        if self.mode == MODE_SEQUENCE:
+            return {"order": 4, "smoothing": 0.5}
         return {
             "label": "label_profit_20d",
             "features": list(BASELINE_MODEL_FEATURES),
@@ -441,6 +465,13 @@ class TimingDrillAdapter(ProjectAdapter):
                     Guardrail("median_alpha_pct", 5.0, "max"),
                     Guardrail("mean_trades", 10.0, "min"),
                 ),
+            )
+        if self.mode == MODE_SEQUENCE:
+            return ScoringPolicy(
+                primary_metric="val_mean_log_probability",
+                primary_mode="max",
+                min_delta=self.min_delta if self.min_delta is not None else 0.001,
+                guardrails=(Guardrail("holdout_mean_log_probability", 0.1, "max"),),
             )
         return ScoringPolicy(
             primary_metric="val_top_mean_excess_pct",
@@ -691,6 +722,195 @@ class TimingDrillAdapter(ProjectAdapter):
             },
         )
 
+    def _sequence_inputs(
+        self,
+    ) -> tuple[list[PolicySeries], dict[str, Any], float]:
+        if self._sequence_series_cache is None:
+            cache = self._load_policy_cache()
+            self._sequence_series_cache = build_policy_series(cache, BASELINE_POLICY_MODEL)
+        series = self._sequence_series_cache
+        if not series:
+            raise EvaluationError("시퀀스 모델을 만들 정책 캐시 종목이 없습니다")
+        threshold = self._threshold_for(
+            BASELINE_POLICY_MODEL,
+            float(BASELINE_POLICY_CONFIG["q"]),
+        )
+        cfg = {
+            key: value
+            for key, value in BASELINE_POLICY_CONFIG.items()
+            if key != "q"
+        }
+        return series, cfg, threshold
+
+    def _fit_sequence_model(
+        self,
+        series_list: list[PolicySeries],
+        cfg: Mapping[str, Any],
+        threshold: float,
+        proposal: Mapping[str, Any],
+    ) -> tuple[SequenceOutcomeModel, dict[str, Any]]:
+        model = SequenceOutcomeModel(
+            order=int(proposal["order"]),
+            smoothing=float(proposal["smoothing"]),
+        )
+        train_samples = 0
+        train_trades = 0
+        total_trades = 0
+        cutoff = self.cutoff
+        for series in series_list:
+            history: list[tuple[int, float]] = []
+            for trade in iter_chronological_trades(series, cfg=cfg, threshold=threshold):
+                total_trades += 1
+                exit_day = str(trade["exit_day"])
+                holding_days = int(trade["holding_days"])
+                net_return = float(trade["net_return"])
+                if exit_day < cutoff:
+                    train_trades += 1
+                    for live in _representative_live_points(trade["path"], holding_days):
+                        if str(live["day"]) >= cutoff:
+                            continue
+                        model.add_observation(
+                            history,
+                            elapsed_days=int(live["elapsed_days"]),
+                            unrealized_return=float(live["unrealized_return"]),
+                            final_days=holding_days,
+                            final_return=net_return,
+                        )
+                        train_samples += 1
+                history.append((holding_days, net_return))
+        if not train_samples:
+            raise EvaluationError(
+                f"학습 거래 표본이 없습니다 (청산일 < {cutoff})"
+            )
+
+        validation = self._score_sequence_split(
+            model,
+            series_list,
+            cfg=cfg,
+            threshold=threshold,
+            start=self.cutoff,
+            end=self.val_end,
+        )
+        holdout = self._score_sequence_split(
+            model,
+            series_list,
+            cfg=cfg,
+            threshold=threshold,
+            start=self.val_end,
+            end=None,
+        )
+        if not validation["samples"]:
+            raise EvaluationError(
+                f"검증 거래 표본이 없습니다 ({self.cutoff} <= 관측일 < {self.val_end})"
+            )
+        if not holdout["samples"]:
+            raise EvaluationError(f"홀드아웃 거래 표본이 없습니다 (관측일 >= {self.val_end})")
+        return model, {
+            "total_trades": total_trades,
+            "train_trades": train_trades,
+            "train_samples": train_samples,
+            "val_samples": validation["samples"],
+            "val_mean_log_probability": validation["mean_log_probability"],
+            "val_mean_negative_log_likelihood": -validation["mean_log_probability"],
+            "holdout_samples": holdout["samples"],
+            "holdout_mean_log_probability": holdout["mean_log_probability"],
+            "holdout_mean_negative_log_likelihood": -holdout["mean_log_probability"],
+            "cutoff": self.cutoff,
+            "val_end": self.val_end,
+            "max_holding_days": MAX_DURATION,
+            "sequence_scope": "per_ticker",
+            "trade_generation_policy": BASELINE_POLICY_CONFIG,
+        }
+
+    def _score_sequence_split(
+        self,
+        model: SequenceOutcomeModel,
+        series_list: list[PolicySeries],
+        *,
+        cfg: Mapping[str, Any],
+        threshold: float,
+        start: str,
+        end: str | None,
+    ) -> dict[str, Any]:
+        log_probabilities: list[float] = []
+        for series in series_list:
+            history: list[tuple[int, float]] = []
+            for trade in iter_chronological_trades(series, cfg=cfg, threshold=threshold):
+                exit_day = str(trade["exit_day"])
+                target_in_range = exit_day >= start and (end is None or exit_day < end)
+                if target_in_range:
+                    for live in _representative_live_points(
+                        trade["path"], int(trade["holding_days"])
+                    ):
+                        observed_day = str(live["day"])
+                        if observed_day < start or (end is not None and observed_day >= end):
+                            continue
+                        log_probabilities.append(
+                            model.log_probability(
+                                history,
+                                elapsed_days=int(live["elapsed_days"]),
+                                unrealized_return=float(live["unrealized_return"]),
+                                final_days=int(trade["holding_days"]),
+                                final_return=float(trade["net_return"]),
+                            )
+                        )
+                history.append((int(trade["holding_days"]), float(trade["net_return"])))
+        return {
+            "samples": len(log_probabilities),
+            "mean_log_probability": (
+                float(np.mean(log_probabilities)) if log_probabilities else float("nan")
+            ),
+        }
+
+    def _evaluate_sequence(
+        self,
+        proposal: dict[str, Any],
+        work_dir: Path,
+    ) -> EvaluationResult:
+        series_list, cfg, threshold = self._sequence_inputs()
+        model, metrics = self._fit_sequence_model(series_list, cfg, threshold, proposal)
+        metrics = {"mode": MODE_SEQUENCE, **metrics, "order": model.order, "smoothing": model.smoothing}
+        summary = (
+            f"[타이밍 시퀀스 모델] 종목별 완료 거래 {metrics['total_trades']}건\n"
+            f"- 학습 prefix {metrics['train_samples']}개 / 검증 {metrics['val_samples']}개: "
+            f"log P={metrics['val_mean_log_probability']:.6f}\n"
+            f"- 홀드아웃 {metrics['holdout_samples']}개: "
+            f"log P={metrics['holdout_mean_log_probability']:.6f}\n"
+            f"- n-gram order={model.order}, smoothing={model.smoothing:g}"
+        )
+        work_dir.mkdir(parents=True, exist_ok=True)
+        (work_dir / "sequence_model.json").write_text(
+            dumps_json(model.to_dict(), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (work_dir / "metrics.json").write_text(
+            dumps_json(metrics, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (work_dir / "evaluation.json").write_text(
+            dumps_json(
+                {
+                    "total_trades": metrics["total_trades"],
+                    "metrics": metrics,
+                    "trade_generation": "fixed baseline timing_drill policy",
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (work_dir / "summary.txt").write_text(summary + "\n", encoding="utf-8")
+        return EvaluationResult(
+            metrics=metrics,
+            summary=summary,
+            artifacts={
+                "model": "sequence_model.json",
+                "metrics": "metrics.json",
+                "evaluation": "evaluation.json",
+                "summary": "summary.txt",
+            },
+        )
+
     # --- 모델 모드 ------------------------------------------------------------
     def _dataset_path(self) -> Path:
         return self._require_file(f"model/{DATASET_FILENAME}")
@@ -840,6 +1060,14 @@ class TimingDrillAdapter(ProjectAdapter):
         if feature_code:
             normalized["feature_code"] = feature_code
         return normalized
+
+    def _validate_sequence_proposal(self, proposal: Mapping[str, Any]) -> dict[str, Any]:
+        unknown = set(proposal) - {"order", "smoothing"}
+        if unknown:
+            raise ProposalError(f"시퀀스 제안에 허용되지 않은 키가 있습니다: {sorted(unknown)}")
+        order = _as_int(proposal.get("order", 4), "order", 1, MAX_ORDER)
+        smoothing = _as_float(proposal.get("smoothing", 0.5), "smoothing", 0.01, 10.0)
+        return {"order": order, "smoothing": smoothing}
 
     def _spy_forward_net(self, sample_days: np.ndarray, horizon: int) -> tuple[np.ndarray, np.ndarray]:
         if self._spy_days is None or self._spy_close is None:
@@ -1196,6 +1424,8 @@ class TimingDrillAdapter(ProjectAdapter):
             raise ProposalError("proposal은 객체(딕셔너리)여야 합니다")
         if self.mode == MODE_POLICY:
             return self._validate_policy_proposal(proposal)
+        if self.mode == MODE_SEQUENCE:
+            return self._validate_sequence_proposal(proposal)
         return self._validate_model_proposal(proposal)
 
     def proposal_guidance(self) -> str:
@@ -1226,6 +1456,26 @@ class TimingDrillAdapter(ProjectAdapter):
                     f"+{policy.min_delta:g} 이상 개선되고 가드레일({guard_text})을 통과해야 한다.",
                     "- 테스트/후반 구간에 맞춘 규칙 과적합을 피하고, 챔피언과 최근 실패 기록을 참고해 "
                     "새로운 정책 조합을 제안하라.",
+                ]
+            )
+        if self.mode == MODE_SEQUENCE:
+            return "\n".join(
+                [
+                    "[종목별 타이밍 결과 시퀀스 모델 제안 스키마]",
+                    '{"order": int, "smoothing": float}',
+                    "- 로컬 확률 시퀀스 모델이 완료 거래 토큰의 다음 분포를 학습하며, "
+                    "LLM은 학습 설정만 제안한다.",
+                    "- 입력 쌍은 종목별 시간순 `(총 보유 거래일, 순수익률)`이다. "
+                    "가격 이력으로 고정 기본 정책 거래를 만들고, 진행 중 거래는 보유 경과일과 "
+                    "미실현 수익률을 prefix로 사용한다.",
+                    "- 반환 기간은 1..60 거래일, 순수익률은 0.1%포인트 단위 및 상·하단 꼬리 토큰이다.",
+                    "- order 범위 1..16, smoothing 0.01..10.0. 전체 데이터는 학습에 사용하며 "
+                    "가장 긴 문맥부터 짧은 문맥으로 확률을 보간한다.",
+                    f"- 학습 청산일 < {self.cutoff}, 검증 관측일 [{self.cutoff}, {self.val_end}), "
+                    f"잠금 홀드아웃 관측일 >= {self.val_end}.",
+                    "- 주 지표는 검증 쌍의 평균 로그 확률이며, 높을수록 좋다. "
+                    "홀드아웃 결과로 설정을 직접 튜닝하지 말라.",
+                    "- 데이터는 분석·연구 전용이며 주문을 실행하지 않는다.",
                 ]
             )
         feature_columns = self._dataset_feature_columns()
@@ -1274,6 +1524,8 @@ class TimingDrillAdapter(ProjectAdapter):
         work_path = Path(work_dir)
         if self.mode == MODE_POLICY:
             return self._evaluate_policy(normalized, work_path)
+        if self.mode == MODE_SEQUENCE:
+            return self._evaluate_sequence(normalized, work_path)
         return self._evaluate_model(normalized, work_path)
 
 

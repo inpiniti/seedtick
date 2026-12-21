@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -109,6 +109,7 @@ def _play_episode(
     *,
     cfg: Mapping[str, Any],
     threshold: float,
+    record_path: bool = False,
 ) -> dict[str, Any]:
     closes = series.closes
     probs = series.prob
@@ -137,6 +138,8 @@ def _play_episode(
     bought = False
     steps = 0
     peak = 0.0
+    entry_index: int | None = None
+    trade_path: list[dict[str, Any]] = []
 
     for _ in range(EPISODE_BARS + 2):
         prob_t = float(probs[t])
@@ -159,7 +162,7 @@ def _play_episode(
             hard_sell = (
                 (pnl is not None and pnl <= STOP_LOSS_PCT)
                 or (pnl is not None and pnl >= TAKE_PROFIT_PCT)
-                or held >= MAX_HOLD_BARS
+                or held >= MAX_HOLD_BARS - 1
                 or trail_sell
             )
             weak = prob_t < sell_thr or exp_t < WEAK_EXP_THRESHOLD
@@ -180,6 +183,7 @@ def _play_episode(
             if ok:
                 action = 0
                 bought = True
+                entry_index = t
                 peak = close_t
             elif elapsed >= PASS_AFTER_BARS:
                 action = 3
@@ -205,7 +209,7 @@ def _play_episode(
             passed = True
         equity = units * price * (1.0 - SLIPPAGE) if holding else cash
         elapsed += 1
-        if holding:
+        if holding or sold:
             held += 1
         window_done = elapsed >= EPISODE_BARS
         done = passed or sold or window_done
@@ -214,17 +218,91 @@ def _play_episode(
             units = 0.0
             holding = False
             equity = cash
+            sold = True
+        if record_path and bought:
+            trade_path.append(
+                {
+                    "day": series.day_strings[t],
+                    "elapsed_days": int(held),
+                    "unrealized_return": float(equity - 1.0),
+                }
+            )
         steps += 1
         if done:
-            break
+            result = {
+                "steps": steps,
+                "bought": bought,
+                "equity": float(equity),
+                "end_index": min(t, len(closes) - 1),
+            }
+            if record_path and bought and entry_index is not None:
+                result["trade"] = {
+                    "symbol": series.symbol,
+                    "entry_day": series.day_strings[entry_index],
+                    "exit_day": series.day_strings[min(t, len(closes) - 1)],
+                    "holding_days": int(held),
+                    "net_return": float(equity - 1.0),
+                    "path": trade_path,
+                }
+            return result
         t += 1
 
-    return {
+    result = {
         "steps": steps,
         "bought": bought,
         "equity": float(equity),
         "end_index": min(t, len(closes) - 1),
     }
+    if record_path and bought and entry_index is not None:
+        result["trade"] = {
+            "symbol": series.symbol,
+            "entry_day": series.day_strings[entry_index],
+            "exit_day": series.day_strings[min(t, len(closes) - 1)],
+            "holding_days": int(held),
+            "net_return": float(equity - 1.0),
+            "path": trade_path,
+        }
+    return result
+
+
+def collect_chronological_trades(
+    series_list: Sequence[PolicySeries],
+    *,
+    cfg: Mapping[str, Any],
+    threshold: float,
+) -> list[dict[str, Any]]:
+    """고정 정책을 종목별 과거 데이터에 순차 적용해 완료 거래를 만든다."""
+    return [
+        trade
+        for series in series_list
+        for trade in iter_chronological_trades(series, cfg=cfg, threshold=threshold)
+    ]
+
+
+def iter_chronological_trades(
+    series: PolicySeries,
+    *,
+    cfg: Mapping[str, Any],
+    threshold: float,
+) -> Iterator[dict[str, Any]]:
+    """한 종목의 고정 정책 거래를 시간순으로 생성해 메모리에 쌓지 않는다."""
+    index = CONTEXT_BARS
+    last_start = len(series.closes) - EPISODE_BARS - 1
+    while index < last_start:
+        if series.bad[index : index + EPISODE_BARS].any():
+            index += 1
+            continue
+        episode = _play_episode(
+            series,
+            index,
+            cfg=cfg,
+            threshold=threshold,
+            record_path=True,
+        )
+        trade = episode.get("trade")
+        if isinstance(trade, dict):
+            yield trade
+        index = max(index + 1, int(episode["end_index"]) + 1)
 
 
 def _pick_episode(
