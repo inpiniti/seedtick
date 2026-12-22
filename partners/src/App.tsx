@@ -436,7 +436,7 @@ export default function App() {
           </a>
           <a
             className="btn oghost top-link"
-            href="https://brandconnect.naver.com/"
+            href="https://brandconnect.naver.com/about/creator"
             target="_blank"
             rel="noopener noreferrer"
           >

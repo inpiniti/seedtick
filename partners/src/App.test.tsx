@@ -89,7 +89,7 @@ describe('파트너스 키워드 인사이트 UI', () => {
       'https://partners.coupang.com/'
     );
     expect(screen.getByRole('link', { name: /쇼핑커넥트/ }).getAttribute('href')).toBe(
-      'https://brandconnect.naver.com/'
+      'https://brandconnect.naver.com/about/creator'
     );
 
     fireEvent.click(screen.getByRole('button', { name: /인기 키워드 조회하기/ }));
