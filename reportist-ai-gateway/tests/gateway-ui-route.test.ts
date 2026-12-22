@@ -307,9 +307,80 @@ describe('Gateway UI route', () => {
     expect(() => new Function(script)).not.toThrow();
   });
 
-  test('GET /gateway/keys 는 시크릿 없이 401을 반환한다', async () => {
+  test('GET /gateway/keys 는 시크릿 없이 마스킹된 목록만 반환한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'key-1',
+              provider: 'openrouter',
+              alias: '메인 키',
+              api_key: 'or-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
     const res = await req('/gateway/keys');
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      authenticated?: boolean;
+      keys: Array<Record<string, unknown>>;
+    };
+    expect(json.authenticated).toBe(false);
+    expect(json.keys).toHaveLength(1);
+    expect(json.keys[0]?.apiKey).toBeFalsy();
+    expect(json.keys[0]?.masked).toBe('or-t…5678');
+    expect(json.keys[0]?.alias).toBe('메인 키');
+    // 전체 키는 응답 어디에도 실리지 않아야 한다.
+    expect(JSON.stringify(json)).not.toContain('or-test-key-12345678');
+  });
+
+  test('GET /gateway/keys 는 틀린 시크릿을 보내면 401을 반환한다', async () => {
+    const res = await req('/gateway/keys', {
+      headers: { authorization: 'Bearer definitely-wrong' },
+    });
     expect(res.status).toBe(401);
+  });
+
+  test('POST /gateway/keys 와 POST /gateway/test 는 시크릿 없이 401을 반환한다', async () => {
+    const keysRes = await req('/gateway/keys', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'openrouter', apiKey: 'or-test-key-12345678' }),
+    });
+    expect(keysRes.status).toBe(401);
+
+    const testRes = await req('/gateway/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openrouter',
+        model: 'some/model',
+        messages: [{ role: 'user', content: '안녕' }],
+      }),
+    });
+    expect(testRes.status).toBe(401);
+  });
+
+  test('GET /gateway/models 와 GET /gateway/logs 는 시크릿 없이 읽을 수 있다', async () => {
+    // 잘못된 제공자는 인증을 통과한 뒤에만 400이 나오므로, 401이 아닌 것 자체가 공개 읽기를 증명한다.
+    const modelsRes = await req('/gateway/models?provider=unknown');
+    expect(modelsRes.status).toBe(400);
+
+    const logsRes = await req('/gateway/logs?limit=5');
+    expect(logsRes.status).toBe(200);
+    const logsJson = (await logsRes.json()) as { source?: string };
+    expect(logsJson.source).toBe('memory');
   });
 
   test('GET /gateway/keys 는 DB 미설정 시 env 키를 노출하지 않고 빈 목록을 반환한다', async () => {
@@ -364,8 +435,10 @@ describe('Gateway UI route', () => {
     const listRes = await req('/gateway/keys', { headers: authHeader() });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as {
+      authenticated?: boolean;
       keys: Array<Record<string, unknown>>;
     };
+    expect(listJson.authenticated).toBe(true);
     expect(listJson.keys).toHaveLength(1);
     expect(listJson.keys[0]?.apiKey).toBe('or-test-key-12345678');
     expect(listJson.keys[0]?.masked).toBe('or-t…5678');

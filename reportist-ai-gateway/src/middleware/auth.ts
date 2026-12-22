@@ -27,6 +27,15 @@ function logAuthFailure(pathname: string, detail: string): void {
   }
 }
 
+// 게이트웨이 시크릿(Bearer 또는 x-api-key)으로 인증됐는지 본다.
+// 시크릿이 비어 있으면 절대 인증으로 보지 않아, 미설정 상태가 전체 키 노출로 이어지지 않는다.
+export function isGatewayAuthenticated(headers: Record<string, string | undefined>): boolean {
+  if (!env.gatewaySecret) return false;
+  if (headers['x-api-key'] && headers['x-api-key'] === env.gatewaySecret) return true;
+  const authHeader = headers.authorization;
+  return Boolean(authHeader?.startsWith('Bearer ') && authHeader.slice(7) === env.gatewaySecret);
+}
+
 // Elysia 1.4의 훅은 기본값이 'local'이라 플러그인 내부 라우트에만 적용된다.
 // 앱 전체 라우트에 적용하려면 'global' 스코프를 명시해야 한다.
 export const authMiddleware = new Elysia().onBeforeHandle(
@@ -43,6 +52,29 @@ export const authMiddleware = new Elysia().onBeforeHandle(
       url.pathname.startsWith('/v1/models')
     ) {
       return;
+    }
+
+    // 관리 UI의 읽기 전용 조회(GET 키 목록·모델·로그)는 시크릿 없이도 허용한다.
+    // 키 목록은 인증 없을 때 전체 키를 싣지 않고 마스킹만 내려주며(라우트 참조),
+    // 테스트 전송·키 등록/수정/삭제 같은 실행·쓰기 경로는 아래 인증을 그대로 거친다.
+    // 인증 헤더가 있는데 틀린 경우에는 조용히 통과시키지 않고 기존처럼 401을 반환한다.
+    if (
+      request.method === 'GET' &&
+      (url.pathname === '/gateway/keys' ||
+        url.pathname === '/gateway/models' ||
+        url.pathname === '/gateway/logs')
+    ) {
+      if (!headers.authorization && !headers['x-api-key']) return;
+      if (isGatewayAuthenticated(headers)) return;
+      logAuthFailure(url.pathname, 'Invalid gateway secret');
+      set.status = 401;
+      return {
+        error: {
+          code: 'INVALID_TOKEN',
+          message: 'Invalid gateway secret',
+          type: 'auth_error',
+        },
+      };
     }
 
     // Anthropic 표준 클라이언트는 Authorization 대신 x-api-key 헤더를 보낸다.

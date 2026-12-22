@@ -1,6 +1,8 @@
 // gateway-ui.ts - 게이트웨이 관리 페이지(/gateway) + 키/로그/테스트 API
-// 페이지는 공개(/gateway 정확 일치만 인증 우회), 데이터 API는 전역 인증(게이트웨이 시크릿)을 요구한다.
-// 전체 키는 절대 브라우저에 내려 보내지 않는다: 목록은 마스킹만, 테스트 호출은 서버에서 키를 조회해 실행한다.
+// 페이지는 공개(/gateway 정확 일치만 인증 우회)하고, 읽기 전용 조회(GET 키 목록·모델·로그)도
+// 시크릿 없이 마스킹 정보만 내려준다. 전체 키·테스트 전송·키 쓰기 API는 게이트웨이 시크릿을 요구한다.
+// 전체 키는 인증된 목록 응답에만 실리며, 화면에는 펼치지 않는다: 목록은 마스킹만,
+// 테스트 호출은 서버에서 키를 조회해 실행하고, 전체 키는 복사 버튼이 쓸 때만 쓴다.
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
@@ -12,6 +14,7 @@ import {
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import { requestLogService } from '../domain/request-log/RequestLogService.ts';
 import type { ChatMessage, LLMProvider } from '../domain/types.ts';
+import { isGatewayAuthenticated } from '../middleware/auth.ts';
 
 const UI_PROVIDERS: LLMProvider[] = [
   'openrouter',
@@ -177,23 +180,25 @@ export const gatewayUiRoute = new Elysia()
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' },
       })
   )
-  .get('/gateway/keys', async () => {
-    // 오로지 DB(gateway_api_keys)에 저장된 키만 내려준다. 이 엔드포인트는
-    // 게이트웨이 시크릿 인증을 거치므로 전체 키를 함께 실어 보낸다.
-    // 화면에는 전체 키를 절대 펼치지 않는다: 목록은 별칭만, 상세는 마스킹만 보여주고
-    // 전체 키는 복사 버튼(copyKey)이 apiKey로 복사할 때만 쓴다.
+  .get('/gateway/keys', async ({ headers }) => {
+    // 오로지 DB(gateway_api_keys)에 저장된 키만 내려준다.
+    // 게이트웨이 시크릿으로 인증된 호출만 전체 키를 함께 실어 보낸다 (복사 버튼이 쓴다).
+    // 인증 없는 읽기 전용 호출은 전체 키를 싣지 않고 마스킹만 내려주므로,
+    // 목록을 시크릿 없이 훑어볼 수는 있어도 키 자체를 가져갈 수는 없다.
+    // 화면에는 전체 키를 절대 펼치지 않는다: 목록은 별칭만, 상세는 마스킹만 보여준다.
+    const authenticated = isGatewayAuthenticated(headers);
     const supabaseRows = await fetchSupabaseKeys();
     const keys = (supabaseRows ?? []).map((row) => ({
       id: row.id,
       provider: row.provider,
       alias: row.alias,
-      apiKey: row.api_key,
+      apiKey: authenticated ? row.api_key : null,
       masked: maskKey(row.api_key),
       hash: row.key_hash,
       enabled: row.enabled,
       source: 'supabase',
     }));
-    return { supabaseConfigured: supabaseConfigured(), keys };
+    return { supabaseConfigured: supabaseConfigured(), authenticated, keys };
   })
   .post('/gateway/keys', async ({ body, set }) => {
     const input = body as { provider?: string; alias?: string; apiKey?: string };
@@ -1532,7 +1537,7 @@ function api(path, opts) {
       return res.json().catch(function () { return {}; }).then(function (json) {
         if (!res.ok) {
           var msg = (json.error && json.error.message) || ('HTTP ' + res.status);
-          if (res.status === 401) msg = '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.';
+          if (res.status === 401) msg = state.secret ? '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.' : '이 작업에는 게이트웨이 시크릿이 필요해요. 상단에 입력하고 저장해 주세요.';
           var err = new Error(msg);
           err.status = res.status;
           err.payload = json;
@@ -1822,7 +1827,7 @@ function renderContext() {
   syncKeyPickerLabel(key);
   if (!key) {
     var guide = !state.secret
-      ? '상단에 게이트웨이 시크릿을 입력하고 저장하면 키 목록이 나타나요'
+      ? '키·모델 목록은 시크릿 없이도 볼 수 있어요. 테스트와 키 복사는 시크릿이 필요해요'
       : state.keysLoadFailed
         ? '시크릿이 맞지 않거나 키 목록을 불러오지 못했어요. 시크릿을 확인해 주세요'
         : '키 목록에서 키를 선택해 주세요';
@@ -2638,8 +2643,8 @@ function loadKeys() {
     // 실패해도 사이드바 구조는 항상 그려서 화면이 멈춘 것처럼 보이지 않게 한다.
     renderProviders();
     renderContext();
-    // 시크릿을 아직 입력하지 않았다면 첫 화면에서 에러 토스트를 띄우지 않는다.
-    // 시크릿을 입력했는데 틀렸을 때만 알려준다.
+    // 시크릿 없는 읽기 전용 조회는 성공하므로, 여기서 401이 오면 저장된 시크릿이 틀린 경우뿐이다.
+    // 시크릿이 없을 때의 401은 첫 화면에서 토스트 없이 조용히 넘어간다.
     if (e.status === 401 && !state.secret) return false;
     toast(e.message, true);
     return false;
@@ -2805,7 +2810,7 @@ var API_ENDPOINTS = [
   { id: 'debug-keys', group: '게이트웨이 관리', method: 'GET', path: '/debug/keys', title: '키 인플라이트 현황', desc: '각 제공사 키별 처리 중인 요청 수를 보여줘요.', auth: true, params: [] },
   { id: 'debug-cooldown', group: '게이트웨이 관리', method: 'GET', path: '/debug/cooldown', title: '쿨다운 현황', desc: '지금 쿨다운 중인 키와 모델을 보여줘요.', auth: true, params: [] },
   { id: 'debug-quota', group: '게이트웨이 관리', method: 'GET', path: '/debug/quota', title: '일일 소진 현황', desc: '일일 한도가 소진된 키를 보여줘요.', auth: true, params: [] },
-  { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 전체(마스킹 포함)를 반환해요.', auth: true, params: [] },
+  { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 목록을 반환해요. 전체 키는 시크릿 인증 시에만 포함돼요.', auth: true, params: [] },
   { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|naga|xkiro', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
   { id: 'gw-test', group: '게이트웨이 관리', method: 'POST', path: '/gateway/test', title: '키·모델 테스트', desc: '키 테스트 탭이 내부적으로 쓰는 API예요. keyId나 keyHash를 본문에 채워 주세요.', auth: true, params: [], body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', keyId: '', keyHash: '', messages: [{ role: 'user', content: '안녕' }] } },
@@ -3330,7 +3335,7 @@ function init() {
     state.secret = el('secretInput').value.trim();
     sessionStorage.setItem('gw_secret', state.secret);
     loadKeys().then(function (ok) {
-      if (ok) toast('시크릿을 저장했어요');
+      if (ok) toast(state.secret ? '시크릿을 저장했어요' : '시크릿 없이 목록을 불러왔어요');
     });
   });
   el('secretInput').addEventListener('keydown', function (ev) {
