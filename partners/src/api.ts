@@ -20,6 +20,7 @@ export type KeywordsResponse = {
   endDate: string;
   comparisonNote: string;
   categories: KeywordCategoryGroup[];
+  cached?: boolean;
 };
 
 export type CoupangProduct = {

@@ -68,7 +68,7 @@ describe('파트너스 키워드 인사이트 UI', () => {
 
     render(<App />);
 
-    fireEvent.click(screen.getByRole('button', { name: /인기 키워드 200개 조회하기/ }));
+    fireEvent.click(screen.getByRole('button', { name: /인기 키워드 조회하기/ }));
 
     expect(await screen.findByText('텀블러')).toBeTruthy();
     expect(screen.getAllByText('생활 · 주방 · 반려').length).toBeGreaterThan(0);
@@ -97,7 +97,7 @@ describe('파트너스 키워드 인사이트 UI', () => {
 
     render(<App />);
 
-    fireEvent.click(screen.getByRole('button', { name: /인기 키워드 200개 조회하기/ }));
+    fireEvent.click(screen.getByRole('button', { name: /인기 키워드 조회하기/ }));
 
     expect(await screen.findByText('키워드를 불러오지 못했어요')).toBeTruthy();
     expect(screen.getAllByText(/NAVER_CLIENT_ID/).length).toBeGreaterThan(0);

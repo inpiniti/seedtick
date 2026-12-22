@@ -215,6 +215,90 @@ function parseCoupangProducts(payload: unknown): CoupangProduct[] {
   });
 }
 
+type KeywordsResponseBody = {
+  count: number;
+  source: string;
+  generatedAt: string;
+  startDate: string;
+  endDate: string;
+  comparisonNote: string;
+  categories: Array<{ id: string; name: string; items: TrendKeyword[] }>;
+};
+
+// 키워드 결과는 하루 한 번만 네이버에서 가져와 Supabase에 날짜별로 캐시해요.
+// service_role 키는 서버에서만 쓰고, 지난 날짜 행은 저장할 때 지워 누적하지 않아요.
+const CACHE_TABLE = 'partners_keyword_cache';
+
+function cacheDateString(nowDate: Date): string {
+  return new Date(nowDate.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+type SupabaseCacheConfig = {
+  url: string;
+  key: string;
+};
+
+function getSupabaseCacheConfig(env: Environment): SupabaseCacheConfig | null {
+  const url = env.SUPABASE_URL?.replace(/\/+$/, '');
+  const key = env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && key ? { url, key } : null;
+}
+
+function supabaseHeaders(key: string, extra?: Record<string, string>): Record<string, string> {
+  return {
+    apikey: key,
+    authorization: `Bearer ${key}`,
+    ...extra,
+  };
+}
+
+async function fetchCachedKeywords(
+  config: SupabaseCacheConfig,
+  fetcher: ProviderFetch,
+  date: string
+): Promise<KeywordsResponseBody | null> {
+  const response = await fetcher(
+    `${config.url}/rest/v1/${CACHE_TABLE}?select=payload&cache_date=eq.${date}&limit=1`,
+    { headers: supabaseHeaders(config.key, { accept: 'application/json' }) }
+  );
+  if (!response.ok) throw new Error(`Supabase cache read failed: HTTP ${response.status}`);
+
+  const rows = (await response.json()) as unknown;
+  if (!Array.isArray(rows) || !isRecord(rows[0]) || !isRecord(rows[0].payload)) return null;
+
+  const payload = rows[0].payload;
+  if (typeof payload.count !== 'number' || !Array.isArray(payload.categories)) return null;
+  return payload as unknown as KeywordsResponseBody;
+}
+
+async function storeCachedKeywords(
+  config: SupabaseCacheConfig,
+  fetcher: ProviderFetch,
+  date: string,
+  body: KeywordsResponseBody,
+  nowDate: Date
+): Promise<void> {
+  const response = await fetcher(`${config.url}/rest/v1/${CACHE_TABLE}?on_conflict=cache_date`, {
+    method: 'POST',
+    headers: supabaseHeaders(config.key, {
+      'content-type': 'application/json',
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    }),
+    body: JSON.stringify({ cache_date: date, payload: body, updated_at: nowDate.toISOString() }),
+  });
+  if (!response.ok) throw new Error(`Supabase cache write failed: HTTP ${response.status}`);
+
+  // 지난 날짜 캐시는 누적하지 않고 지워요.
+  try {
+    await fetcher(`${config.url}/rest/v1/${CACHE_TABLE}?cache_date=lt.${date}`, {
+      method: 'DELETE',
+      headers: supabaseHeaders(config.key),
+    });
+  } catch (error) {
+    console.error('Partners cache prune failed:', error);
+  }
+}
+
 async function fetchCoupangProducts(
   term: string,
   env: Environment,
@@ -259,6 +343,17 @@ export function createApiHandler({
 
     try {
       if (request.method === 'GET' && url.pathname === '/api/keywords') {
+        const cacheConfig = getSupabaseCacheConfig(env);
+        const today = cacheDateString(now());
+        if (cacheConfig) {
+          try {
+            const cached = await fetchCachedKeywords(cacheConfig, fetcher, today);
+            if (cached) return jsonResponse({ ...cached, cached: true });
+          } catch (error) {
+            console.error('Partners cache read failed:', error);
+          }
+        }
+
         if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) {
           return jsonResponse(
             { error: '네이버 API 인증정보를 설정해 주세요. NAVER_CLIENT_ID와 NAVER_CLIENT_SECRET이 필요해요.' },
@@ -269,7 +364,7 @@ export function createApiHandler({
         const dateRange = getTrendWindow(now());
         const categoryResults = await mapWithConcurrency(
           KEYWORD_CATEGORIES,
-          4,
+          6,
           (category) => fetchNaverCategory(category, dateRange, env, fetcher)
         );
         const categories = KEYWORD_CATEGORIES.map((category, index) => ({
@@ -282,14 +377,24 @@ export function createApiHandler({
           }),
         }));
 
-        return jsonResponse({
+        const responseBody: KeywordsResponseBody = {
           count: KEYWORD_COUNT,
           source: '네이버 쇼핑인사이트',
           generatedAt: now().toISOString(),
           ...dateRange,
           comparisonNote: '각 카테고리 안에서 기준 키워드 대비 상대 지수로 정렬했어요.',
           categories,
-        });
+        };
+
+        if (cacheConfig) {
+          try {
+            await storeCachedKeywords(cacheConfig, fetcher, today, responseBody, now());
+          } catch (error) {
+            console.error('Partners cache write failed:', error);
+          }
+        }
+
+        return jsonResponse({ ...responseBody, cached: false });
       }
 
       if (request.method === 'GET' && url.pathname === '/api/products') {

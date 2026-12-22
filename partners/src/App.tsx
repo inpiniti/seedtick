@@ -253,6 +253,7 @@ export default function App() {
           <span className="top-meta">
             {keywordData.source} · {keywordData.startDate} ~ {keywordData.endDate} ·{' '}
             {formatGeneratedAt(keywordData.generatedAt)} 조회 · 총 {keywordData.count}개
+            {keywordData.cached ? ' · 오늘 캐시' : ''}
           </span>
         ) : null}
         <button
@@ -274,7 +275,7 @@ export default function App() {
           ) : (
             <>
               <Search size={16} aria-hidden="true" />
-              인기 키워드 200개 조회하기
+              인기 키워드 조회하기
             </>
           )}
         </button>
@@ -295,7 +296,7 @@ export default function App() {
               <MousePointerClick size={32} aria-hidden="true" className="empty-state-icon" />
               <p className="empty-state-title">아직 조회하지 않았어요</p>
               <p className="empty-state-text">
-                위 버튼을 누르면 카테고리별 인기 키워드 200개가 여기에 나타나요.
+                위 버튼을 누르면 카테고리별 인기 키워드가 여기에 나타나요.
               </p>
             </div>
           ) : null}
