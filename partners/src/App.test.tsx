@@ -46,6 +46,22 @@ const productsPayload = {
   ],
 };
 
+const naverProductsPayload = {
+  keyword: '텀블러',
+  count: 1,
+  products: [
+    {
+      id: '2001',
+      name: '네이버 대용량 텀블러 1L',
+      price: 15900,
+      imageUrl: 'https://example.com/naver-tumbler.jpg',
+      productUrl: 'https://search.shopping.naver.com/catalog/2001',
+      source: 'naver',
+      mallName: '스마트스토어A',
+    },
+  ],
+};
+
 function mockFetch(handler: (url: string) => Response) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
@@ -62,6 +78,7 @@ describe('파트너스 키워드 인사이트 UI', () => {
   test('조회 버튼을 누르면 키워드 목록이 나오고 키워드를 누르면 상품이 나타나요', async () => {
     mockFetch((url) => {
       if (url.includes('/api/keywords')) return Response.json(keywordsPayload);
+      if (url.includes('/api/naver-products')) return Response.json(naverProductsPayload);
       if (url.includes('/api/products')) return Response.json(productsPayload);
       return new Response('not found', { status: 404 });
     });
@@ -82,6 +99,14 @@ describe('파트너스 키워드 인사이트 UI', () => {
 
     const link = screen.getByRole('link', { name: /쿠팡에서 보기/ });
     expect(link.getAttribute('href')).toBe('https://www.coupang.com/vp/products/1001');
+
+    expect(await screen.findByText('네이버 대용량 텀블러 1L')).toBeTruthy();
+    expect(screen.getByText('₩15,900')).toBeTruthy();
+    expect(screen.getByText('스마트스토어A')).toBeTruthy();
+    expect(screen.getByText('최저가')).toBeTruthy();
+
+    const naverLink = screen.getByRole('link', { name: /네이버에서 보기/ });
+    expect(naverLink.getAttribute('href')).toBe('https://search.shopping.naver.com/catalog/2001');
   });
 
   test('키워드 조회에 실패하면 안내와 다시 시도 버튼이 나타나요', async () => {

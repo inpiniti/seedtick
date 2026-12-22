@@ -749,6 +749,39 @@ input:focus-visible {
   background: rgba(47, 191, 113, 0.1);
 }
 
+.badge-lowest {
+  border-color: rgba(62, 207, 142, 0.55);
+  color: var(--green);
+  background: rgba(47, 191, 113, 0.16);
+  font-weight: 800;
+}
+
+.badge-mall {
+  background: var(--panel2);
+}
+
+.product-source {
+  margin-bottom: 26px;
+}
+
+.product-source:last-child {
+  margin-bottom: 0;
+}
+
+.product-source-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.product-source-state {
+  padding: 20px 12px;
+}
+
 .product-price {
   margin: 0;
   font-size: 15px;

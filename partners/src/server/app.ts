@@ -31,6 +31,17 @@ type CoupangProduct = {
   productUrl: string;
   isRocket: boolean;
   isFreeShipping: boolean;
+  source: 'coupang';
+};
+
+type NaverProduct = {
+  id: string;
+  name: string;
+  price: number;
+  imageUrl: string;
+  productUrl: string;
+  source: 'naver';
+  mallName: string;
 };
 
 class ProviderError extends Error {
@@ -214,9 +225,84 @@ function parseCoupangProducts(payload: unknown): CoupangProduct[] {
         productUrl: productUrl.toString(),
         isRocket: entry.isRocket === true,
         isFreeShipping: entry.isFreeShipping === true,
+        source: 'coupang',
       },
     ];
   });
+}
+
+function stripNaverTitle(title: string): string {
+  return title
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+// 네이버 쇼핑커넥트 공식 링크 변환 API 문서가 확인되면 여기서 제휴 링크로 바꿔요.
+// 지금은 쇼핑 검색 API가 돌려준 상품 URL을 그대로 써요 (수수료 트래킹 없음).
+function toShoppingConnectLink(url: string): string {
+  return url;
+}
+
+function parseNaverProducts(payload: unknown): NaverProduct[] {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) {
+    throw new ProviderError('네이버', 502);
+  }
+
+  return payload.items.flatMap((entry): NaverProduct[] => {
+    if (
+      !isRecord(entry) ||
+      (typeof entry.productId !== 'number' && typeof entry.productId !== 'string') ||
+      typeof entry.title !== 'string' ||
+      typeof entry.link !== 'string' ||
+      typeof entry.image !== 'string' ||
+      typeof entry.lprice !== 'number' ||
+      entry.lprice <= 0
+    ) {
+      return [];
+    }
+
+    const name = stripNaverTitle(entry.title);
+    if (name.length === 0) return [];
+
+    const productUrl = new URL(entry.link);
+    const imageUrl = new URL(entry.image);
+    if (productUrl.protocol !== 'https:' || imageUrl.protocol !== 'https:') return [];
+
+    return [
+      {
+        id: String(entry.productId),
+        name,
+        price: entry.lprice,
+        imageUrl: imageUrl.toString(),
+        productUrl: toShoppingConnectLink(productUrl.toString()),
+        source: 'naver',
+        mallName: typeof entry.mallName === 'string' && entry.mallName.length > 0 ? entry.mallName : '네이버쇼핑',
+      },
+    ];
+  });
+}
+
+async function fetchNaverProducts(
+  term: string,
+  env: Environment,
+  fetcher: ProviderFetch
+): Promise<NaverProduct[]> {
+  const query = new URLSearchParams({ query: term, display: '10', start: '1', sort: 'sim' });
+  const response = await fetcher(`https://openapi.naver.com/v1/search/shop.json?${query}`, {
+    headers: {
+      'X-Naver-Client-Id': env.NAVER_CLIENT_ID ?? '',
+      'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET ?? '',
+    },
+  });
+
+  if (!response.ok) throw new ProviderError('네이버', response.status);
+  return parseNaverProducts((await response.json()) as unknown);
 }
 
 type KeywordsResponseBody = {
@@ -438,12 +524,28 @@ export function createApiHandler({
         return jsonResponse({ keyword: term, count: products.length, products });
       }
 
+      if (request.method === 'GET' && url.pathname === '/api/naver-products') {
+        const term = url.searchParams.get('keyword')?.trim() ?? '';
+        if (term.length < 1 || term.length > 100) {
+          return jsonResponse({ error: '검색어를 1~100자 사이로 입력해 주세요.' }, 400);
+        }
+        if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) {
+          return jsonResponse(
+            { error: '네이버 API 인증정보를 설정해 주세요. NAVER_CLIENT_ID와 NAVER_CLIENT_SECRET이 필요해요.' },
+            503
+          );
+        }
+
+        const products = await fetchNaverProducts(term, env, fetcher);
+        return jsonResponse({ keyword: term, count: products.length, products });
+      }
+
       return jsonResponse({ error: '요청한 API를 찾을 수 없어요.' }, 404);
     } catch (error) {
       if (error instanceof ProviderError) {
         const message =
           error.provider === '네이버'
-            ? `네이버 쇼핑인사이트 요청에 실패했어요 (HTTP ${error.status}). API 권한과 호출 한도를 확인해 주세요.`
+            ? `네이버 API 요청에 실패했어요 (HTTP ${error.status}). 개발자센터에서 API 권한(데이터랩·검색 활성화)과 호출 한도를 확인해 주세요.`
             : `쿠팡 파트너스 상품 조회에 실패했어요 (HTTP ${error.status}). API 권한과 검색어를 확인해 주세요.`;
         return jsonResponse({ error: message }, 502);
       }

@@ -17,12 +17,14 @@ import {
   TrendingUp,
   Truck,
 } from 'lucide-react';
-import { fetchKeywords, fetchProducts } from './api';
+import { fetchKeywords, fetchNaverProducts, fetchProducts } from './api';
 import type {
   CoupangProduct,
+  DisplayProduct,
   KeywordCategoryGroup,
   KeywordItem,
   KeywordsResponse,
+  NaverProduct,
 } from './api';
 
 type LoadState = 'idle' | 'loading' | 'success' | 'error';
@@ -87,24 +89,35 @@ function ProductSkeleton() {
   );
 }
 
-function ProductRow({ product }: { product: CoupangProduct }) {
+function ProductRow({
+  product,
+  isLowest,
+}: {
+  product: DisplayProduct;
+  isLowest: boolean;
+}) {
+  const coupangProduct = product.source === 'naver' ? null : product;
   return (
     <li className="product-row">
       <img className="product-image" src={product.imageUrl} alt="" loading="lazy" />
       <div className="product-info">
         <p className="product-name">{product.name}</p>
         <div className="product-badges">
-          {product.isRocket ? (
+          {isLowest ? <span className="badge badge-lowest">최저가</span> : null}
+          {coupangProduct?.isRocket ? (
             <span className="badge badge-rocket">
               <Rocket size={12} aria-hidden="true" />
               로켓배송
             </span>
           ) : null}
-          {product.isFreeShipping ? (
+          {coupangProduct?.isFreeShipping ? (
             <span className="badge badge-free">
               <Truck size={12} aria-hidden="true" />
               무료배송
             </span>
+          ) : null}
+          {product.source === 'naver' ? (
+            <span className="badge badge-mall">{product.mallName}</span>
           ) : null}
         </div>
         <p className="product-price">{formatPrice(product.price)}</p>
@@ -115,10 +128,67 @@ function ProductRow({ product }: { product: CoupangProduct }) {
         target="_blank"
         rel="sponsored noopener noreferrer"
       >
-        쿠팡에서 보기
+        {product.source === 'naver' ? '네이버에서 보기' : '쿠팡에서 보기'}
         <ExternalLink size={14} aria-hidden="true" />
       </a>
     </li>
+  );
+}
+
+function ProductSection({
+  title,
+  state,
+  items,
+  error,
+  onRetry,
+  lowestKey,
+}: {
+  title: string;
+  state: ProductState;
+  items: DisplayProduct[];
+  error: string | null;
+  onRetry: () => void;
+  lowestKey: string | null;
+}) {
+  const hint = error ? credentialHint(error) : null;
+  return (
+    <div className="product-source">
+      <h3 className="product-source-title">
+        {title}
+        {state === 'success' ? <span className="count-badge">{items.length}개</span> : null}
+      </h3>
+      {state === 'loading' ? (
+        <div role="status" aria-label={`${title} 상품을 불러오고 있어요`}>
+          <ProductSkeleton />
+        </div>
+      ) : null}
+      {state === 'error' ? (
+        <div className="error-state product-source-state" role="alert">
+          <CircleAlert size={28} aria-hidden="true" className="error-state-icon" />
+          <p className="empty-state-title">상품을 불러오지 못했어요</p>
+          <p className="error-message">{error}</p>
+          {hint ? <p className="error-hint">{hint}</p> : null}
+          <button type="button" className="secondary-button" onClick={onRetry}>
+            다시 시도하기
+          </button>
+        </div>
+      ) : null}
+      {state === 'success' && items.length === 0 ? (
+        <div className="empty-state empty-state-compact">
+          <PackageSearch size={28} aria-hidden="true" className="empty-state-icon" />
+          <p className="empty-state-title">찾은 상품이 없어요</p>
+          <p className="empty-state-text">다른 키워드로 바꿔서 다시 찾아보세요.</p>
+        </div>
+      ) : null}
+      {state === 'success' && items.length > 0 ? (
+        <ul className="product-list">
+          {items.map((product) => {
+            const key = `${product.source ?? 'coupang'}:${product.id}`;
+            return <ProductRow key={key} product={product} isLowest={key === lowestKey} />;
+          })}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 
@@ -137,15 +207,20 @@ export default function App() {
   const [productState, setProductState] = useState<ProductState>('idle');
   const [products, setProducts] = useState<CoupangProduct[]>([]);
   const [productError, setProductError] = useState<string | null>(null);
+  const [naverProductState, setNaverProductState] = useState<ProductState>('idle');
+  const [naverProducts, setNaverProducts] = useState<NaverProduct[]>([]);
+  const [naverProductError, setNaverProductError] = useState<string | null>(null);
   const [manualTerm, setManualTerm] = useState('');
 
   const keywordAbortRef = useRef<AbortController | null>(null);
   const productAbortRef = useRef<AbortController | null>(null);
+  const naverProductAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
       keywordAbortRef.current?.abort();
       productAbortRef.current?.abort();
+      naverProductAbortRef.current?.abort();
     };
   }, []);
 
@@ -167,12 +242,10 @@ export default function App() {
     }
   };
 
-  const loadProducts = async (term: string, keywordId: string | null) => {
+  const loadCoupangProducts = async (term: string) => {
     productAbortRef.current?.abort();
     const controller = new AbortController();
     productAbortRef.current = controller;
-    setSelectedTerm(term);
-    setSelectedKeywordId(keywordId);
     setProductState('loading');
     setProductError(null);
     setProducts([]);
@@ -186,6 +259,32 @@ export default function App() {
       setProductState('error');
       setProductError(error instanceof Error ? error.message : '상품을 불러오지 못했어요.');
     }
+  };
+
+  const loadNaverProducts = async (term: string) => {
+    naverProductAbortRef.current?.abort();
+    const controller = new AbortController();
+    naverProductAbortRef.current = controller;
+    setNaverProductState('loading');
+    setNaverProductError(null);
+    setNaverProducts([]);
+
+    try {
+      const data = await fetchNaverProducts(term, controller.signal);
+      setNaverProducts(data.products);
+      setNaverProductState('success');
+    } catch (error) {
+      if (isAbortError(error)) return;
+      setNaverProductState('error');
+      setNaverProductError(error instanceof Error ? error.message : '상품을 불러오지 못했어요.');
+    }
+  };
+
+  const loadProducts = (term: string, keywordId: string | null) => {
+    setSelectedTerm(term);
+    setSelectedKeywordId(keywordId);
+    void loadCoupangProducts(term);
+    void loadNaverProducts(term);
   };
 
   const handleManualSearch = (event: React.FormEvent<HTMLFormElement>) => {
@@ -283,7 +382,21 @@ export default function App() {
   }, [keywordData]);
 
   const keywordHint = keywordError ? credentialHint(keywordError) : null;
-  const productHint = productError ? credentialHint(productError) : null;
+
+  let lowestKey: string | null = null;
+  let lowestPrice = Number.POSITIVE_INFINITY;
+  const considerForLowest = (product: DisplayProduct) => {
+    if (product.price < lowestPrice) {
+      lowestPrice = product.price;
+      lowestKey = `${product.source ?? 'coupang'}:${product.id}`;
+    }
+  };
+  if (productState === 'success') products.forEach(considerForLowest);
+  if (naverProductState === 'success') naverProducts.forEach(considerForLowest);
+  const totalProductCount =
+    (productState === 'success' ? products.length : 0) +
+    (naverProductState === 'success' ? naverProducts.length : 0);
+  const anyProductLoading = productState === 'loading' || naverProductState === 'loading';
 
   const handleSelectKeyword = (item: KeywordItem) => {
     setManualTerm(item.term);
@@ -539,8 +652,8 @@ export default function App() {
               <ShoppingBag size={20} aria-hidden="true" className="panel-title-icon" />
               {selectedTerm ? `‘${selectedTerm}’ 연관 상품` : '연관 상품'}
             </h2>
-            {productState === 'success' ? (
-              <span className="count-badge">{products.length}개</span>
+            {totalProductCount > 0 ? (
+              <span className="count-badge">{totalProductCount}개</span>
             ) : null}
           </div>
 
@@ -561,9 +674,9 @@ export default function App() {
               <button
                 type="submit"
                 className="secondary-button product-search-button"
-                disabled={manualTerm.trim().length === 0 || productState === 'loading'}
+                disabled={manualTerm.trim().length === 0 || anyProductLoading}
               >
-                {productState === 'loading' ? (
+                {anyProductLoading ? (
                   <LoaderCircle className="spin" size={18} aria-hidden="true" />
                 ) : (
                   <Search size={18} aria-hidden="true" />
@@ -573,65 +686,41 @@ export default function App() {
             </div>
           </form>
 
-          {productState === 'idle' ? (
+          {selectedTerm === null ? (
             <div className="empty-state">
               <PackageSearch size={32} aria-hidden="true" className="empty-state-icon" />
               <p className="empty-state-title">키워드를 선택해 주세요</p>
               <p className="empty-state-text">
-                왼쪽 목록에서 키워드를 누르면 쿠팡 상품이 여기에 나타나요.
+                왼쪽 목록에서 키워드를 누르면 쿠팡과 네이버 상품이 여기에 나란히 나타나요.
               </p>
             </div>
-          ) : null}
-
-          {productState === 'loading' ? (
-            <div role="status" aria-label="상품을 불러오고 있어요">
-              <p className="product-loading-text">쿠팡 상품을 찾고 있어요.</p>
-              <ProductSkeleton />
-            </div>
-          ) : null}
-
-          {productState === 'error' ? (
-            <div className="error-state" role="alert">
-              <CircleAlert size={32} aria-hidden="true" className="error-state-icon" />
-              <p className="empty-state-title">상품을 불러오지 못했어요</p>
-              <p className="error-message">{productError}</p>
-              {productHint ? <p className="error-hint">{productHint}</p> : null}
-              {selectedTerm ? (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => void loadProducts(selectedTerm, selectedKeywordId)}
-                >
-                  다시 시도하기
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {productState === 'success' && products.length === 0 ? (
-            <div className="empty-state">
-              <PackageSearch size={32} aria-hidden="true" className="empty-state-icon" />
-              <p className="empty-state-title">찾은 상품이 없어요</p>
-              <p className="empty-state-text">
-                다른 키워드로 바꿔서 다시 찾아보세요.
-              </p>
-            </div>
-          ) : null}
-
-          {productState === 'success' && products.length > 0 ? (
-            <ul className="product-list">
-              {products.map((product) => (
-                <ProductRow key={product.id} product={product} />
-              ))}
-            </ul>
-          ) : null}
+          ) : (
+            <>
+              <ProductSection
+                title="쿠팡 상품"
+                state={productState}
+                items={products}
+                error={productError}
+                onRetry={() => void loadCoupangProducts(selectedTerm)}
+                lowestKey={lowestKey}
+              />
+              <ProductSection
+                title="네이버 상품"
+                state={naverProductState}
+                items={naverProducts}
+                error={naverProductError}
+                onRetry={() => void loadNaverProducts(selectedTerm)}
+                lowestKey={lowestKey}
+              />
+            </>
+          )}
         </section>
       </main>
 
       <footer className="page-footer">
         <p>
-          가격은 조회 시점 기준이에요. 쿠팡 파트너스 활동의 일환으로, 링크를 통해 구매하면 일정
-          수수료를 받을 수 있어요.
+          가격은 조회 시점 기준이에요. 쿠팡 파트너스 활동의 일환으로, 쿠팡 링크를 통해 구매하면
+          일정 수수료를 받을 수 있어요.
         </p>
       </footer>
     </div>

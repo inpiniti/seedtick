@@ -36,12 +36,31 @@ export type CoupangProduct = {
   productUrl: string;
   isRocket: boolean;
   isFreeShipping: boolean;
+  source?: 'coupang';
 };
+
+export type NaverProduct = {
+  id: string;
+  name: string;
+  price: number;
+  imageUrl: string;
+  productUrl: string;
+  source: 'naver';
+  mallName: string;
+};
+
+export type DisplayProduct = CoupangProduct | NaverProduct;
 
 export type ProductsResponse = {
   keyword: string;
   count: number;
   products: CoupangProduct[];
+};
+
+export type NaverProductsResponse = {
+  keyword: string;
+  count: number;
+  products: NaverProduct[];
 };
 
 async function parseJson(response: Response): Promise<unknown> {
@@ -80,4 +99,16 @@ export async function fetchProducts(
   const payload = await parseJson(response);
   if (!response.ok) throw new Error(readErrorMessage(payload, response.status));
   return payload as ProductsResponse;
+}
+
+export async function fetchNaverProducts(
+  term: string,
+  signal?: AbortSignal
+): Promise<NaverProductsResponse> {
+  const response = await fetch(`/api/naver-products?keyword=${encodeURIComponent(term)}`, {
+    signal,
+  });
+  const payload = await parseJson(response);
+  if (!response.ok) throw new Error(readErrorMessage(payload, response.status));
+  return payload as NaverProductsResponse;
 }

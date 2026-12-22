@@ -232,3 +232,83 @@ describe('GET /api/keywords', () => {
     expect(naverCalls).toBe(callsAfterFirst);
   });
 });
+
+describe('GET /api/naver-products', () => {
+  test('explains missing Naver credentials without calling the provider', async () => {
+    let providerCalls = 0;
+    const server = startServer(
+      (async () => {
+        providerCalls += 1;
+        return Response.json({});
+      }) as unknown as typeof globalThis.fetch,
+      {}
+    );
+
+    const { status, body } = await getJson(
+      new URL('/api/naver-products?keyword=%ED%85%80%EB%B8%94%EB%9F%AC', server.url)
+    );
+
+    expect(status).toBe(503);
+    expect(body.error).toContain('NAVER_CLIENT_ID');
+    expect(providerCalls).toBe(0);
+  });
+
+  test('parses shopping search results, strips highlight tags, and skips zero prices', async () => {
+    const providerFetch = (async () => {
+      return Response.json({
+        items: [
+          {
+            title: '<b>텀블러</b> 1L &quot;특가&quot;',
+            link: 'https://search.shopping.naver.com/catalog/2001',
+            image: 'https://example.com/naver-tumbler.jpg',
+            lprice: 15900,
+            hprice: 19900,
+            mallName: '스마트스토어A',
+            productId: 2001,
+          },
+          {
+            title: '가격 없는 상품',
+            link: 'https://search.shopping.naver.com/catalog/2002',
+            image: 'https://example.com/no-price.jpg',
+            lprice: 0,
+            hprice: 0,
+            mallName: '스마트스토어B',
+            productId: 2002,
+          },
+        ],
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const server = startServer(providerFetch, {
+      NAVER_CLIENT_ID: 'test-client-id',
+      NAVER_CLIENT_SECRET: 'test-client-secret',
+    });
+
+    const { status, body } = await getJson(
+      new URL('/api/naver-products?keyword=%ED%85%80%EB%B8%94%EB%9F%AC', server.url)
+    );
+
+    expect(status).toBe(200);
+    expect(body.count).toBe(1);
+    expect(body.products[0].name).toBe('텀블러 1L "특가"');
+    expect(body.products[0].price).toBe(15900);
+    expect(body.products[0].source).toBe('naver');
+    expect(body.products[0].mallName).toBe('스마트스토어A');
+  });
+
+  test('surfaces Naver provider failures as 502', async () => {
+    const server = startServer(
+      (async () => new Response('forbidden', { status: 403 })) as unknown as typeof globalThis.fetch,
+      {
+        NAVER_CLIENT_ID: 'test-client-id',
+        NAVER_CLIENT_SECRET: 'test-client-secret',
+      }
+    );
+
+    const { status, body } = await getJson(
+      new URL('/api/naver-products?keyword=%ED%85%80%EB%B8%94%EB%9F%AC', server.url)
+    );
+
+    expect(status).toBe(502);
+    expect(body.error).toContain('네이버');
+  });
+});
