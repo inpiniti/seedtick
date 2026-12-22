@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   ExternalLink,
   Flame,
+  Folder,
+  FolderOpen,
   LoaderCircle,
   MousePointerClick,
   PackageSearch,
@@ -124,7 +128,9 @@ export default function App() {
   const [keywordError, setKeywordError] = useState<string | null>(null);
 
   const [filterText, setFilterText] = useState('');
-  const [activeCategoryId, setActiveCategoryId] = useState('all');
+  const [activeParentId, setActiveParentId] = useState('all');
+  const [collapsedParents, setCollapsedParents] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedLeaves, setCollapsedLeaves] = useState<ReadonlySet<string>>(new Set());
 
   const [selectedTerm, setSelectedTerm] = useState<string | null>(null);
   const [selectedKeywordId, setSelectedKeywordId] = useState<string | null>(null);
@@ -193,7 +199,10 @@ export default function App() {
     if (!keywordData) return [];
     const query = filterText.trim().toLowerCase();
     return keywordData.categories
-      .filter((group) => activeCategoryId === 'all' || group.id === activeCategoryId)
+      .filter(
+        (group) =>
+          activeParentId === 'all' || (group.parentId ?? group.id) === activeParentId
+      )
       .map((group) => ({
         ...group,
         items: group.items.filter(
@@ -201,7 +210,53 @@ export default function App() {
         ),
       }))
       .filter((group) => group.items.length > 0);
-  }, [keywordData, filterText, activeCategoryId]);
+  }, [keywordData, filterText, activeParentId]);
+
+  const parents = useMemo(() => {
+    if (!keywordData) return [];
+    const seen = new Map<string, string>();
+    for (const group of keywordData.categories) {
+      const parentId = group.parentId ?? group.id;
+      if (!seen.has(parentId)) seen.set(parentId, group.parentName ?? group.name);
+    }
+    return [...seen.entries()].map(([id, name]) => ({ id, name }));
+  }, [keywordData]);
+
+  const visibleTree = useMemo(() => {
+    const tree: Array<{
+      id: string;
+      name: string;
+      leaves: KeywordCategoryGroup[];
+      count: number;
+    }> = [];
+    const byParent = new Map<string, (typeof tree)[number]>();
+    for (const group of visibleGroups) {
+      const parentId = group.parentId ?? group.id;
+      let entry = byParent.get(parentId);
+      if (!entry) {
+        entry = { id: parentId, name: group.parentName ?? group.name, leaves: [], count: 0 };
+        byParent.set(parentId, entry);
+        tree.push(entry);
+      }
+      entry.leaves.push(group);
+      entry.count += group.items.length;
+    }
+    return tree;
+  }, [visibleGroups]);
+
+  const isSearching = filterText.trim().length > 0;
+
+  const toggleCollapsed = (
+    setter: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>,
+    key: string
+  ) => {
+    setter((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const visibleCount = useMemo(
     () => visibleGroups.reduce((sum, group) => sum + group.items.length, 0),
@@ -348,21 +403,21 @@ export default function App() {
                 <div className="category-chips" role="group" aria-label="카테고리 선택">
                   <button
                     type="button"
-                    className={`chip${activeCategoryId === 'all' ? ' chip-active' : ''}`}
-                    aria-pressed={activeCategoryId === 'all'}
-                    onClick={() => setActiveCategoryId('all')}
+                    className={`chip${activeParentId === 'all' ? ' chip-active' : ''}`}
+                    aria-pressed={activeParentId === 'all'}
+                    onClick={() => setActiveParentId('all')}
                   >
                     전체
                   </button>
-                  {keywordData.categories.map((group) => (
+                  {parents.map((parent) => (
                     <button
-                      key={group.id}
+                      key={parent.id}
                       type="button"
-                      className={`chip${activeCategoryId === group.id ? ' chip-active' : ''}`}
-                      aria-pressed={activeCategoryId === group.id}
-                      onClick={() => setActiveCategoryId(group.id)}
+                      className={`chip${activeParentId === parent.id ? ' chip-active' : ''}`}
+                      aria-pressed={activeParentId === parent.id}
+                      onClick={() => setActiveParentId(parent.id)}
                     >
-                      {group.name}
+                      {parent.name}
                     </button>
                   ))}
                 </div>
@@ -379,48 +434,99 @@ export default function App() {
                   <p className="empty-state-text">검색어나 카테고리를 바꿔서 다시 찾아보세요.</p>
                 </div>
               ) : (
-                <div className="keyword-groups">
-                  {visibleGroups.map((group) => (
-                    <div className="keyword-group" key={group.id}>
-                      <h3 className="keyword-group-title">{group.name}</h3>
-                      <ul className="keyword-list">
-                        {group.items.map((item) => {
-                          const rank = rankById.get(item.id) ?? null;
-                          const maxScore = maxScoreByCategory.get(group.id) ?? 0;
-                          const barWidth =
-                            item.score !== null && maxScore > 0
-                              ? Math.max(4, Math.round((item.score / maxScore) * 100))
-                              : 0;
-                          const isSelected = selectedKeywordId === item.id;
-                          return (
-                            <li key={item.id}>
-                              <button
-                                type="button"
-                                className={`keyword-row${isSelected ? ' keyword-row-selected' : ''}`}
-                                aria-pressed={isSelected}
-                                aria-label={`${item.term} 상품 보기`}
-                                onClick={() => handleSelectKeyword(item)}
-                              >
-                                <span className="keyword-rank">{rank}</span>
-                                <span className="keyword-term">{item.term}</span>
-                                <span className="keyword-score">
-                                  <span className="score-track" aria-hidden="true">
-                                    <span
-                                      className="score-fill"
-                                      style={{ width: `${barWidth}%` }}
-                                    />
-                                  </span>
-                                  <span className="score-value">
-                                    {item.score !== null ? Math.round(item.score) : '—'}
-                                  </span>
-                                </span>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  ))}
+                <div className="keyword-tree">
+                  {visibleTree.map((parent) => {
+                    const parentCollapsed = !isSearching && collapsedParents.has(parent.id);
+                    return (
+                      <div className="tree-parent" key={parent.id}>
+                        <button
+                          type="button"
+                          className="folder-row"
+                          aria-expanded={!parentCollapsed}
+                          aria-label={`${parent.name} 폴더 ${parentCollapsed ? '펼치기' : '접기'}`}
+                          onClick={() => toggleCollapsed(setCollapsedParents, parent.id)}
+                        >
+                          {parentCollapsed ? (
+                            <ChevronRight size={14} aria-hidden="true" className="folder-chevron" />
+                          ) : (
+                            <ChevronDown size={14} aria-hidden="true" className="folder-chevron" />
+                          )}
+                          {parentCollapsed ? (
+                            <Folder size={15} aria-hidden="true" className="folder-icon" />
+                          ) : (
+                            <FolderOpen size={15} aria-hidden="true" className="folder-icon folder-icon-open" />
+                          )}
+                          <span className="folder-name">{parent.name}</span>
+                          <span className="folder-count">{parent.count}개</span>
+                        </button>
+                        {!parentCollapsed ? (
+                          <div className="tree-children">
+                            {parent.leaves.map((group) => {
+                              const leafCollapsed =
+                                !isSearching && collapsedLeaves.has(group.id);
+                              return (
+                                <div className="tree-leaf" key={group.id}>
+                                  <button
+                                    type="button"
+                                    className="subfolder-row"
+                                    aria-expanded={!leafCollapsed}
+                                    aria-label={`${group.name} 세부 폴더 ${leafCollapsed ? '펼치기' : '접기'}`}
+                                    onClick={() => toggleCollapsed(setCollapsedLeaves, group.id)}
+                                  >
+                                    {leafCollapsed ? (
+                                      <ChevronRight size={13} aria-hidden="true" className="folder-chevron" />
+                                    ) : (
+                                      <ChevronDown size={13} aria-hidden="true" className="folder-chevron" />
+                                    )}
+                                    <span className="folder-name">{group.name}</span>
+                                    <span className="folder-count">{group.items.length}개</span>
+                                  </button>
+                                  {!leafCollapsed ? (
+                                    <ul className="keyword-list">
+                                      {group.items.map((item) => {
+                                        const rank = rankById.get(item.id) ?? null;
+                                        const maxScore = maxScoreByCategory.get(group.id) ?? 0;
+                                        const barWidth =
+                                          item.score !== null && maxScore > 0
+                                            ? Math.max(4, Math.round((item.score / maxScore) * 100))
+                                            : 0;
+                                        const isSelected = selectedKeywordId === item.id;
+                                        return (
+                                          <li key={item.id}>
+                                            <button
+                                              type="button"
+                                              className={`keyword-row${isSelected ? ' keyword-row-selected' : ''}`}
+                                              aria-pressed={isSelected}
+                                              aria-label={`${item.term} 상품 보기`}
+                                              onClick={() => handleSelectKeyword(item)}
+                                            >
+                                              <span className="keyword-rank">{rank}</span>
+                                              <span className="keyword-term">{item.term}</span>
+                                              <span className="keyword-score">
+                                                <span className="score-track" aria-hidden="true">
+                                                  <span
+                                                    className="score-fill"
+                                                    style={{ width: `${barWidth}%` }}
+                                                  />
+                                                </span>
+                                                <span className="score-value">
+                                                  {item.score !== null ? Math.round(item.score) : '—'}
+                                                </span>
+                                              </span>
+                                            </button>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </>

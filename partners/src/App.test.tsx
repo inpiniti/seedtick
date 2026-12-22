@@ -103,4 +103,22 @@ describe('파트너스 키워드 인사이트 UI', () => {
     expect(screen.getAllByText(/NAVER_CLIENT_ID/).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '다시 시도하기' })).toBeTruthy();
   });
+
+  test('상위 폴더를 접으면 안의 키워드가 숨고 펼치면 다시 나타나요', async () => {
+    mockFetch((url) => {
+      if (url.includes('/api/keywords')) return Response.json(keywordsPayload);
+      return new Response('not found', { status: 404 });
+    });
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: /인기 키워드 조회하기/ }));
+    expect(await screen.findByText('텀블러')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '생활 · 주방 · 반려 폴더 접기' }));
+    expect(screen.queryByText('텀블러')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '생활 · 주방 · 반려 폴더 펼치기' }));
+    expect(await screen.findByText('텀블러')).toBeTruthy();
+  });
 });

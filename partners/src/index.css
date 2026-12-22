@@ -444,22 +444,102 @@ input:focus-visible {
   font-size: 12px;
 }
 
-.keyword-groups {
+.keyword-tree {
   display: flex;
   flex-direction: column;
 }
 
-.keyword-group-title {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
-  margin: 16px 4px 6px;
+.tree-parent {
+  margin-top: 6px;
 }
 
-.keyword-group:first-child .keyword-group-title {
-  margin-top: 8px;
+.tree-parent:first-child {
+  margin-top: 2px;
+}
+
+.tree-children {
+  margin-left: 13px;
+  border-left: 1px solid var(--border);
+  padding-left: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tree-leaf {
+  margin-top: 2px;
+}
+
+.folder-row,
+.subfolder-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.folder-row {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  min-height: 34px;
+}
+
+.subfolder-row {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  min-height: 30px;
+}
+
+.folder-row:hover,
+.subfolder-row:hover {
+  background: var(--hover);
+}
+
+.subfolder-row:hover {
+  color: var(--text);
+}
+
+.folder-chevron {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.folder-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.folder-icon-open {
+  color: #6ea8ff;
+}
+
+.folder-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-count {
+  flex-shrink: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-leaf .keyword-list {
+  margin-left: 6px;
+  margin-bottom: 6px;
 }
 
 .keyword-list {

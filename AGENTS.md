@@ -21,7 +21,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `timing-drill/` | Vite, React 19, TS | `npm run typecheck && npm run build` |
 | `hype-archive/` | Vite, React 19, TS (유튜브 하이프 일별 스냅샷, 수집은 api-gateway 잡) | `npm run typecheck && npm run build` |
 | `toss-broker/` | Bun, Elysia, TS, Biome (로컬 PC 전용·비배포) | `bun run typecheck && bun test` (+ `bun run lint`) |
-| `partners/` | Vite, React 19, TS, Bun API (네이버 쇼핑인사이트 키워드 200개 × 쿠팡 파트너스 상품, 로컬 전용) | `bun run check` |
+| `partners/` | Vite, React 19, TS, Bun API (네이버 쇼핑인사이트 키워드 폴더 트리 × 쿠팡 파트너스 상품, 로컬 전용) | `bun run check` |
 | `promo-penguincut/` | HyperFrames | Read `promo-penguincut/AGENTS.md`; run `npm run check` |
 
 ## Self-Verification Loop

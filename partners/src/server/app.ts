@@ -18,6 +18,8 @@ type NaverTrendResult = {
 type TrendKeyword = KeywordCandidate & {
   categoryId: string;
   categoryName: string;
+  parentId: string;
+  parentName: string;
   score: number | null;
 };
 
@@ -129,6 +131,8 @@ async function fetchNaverCategory(
         ...candidate,
         categoryId: category.id,
         categoryName: category.name,
+        parentId: category.parentId,
+        parentName: category.parentName,
         score: getRelativeScore(resultByTitle.get(candidate.term)?.data, anchorPoints),
       });
     }
@@ -222,7 +226,13 @@ type KeywordsResponseBody = {
   startDate: string;
   endDate: string;
   comparisonNote: string;
-  categories: Array<{ id: string; name: string; items: TrendKeyword[] }>;
+  categories: Array<{
+    id: string;
+    name: string;
+    parentId: string;
+    parentName: string;
+    items: TrendKeyword[];
+  }>;
 };
 
 // 키워드 결과는 하루 한 번만 네이버에서 가져와 Supabase에 날짜별로 캐시해요.
@@ -370,6 +380,8 @@ export function createApiHandler({
         const categories = KEYWORD_CATEGORIES.map((category, index) => ({
           id: category.id,
           name: category.name,
+          parentId: category.parentId,
+          parentName: category.parentName,
           items: categoryResults[index].sort((left, right) => {
             if (left.score === null) return right.score === null ? 0 : 1;
             if (right.score === null) return -1;

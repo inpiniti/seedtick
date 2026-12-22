@@ -3,12 +3,16 @@ export type KeywordItem = {
   term: string;
   categoryId: string;
   categoryName: string;
+  parentId?: string;
+  parentName?: string;
   score: number | null;
 };
 
 export type KeywordCategoryGroup = {
   id: string;
   name: string;
+  parentId?: string;
+  parentName?: string;
   items: KeywordItem[];
 };
 
