@@ -172,8 +172,11 @@ describe('GET /v1/models/vscode-config', () => {
     expect(group?.apiKey).toBe('REPLACE_WITH_GATEWAY_SECRET');
 
     const byId = new Map((group?.models ?? []).map((model) => [model.id, model]));
-    const nemotron = byId.get('nvidia/nemotron-3.5-super-vl:free');
-    expect(nemotron?.name).toBe('openrouter/nvidia/nemotron-3.5-super-vl:free');
+    // OpenRouter 원본과 OpenCode 미러(Zen 조회가 같은 픽스처를 반환)는 공개 별칭 하나로 합쳐진다.
+    expect(byId.has('nvidia/nemotron-3.5-super-vl:free')).toBe(false);
+    expect(byId.has('opencode/nemotron-3.5-super-vl-free')).toBe(false);
+    const nemotron = byId.get('nemotron-3.5-super-vl');
+    expect(nemotron?.name).toBe('openrouter/nemotron-3.5-super-vl');
     expect(nemotron?.url).toBe('http://gateway.test/v1/chat/completions');
     expect(nemotron?.vision).toBe(true);
     expect(nemotron?.maxInputTokens).toBe(128000);

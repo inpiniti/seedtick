@@ -97,6 +97,57 @@ describe('공개 모델 별칭', () => {
       spy.mockRestore();
     }
   });
+
+  test('서로 다른 제공사의 같은 모델은 정규 ID로 합치고 단일/다른 모델은 유지한다', async () => {
+    const variants = [
+      meta({
+        id: 'meta/muse-ember-1.1:free',
+        name: 'Muse Ember 1.1 (Free)',
+        providerName: 'Kilo',
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+      }),
+      meta({
+        id: 'opencode/muse-ember-1.1-free',
+        name: 'OpenCode: Muse Ember 1.1 Free',
+        providerName: 'OpenCode',
+        inputModalities: ['text', 'image', 'video'],
+        outputModalities: ['text'],
+      }),
+      meta({
+        id: 'qwen/qwen3-embedding-8b:free',
+        name: 'Qwen3 Embedding 8B (Free)',
+        inputModalities: ['text'],
+        outputModalities: ['embedding'],
+      }),
+      meta({
+        id: 'qwen/qwen3-omni-flash:free',
+        name: 'Qwen3 Omni Flash (Free)',
+        inputModalities: ['text', 'audio'],
+        outputModalities: ['text', 'audio'],
+      }),
+    ];
+    const spy = spyOn(modelService, 'getFreeModels').mockResolvedValue(variants);
+
+    try {
+      const publicModels = await modelService.getPublicFreeModels();
+      const ember = publicModels.find((model) => model.id === 'muse-ember-1.1');
+
+      expect(ember?.name).toBe('Muse Ember 1.1');
+      expect(ember?.providerName).toBe('Reportist Gateway');
+      expect(ember?.inputModalities).toEqual(['text', 'image']);
+      expect(publicModels.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
+      expect(publicModels.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
+      expect(publicModels.some((model) => model.id === 'qwen/qwen3-embedding-8b:free')).toBe(true);
+      expect(publicModels.some((model) => model.id === 'qwen/qwen3-omni-flash:free')).toBe(true);
+      expect(await modelService.resolvePublicModelAliasCandidates('muse-ember-1.1')).toEqual([
+        'meta/muse-ember-1.1:free',
+        'opencode/muse-ember-1.1-free',
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('selectBestModel 패밀리/역할 라우팅', () => {

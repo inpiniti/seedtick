@@ -7,6 +7,8 @@ import {
   benchmarkFromPayload,
   buildIntelligenceIndex,
   lookupIntelligence,
+  modelIdCore,
+  modelNameCore,
 } from './IntelligenceIndex.ts';
 
 interface ModelPerfMetric {
@@ -63,6 +65,125 @@ export function inferPublicModelAlias(modelId: string): string | null {
 
 export function isPublicModelAlias(modelId: string): boolean {
   return modelId.trim().toLowerCase() === 'deepseek-4.1';
+}
+
+function canonicalModelSlug(modelId: string): string | null {
+  const lastSegment = modelId.trim().split('/').at(-1)?.split(':')[0] ?? '';
+  const slug = lastSegment
+    .replace(/-free$/i, '')
+    .trim()
+    .toLowerCase();
+  return slug && /^[a-z0-9][a-z0-9._-]*$/.test(slug) ? slug : null;
+}
+
+function modelModalities(model: FreeModelMeta, kind: 'input' | 'output'): string[] {
+  const declared = kind === 'input' ? model.inputModalities : model.outputModalities;
+  const defaults = kind === 'input' ? ['text'] : ['text'];
+  return [...new Set((declared?.length ? declared : defaults).map((value) => value.toLowerCase()))];
+}
+
+function buildPublicAliasGroups(models: FreeModelMeta[]): Map<string, FreeModelMeta[]> {
+  const groups = new Map<string, FreeModelMeta[]>();
+  const curatedModels = new Set<string>();
+
+  for (const model of models) {
+    const alias = inferPublicModelAlias(model.id);
+    if (!alias) continue;
+    const group = groups.get(alias) ?? [];
+    group.push(model);
+    groups.set(alias, group);
+    curatedModels.add(model.id);
+  }
+
+  const byIdentity = new Map<string, FreeModelMeta[]>();
+  for (const model of models) {
+    if (curatedModels.has(model.id)) continue;
+    const idCore = modelIdCore(model.id);
+    const nameCore = modelNameCore(model.name);
+    if (!idCore || !nameCore) continue;
+    const outputs = modelModalities(model, 'output').sort().join(',');
+    const key = `${idCore}|${nameCore}|${outputs}`;
+    const group = byIdentity.get(key) ?? [];
+    group.push(model);
+    byIdentity.set(key, group);
+  }
+
+  const sourceIds = new Set(models.map((model) => model.id.toLowerCase()));
+  const aliasesByIdentity = new Map<string, string>();
+  for (const [identity, candidates] of byIdentity) {
+    if (candidates.length < 2) continue;
+    const alias = canonicalModelSlug(candidates[0]?.id ?? '');
+    if (!alias || groups.has(alias)) continue;
+
+    const first = candidates[0];
+    if (!first) continue;
+    const commonInputs = modelModalities(first, 'input').filter((modality) =>
+      candidates.every((candidate) => modelModalities(candidate, 'input').includes(modality))
+    );
+    if (commonInputs.length === 0) continue;
+
+    const conflictingAlias = aliasesByIdentity.get(alias);
+    if (conflictingAlias && conflictingAlias !== identity) {
+      groups.delete(alias);
+      aliasesByIdentity.set(alias, 'ambiguous');
+      continue;
+    }
+    if (aliasesByIdentity.get(alias) === 'ambiguous') continue;
+    if (
+      sourceIds.has(alias) &&
+      !candidates.some((candidate) => candidate.id.toLowerCase() === alias)
+    ) {
+      continue;
+    }
+
+    groups.set(alias, candidates);
+    aliasesByIdentity.set(alias, identity);
+  }
+  return groups;
+}
+
+function cleanPublicModelName(model: FreeModelMeta): string {
+  let name = model.name.trim();
+  if (model.providerName) {
+    const escaped = model.providerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    name = name.replace(new RegExp(`^${escaped}\\s*:\\s*`, 'i'), '');
+  }
+  return name
+    .replace(/\(\s*free\s*\)/gi, '')
+    .replace(/\s+\bfree\b/gi, '')
+    .trim();
+}
+
+function toPublicAliasModel(alias: string, candidates: FreeModelMeta[]): FreeModelMeta {
+  const candidate = candidates[0];
+  if (!candidate) throw new Error(`공개 별칭 후보가 없습니다: ${alias}`);
+  const inputModalities = modelModalities(candidate, 'input').filter((modality) =>
+    candidates.every((item) => modelModalities(item, 'input').includes(modality))
+  );
+  const cleanNames = candidates
+    .map(cleanPublicModelName)
+    .filter(Boolean)
+    .sort((a, b) => a.length - b.length);
+  const supports = (key: 'supportsTools' | 'supportsReasoning' | 'supportsStructuredOutput') =>
+    candidates.every((item) => item[key] === true)
+      ? true
+      : candidates.some((item) => item[key] === false)
+        ? false
+        : undefined;
+
+  return {
+    ...candidate,
+    id: alias,
+    name: cleanNames[0] ?? candidate.name,
+    providerName: 'Reportist Gateway',
+    description: '게이트웨이가 호환되는 제공사 모델 후보로 라우팅하는 공개 별칭',
+    modelFamily: inferModelFamily(alias, candidate.name),
+    inputModalities,
+    outputModalities: modelModalities(candidate, 'output'),
+    supportsTools: supports('supportsTools'),
+    supportsReasoning: supports('supportsReasoning'),
+    supportsStructuredOutput: supports('supportsStructuredOutput'),
+  };
 }
 
 function familyOf(model: FreeModelMeta): string {
@@ -2269,36 +2390,45 @@ export class ModelService {
       forceRefresh: options?.forceRefresh,
       includeAllOutputs: options?.includeAllOutputs === true,
     });
-    const aliasModels = new Map<string, FreeModelMeta>();
-
-    for (const model of models) {
-      const alias = inferPublicModelAlias(model.id);
-      if (!alias) continue;
-      if (!aliasModels.has(alias)) {
-        aliasModels.set(alias, {
-          ...model,
-          id: alias,
-          name: 'DeepSeek V4.1 Flash',
-          providerName: 'Reportist Gateway',
-          description: '게이트웨이 내부 제공사와 키 풀로 라우팅되는 DeepSeek V4.1 Flash 별칭',
-          modelFamily: 'deepseek',
-        });
-      }
+    const aliasGroups = buildPublicAliasGroups(models);
+    const aliasesBySourceId = new Map<string, string>();
+    for (const [alias, candidates] of aliasGroups) {
+      for (const candidate of candidates) aliasesBySourceId.set(candidate.id, alias);
     }
 
-    const publicModels = models.filter((model) => inferPublicModelAlias(model.id) === null);
-    return [...publicModels, ...aliasModels.values()];
+    const publicModels: FreeModelMeta[] = [];
+    const addedAliases = new Set<string>();
+    for (const model of models) {
+      const alias = aliasesBySourceId.get(model.id);
+      if (!alias) {
+        publicModels.push(model);
+        continue;
+      }
+      if (addedAliases.has(alias)) continue;
+      addedAliases.add(alias);
+      publicModels.push(toPublicAliasModel(alias, aliasGroups.get(alias) ?? [model]));
+    }
+    return publicModels;
   }
 
   /** 공개 별칭을 현재 카탈로그에 존재하는 내부 후보 ID 목록으로 해석한다. */
   async resolvePublicModelAliasCandidates(alias: string): Promise<string[]> {
     const normalized = alias.trim().toLowerCase();
-    if (!normalized) return [];
+    if (!normalized || normalized.includes('/')) return [];
     const models = await this.getFreeModels({ includeAllOutputs: true });
-    return models
-      .filter((model) => inferPublicModelAlias(model.id) === normalized)
-      .map((model) => model.id)
-      .filter((id, index, ids) => ids.indexOf(id) === index);
+    return (
+      buildPublicAliasGroups(models)
+        .get(normalized)
+        ?.map((model) => model.id)
+        .filter((id, index, ids) => ids.indexOf(id) === index) ?? []
+    );
+  }
+
+  async resolvePublicModelAlias(modelId: string): Promise<string | null> {
+    const normalized = modelId.trim().toLowerCase();
+    if (!normalized || normalized.includes('/')) return null;
+    const models = await this.getFreeModels({ includeAllOutputs: true });
+    return buildPublicAliasGroups(models).has(normalized) ? normalized : null;
   }
 
   async getCatalogStatus(
@@ -2393,14 +2523,11 @@ export class ModelService {
   async findModelById(modelId: string): Promise<FreeModelMeta | null> {
     const id = modelId.trim();
     if (!id) return null;
-    if (isPublicModelAlias(id)) {
-      const publicAlias = 'deepseek-4.1';
-      const candidates = await this.resolvePublicModelAliasCandidates(publicAlias);
-      if (candidates.length === 0) return null;
-      const publicModels = await this.getPublicFreeModels();
-      return publicModels.find((model) => model.id === publicAlias) ?? null;
-    }
     const all = await this.getFreeModels({ includeAllOutputs: true });
+    const aliasGroup = id.includes('/')
+      ? undefined
+      : buildPublicAliasGroups(all).get(id.toLowerCase());
+    if (aliasGroup) return toPublicAliasModel(id.toLowerCase(), aliasGroup);
     return all.find((model) => model.id === id) ?? null;
   }
 

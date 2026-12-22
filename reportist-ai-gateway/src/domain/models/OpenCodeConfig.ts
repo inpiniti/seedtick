@@ -104,7 +104,10 @@ export function buildOpenCodeConfig(
   const opencodeSelectableIds: string[] = [];
 
   for (const model of chatModels) {
-    if (model.id.startsWith(OPENCODE_PREFIX)) {
+    if (model.providerName === 'Reportist Gateway') {
+      opencodeEntries[model.id] = toModelConfig(model, model.id);
+      opencodeSelectableIds.push(`${OPENCODE_PREFIX}${model.id}`);
+    } else if (model.id.startsWith(OPENCODE_PREFIX)) {
       const modelKey = model.id.slice(OPENCODE_PREFIX.length);
       opencodeEntries[modelKey] = toModelConfig(model, model.id);
       opencodeSelectableIds.push(`${OPENCODE_PREFIX}${modelKey}`);

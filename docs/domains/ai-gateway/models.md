@@ -14,6 +14,15 @@ HTTP-Referer: https://reportist.kr
 X-Title: Reportist
 ```
 
+## 공개 모델 목록의 중복 별칭
+
+`GET /v1/models`, `GET /v1/models/status`, OpenCode/VS Code 설정은 제공자별 원본 ID를 그대로 나열하지 않고, 정규화된 모델 ID 코어와 표시명·출력 모달리티가 일치하며 공통 입력 모달리티가 있는 후보만 공개 별칭으로 합칩니다. 별칭 요청은 해당 내부 모델 ID 후보들로 확장되어 기존 키 로테이션과 쿨다운/폴백 정책을 따릅니다.
+
+- 예: `meta/muse-ember-1.1:free`, `opencode/muse-ember-1.1-free` → `muse-ember-1.1`
+- 호환성 유지: DeepSeek V4.1 Flash 변형은 `deepseek-4.1`로 노출
+- 버전, 크기, 출력 모달리티가 다르거나 정체성이 모호한 모델은 합치지 않음
+- `/v1/models/key-matrix` 및 `/gateway/models`는 운영 진단을 위해 제공자별 원본 ID 유지
+
 ---
 
 ## FIFO 순환 큐 (Circular Queue) 기반 키 로테이션

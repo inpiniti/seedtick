@@ -61,6 +61,21 @@ FIXTURE_MODELS.push(
     reasoning: {},
   }))
 );
+FIXTURE_MODELS.push({
+  id: 'meta/muse-ember-1.1:free',
+  name: 'Muse Ember 1.1 (Free)',
+  created: 1792627200,
+  context_length: 1_048_576,
+  description: 'Muse Ember 1.1 fixture',
+  architecture: {
+    modality: 'text+image->text',
+    input_modalities: ['text', 'image'],
+    output_modalities: ['text'],
+  },
+  supported_parameters: ['temperature', 'tools'],
+  benchmarks: {},
+  reasoning: {},
+});
 
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 
@@ -424,10 +439,17 @@ describe('ModelService & Models Route', () => {
     );
 
     expect(response.status).toBe(200);
-    const json = (await response.json()) as { object: string; data: unknown[]; total: number };
+    const json = (await response.json()) as {
+      object: string;
+      data: Array<{ id: string }>;
+      total: number;
+    };
     expect(json.object).toBe('list');
     expect(json.total).toBeGreaterThanOrEqual(15);
     expect(Array.isArray(json.data)).toBe(true);
+    expect(json.data.some((model) => model.id === 'muse-ember-1.1')).toBe(true);
+    expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
+    expect(json.data.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
   });
 
   it('ModelService.selectBestModel() should prefer non-training policy model', async () => {
@@ -499,7 +521,7 @@ describe('ModelService & Models Route', () => {
     expect(json.trainingPolicy.nonTraining).toBeGreaterThan(0);
   });
 
-  it('GET /v1/models/status groups DeepSeek provider variants under its public alias', async () => {
+  it('GET /v1/models/status groups duplicate provider models under public aliases', async () => {
     const response = await app.handle(
       new Request('http://localhost/v1/models/status?refresh=1', {
         method: 'GET',
@@ -508,13 +530,18 @@ describe('ModelService & Models Route', () => {
 
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
-      data: Array<{ id: string; providerName: string }>;
+      data: Array<{ id: string; name: string; providerName: string }>;
       providers: Record<string, number>;
     };
     const deepseekModels = json.data.filter((model) => model.id.toLowerCase().includes('deepseek'));
     expect(deepseekModels.map((model) => model.id)).toEqual(['deepseek-4.1']);
     expect(deepseekModels[0]?.providerName).toBe('Reportist Gateway');
     expect(json.providers.reportist).toBe(1);
+    const ember = json.data.find((model) => model.id === 'muse-ember-1.1');
+    expect(ember?.name).toBe('Muse Ember 1.1');
+    expect(ember?.providerName).toBe('Reportist Gateway');
+    expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
+    expect(json.data.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
   });
 
   it('GET /v1/models/status?scope=all should include non-text output modalities', async () => {
@@ -728,11 +755,11 @@ describe('ModelService & Models Route', () => {
       expect(json.providers.opencode.package).toBe('@opencode/ai/providers/openai-compatible');
       expect(json.providers.opencode.settings.baseURL).toBe('http://gateway.test/v1');
       expect(json.providers.opencode.settings.apiKey).toBe('{env:GATEWAY_SECRET}');
-      // 기본 모델은 최신 출시 시드(muse-ember-1.1-free, 2026-12-08)가 된다.
-      expect(json.model).toBe('opencode/muse-ember-1.1-free');
+      // 중복 통합된 모델은 공급자 없는 공개 별칭으로 OpenCode에 추가된다.
+      expect(json.model).toBe('opencode/muse-ember-1.1');
 
-      const muse = json.providers.opencode.models['muse-ember-1.1-free'];
-      expect(muse?.modelID).toBe('opencode/muse-ember-1.1-free');
+      const muse = json.providers.opencode.models['muse-ember-1.1'];
+      expect(muse?.modelID).toBe('muse-ember-1.1');
 
       const hy4 = json.providers.opencode.models['hy4-flash-free'];
       expect(hy4?.modelID).toBe('opencode/hy4-flash-free');

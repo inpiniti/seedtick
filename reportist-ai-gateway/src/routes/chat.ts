@@ -1,11 +1,7 @@
 // chat.ts - POST /v1/chat/completions
 
 import { Elysia, t } from 'elysia';
-import {
-  type RoutingRole,
-  inferModelFamily,
-  isPublicModelAlias,
-} from '../domain/models/ModelService.ts';
+import { type RoutingRole, inferModelFamily } from '../domain/models/ModelService.ts';
 import { modelService } from '../domain/models/ModelService.ts';
 import { parseOutputLanguage } from '../domain/proxy/OutputLanguageGuard.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
@@ -71,8 +67,9 @@ export const chatRoute = new Elysia().post(
           set.status = 503;
           return streamResult as unknown as Response;
         }
-        const publicAlias =
-          chatReq.model?.trim() && isPublicModelAlias(chatReq.model.trim()) ? 'deepseek-4.1' : null;
+        const publicAlias = chatReq.model?.trim()
+          ? await modelService.resolvePublicModelAlias(chatReq.model.trim())
+          : null;
         const streamHeaders: Record<string, string> = {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -150,8 +147,9 @@ export const chatRoute = new Elysia().post(
       set.status = 503;
     } else {
       await applyGatewayMetaHeaders(result.model);
-      const publicAlias =
-        chatReq.model?.trim() && isPublicModelAlias(chatReq.model.trim()) ? 'deepseek-4.1' : null;
+      const publicAlias = chatReq.model?.trim()
+        ? await modelService.resolvePublicModelAlias(chatReq.model.trim())
+        : null;
       if (publicAlias) {
         set.headers['x-gateway-public-model'] = publicAlias;
         result.model = publicAlias;
