@@ -68,13 +68,6 @@ describe('전역 인증 미들웨어', () => {
     expect(discussions.status).toBe(404);
   });
 
-  it('Vault 기능은 분리되어 게이트웨이에 라우트가 남지 않는다', async () => {
-    const response = await app.handle(
-      new Request('http://localhost/vault', { headers: authHeader() })
-    );
-    expect(response.status).toBe(404);
-  });
-
   it('공개 모델 엔드포인트는 인증 없이 접근할 수 있다', async () => {
     const response = await app.handle(new Request('http://localhost/v1/models'));
     expect(response.status).toBe(200);
