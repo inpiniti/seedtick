@@ -424,6 +424,26 @@ export default function App() {
             {keywordData.cached ? ' · 오늘 캐시' : ''}
           </span>
         ) : null}
+        <nav className="top-links" aria-label="바로가기">
+          <a
+            className="btn oghost top-link"
+            href="https://partners.coupang.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            쿠팡 파트너스
+            <ExternalLink size={13} aria-hidden="true" />
+          </a>
+          <a
+            className="btn oghost top-link"
+            href="https://brandconnect.naver.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            쇼핑커넥트
+            <ExternalLink size={13} aria-hidden="true" />
+          </a>
+        </nav>
         <button
           type="button"
           className="btn blue top-cta"

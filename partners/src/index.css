@@ -175,6 +175,31 @@ input:focus-visible {
   background: var(--blue-hover);
 }
 
+.btn.oghost {
+  background: transparent;
+  color: var(--muted);
+  border-color: transparent;
+  text-decoration: none;
+}
+
+.btn.oghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.top-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.top-link {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
 .spin {
   animation: spin 1s linear infinite;
   flex-shrink: 0;

@@ -85,6 +85,13 @@ describe('파트너스 키워드 인사이트 UI', () => {
 
     render(<App />);
 
+    expect(screen.getByRole('link', { name: /쿠팡 파트너스/ }).getAttribute('href')).toBe(
+      'https://partners.coupang.com/'
+    );
+    expect(screen.getByRole('link', { name: /쇼핑커넥트/ }).getAttribute('href')).toBe(
+      'https://brandconnect.naver.com/'
+    );
+
     fireEvent.click(screen.getByRole('button', { name: /인기 키워드 조회하기/ }));
 
     expect(await screen.findByText('텀블러')).toBeTruthy();
