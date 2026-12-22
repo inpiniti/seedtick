@@ -237,53 +237,51 @@ export default function App() {
 
   return (
     <div className="page">
-      <header className="hero">
-        <p className="hero-eyebrow">
-          <TrendingUp size={16} aria-hidden="true" />
-          네이버 쇼핑인사이트 × 쿠팡 파트너스
-        </p>
-        <h1 className="hero-title">파트너스 키워드 인사이트</h1>
-        <p className="hero-subtitle">
-          인기 키워드 200개를 한 번에 조회하고, 키워드를 누르면 연관 쿠팡 상품을 바로 살펴봐요.
-        </p>
+      <header className="top">
+        <h1 className="top-title">
+          <TrendingUp size={16} aria-hidden="true" className="top-title-icon" />
+          파트너스 키워드 인사이트
+        </h1>
+        <span className="top-subtitle">네이버 쇼핑인사이트 × 쿠팡 파트너스</span>
+        <span className="top-spacer" />
+        {keywordState === 'loading' ? (
+          <span className="top-meta" role="status">
+            카테고리별로 키워드를 비교하고 있어요
+          </span>
+        ) : null}
+        {keywordData && keywordState !== 'loading' ? (
+          <span className="top-meta">
+            {keywordData.source} · {keywordData.startDate} ~ {keywordData.endDate} ·{' '}
+            {formatGeneratedAt(keywordData.generatedAt)} 조회 · 총 {keywordData.count}개
+          </span>
+        ) : null}
         <button
           type="button"
-          className="primary-button hero-cta"
+          className="btn blue top-cta"
           onClick={() => void loadKeywords()}
           disabled={keywordState === 'loading'}
         >
           {keywordState === 'loading' ? (
             <>
-              <LoaderCircle className="spin" size={20} aria-hidden="true" />
+              <LoaderCircle className="spin" size={16} aria-hidden="true" />
               키워드를 조회하고 있어요
             </>
           ) : keywordState === 'success' ? (
             <>
-              <RefreshCw size={20} aria-hidden="true" />
+              <RefreshCw size={16} aria-hidden="true" />
               다시 조회하기
             </>
           ) : (
             <>
-              <Search size={20} aria-hidden="true" />
+              <Search size={16} aria-hidden="true" />
               인기 키워드 200개 조회하기
             </>
           )}
         </button>
-        {keywordState === 'loading' ? (
-          <p className="hero-progress" role="status">
-            카테고리별로 키워드를 비교하고 있어요. 잠시만 기다려 주세요.
-          </p>
-        ) : null}
-        {keywordData && keywordState !== 'loading' ? (
-          <p className="hero-meta">
-            {keywordData.source} · {keywordData.startDate} ~ {keywordData.endDate} ·{' '}
-            {formatGeneratedAt(keywordData.generatedAt)} 조회 · 총 {keywordData.count}개
-          </p>
-        ) : null}
       </header>
 
       <main className="layout">
-        <section className="panel keyword-panel" aria-labelledby="keyword-heading">
+        <aside className="keyword-panel" aria-labelledby="keyword-heading">
           <div className="panel-header">
             <h2 id="keyword-heading" className="panel-title">
               <Flame size={20} aria-hidden="true" className="panel-title-icon" />
@@ -426,9 +424,9 @@ export default function App() {
               )}
             </>
           ) : null}
-        </section>
+        </aside>
 
-        <section className="panel product-panel" aria-labelledby="product-heading">
+        <section className="product-panel" aria-labelledby="product-heading">
           <div className="panel-header">
             <h2 id="product-heading" className="panel-title">
               <ShoppingBag size={20} aria-hidden="true" className="panel-title-icon" />
