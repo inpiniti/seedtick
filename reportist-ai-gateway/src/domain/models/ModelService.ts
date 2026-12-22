@@ -2267,7 +2267,7 @@ export class ModelService {
   async getPublicFreeModels(options?: GetModelsOptions): Promise<FreeModelMeta[]> {
     const models = await this.getFreeModels({
       forceRefresh: options?.forceRefresh,
-      includeAllOutputs: true,
+      includeAllOutputs: options?.includeAllOutputs === true,
     });
     const aliasModels = new Map<string, FreeModelMeta>();
 
@@ -2312,12 +2312,36 @@ export class ModelService {
     data: FreeModelMeta[];
   }> {
     const models = await this.getFreeModels({ forceRefresh, includeAllOutputs });
+    return this.buildCatalogStatus(models);
+  }
+
+  async getPublicCatalogStatus(
+    forceRefresh = false,
+    includeAllOutputs = false
+  ): Promise<{
+    total: number;
+    providers: Record<string, number>;
+    outputModalities: Record<string, number>;
+    trainingPolicy: { nonTraining: number; unknown: number; training: number };
+    data: FreeModelMeta[];
+  }> {
+    const models = await this.getPublicFreeModels({ forceRefresh, includeAllOutputs });
+    return this.buildCatalogStatus(models);
+  }
+
+  private buildCatalogStatus(models: FreeModelMeta[]): {
+    total: number;
+    providers: Record<string, number>;
+    outputModalities: Record<string, number>;
+    trainingPolicy: { nonTraining: number; unknown: number; training: number };
+    data: FreeModelMeta[];
+  } {
     const providers: Record<string, number> = {};
     const outputModalities: Record<string, number> = {};
     const trainingPolicy = { nonTraining: 0, unknown: 0, training: 0 };
 
     for (const model of models) {
-      const provider = this.getProviderTag(model.id);
+      const provider = isPublicModelAlias(model.id) ? 'reportist' : this.getProviderTag(model.id);
       providers[provider] = (providers[provider] ?? 0) + 1;
 
       const outs = model.outputModalities?.length ? model.outputModalities : ['text'];

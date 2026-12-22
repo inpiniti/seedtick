@@ -40,6 +40,27 @@ FIXTURE_MODELS.push({
   benchmarks: {},
   reasoning: {},
 });
+FIXTURE_MODELS.push(
+  ...[
+    'deepseek/deepseek-v4.1-flash-1214:free',
+    'opencode/deepseek-v4.1-flash-free',
+    'deepseek/deepseek-v4.1-flash:free',
+  ].map((id) => ({
+    id,
+    name: id,
+    created: 1792627200,
+    context_length: 131072,
+    description: 'DeepSeek V4.1 Flash fixture',
+    architecture: {
+      modality: 'text->text',
+      input_modalities: ['text'],
+      output_modalities: ['text'],
+    },
+    supported_parameters: ['temperature', 'tools'],
+    benchmarks: {},
+    reasoning: {},
+  }))
+);
 
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
 
@@ -476,6 +497,24 @@ describe('ModelService & Models Route', () => {
     };
     expect(json.total).toBeGreaterThan(0);
     expect(json.trainingPolicy.nonTraining).toBeGreaterThan(0);
+  });
+
+  it('GET /v1/models/status groups DeepSeek provider variants under its public alias', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/v1/models/status?refresh=1', {
+        method: 'GET',
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      data: Array<{ id: string; providerName: string }>;
+      providers: Record<string, number>;
+    };
+    const deepseekModels = json.data.filter((model) => model.id.toLowerCase().includes('deepseek'));
+    expect(deepseekModels.map((model) => model.id)).toEqual(['deepseek-4.1']);
+    expect(deepseekModels[0]?.providerName).toBe('Reportist Gateway');
+    expect(json.providers.reportist).toBe(1);
   });
 
   it('GET /v1/models/status?scope=all should include non-text output modalities', async () => {

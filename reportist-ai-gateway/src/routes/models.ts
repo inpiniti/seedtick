@@ -203,7 +203,7 @@ export const modelsRoute = new Elysia()
   )
   .get('/v1/models/status', async ({ query }) => {
     const forceRefresh = isTrue(query.refresh);
-    return modelService.getCatalogStatus(forceRefresh, includeAllOutputs(query.scope));
+    return modelService.getPublicCatalogStatus(forceRefresh, includeAllOutputs(query.scope));
   })
   .get('/v1/models/key-matrix', async ({ query }) => {
     const forceRefresh = isTrue(query.refresh);
