@@ -9,6 +9,8 @@ AI Gateway와 독립적으로 배포하는 개인 계정·프로젝트·비밀�
 3. 이미 암호화된 계정 데이터를 계속 사용한다면 기존 `VAULT_ENCRYPTION_KEY`를 그대로 설정하세요. 기존 `GATEWAY_SECRET`은 Vault 인증에 사용되지 않습니다.
 4. Vercel 프로젝트의 Root Directory를 `reportist-vault`로 지정하고 배포한 뒤 `/vault`를 엽니다.
 
+`SUPABASE_SERVICE_ROLE_KEY`에는 legacy `service_role` JWT 또는 새 `sb_secret_...` 키를 사용할 수 있습니다. 새 secret key는 JWT가 아니므로 Supabase 요청에 `apikey` 헤더로만 전송합니다.
+
 `VAULT_ACCESS_SECRET`은 Gateway 시크릿과 다른 긴 임의 문자열이어야 합니다. `VAULT_ENCRYPTION_KEY`는 Base64로 인코딩한 32바이트 키이며, 분실·변경하면 기존 암호문을 복구할 수 없습니다. 둘 다 서버 환경변수와 안전한 비밀 저장소에서만 관리하세요.
 
 ## 로컬 개발 및 검증

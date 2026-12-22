@@ -418,6 +418,48 @@ describe('Vault UI route', () => {
     expect(badService.status).toBe(400);
   });
 
+  test('새 Supabase secret key는 apikey 헤더로 보내고 legacy service_role만 bearer로 보낸다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    const requestHeaders: Headers[] = [];
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/rest/v1/vault_accounts')) {
+        requestHeaders.push(new Headers(init?.headers));
+        const body = JSON.parse(String(init?.body)) as { service: string; alias: string };
+        return new Response(
+          JSON.stringify([
+            {
+              id: `acc-${requestHeaders.length}`,
+              service: body.service,
+              alias: body.alias,
+              login_id: null,
+              login_url: null,
+              note: null,
+            },
+          ]),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const saveAccount = () =>
+      req('/vault/accounts', {
+        method: 'POST',
+        headers: { ...authHeader(), 'content-type': 'application/json' },
+        body: JSON.stringify({ service: 'supabase', alias: '메인' }),
+      });
+
+    env.supabaseServiceKey = 'sb_secret_test-key';
+    expect((await saveAccount()).status).toBe(200);
+    env.supabaseServiceKey = 'eyJlegacy-service-role';
+    expect((await saveAccount()).status).toBe(200);
+
+    expect(requestHeaders[0]?.get('apikey')).toBe('sb_secret_test-key');
+    expect(requestHeaders[0]?.has('authorization')).toBe(false);
+    expect(requestHeaders[1]?.get('apikey')).toBe('eyJlegacy-service-role');
+    expect(requestHeaders[1]?.get('authorization')).toBe('Bearer eyJlegacy-service-role');
+  });
+
   test('POST /vault/accounts 는 Supabase 미설정 시 503과 안내를 반환한다', async () => {
     const res = await req('/vault/accounts', {
       method: 'POST',

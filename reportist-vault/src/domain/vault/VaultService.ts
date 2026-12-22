@@ -147,10 +147,12 @@ function vaultConfigurationHint(): string {
 function sbHeaders(prefer?: string): Record<string, string> {
   const headers: Record<string, string> = {
     apikey: env.supabaseServiceKey,
-    Authorization: `Bearer ${env.supabaseServiceKey}`,
     'Content-Type': 'application/json',
     Accept: 'application/json',
   };
+  if (!env.supabaseServiceKey.startsWith('sb_secret_')) {
+    headers.Authorization = `Bearer ${env.supabaseServiceKey}`;
+  }
   if (prefer) headers.Prefer = prefer;
   return headers;
 }
