@@ -56,3 +56,8 @@ create index if not exists vault_projects_account_idx
 alter table public.vault_accounts enable row level security;
 alter table public.vault_secrets enable row level security;
 alter table public.vault_projects enable row level security;
+
+grant usage on schema public to service_role;
+grant select, insert, update, delete
+  on table public.vault_accounts, public.vault_secrets, public.vault_projects
+  to service_role;
