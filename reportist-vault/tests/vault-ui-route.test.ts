@@ -163,6 +163,9 @@ describe('Vault UI route', () => {
     expect(html).toContain('Railway');
     expect(html).toContain('계정 별칭');
     expect(html).toContain('비밀값 추가하기');
+    expect(html).toContain('id="btnGenerateSecret"');
+    expect(html).toContain('window.crypto.getRandomValues(bytes)');
+    expect(html).toContain('function generateSecret()');
     expect(html).toContain('프로젝트 추가하기');
     expect(html).toContain('function addAccount(serviceId)');
     expect(html).toContain('function copySecret(secret, btn)');

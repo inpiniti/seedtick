@@ -193,6 +193,7 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .field label{display:block;font-size:12px;font-weight:600;color:var(--faint);margin-bottom:5px}
 .form-row{display:flex;gap:8px;align-items:center}
 .form-row .input{flex:1;min-width:0}
+.secret-generate-btn{height:36px}
 .form-col{display:flex;flex-direction:column;gap:8px}
 .row-item{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel2);margin-bottom:8px;min-width:0}
 .row-item .grow{flex:1;min-width:0}
@@ -229,6 +230,7 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
   .detail{padding:14px 12px 22px}
   .mobile-head{padding:12px 12px 0}
   .input{font-size:14px;height:40px;padding:0 14px}
+  .secret-generate-btn{height:44px}
   .edit-box .input{font-size:14px}
   .icon-responsive .btn-label{display:none}
   .icon-responsive{padding:0 10px;min-width:36px}
@@ -539,7 +541,8 @@ function renderDetail() {
   html += '<div class="form-col" style="margin-top:10px">';
   html += '<select id="newSecretKind" class="input" aria-label="종류">' + kindOptions('api_key') + '</select>';
   html += '<input id="newSecretLabel" class="input" placeholder="라벨 (예: 로그인 비밀번호, anon 키)" aria-label="라벨" />';
-  html += '<input id="newSecretValue" class="input" type="password" placeholder="비밀번호·키·토큰을 붙여넣어 주세요" aria-label="비밀값" autocomplete="off" />';
+  html += '<div class="form-row"><input id="newSecretValue" class="input" type="password" placeholder="비밀번호·키·토큰을 붙여넣어 주세요" aria-label="비밀값" autocomplete="off" />';
+  html += '<button type="button" class="btn secondary secret-generate-btn" id="btnGenerateSecret" title="안전한 임의 값 생성" aria-label="안전한 임의 값 생성">임의 생성</button></div>';
   html += '<div><button type="button" class="btn secondary small icon-responsive" id="btnAddSecret">' + PLUS_ICON + '<span class="btn-label">비밀값 추가하기</span></button></div>';
   html += '</div></div>';
   html += '<div class="card"><h2>관리 프로젝트</h2><div class="desc">이 계정에서 관리하는 프로젝트예요. 어떤 계정에 어떤 프로젝트가 있는지 한눈에 볼 수 있어요.</div>';
@@ -577,6 +580,8 @@ function renderDetail() {
   if (delAccBtn) delAccBtn.addEventListener('click', function () { deleteAccount(acc.id); });
   var addSecretBtn = el('btnAddSecret');
   if (addSecretBtn) addSecretBtn.addEventListener('click', addSecret);
+  var generateSecretBtn = el('btnGenerateSecret');
+  if (generateSecretBtn) generateSecretBtn.addEventListener('click', generateSecret);
   var addProjectBtn = el('btnAddProject');
   if (addProjectBtn) addProjectBtn.addEventListener('click', addProject);
   host.querySelectorAll('[data-copy-secret]').forEach(function (btn) {
@@ -715,6 +720,18 @@ function addSecret() {
   }).catch(function (err) {
     toast(err.message || '추가에 실패했어요.', true);
   });
+}
+function generateSecret() {
+  if (!window.crypto || !window.crypto.getRandomValues) {
+    toast('이 환경에서는 안전한 임의 값을 만들 수 없어요.', true);
+    return;
+  }
+  var bytes = new Uint8Array(32);
+  window.crypto.getRandomValues(bytes);
+  el('newSecretValue').value = Array.from(bytes, function (byte) {
+    return byte.toString(16).padStart(2, '0');
+  }).join('');
+  el('newSecretValue').focus();
 }
 function saveSecretEdit(id) {
   var kindEl = document.querySelector('[data-edit-secret-kind="' + id + '"]');
