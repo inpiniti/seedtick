@@ -2,7 +2,11 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { app } from '../src/app.ts';
 import { env } from '../src/config/env.ts';
-import { inferModelFamily, modelService } from '../src/domain/models/ModelService.ts';
+import {
+  inferModelFamily,
+  inferPublicModelAlias,
+  modelService,
+} from '../src/domain/models/ModelService.ts';
 import type { FreeModelMeta } from '../src/domain/types.ts';
 
 function meta(partial: Partial<FreeModelMeta>): FreeModelMeta {
@@ -44,6 +48,54 @@ describe('inferModelFamily', () => {
     expect(inferModelFamily('moonshotai/kimi-k2:free')).toBe('kimi');
     expect(inferModelFamily('inclusionai/ling-3.0:free')).toBe('inclusionai');
     expect(inferModelFamily('test-tool-model')).toBe('unknown');
+  });
+});
+
+describe('공개 모델 별칭', () => {
+  test('DeepSeek V4.1 변형 ID를 하나의 공개 별칭으로 묶는다', () => {
+    expect(inferPublicModelAlias('deepseek-v4.1-flash')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('opencode/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('qwen/qwen3.8-flash:free')).toBeNull();
+  });
+
+  test('공개 목록은 내부 변형 대신 별칭만 노출한다', async () => {
+    const variants = [
+      meta({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', modelFamily: 'deepseek' }),
+      meta({
+        id: 'deepseek/deepseek-v4.1-flash:free',
+        name: 'DeepSeek V4.1 Flash Free',
+        modelFamily: 'deepseek',
+      }),
+      meta({
+        id: 'opencode/deepseek-v4.1-flash-free',
+        name: 'OpenCode DeepSeek V4.1 Flash',
+        modelFamily: 'deepseek',
+      }),
+      meta({ id: 'qwen/qwen3.8-flash:free', name: 'Qwen 3.8 Flash', modelFamily: 'qwen' }),
+    ];
+    const spy = spyOn(modelService, 'getFreeModels').mockResolvedValue(variants);
+
+    try {
+      const publicModels = await modelService.getPublicFreeModels();
+      expect(publicModels.map((model) => model.id)).toContain('deepseek-4.1');
+      expect(publicModels.map((model) => model.id)).not.toContain('deepseek-v4.1-flash');
+      expect(publicModels.map((model) => model.id)).not.toContain(
+        'deepseek/deepseek-v4.1-flash:free'
+      );
+      expect(publicModels.map((model) => model.id)).not.toContain(
+        'opencode/deepseek-v4.1-flash-free'
+      );
+      expect(publicModels.map((model) => model.id)).toContain('qwen/qwen3.8-flash:free');
+
+      expect(await modelService.resolvePublicModelAliasCandidates('deepseek-4.1')).toEqual([
+        'deepseek-v4.1-flash',
+        'deepseek/deepseek-v4.1-flash:free',
+        'opencode/deepseek-v4.1-flash-free',
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

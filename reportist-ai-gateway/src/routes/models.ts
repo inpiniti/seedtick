@@ -124,28 +124,31 @@ export const modelsRoute = new Elysia()
     '/v1/models',
     async ({ query }) => {
       const forceRefresh = isTrue(query.refresh);
-      const models = await modelService.getFreeModels({ forceRefresh });
+      const models = await modelService.getPublicFreeModels({ forceRefresh });
       // OpenAI 호환 클라이언트(VS Code Copilot 등)가 기대하는 최소 필드를 유지한다.
       const data = models.map((model) => ({
         ...model,
         object: 'model',
-        owned_by: modelService.isVaayaFreeModel(model.id)
-          ? 'vaaya'
-          : modelService.isSandbaseModel(model.id)
-            ? 'sandbase'
-            : modelService.isTokenharborModel(model.id)
-              ? 'tokenharbor'
-              : modelService.isMoonmathModel(model.id)
-                ? 'moonmath'
-                : modelService.isNagaModel(model.id)
-                  ? 'naga'
-                  : modelService.isXkiroModel(model.id)
-                    ? 'xkiro'
-                    : model.id.startsWith('opencode/')
-                      ? 'opencode'
-                      : model.id.startsWith('gemini-')
-                        ? 'google'
-                        : model.id.split('/')[0] || 'openrouter',
+        owned_by:
+          model.id === 'deepseek-4.1'
+            ? 'reportist'
+            : modelService.isVaayaFreeModel(model.id)
+              ? 'vaaya'
+              : modelService.isSandbaseModel(model.id)
+                ? 'sandbase'
+                : modelService.isTokenharborModel(model.id)
+                  ? 'tokenharbor'
+                  : modelService.isMoonmathModel(model.id)
+                    ? 'moonmath'
+                    : modelService.isNagaModel(model.id)
+                      ? 'naga'
+                      : modelService.isXkiroModel(model.id)
+                        ? 'xkiro'
+                        : model.id.startsWith('opencode/')
+                          ? 'opencode'
+                          : model.id.startsWith('gemini-')
+                            ? 'google'
+                            : model.id.split('/')[0] || 'openrouter',
       }));
       return {
         object: 'list',
@@ -166,7 +169,7 @@ export const modelsRoute = new Elysia()
     async ({ query, request }) => {
       const forceRefresh = isTrue(query.refresh);
       const baseUrlOverride = typeof query.baseUrl === 'string' ? query.baseUrl : undefined;
-      const models = await modelService.getFreeModels({ forceRefresh });
+      const models = await modelService.getPublicFreeModels({ forceRefresh });
       const baseURL = normalizeGatewayBaseUrl(baseUrlOverride, new URL(request.url).origin);
       return buildOpenCodeConfig(models, baseURL);
     },
@@ -185,7 +188,7 @@ export const modelsRoute = new Elysia()
       const forceRefresh = isTrue(query.refresh);
       const baseUrlOverride = typeof query.baseUrl === 'string' ? query.baseUrl : undefined;
       const apiKeyInput = typeof query.apiKeyInput === 'string' ? query.apiKeyInput : undefined;
-      const models = await modelService.getFreeModels({ forceRefresh });
+      const models = await modelService.getPublicFreeModels({ forceRefresh });
       const baseURL = normalizeGatewayBaseUrl(baseUrlOverride, new URL(request.url).origin);
       return buildVsCodeConfig(models, baseURL, apiKeyInput);
     },

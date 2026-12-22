@@ -84,6 +84,7 @@ bun run typecheck
 - `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 엔드포인트. `multipart/form-data`의 `file`을 받아 OpenRouter Transcriptions API로 전달합니다. `model`이 없으면 무료 전사 모델을 자동 선택하고, `response_format: "text"|"srt"|"vtt"`는 게이트웨이가 변환해 반환합니다. `gemini-transcribe-1`을 명시하면 Gemini 직통으로 전사합니다.
 - Gemini 직통 모델(`gemini-*`)은 명시 선택 전용입니다. 채팅에서는 이미지·오디오 입력(`input_audio`) 파트를 변환해 보내며, 음성 합성/전사 무료 티어 모델(`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-transcribe-1`)도 카탈로그에 포함됩니다.
 - 모델 카탈로그(`GET /v1/models`, `GET /v1/models/status?scope=all`)는 OpenRouter의 speech/transcription/image 출력 카탈로그도 함께 조회해 무료 전용 모델(TTS/STT/이미지)을 포함합니다. 관리 UI의 모델 테스트 목록도 같은 기준으로 텍스트 외 출력 모델을 보여주며, 음성 합성/전사 모델은 전용 API로 테스트합니다.
+- 공개 모델 별칭 `deepseek-4.1`은 내부 제공사별 DeepSeek V4.1 Flash 변형 ID를 하나로 묶어 `GET /v1/models`와 IDE 설정에 노출합니다. 채팅 요청이 별칭을 보내면 게이트웨이가 사용 가능한 내부 후보를 제공사 키 풀로 순서대로 시도하고, 429/일일 소진/서버 오류/가드레일 쿨다운은 기존 회로 차단 규칙으로 다음 후보로 넘깁니다.
 - `GET /health`: 헬스체크
 - `GET /v1/models/status`: 실시간 모델 정책/모달리티/성능 집계(JSON, `?scope=all`로 speech/audio/video 포함 전체 출력)
 - `GET /v1/models/key-matrix`: 키별 모델 사용 가능 여부 매트릭스(JSON, y/n)

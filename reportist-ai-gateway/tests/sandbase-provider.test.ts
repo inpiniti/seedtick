@@ -185,11 +185,10 @@ describe('SandBase 카탈로그 병합', () => {
     const json = (await response.json()) as {
       data: Array<{ id: string; object?: string; owned_by?: string }>;
     };
-    const sandbaseModel = json.data.find(
-      (model) => model.id === 'deepseek/deepseek-v4.1-flash:free'
-    );
-    expect(sandbaseModel?.object).toBe('model');
-    expect(sandbaseModel?.owned_by).toBe('sandbase');
+    const publicAlias = json.data.find((model) => model.id === 'deepseek-4.1');
+    expect(publicAlias?.object).toBe('model');
+    expect(publicAlias?.owned_by).toBe('reportist');
+    expect(json.data.some((model) => model.id === 'deepseek/deepseek-v4.1-flash:free')).toBe(false);
     expect(json.data.some((model) => model.id === 'anthropic/claude-opus-5.5')).toBe(false);
 
     // SandBase 전용 모델은 타 제공사 슬롯 404로 카탈로그에서 전역 제외되지 않는다.

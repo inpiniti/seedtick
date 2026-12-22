@@ -47,6 +47,24 @@ export function inferModelFamily(modelId: string, providerName?: string): string
   return prefix && prefix !== id ? prefix : 'unknown';
 }
 
+/**
+ * 내부 제공사별 변형 ID를 외부에 노출할 공용 모델 별칭으로 묶는다.
+ * 별칭은 카탈로그 표면만 숨기며, 실제 호출은 내부 후보 풀로 분산·페일오버한다.
+ */
+export function inferPublicModelAlias(modelId: string): string | null {
+  const id = modelId.trim().toLowerCase();
+  if (!id) return null;
+  if (id === 'deepseek-4.1') return 'deepseek-4.1';
+  if (id.includes('deepseek') && /(?:v?4[.-]1|4\.1)/.test(id) && id.includes('flash')) {
+    return 'deepseek-4.1';
+  }
+  return null;
+}
+
+export function isPublicModelAlias(modelId: string): boolean {
+  return modelId.trim().toLowerCase() === 'deepseek-4.1';
+}
+
 function familyOf(model: FreeModelMeta): string {
   return (model.modelFamily ?? inferModelFamily(model.id, model.providerName)).toLowerCase();
 }
@@ -2242,6 +2260,47 @@ export class ModelService {
     }
   }
 
+  /**
+   * 외부 공개용 카탈로그를 만든다. 내부 제공사별 DeepSeek 변형은 하나의
+   * deepseek-4.1 별칭으로 합치고, 실제 후보는 별도 풀로 유지한다.
+   */
+  async getPublicFreeModels(options?: GetModelsOptions): Promise<FreeModelMeta[]> {
+    const models = await this.getFreeModels({
+      forceRefresh: options?.forceRefresh,
+      includeAllOutputs: true,
+    });
+    const aliasModels = new Map<string, FreeModelMeta>();
+
+    for (const model of models) {
+      const alias = inferPublicModelAlias(model.id);
+      if (!alias) continue;
+      if (!aliasModels.has(alias)) {
+        aliasModels.set(alias, {
+          ...model,
+          id: alias,
+          name: 'DeepSeek V4.1 Flash',
+          providerName: 'Reportist Gateway',
+          description: '게이트웨이 내부 제공사와 키 풀로 라우팅되는 DeepSeek V4.1 Flash 별칭',
+          modelFamily: 'deepseek',
+        });
+      }
+    }
+
+    const publicModels = models.filter((model) => inferPublicModelAlias(model.id) === null);
+    return [...publicModels, ...aliasModels.values()];
+  }
+
+  /** 공개 별칭을 현재 카탈로그에 존재하는 내부 후보 ID 목록으로 해석한다. */
+  async resolvePublicModelAliasCandidates(alias: string): Promise<string[]> {
+    const normalized = alias.trim().toLowerCase();
+    if (!normalized) return [];
+    const models = await this.getFreeModels({ includeAllOutputs: true });
+    return models
+      .filter((model) => inferPublicModelAlias(model.id) === normalized)
+      .map((model) => model.id)
+      .filter((id, index, ids) => ids.indexOf(id) === index);
+  }
+
   async getCatalogStatus(
     forceRefresh = false,
     includeAllOutputs = false
@@ -2310,6 +2369,13 @@ export class ModelService {
   async findModelById(modelId: string): Promise<FreeModelMeta | null> {
     const id = modelId.trim();
     if (!id) return null;
+    if (isPublicModelAlias(id)) {
+      const publicAlias = 'deepseek-4.1';
+      const candidates = await this.resolvePublicModelAliasCandidates(publicAlias);
+      if (candidates.length === 0) return null;
+      const publicModels = await this.getPublicFreeModels();
+      return publicModels.find((model) => model.id === publicAlias) ?? null;
+    }
     const all = await this.getFreeModels({ includeAllOutputs: true });
     return all.find((model) => model.id === id) ?? null;
   }

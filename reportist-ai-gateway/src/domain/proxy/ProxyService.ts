@@ -8,6 +8,7 @@ import { KeyRotator } from '../key-rotator/KeyRotator.ts';
 import { QuotaManager } from '../key-rotator/QuotaManager.ts';
 import { type StoredKeyEntry, SupabaseKeyStore } from '../key-rotator/SupabaseKeyStore.ts';
 import {
+  isPublicModelAlias,
   modelService,
   speechLanguageOptionForModel,
   toMoonmathUpstreamModelId,
@@ -519,6 +520,17 @@ export class ProxyService {
   ): Promise<string[]> {
     const direct = requestedModel?.trim();
     if (direct) {
+      // 공개 별칭은 내부 제공사 변형 후보 풀로 확장해 페일오버한다.
+      // 각 후보는 기존 키 쿨다운·일일 소진·회로 차단 규칙을 그대로 따른다.
+      if (isPublicModelAlias(direct)) {
+        const aliasCandidates = await modelService.resolvePublicModelAliasCandidates(direct);
+        if (aliasCandidates.length > 0) return aliasCandidates;
+        console.warn(
+          `[Gateway] 공개 모델 별칭 ${direct}에 사용할 수 있는 내부 후보가 없어 대체 없이 종료합니다.`
+        );
+        return [];
+      }
+
       // 이미지 생성 모델을 채팅 엔드포인트에 보내면 텍스트 content가 비어 422로 오고,
       // ErrorClassifier가 이를 reasoning_exhausted로 오분류해 모든 키를 쿨다운시킨다.
       // 카탈로그에서 출력 모달리티를 확인해 여기서 걸러낸다.

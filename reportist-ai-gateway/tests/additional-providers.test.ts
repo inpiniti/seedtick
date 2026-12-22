@@ -382,14 +382,11 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
     const json = (await response.json()) as {
       data: Array<{ id: string; owned_by?: string }>;
     };
-    expect(json.data.find((m) => m.id === 'deepseek/deepseek-v4.1-flash:free')?.owned_by).toBe(
-      'tokenharbor'
-    );
-    expect(json.data.find((m) => m.id === 'deepseek-v4.1-flash')?.owned_by).toBe('moonmath');
+    expect(json.data.find((m) => m.id === 'deepseek-4.1')?.owned_by).toBe('reportist');
+    expect(json.data.some((m) => m.id === 'deepseek/deepseek-v4.1-flash:free')).toBe(false);
+    expect(json.data.some((m) => m.id === 'deepseek-v4.1-flash')).toBe(false);
+    expect(json.data.some((m) => m.id === 'deepseek/deepseek-v4.1-flash-free')).toBe(false);
     expect(json.data.find((m) => m.id === 'z-ai/glm-5.3:free')?.owned_by).toBe('naga');
-    expect(json.data.find((m) => m.id === 'deepseek/deepseek-v4.1-flash-free')?.owned_by).toBe(
-      'xkiro'
-    );
 
     // 출처가 기록된 모델은 타 제공사 슬롯 404로 전역 제외되지 않는다.
     modelService.markModelUnavailable('z-ai/glm-5.3:free');
