@@ -173,4 +173,62 @@ describe('GET /api/keywords', () => {
     expect(second.body.count).toBe(KEYWORD_COUNT);
     expect(naverCalls).toBe(callsAfterFirst);
   });
+
+  test('ignores a stale-shape cached payload, refetches once, and overwrites it', async () => {
+    let naverCalls = 0;
+    let storedPayload: unknown = {
+      count: 516,
+      source: '네이버 쇼핑인사이트',
+      generatedAt: '2026-12-22T01:00:00.000Z',
+      startDate: '2026-11-22',
+      endDate: '2026-12-21',
+      comparisonNote: '옛 형식 캐시',
+      categories: [{ id: 'living', name: '주방', items: [] }],
+    };
+    const providerFetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/partners_keyword_cache')) {
+        const method = init?.method ?? 'GET';
+        if (method === 'POST') {
+          storedPayload = (JSON.parse(String(init?.body)) as { payload: unknown }).payload;
+          return new Response(null, { status: 201 });
+        }
+        if (method === 'DELETE') return new Response(null, { status: 204 });
+        return Response.json(storedPayload ? [{ payload: storedPayload }] : []);
+      }
+
+      naverCalls += 1;
+      const request = JSON.parse(String(init?.body)) as {
+        keyword: Array<{ name: string; param: string[] }>;
+        startDate: string;
+      };
+      return Response.json({
+        results: request.keyword.map(({ name, param }, index) => ({
+          title: name,
+          keyword: param,
+          data: [{ period: request.startDate, ratio: index === 0 ? 100 : 50 }],
+        })),
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const server = startServer(providerFetch, {
+      NAVER_CLIENT_ID: 'test-client-id',
+      NAVER_CLIENT_SECRET: 'test-client-secret',
+      SUPABASE_URL: 'https://test.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+    });
+
+    const first = await getJson(new URL('/api/keywords', server.url));
+    const callsAfterFirst = naverCalls;
+
+    expect(first.status).toBe(200);
+    expect(first.body.cached).toBe(false);
+    expect(first.body.count).toBe(KEYWORD_COUNT);
+    expect(callsAfterFirst).toBeGreaterThan(0);
+    expect((storedPayload as { cacheVersion?: number }).cacheVersion).toBe(2);
+
+    const second = await getJson(new URL('/api/keywords', server.url));
+
+    expect(second.body.cached).toBe(true);
+    expect(naverCalls).toBe(callsAfterFirst);
+  });
 });

@@ -17,6 +17,7 @@ export type KeywordCategoryGroup = {
 };
 
 export type KeywordsResponse = {
+  cacheVersion?: number;
   count: number;
   source: string;
   generatedAt: string;

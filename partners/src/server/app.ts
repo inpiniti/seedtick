@@ -220,6 +220,7 @@ function parseCoupangProducts(payload: unknown): CoupangProduct[] {
 }
 
 type KeywordsResponseBody = {
+  cacheVersion: number;
   count: number;
   source: string;
   generatedAt: string;
@@ -237,7 +238,9 @@ type KeywordsResponseBody = {
 
 // 키워드 결과는 하루 한 번만 네이버에서 가져와 Supabase에 날짜별로 캐시해요.
 // service_role 키는 서버에서만 쓰고, 지난 날짜 행은 저장할 때 지워 누적하지 않아요.
+// 응답 형식이 바뀔 때마다 CACHE_VERSION을 올려 옛 캐시를 자동으로 버려요.
 const CACHE_TABLE = 'partners_keyword_cache';
+const CACHE_VERSION = 2;
 
 function cacheDateString(nowDate: Date): string {
   return new Date(nowDate.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -277,7 +280,16 @@ async function fetchCachedKeywords(
   if (!Array.isArray(rows) || !isRecord(rows[0]) || !isRecord(rows[0].payload)) return null;
 
   const payload = rows[0].payload;
+  if (payload.cacheVersion !== CACHE_VERSION) return null;
   if (typeof payload.count !== 'number' || !Array.isArray(payload.categories)) return null;
+  const hasTreeShape = payload.categories.every(
+    (category) =>
+      isRecord(category) &&
+      typeof category.parentName === 'string' &&
+      category.parentName.length > 0 &&
+      Array.isArray(category.items)
+  );
+  if (!hasTreeShape) return null;
   return payload as unknown as KeywordsResponseBody;
 }
 
@@ -390,6 +402,7 @@ export function createApiHandler({
         }));
 
         const responseBody: KeywordsResponseBody = {
+          cacheVersion: CACHE_VERSION,
           count: KEYWORD_COUNT,
           source: '네이버 쇼핑인사이트',
           generatedAt: now().toISOString(),
