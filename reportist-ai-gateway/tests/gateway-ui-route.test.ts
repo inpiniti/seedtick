@@ -85,6 +85,14 @@ describe('Gateway UI route', () => {
     expect(selectFn).toContain('if (endpointChanged) resetApiResponse();');
     expect(html).toContain('function resetApiResponse()');
     expect(html).toContain("el('apiResponse').textContent = '응답이 여기에 표시돼요.';");
+    // 응답은 JSON뿐 아니라 표로도 볼 수 있어요. data/models 배열이면 표가 기본값이에요.
+    expect(html).toContain('id="apiRespViewToggle"');
+    expect(html).toContain('표로 보기');
+    expect(html).toContain('JSON으로 보기');
+    expect(html).toContain('id="apiRespTableWrap"');
+    expect(html).toContain('function renderApiResponseTable(');
+    expect(html).toContain('function apiRespRows(');
+    expect(html).toContain("setApiRespView(state.apiRespView === 'table' ? 'json' : 'table')");
     const sendFn = html.slice(
       html.indexOf('function sendApiRequest()'),
       html.indexOf('function setTab(')

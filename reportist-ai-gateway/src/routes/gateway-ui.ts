@@ -1150,6 +1150,12 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .api-actions{display:flex;align-items:center;gap:8px}
 .api-resp{flex:1;min-height:180px;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:var(--code-font,monospace);font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--text)}
 .api-resp-meta{font-size:12px;font-weight:600}
+.api-resp-table{flex:1;min-height:180px;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:9px;color:var(--text)}
+.api-resp-table .api-tbl-meta{padding:10px 14px;font-size:12px;font-weight:650;color:var(--muted);border-bottom:1px solid var(--border)}
+.api-resp-table table{width:100%;border-collapse:collapse;font-size:12.5px}
+.api-resp-table th{text-align:left;font-weight:650;color:var(--muted);background:var(--panel);border-bottom:1px solid var(--border);padding:8px 12px;white-space:nowrap;position:sticky;top:0;z-index:1}
+.api-resp-table td{padding:8px 12px;border-bottom:1px solid var(--border);vertical-align:top;word-break:break-word;max-width:340px}
+.api-resp-table tbody tr:hover{background:var(--hover)}
 @media(max-width:900px){.api-layout{flex-direction:column}.api-list{width:100%;max-height:30vh;border-right:none;border-bottom:1px solid var(--border)}}
 .filters{flex-shrink:0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:14px 20px;border-bottom:1px solid var(--border);background:var(--panel)}
 .filters select.input{width:auto}
@@ -1403,9 +1409,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span>응답</span>
           <span class="api-resp-meta" id="apiRespMeta"></span>
           <span style="flex:1"></span>
+          <button id="apiRespViewToggle" class="btn oghost" type="button" style="display:none" aria-pressed="false" aria-label="응답을 표로 보기" title="응답을 표로 보기">표로 보기</button>
           <button id="apiRespCopy" class="btn oghost icon-responsive" type="button" style="display:none" aria-label="응답 복사" title="응답 복사"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="btn-label">응답 복사</span></button>
         </div>
         <pre id="apiResponse" class="api-resp">응답이 여기에 표시돼요.</pre>
+        <div id="apiRespTableWrap" class="api-resp-table" style="display:none"></div>
       </main>
     </div>
   </section>
@@ -3013,6 +3021,126 @@ function onApiBodyInput() {
   apiVoiceTimer = setTimeout(function () { loadApiVoices(false); }, 600);
 }
 
+/* 응답 표 보기: data/models 같은 배열이 든 JSON은 행·열이 있는 표로도 보여줘요. */
+function apiRespRows(parsed) {
+  function objectRows(value) {
+    if (!Array.isArray(value)) return null;
+    var rows = value.filter(function (row) {
+      return row && typeof row === 'object' && !Array.isArray(row);
+    });
+    return rows.length ? rows : null;
+  }
+  if (Array.isArray(parsed)) {
+    var top = objectRows(parsed);
+    return top ? { rows: top, sourceKey: null } : null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  var preferred = ['data', 'models', 'items', 'results'];
+  for (var i = 0; i < preferred.length; i++) {
+    var preferredRows = objectRows(parsed[preferred[i]]);
+    if (preferredRows) return { rows: preferredRows, sourceKey: preferred[i] };
+  }
+  for (var key in parsed) {
+    var found = objectRows(parsed[key]);
+    if (found) return { rows: found, sourceKey: key };
+  }
+  return null;
+}
+
+function apiCellText(value) {
+  if (value === null || value === undefined) return '-';
+  if (typeof value === 'boolean') return value ? '예' : '아니오';
+  if (typeof value === 'number') return value.toLocaleString('ko-KR');
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(apiCellText).join(', ');
+  var text = '';
+  try { text = JSON.stringify(value); } catch (e) { text = String(value); }
+  return text.length > 120 ? text.slice(0, 120) + '…' : text;
+}
+
+function setApiRespView(view) {
+  state.apiRespView = view;
+  var isTable = view === 'table';
+  el('apiResponse').style.display = isTable ? 'none' : '';
+  el('apiRespTableWrap').style.display = isTable ? '' : 'none';
+  var btn = el('apiRespViewToggle');
+  btn.textContent = isTable ? 'JSON으로 보기' : '표로 보기';
+  btn.setAttribute('aria-label', isTable ? '응답을 JSON으로 보기' : '응답을 표로 보기');
+  btn.setAttribute('aria-pressed', isTable ? 'true' : 'false');
+}
+
+/* 표로 만들 수 있으면 표를 그리고 토글을 보여줘요. 기본으로 표를 보여줄지는 호출부가 정해요. */
+function renderApiResponseTable(parsed) {
+  var wrap = el('apiRespTableWrap');
+  var btn = el('apiRespViewToggle');
+  wrap.innerHTML = '';
+  var found = apiRespRows(parsed);
+  if (!found) {
+    state.apiRespParsed = null;
+    btn.style.display = 'none';
+    return null;
+  }
+  var columns = [];
+  found.rows.forEach(function (row) {
+    Object.keys(row).forEach(function (key) {
+      if (columns.indexOf(key) === -1) columns.push(key);
+    });
+  });
+  columns = columns.slice(0, 24);
+  if (!columns.length) {
+    state.apiRespParsed = null;
+    btn.style.display = 'none';
+    return null;
+  }
+  state.apiRespParsed = parsed;
+  btn.style.display = '';
+
+  var metaParts = [];
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    Object.keys(parsed).forEach(function (key) {
+      var value = parsed[key];
+      if (key === found.sourceKey) return;
+      if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        metaParts.push(key + ': ' + apiCellText(value));
+      }
+    });
+  }
+  metaParts.push((found.sourceKey ? found.sourceKey + ' ' : '') + found.rows.length + '행');
+  var meta = document.createElement('div');
+  meta.className = 'api-tbl-meta';
+  meta.textContent = metaParts.join(' · ');
+  wrap.appendChild(meta);
+
+  var table = document.createElement('table');
+  var headRow = document.createElement('tr');
+  columns.forEach(function (col) {
+    var th = document.createElement('th');
+    th.textContent = col;
+    headRow.appendChild(th);
+  });
+  var thead = document.createElement('thead');
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+  var tbody = document.createElement('tbody');
+  found.rows.forEach(function (row) {
+    var tr = document.createElement('tr');
+    columns.forEach(function (col) {
+      var td = document.createElement('td');
+      var text = apiCellText(row[col]);
+      td.textContent = text;
+      if (text.length > 60) td.title = text;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+
+  return !found.sourceKey || found.sourceKey === 'data' || found.sourceKey === 'models'
+    ? 'table'
+    : 'json';
+}
+
 function resetApiResponse() {
   // 엔드포인트를 바꾸면 이전 응답을 지우고, 진행 중인 요청의 늦은 응답도 버린다.
   state.apiRequestSeq = (state.apiRequestSeq || 0) + 1;
@@ -3023,6 +3151,11 @@ function resetApiResponse() {
     sendBtn.textContent = '보내기';
   }
   el('apiResponse').textContent = '응답이 여기에 표시돼요.';
+  state.apiRespParsed = null;
+  state.apiRespPretty = null;
+  el('apiRespTableWrap').innerHTML = '';
+  el('apiRespViewToggle').style.display = 'none';
+  setApiRespView('json');
   clearApiAudio();
   var meta = el('apiRespMeta');
   meta.textContent = '';
@@ -3133,19 +3266,30 @@ function sendApiRequest() {
           wrap.appendChild(player);
           wrap.style.display = '';
           el('apiResponse').textContent = '오디오 응답이에요 (' + playType + ' · ' + playBlob.size + '바이트). 위 플레이어로 들어보세요.';
+          state.apiRespParsed = null;
+          state.apiRespPretty = null;
+          el('apiRespViewToggle').style.display = 'none';
+          setApiRespView('json');
           meta.textContent = out.status + ' · ' + ms + 'ms · ' + playBlob.size + '바이트';
           el('apiRespCopy').style.display = 'none';
         });
       }
       var display = out.text;
-      try { display = JSON.stringify(JSON.parse(out.text), null, 2); } catch (e) {}
+      var parsed = null;
+      try { parsed = JSON.parse(out.text); display = JSON.stringify(parsed, null, 2); } catch (e) {}
       el('apiResponse').textContent = display || '(빈 응답)';
+      state.apiRespPretty = display || '(빈 응답)';
+      setApiRespView(renderApiResponseTable(parsed) || 'json');
       meta.textContent = out.status + ' · ' + ms + 'ms · ' + out.text.length + '자';
       el('apiRespCopy').style.display = '';
     })
     .catch(function (e) {
       if (reqSeq !== state.apiRequestSeq) return;
       el('apiResponse').textContent = '네트워크 오류: ' + e.message;
+      state.apiRespParsed = null;
+      state.apiRespPretty = null;
+      el('apiRespViewToggle').style.display = 'none';
+      setApiRespView('json');
       el('apiRespMeta').textContent = '네트워크 오류';
       el('apiRespMeta').style.color = 'var(--red)';
     })
@@ -3217,8 +3361,11 @@ function init() {
       .then(function () { toast('cURL을 복사했어요'); })
       .catch(function () { toast('복사에 실패했어요', true); });
   });
+  el('apiRespViewToggle').addEventListener('click', function () {
+    setApiRespView(state.apiRespView === 'table' ? 'json' : 'table');
+  });
   el('apiRespCopy').addEventListener('click', function () {
-    copyTextToClipboard(el('apiResponse').textContent)
+    copyTextToClipboard(state.apiRespPretty || el('apiResponse').textContent)
       .then(function () { toast('응답을 복사했어요'); })
       .catch(function () { toast('복사에 실패했어요', true); });
   });
