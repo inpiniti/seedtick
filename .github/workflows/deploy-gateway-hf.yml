@@ -32,7 +32,8 @@ jobs:
           bun install --frozen-lockfile
           cd opencode-shim && bun install --frozen-lockfile && cd ..
           bun run typecheck
-          bun test
+          # Shared provider test fixtures mutate singleton state; serialize files to avoid races.
+          bun test --parallel=1
 
       - name: Deploy to Hugging Face Spaces
         env:
