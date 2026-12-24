@@ -1598,10 +1598,17 @@ class TimingService:
         prob: float | None,
         exp_ret: float | None,
         llm_info: dict | None = None,
+        *,
+        model_id: str | None = None,
+        expected_ret_5d_pct: float | None = None,
     ) -> ViewResponse:
         resp.ai_action = action
+        resp.ai_model = model_id
         resp.ai_prob_profit_20d = round(prob, 4) if prob is not None else None
         resp.ai_expected_ret_20d_net = round(exp_ret, 4) if exp_ret is not None else None
+        resp.ai_expected_ret_5d_pct = (
+            round(expected_ret_5d_pct, 4) if expected_ret_5d_pct is not None else None
+        )
         if llm_info is not None:
             resp.ai_llm_verdict = str(llm_info.get("verdict") or "") or None
             resp.ai_llm_trace = [str(x) for x in (llm_info.get("trace") or [])][:4]
@@ -1621,7 +1628,8 @@ class TimingService:
             raise RoundStateError("일시정지 중에는 AI도 매매할 수 없어요. 이어서 보기를 눌러 주세요.")
         if state.interval != "1d":
             raise RoundStateError("AI 플레이어는 일봉 라운드에서만 사용할 수 있어요.")
-        bundle = ai_player.ensure_available()
+        use_ratio_model = ai_player.selected_ai_model() == "ratio5"
+        bundle = ai_player.load_ratio_bundle() if use_ratio_model else ai_player.ensure_available()
 
         current_now = now if now is not None else time.monotonic()
         first_ai_step = state.ai_start_idx is None
@@ -1635,7 +1643,7 @@ class TimingService:
                 self._close_if_finished(state, state.cursor)
                 resp = self._response(state, [])
                 action = state.result.action if state.result else "WAIT"
-                return self._attach_ai(resp, action, None, None)
+                return self._attach_ai(resp, action, None, None, model_id=bundle.model_id)
             catchup = mask_bars(state.bars[start : start + 1], start, state.decision_idx)
             state.cursor = start
             self._close_if_finished(state, start)
@@ -1652,7 +1660,7 @@ class TimingService:
         if state.status == "revealed":
             resp = self._response(state, catchup)
             action = state.result.action if state.result else "REVEALED"
-            return self._attach_ai(resp, action, None, None)
+            return self._attach_ai(resp, action, None, None, model_id=bundle.model_id)
 
         holding = state.status == "long"
         current_close = state.bars[state.cursor].close
@@ -1664,9 +1672,41 @@ class TimingService:
 
         visible = state.bars[: state.cursor + 1]
         cache_key = f"{round_id}:{state.cursor}:{state.entry_idx}"
+        elapsed_bars = max(0, state.cursor - (state.ai_start_idx if state.ai_start_idx is not None else state.decision_idx))
+        if use_ratio_model:
+            # ratio5_lgbm은 5일 기대수익률(%)만 쓰는 별도 정책이라 기존 LLM 감사/RL 게이트를 거치지 않는다.
+            ratio_detail = await asyncio.to_thread(
+                ai_player.ratio_detail_for_bars, bundle, visible, f"ratio:{cache_key}"
+            )
+            pred_5d_pct = float(ratio_detail["pred_5d_pct"])
+            action = ai_player.ratio_policy_action(
+                pred_5d_pct,
+                holding=holding,
+                pnl_pct=pnl_pct,
+                held_bars=held_bars,
+                elapsed_bars=elapsed_bars,
+                weak_streak=int(ratio_detail.get("weak_streak", 0)),
+            )
+            if action in ("BUY", "SELL", "PASS"):
+                resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
+                return self._attach_ai(
+                    resp,
+                    action,
+                    None,
+                    None,
+                    model_id=bundle.model_id,
+                    expected_ret_5d_pct=pred_5d_pct,
+                )
+            return self._attach_ai(
+                self._response(state, catchup),
+                "WAIT",
+                None,
+                None,
+                model_id=bundle.model_id,
+                expected_ret_5d_pct=pred_5d_pct,
+            )
         detail = await asyncio.to_thread(ai_player.scores_detail_for_bars, bundle, visible, cache_key)
         prob, exp_ret = float(detail["prob"]), float(detail["exp_ret"])
-        elapsed_bars = max(0, state.cursor - (state.ai_start_idx if state.ai_start_idx is not None else state.decision_idx))
         profit_protect_due = ai_player.profit_protect_due(
             prob, exp_ret, pnl_pct=pnl_pct, held_bars=held_bars
         )
@@ -1748,8 +1788,10 @@ class TimingService:
                     action = game_llm_gate.apply_verdict(action, verdict, hard_sell=hard_sell)
         if action in ("BUY", "SELL", "PASS"):
             resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
-            return self._attach_ai(resp, action, prob, exp_ret, llm_info)
-        return self._attach_ai(self._response(state, catchup), "WAIT", prob, exp_ret, llm_info)
+            return self._attach_ai(resp, action, prob, exp_ret, llm_info, model_id=bundle.model_id)
+        return self._attach_ai(
+            self._response(state, catchup), "WAIT", prob, exp_ret, llm_info, model_id=bundle.model_id
+        )
 
 
     # ── 무로그인 기록 / 리더보드 ────────────────────────────────────

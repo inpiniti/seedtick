@@ -239,9 +239,15 @@ Brier 보정 0.2480으로 같은 US 테스트에서 OLD31(AUC 0.5409, 상위20% 
 슬리피지·정산 규칙이 사람 플레이와 동일하다. 수동 모드에서는 봉 한 개 전진 후 판단한다.
 프론트는 DecisionBar의 "AI에게 맡기기" 토글로 이 엔드포인트를 폴링 주기에 맞춰 호출한다.
 
-- 모델 경로: 환경변수 `TIMING_MODEL_PATH` 우선, 기본값 `data/timing_model/model/timing_lgbm.pkl`
+- 기본 모델은 `ratio5_lgbm`(비율 캔들 20피처 5일 수익률 회귀)이다. 경로는 `TIMING_RATIO_MODEL_DIR`
+  우선, 기본값 `data/timing_model/model_ratio`(네이티브 `reg_model.txt`+`model_meta.json`)이다.
+  판단 기준은 5일 기대수익률 +0.15% 이상 매수, 보유 중 -0.20% 미만 3봉 연속+최소 5봉 매도,
+  -8% 손절·+25% 익절·60봉 만료·흐름 꺾임 이익 보호이며 응답에 `ai_model`과
+  `ai_expected_ret_5d_pct`를 함께 내려준다.
+- `TIMING_AI_MODEL=legacy`로 기존 20일 모델 경로를 선택할 수 있다. 레거시 모델 경로는
+  환경변수 `TIMING_MODEL_PATH` 우선, 기본값 `data/timing_model/model` 네이티브 부스터(또는 `timing_lgbm.pkl`)이다.
 - 모델/의존성(pandas, lightgbm)이 없으면 503(AI_MODEL_UNAVAILABLE)을 돌려주고 프론트는 AI를 끈다.
-  즉 배포 서버에 pickle을 두지 않는 한 AI 버튼은 안전하게 비활성으로 동작한다.
+  즉 배포 서버에 모델 파일을 두지 않는 한 AI 버튼은 안전하게 비활성으로 동작한다.
 - 일봉 라운드 전용이다. 오프라인 대량 시뮬레이션은 `player.py`를 그대로 쓴다.
 
 ## 단기 시그널 탐색 (short_term_signals.py)

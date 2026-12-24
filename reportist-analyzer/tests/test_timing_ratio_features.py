@@ -14,6 +14,7 @@ from ratio_features import (  # noqa: E402
     FEATURE_COLUMNS_20,
     FEATURE_COLUMNS_23,
     build_ratio_features,
+    latest_ratio_features,
 )
 from train_ratio_model import (  # noqa: E402
     align_spy_return_pct,
@@ -75,6 +76,37 @@ def test_ratio_features_require_full_window():
     assert FEATURE_COLUMNS[0] in out.columns
     # 120일 구간 완성 전 행은 없어야 해요
     assert len(out) == 130 - 119 - 5
+
+
+def test_latest_ratio_features_matches_builder_row_without_future_data():
+    df = _series(length=130)
+    prices = df["close"].to_numpy(dtype=float)
+    built = build_ratio_features(df)
+    # 120봉이 처음 완성되는 시점(index 119)의 20개 피처와 같아야 해요
+    assert np.allclose(
+        latest_ratio_features(prices[:120]),
+        built.iloc[0][FEATURE_COLUMNS_20].to_numpy(dtype=float),
+        rtol=0,
+        atol=1e-9,
+    )
+    # 마지막 봉(index 124)도 미래 5봉 라벨 없이 그 시점까지의 120봉만으로 같은 피처를 내야 해요
+    assert pd.Timestamp(built.iloc[-1]["date"]) == df.loc[124, "date"]
+    assert np.allclose(
+        latest_ratio_features(prices[:125]),
+        built.iloc[-1][FEATURE_COLUMNS_20].to_numpy(dtype=float),
+        rtol=0,
+        atol=1e-9,
+    )
+
+
+def test_latest_ratio_features_returns_nan_when_window_invalid():
+    assert np.isnan(latest_ratio_features(np.linspace(1.0, 2.0, 119))).all()
+    bad = np.linspace(1.0, 2.0, 120)
+    bad[50] = 0.0
+    assert np.isnan(latest_ratio_features(bad)).all()
+    nan = np.linspace(1.0, 2.0, 120)
+    nan[-1] = np.nan
+    assert np.isnan(latest_ratio_features(nan)).all()
 
 
 def test_ratio_features_support_non_multiple_of_five_stride():

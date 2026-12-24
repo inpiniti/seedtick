@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import pickle
 import sys
@@ -24,12 +25,21 @@ ANALYZER_ROOT = Path(__file__).resolve().parents[3]
 _FEATURES_DIR = ANALYZER_ROOT / "scripts" / "timing_model"
 DEFAULT_MODEL_DIR = ANALYZER_ROOT / "data" / "timing_model" / "model"
 DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "timing_lgbm.pkl"
+RATIO_MODEL_DIR = ANALYZER_ROOT / "data" / "timing_model" / "model_ratio"
+RATIO_MODEL_ID = "ratio5_lgbm"
 
 SELL_PROB_THRESHOLD = 0.42
 SELL_EXPECTED_RET_THRESHOLD = -0.02
 STOP_LOSS_PCT = -8.0
 TAKE_PROFIT_PCT = 25.0
 MAX_HOLD_BARS = 60
+
+# ratio5_lgbm 정책: 5일 기대수익률(%) 기준. OOS 3년 챌린지 시뮬레이션에서
+# 상위 ~20% 진입(0.15%), 하위 꼬리(약 -0.20%) 3봉 연속 약신호 매도가
+# 무조건 매수 베이스라인보다 우세했다. 판단 창 패스 규칙은 기존 게임과 동일.
+RATIO_BUY_THRESHOLD = 0.15
+RATIO_SELL_THRESHOLD = -0.20
+RATIO_PASS_THRESHOLD = 0.05
 
 
 @dataclass
@@ -44,10 +54,13 @@ class AiModelBundle:
     rl_weights: dict | None = None
     # isotonic 보정 breakpoints {"x_thresholds": [...], "y_thresholds": [...]}. 없으면 원본 확률 그대로.
     calibration: dict | None = None
+    model_id: str = "timing_lgbm"
 
 
 _rl_bundle: AiModelBundle | None = None
 _rl_cache: dict[str, tuple[int, str, float]] = {}
+_ratio_bundle: AiModelBundle | None = None
+_ratio_detail_cache: dict[str, tuple[int, dict]] = {}
 
 
 _bundle: AiModelBundle | None = None
@@ -70,13 +83,61 @@ def model_dir() -> Path:
     return DEFAULT_MODEL_DIR
 
 
+def ratio_model_dir() -> Path:
+    override = os.environ.get("TIMING_RATIO_MODEL_DIR", "").strip()
+    return Path(override) if override else RATIO_MODEL_DIR
+
+
+def selected_ai_model() -> str:
+    """타이밍 게임 AI 플레이어가 쓸 모델. 기본 ratio5, TIMING_AI_MODEL=legacy면 기존 모델."""
+    raw = os.environ.get("TIMING_AI_MODEL", "").strip().lower()
+    if raw in ("legacy", "timing_lgbm", "lgbm"):
+        return "legacy"
+    return "ratio5"
+
+
 def reset_cache_for_tests() -> None:
-    global _bundle, _rl_bundle
+    global _bundle, _rl_bundle, _ratio_bundle
     _bundle = None
     _rl_bundle = None
+    _ratio_bundle = None
     _score_cache.clear()
     _rl_cache.clear()
     _detail_cache.clear()
+    _ratio_detail_cache.clear()
+
+
+def load_ratio_bundle() -> AiModelBundle:
+    """ratio5_lgbm(비율 캔들 20피처 5일 수익률 회귀) 번들을 로드한다."""
+    global _ratio_bundle
+    if _ratio_bundle is not None:
+        return _ratio_bundle
+    try:
+        import lightgbm as lgb
+
+        directory = ratio_model_dir()
+        reg_path = directory / "reg_model.txt"
+        meta_path = directory / "model_meta.json"
+        if not (reg_path.exists() and meta_path.exists()):
+            raise AiModelUnavailableError()
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        _ratio_bundle = AiModelBundle(
+            classifier=None,
+            regressor=None,
+            feature_columns=list(meta["feature_columns"]),
+            buy_prob_threshold=RATIO_BUY_THRESHOLD,
+            booster_reg=lgb.Booster(model_file=str(reg_path)),
+            kind="ratio5",
+            model_id=RATIO_MODEL_ID,
+        )
+    except AiModelUnavailableError:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).exception(
+            "ratio5 모델 로딩 실패 (dir=%s)", ratio_model_dir()
+        )
+        raise AiModelUnavailableError() from exc
+    return _ratio_bundle
 
 
 def load_rl_policy() -> AiModelBundle | None:
@@ -341,6 +402,54 @@ def policy_action(
     return "WAIT"
 
 
+def ratio_policy_action(
+    pred_5d_pct: float,
+    *,
+    holding: bool,
+    pnl_pct: float | None = None,
+    held_bars: int = 0,
+    elapsed_bars: int = 0,
+    weak_streak: int = 0,
+    buy_threshold: float = RATIO_BUY_THRESHOLD,
+    sell_threshold: float = RATIO_SELL_THRESHOLD,
+    pass_threshold: float = RATIO_PASS_THRESHOLD,
+    min_hold_bars: int = MIN_HOLD_BARS,
+    sell_streak_need: int = SELL_STREAK_NEED,
+) -> str:
+    """ratio5_lgbm의 5일 기대수익률(%)로 BUY/SELL/PASS/WAIT를 정한다.
+
+    손절(-8%)·익절(+25%)·60봉 만료 하드 매도와 흐름 꺾임 이익 보호(+2% 초과,
+    2봉 이상 보유, 약신호)는 기존 게임 규칙과 동일하다.
+    """
+    if holding:
+        hard_sell = (
+            (pnl_pct is not None and pnl_pct <= STOP_LOSS_PCT)
+            or (pnl_pct is not None and pnl_pct >= TAKE_PROFIT_PCT)
+            or held_bars >= MAX_HOLD_BARS
+        )
+        weak_now = pred_5d_pct < sell_threshold
+        eff_streak = max(int(weak_streak), 1) if weak_now else 0
+        signal_sell = (
+            weak_now and held_bars >= min_hold_bars and eff_streak >= sell_streak_need
+        )
+        profit_sell = (
+            weak_now
+            and pnl_pct is not None
+            and pnl_pct > PROFIT_PROTECT_MIN_PROFIT_PCT
+            and held_bars >= PROFIT_PROTECT_MIN_HOLD_BARS
+        )
+        if hard_sell or signal_sell or profit_sell:
+            return "SELL"
+        return "WAIT"
+    if pred_5d_pct >= buy_threshold:
+        return "BUY"
+    if elapsed_bars >= PASS_FORCE_AFTER_BARS:
+        return "PASS"
+    if elapsed_bars >= PASS_AFTER_BARS and pred_5d_pct < pass_threshold:
+        return "PASS"
+    return "WAIT"
+
+
 _benchmark_cache: object | None = None
 _benchmark_loaded = False
 
@@ -381,6 +490,14 @@ def _import_build_features():
     from features import build_features
 
     return build_features
+
+
+def _import_latest_ratio_features():
+    if str(_FEATURES_DIR) not in sys.path:
+        sys.path.insert(0, str(_FEATURES_DIR))
+    from ratio_features import latest_ratio_features
+
+    return latest_ratio_features
 
 
 def _apply_calibration(bundle: AiModelBundle, prob: float) -> float:
@@ -483,6 +600,42 @@ def scores_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) ->
     if len(_detail_cache) > 64:
         _detail_cache.clear()
     _detail_cache[cache_key] = (len(bars), dict(detail))
+    return detail
+
+
+def ratio_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> dict:
+    """ratio5_lgbm으로 마지막 봉 기준 5일 기대수익률(%)과 약신호 연속을 계산한다.
+
+    가격은 보이는 봉의 종가만 쓰고(미래 봉 없음), 최근 최대 3봉까지 같은 방식으로
+    예측해 약신호(< RATIO_SELL_THRESHOLD) 연속 봉 수를 센다.
+    """
+    cached = _ratio_detail_cache.get(cache_key)
+    if cached is not None and cached[0] == len(bars):
+        return dict(cached[1])
+    closes = [float(bar.close) for bar in bars]
+    if len(closes) < 120:
+        raise AiModelUnavailableError()
+    booster = bundle.booster_reg if bundle.booster_reg is not None else bundle.regressor
+    if booster is None:
+        raise AiModelUnavailableError()
+    latest_features = _import_latest_ratio_features()
+    preds: list[float] = []
+    for offset in range(min(3, len(closes) - 119)):
+        row = latest_features(closes[: len(closes) - offset])
+        preds.append(float(booster.predict(row.reshape(1, -1))[0]))  # type: ignore[attr-defined]
+    latest = preds[0]
+    if not math.isfinite(latest):
+        raise AiModelUnavailableError()
+    weak_streak = 0
+    for pred in preds:
+        if pred < RATIO_SELL_THRESHOLD:
+            weak_streak += 1
+        else:
+            break
+    detail = {"pred_5d_pct": latest, "weak_streak": weak_streak}
+    if len(_ratio_detail_cache) > 64:
+        _ratio_detail_cache.clear()
+    _ratio_detail_cache[cache_key] = (len(bars), dict(detail))
     return detail
 
 

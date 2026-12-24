@@ -137,8 +137,12 @@ export interface ViewResponse {
   result: DecisionResult | null;
   /** AI 플레이어(ai-step)가 방금 내린 판단. 일반 폴링 응답에서는 없을 수 있다. */
   ai_action?: string | null;
+  /** 판단에 쓴 모델 ID (예: "ratio5_lgbm"). 구 서버 응답에는 없을 수 있다. */
+  ai_model?: string | null;
   ai_prob_profit_20d?: number | null;
   ai_expected_ret_20d_net?: number | null;
+  /** ratio5_lgbm의 5일 기대수익률(%). 다른 모델이 판단했거나 구 서버면 없을 수 있다. */
+  ai_expected_ret_5d_pct?: number | null;
   /** LLM 감사 게이트(TIMING_LLM_GATE)가 낸 IR 판정. 게이트 OFF면 없을 수 있다. */
   ai_llm_verdict?: string | null;
   ai_llm_trace?: string[] | null;

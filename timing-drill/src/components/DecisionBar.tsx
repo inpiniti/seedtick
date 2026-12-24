@@ -17,6 +17,7 @@ interface DecisionBarProps {
   aiEnabled?: boolean;
   aiProbProfit20d?: number | null;
   aiExpectedRet20dNet?: number | null;
+  aiExpectedRet5dPct?: number | null;
   aiLlmVerdict?: string | null;
   onToggleAi?: () => void;
 }
@@ -33,6 +34,7 @@ export const DecisionBar = memo(function DecisionBar({
   aiEnabled = false,
   aiProbProfit20d = null,
   aiExpectedRet20dNet = null,
+  aiExpectedRet5dPct = null,
   aiLlmVerdict = null,
   onToggleAi,
 }: DecisionBarProps) {
@@ -79,13 +81,19 @@ export const DecisionBar = memo(function DecisionBar({
             : aiLlmVerdict === "ABSTAIN"
               ? t("decision.aiLlmAbstain")
               : null;
+  const aiRet5dText =
+    aiExpectedRet5dPct !== null
+      ? `${aiExpectedRet5dPct >= 0 ? "+" : ""}${aiExpectedRet5dPct.toFixed(2)}%`
+      : null;
   const aiStatusText = `${
-    aiProbProfit20d !== null && aiExpectedRet20dNet !== null
-      ? t("decision.aiHint", {
-          prob: `${Math.round(aiProbProfit20d * 100)}%`,
-          exp: `${aiExpectedRet20dNet >= 0 ? "+" : ""}${(aiExpectedRet20dNet * 100).toFixed(1)}%`,
-        })
-      : t("decision.aiWaiting")
+    aiRet5dText !== null
+      ? t("decision.aiHintRatio5", { exp: aiRet5dText })
+      : aiProbProfit20d !== null && aiExpectedRet20dNet !== null
+        ? t("decision.aiHint", {
+            prob: `${Math.round(aiProbProfit20d * 100)}%`,
+            exp: `${aiExpectedRet20dNet >= 0 ? "+" : ""}${(aiExpectedRet20dNet * 100).toFixed(1)}%`,
+          })
+        : t("decision.aiWaiting")
   }${llmVerdictLabel ? ` · ${llmVerdictLabel}` : ""}`;
   const hint = paused
     ? t("decision.pausedHint")

@@ -393,3 +393,172 @@ def test_ai_step_auto_first_call_ignores_clock_drift_before_toggle(monkeypatch):
     assert state.ai_start_idx == 289
     assert resp.ai_action == "WAIT"
     assert resp.status == "playing"
+
+
+def test_selected_ai_model_defaults_to_ratio5_and_can_force_legacy(monkeypatch):
+    monkeypatch.delenv("TIMING_AI_MODEL", raising=False)
+    assert ai_player.selected_ai_model() == "ratio5"
+    for raw in ("legacy", "timing_lgbm", "lgbm", "LEGACY"):
+        monkeypatch.setenv("TIMING_AI_MODEL", raw)
+        assert ai_player.selected_ai_model() == "legacy"
+    for raw in ("ratio5", "Ratio5", "", "unknown"):
+        monkeypatch.setenv("TIMING_AI_MODEL", raw)
+        assert ai_player.selected_ai_model() == "ratio5"
+
+
+def test_ratio_policy_action_thresholds_and_holds():
+    # 기본 진입은 5일 기대수익률 +0.15% 이상, 패스는 0.05% 미만(5봉 후)·강제 10봉
+    assert ai_player.ratio_policy_action(0.15, holding=False) == "BUY"
+    assert ai_player.ratio_policy_action(0.14, holding=False) == "WAIT"
+    assert ai_player.ratio_policy_action(0.04, holding=False, elapsed_bars=4) == "WAIT"
+    assert ai_player.ratio_policy_action(0.04, holding=False, elapsed_bars=5) == "PASS"
+    assert ai_player.ratio_policy_action(0.10, holding=False, elapsed_bars=5) == "WAIT"
+    assert ai_player.ratio_policy_action(0.10, holding=False, elapsed_bars=9) == "WAIT"
+    assert ai_player.ratio_policy_action(0.10, holding=False, elapsed_bars=10) == "PASS"
+    # 보유 중 약신호(< -0.20%)는 최소 5봉 보유 후 3봉 연속일 때만 매도
+    assert ai_player.ratio_policy_action(-0.30, holding=True, pnl_pct=0.0, held_bars=4, weak_streak=3) == "WAIT"
+    assert ai_player.ratio_policy_action(-0.30, holding=True, pnl_pct=0.0, held_bars=5, weak_streak=2) == "WAIT"
+    assert ai_player.ratio_policy_action(-0.30, holding=True, pnl_pct=0.0, held_bars=5, weak_streak=3) == "SELL"
+    assert ai_player.ratio_policy_action(0.50, holding=True, pnl_pct=0.0, held_bars=5) == "WAIT"
+    # 흐름 꺾임 이익 보호(+2% 초과, 2봉 이상, 약신호)와 하드 매도 규칙
+    assert ai_player.ratio_policy_action(-0.25, holding=True, pnl_pct=5.0, held_bars=2) == "SELL"
+    assert ai_player.ratio_policy_action(-0.25, holding=True, pnl_pct=1.0, held_bars=2) == "WAIT"
+    assert ai_player.ratio_policy_action(-0.25, holding=True, pnl_pct=5.0, held_bars=1) == "WAIT"
+    assert ai_player.ratio_policy_action(0.50, holding=True, pnl_pct=-9.0, held_bars=1) == "SELL"
+    assert ai_player.ratio_policy_action(0.50, holding=True, pnl_pct=26.0, held_bars=10) == "SELL"
+    assert ai_player.ratio_policy_action(0.50, holding=True, pnl_pct=3.0, held_bars=60) == "SELL"
+
+
+def test_ratio_detail_for_bars_counts_weak_streak_on_visible_prefixes(monkeypatch):
+    import numpy as np
+
+    def fake_latest(values):
+        return np.array([-1.0 if float(values[-1]) < 50.0 else 1.0])
+
+    class FakeBooster:
+        def predict(self, x):
+            return x[:, 0]
+
+    monkeypatch.setattr(ai_player, "_import_latest_ratio_features", lambda: fake_latest)
+    bundle = ai_player.AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=[],
+        buy_prob_threshold=0.15,
+        booster_reg=FakeBooster(),
+        kind="ratio5",
+        model_id="ratio5_lgbm",
+    )
+    bars = _bars(130)
+    for idx in (127, 128, 129):
+        bars[idx].close = 40.0
+    detail = ai_player.ratio_detail_for_bars(bundle, bars, "ratio-detail-weak-3")
+    assert detail == {"pred_5d_pct": -1.0, "weak_streak": 3}
+    # 현재 봉만 약하고 직전 봉은 강하면 streak는 1이에요
+    bars[128].close = 100.0
+    bars[129].close = 40.0
+    detail2 = ai_player.ratio_detail_for_bars(bundle, bars, "ratio-detail-weak-1")
+    assert detail2 == {"pred_5d_pct": -1.0, "weak_streak": 1}
+    # 120봉 미만은 판단할 수 없어 503으로 실패해요
+    with pytest.raises(AiModelUnavailableError):
+        ai_player.ratio_detail_for_bars(bundle, bars[:119], "ratio-detail-short")
+
+
+def test_ratio_detail_for_bars_uses_bundled_model():
+    """배포에 포함된 ratio5_lgbm 네이티브 부스터가 실제로 로드되고 유한값을 내는지 확인."""
+    ai_player.reset_cache_for_tests()
+    try:
+        bundle = ai_player.load_ratio_bundle()
+        assert bundle.model_id == "ratio5_lgbm"
+        assert len(bundle.feature_columns) == 20
+        bars = _bars(150)
+        detail = ai_player.ratio_detail_for_bars(bundle, bars, "ratio-real-model-smoke")
+        assert -50.0 <= detail["pred_5d_pct"] <= 100.0
+        assert 0 <= detail["weak_streak"] <= 3
+    finally:
+        ai_player.reset_cache_for_tests()
+
+
+def test_load_ratio_bundle_unavailable_without_files(monkeypatch):
+    ai_player.reset_cache_for_tests()
+    monkeypatch.setenv("TIMING_RATIO_MODEL_DIR", "Z:/nonexistent/model_ratio")
+    try:
+        with pytest.raises(AiModelUnavailableError):
+            ai_player.load_ratio_bundle()
+    finally:
+        ai_player.reset_cache_for_tests()
+
+
+def _patch_ratio(monkeypatch, pred_5d_pct: float, weak_streak: int = 0):
+    bundle = ai_player.AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=[],
+        buy_prob_threshold=ai_player.RATIO_BUY_THRESHOLD,
+        kind="ratio5",
+        model_id="ratio5_lgbm",
+    )
+    monkeypatch.setenv("TIMING_AI_MODEL", "ratio5")
+    monkeypatch.setattr(ai_player, "load_ratio_bundle", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player,
+        "ratio_detail_for_bars",
+        lambda bundle, bars, key: {
+            "pred_5d_pct": pred_5d_pct,
+            "weak_streak": weak_streak,
+        },
+    )
+    return bundle
+
+
+def test_ai_step_ratio5_buys_and_exposes_model_forecast(monkeypatch):
+    service = TimingService()
+    _state(service)
+    _patch_ratio(monkeypatch, 0.42)
+    monkeypatch.setattr(
+        ai_player,
+        "ensure_available",
+        lambda: (_ for _ in ()).throw(AssertionError("ratio5는 레거시 모델을 로드하면 안 돼요")),
+    )
+    # ratio5 경로는 기존 LLM 감사/RL 게이트를 거치지 않아요.
+    monkeypatch.setenv("TIMING_LLM_GATE", "1")
+    monkeypatch.setenv("TIMING_AI_POLICY", "rl")
+    monkeypatch.setattr(
+        ai_player,
+        "load_rl_policy",
+        lambda: (_ for _ in ()).throw(AssertionError("ratio5는 RL 정책을 쓰면 안 돼요")),
+    )
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "BUY"
+    assert resp.status == "long"
+    assert resp.ai_model == "ratio5_lgbm"
+    assert resp.ai_expected_ret_5d_pct == 0.42
+    assert resp.ai_prob_profit_20d is None
+    assert resp.ai_expected_ret_20d_net is None
+
+
+def test_ai_step_ratio5_waits_with_forecast(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    _patch_ratio(monkeypatch, 0.10)
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "WAIT"
+    assert resp.status == "playing"
+    assert resp.ai_model == "ratio5_lgbm"
+    assert resp.ai_expected_ret_5d_pct == 0.10
+    assert len(resp.new_bars) == 1
+    assert state.ai_start_idx == 240
+
+
+def test_ai_step_ratio5_sells_on_weak_streak_after_min_hold(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 234
+    state.entry_price = state.bars[241].close
+    _patch_ratio(monkeypatch, -0.35, weak_streak=3)
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "SELL"
+    assert resp.status == "revealed"
+    assert resp.ai_model == "ratio5_lgbm"
+    assert resp.ai_expected_ret_5d_pct == -0.35

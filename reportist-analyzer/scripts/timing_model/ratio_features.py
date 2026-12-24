@@ -161,3 +161,31 @@ def build_ratio_features(
         values[valid_ends + HORIZON_DAYS] / values[valid_ends] - 1.0
     ) * 100.0
     return pd.DataFrame(data)
+
+
+def latest_ratio_features(values: np.ndarray | list[float]) -> np.ndarray:
+    """마지막 시점 기준 20개 비율 피처를 미래 데이터 없이 계산해요.
+
+    반환 배열은 FEATURE_COLUMNS_20 순서예요. 120봉 미만이거나 최근 120봉에
+    유효하지 않은 가격(결측·0 이하)이 있으면 전부 NaN을 돌려줘요(부스터가 처리).
+    """
+    arr = np.asarray(values, dtype=np.float64)
+    if len(arr) < MAX_WINDOW:
+        return np.full(len(FEATURE_COLUMNS_20), np.nan, dtype=np.float64)
+    tail = arr[-MAX_WINDOW:]
+    if not np.isfinite(tail).all() or (tail <= 0.0).any():
+        return np.full(len(FEATURE_COLUMNS_20), np.nan, dtype=np.float64)
+
+    out = np.empty(len(FEATURE_COLUMNS_20), dtype=np.float64)
+    pos = 0
+    for window in WINDOWS:
+        sw = tail[-window:]
+        w_max = sw.max()
+        w_min = sw.min()
+        out[pos] = sw[0] / w_max * 100.0
+        out[pos + 1] = sw[-1] / w_max * 100.0
+        out[pos + 2] = w_min / w_max * 100.0
+        out[pos + 3] = np.argmax(sw) / (window - 1) * 100.0
+        out[pos + 4] = np.argmin(sw) / (window - 1) * 100.0
+        pos += 5
+    return out
