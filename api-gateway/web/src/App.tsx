@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Search } from 'lucide-react';
+import { Check, ChevronDown, Copy, Search } from 'lucide-react';
 import { fetchCatalog, fetchHealth } from './api';
 import FlowDiagram from './components/FlowDiagram';
 import type { HealthBody, JobCatalogEntry, JsonSchemaView, SchemaProp } from './types';
@@ -170,6 +170,12 @@ export default function App() {
     const hash = window.location.hash.replace(/^#/, '');
     return hash ? decodeURIComponent(hash) : '';
   });
+  // 게이트웨이 관리 화면처럼 한 섹션만 펼치는 아코디언 (IDE 탐색기 방식)
+  const [openGroup, setOpenGroup] = useState<string | null>(() => {
+    const hash = window.location.hash.replace(/^#/, '');
+    return hash ? groupOf(decodeURIComponent(hash)) : 'video';
+  });
+  const [searchCollapsed, setSearchCollapsed] = useState<ReadonlySet<string>>(new Set());
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -192,6 +198,11 @@ export default function App() {
         if (current && jobs.some((j) => j.id === current)) return current;
         const preferred = jobs.find((j) => j.id === 'video.analyzeHighlights') ?? jobs[0];
         return preferred?.id ?? '';
+      });
+      setOpenGroup((current) => {
+        if (current && jobs.some((j) => groupOf(j.id) === current)) return current;
+        const preferred = jobs.find((j) => j.id === 'video.analyzeHighlights') ?? jobs[0];
+        return preferred ? groupOf(preferred.id) : current;
       });
     } catch (err) {
       if (!signal?.aborted) {
@@ -242,6 +253,28 @@ export default function App() {
     }));
   }, [filtered]);
 
+  const queryActive = query.trim().length > 0;
+
+  useEffect(() => {
+    if (!query.trim()) setSearchCollapsed(new Set());
+  }, [query]);
+
+  const isGroupOpen = (key: string): boolean =>
+    queryActive ? !searchCollapsed.has(key) : openGroup === key;
+
+  const toggleGroup = (key: string) => {
+    if (queryActive) {
+      setSearchCollapsed((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    } else {
+      setOpenGroup((prev) => (prev === key ? null : key));
+    }
+  };
+
   const selected = catalog.find((job) => job.id === selectedId) ?? catalog[0];
 
   return (
@@ -267,7 +300,7 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <aside className="flex w-full shrink-0 flex-col border-b border-[#26262b] bg-[#101012] md:w-[304px] md:border-b-0 md:border-r">
+        <aside className="flex w-full shrink-0 flex-col border-b border-[#26262b] bg-[#101012] md:min-h-0 md:w-[304px] md:border-b-0 md:border-r">
           <div className="border-b border-[#26262b] p-3">
             <label className="relative block">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#6d6d76]" />
@@ -280,7 +313,10 @@ export default function App() {
             </label>
           </div>
 
-          <nav className="max-h-72 overflow-y-auto md:max-h-none md:flex-1" aria-label="API 목록">
+          <nav
+            className="flex max-h-72 min-h-0 flex-1 flex-col overflow-y-auto md:max-h-none md:overflow-hidden"
+            aria-label="API 목록"
+          >
             {loading ? (
               <SidebarSkeleton />
             ) : loadError ? (
@@ -301,42 +337,72 @@ export default function App() {
                 <p className="mt-1 text-[13px] text-[#9a9aa3]">다른 검색어를 입력해 보세요.</p>
               </div>
             ) : (
-              groups.map((group) => (
-                <div key={group.key} className="px-2.5 py-2">
-                  <p className="px-2 pb-1.5 pt-2 text-xs font-bold uppercase tracking-[0.07em] text-[#9a9aa3]">
-                    {group.label}
-                  </p>
-                  {group.jobs.map((job) => {
-                    const active = job.id === selected?.id;
-                    return (
+              groups.map((group) => {
+                const open = isGroupOpen(group.key);
+                return (
+                  <div
+                    key={group.key}
+                    className={`flex min-h-0 shrink-0 flex-col border-b border-[#26262b] ${
+                      open ? 'max-md:flex-none md:flex-1' : ''
+                    }`}
+                  >
+                    <div className="flex shrink-0 items-center gap-1.5 py-1 pl-3.5 pr-2 transition hover:bg-[#1c1c20]">
                       <button
-                        key={job.id}
                         type="button"
-                        onClick={() => selectJob(job.id)}
-                        aria-current={active ? 'true' : undefined}
-                        className={`mb-1 block w-full rounded-[7px] border px-2 py-[7px] text-left transition focus-visible:outline-2 focus-visible:outline-[#2f6fed] ${
-                          active
-                            ? 'border-[#32323a] bg-[#232329]'
-                            : 'border-transparent hover:bg-[#1c1c20]'
-                        }`}
+                        onClick={() => toggleGroup(group.key)}
+                        aria-expanded={open}
+                        aria-label={`${group.label} ${open ? '접기' : '펼치기'}`}
+                        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left focus-visible:outline-2 focus-visible:outline-[#2f6fed]"
                       >
-                        <span className="flex items-center gap-2">
-                          <MethodBadge />
-                          <span className="min-w-0 truncate text-[13.5px] font-semibold text-[#ececf1]">
-                            {job.name}
-                          </span>
-                          <span className="ml-auto shrink-0 rounded-full bg-[#232329] px-2 py-px text-[11px] font-semibold text-[#9a9aa3]">
-                            v{job.version}
-                          </span>
+                        <span className="truncate text-xs font-bold uppercase tracking-[0.07em] text-[#9a9aa3]">
+                          {group.label}
                         </span>
-                        <span className="mt-1 block truncate pl-[52px] font-mono text-xs text-[#9a9aa3]">
-                          {job.id}
+                        <span className="shrink-0 rounded-full bg-[#232329] px-2 py-px text-[11px] font-semibold text-[#ececf1]">
+                          {group.jobs.length}개
                         </span>
+                        <ChevronDown
+                          className={`ml-auto size-[18px] shrink-0 text-[#6d6d76] transition-transform duration-[180ms] ${
+                            open ? 'rotate-180' : ''
+                          }`}
+                        />
                       </button>
-                    );
-                  })}
-                </div>
-              ))
+                    </div>
+                    {open && (
+                      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2 max-md:flex-none max-md:overflow-visible">
+                        {group.jobs.map((job) => {
+                          const active = job.id === selected?.id;
+                          return (
+                            <button
+                              key={job.id}
+                              type="button"
+                              onClick={() => selectJob(job.id)}
+                              aria-current={active ? 'true' : undefined}
+                              className={`mb-1 block w-full rounded-[7px] border px-2 py-[7px] text-left transition focus-visible:outline-2 focus-visible:outline-[#2f6fed] ${
+                                active
+                                  ? 'border-[#32323a] bg-[#232329]'
+                                  : 'border-transparent hover:bg-[#1c1c20]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                <MethodBadge />
+                                <span className="min-w-0 truncate text-[13.5px] font-semibold text-[#ececf1]">
+                                  {job.name}
+                                </span>
+                                <span className="ml-auto shrink-0 rounded-full bg-[#232329] px-2 py-px text-[11px] font-semibold text-[#9a9aa3]">
+                                  v{job.version}
+                                </span>
+                              </span>
+                              <span className="mt-1 block truncate pl-[52px] font-mono text-xs text-[#9a9aa3]">
+                                {job.id}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </nav>
         </aside>
