@@ -372,6 +372,17 @@ describe('deribit.*', () => {
     expect(rows[0]?.open).toBe(60);
     expect(rows[0]?.close).toBe(60.5);
   });
+
+  test('변동성 지수 resolution은 숫자 입력도 받고 잘못된 값은 400이다', async () => {
+    const { app } = makeApp();
+    const numeric = await execute(app, 'deribit.volatilityIndex', { currency: 'BTC', resolution: 3600 });
+    expect(numeric.status).toBe(200);
+    expect(outputOf(numeric.body).resolution).toBe(3600);
+
+    const invalid = await execute(app, 'deribit.volatilityIndex', { currency: 'BTC', resolution: 1 });
+    expect(invalid.status).toBe(400);
+    expect((invalid.body.error as Record<string, unknown>).code).toBe('VALIDATION_ERROR');
+  });
 });
 
 describe('macro.sdmxData / famafrench.factors', () => {

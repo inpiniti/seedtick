@@ -116,6 +116,11 @@ export function exampleValueForField(jobId: string, name: string, prop: SchemaPr
   if (lower === 'system') return '친절하고 정확하게 답해 주세요';
   if (lower === 'message') return '안녕하세요';
   if (lower === 'commodity') return 'GOLD';
+  if (lower === 'currency') return 'BTC';
+  if (lower === 'instrumentname') return 'BTC-PERPETUAL';
+  if (lower === 'query') return 'revenue';
+  if (lower === 'flowref') return 'EXR';
+  if (lower === 'key') return jobId.includes('sdmx') ? 'D.USD.EUR.SP00.A' : '';
   if (lower === 'form') return '10-K';
   if (lower === 'videoname') return 'test.mp4';
   if (lower === 'language' || lower === 'locale') return 'ko';

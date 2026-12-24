@@ -201,6 +201,44 @@ describe('fieldOptionsFor', () => {
   });
 });
 
+describe('buildExampleValues (OpenBB 잡)', () => {
+  test('Deribit/SDMX/SEC 필드에 바로 쓸 예시를 채운다', () => {
+    const deribit = buildExampleValues({
+      id: 'deribit.marketData',
+      inputSchema: {
+        properties: {
+          method: { type: 'string', enum: ['ticker', 'order_book', 'trades', 'book_summary'] },
+          instrumentName: { type: 'string' },
+          currency: { type: 'string' },
+        },
+      },
+    });
+    expect(deribit.method).toBe('ticker');
+    expect(deribit.instrumentName).toBe('BTC-PERPETUAL');
+    expect(deribit.currency).toBe('BTC');
+
+    const sdmx = buildExampleValues({
+      id: 'macro.sdmxData',
+      inputSchema: {
+        properties: {
+          source: { type: 'string', enum: ['ecb'] },
+          flowRef: { type: 'string' },
+          key: { type: 'string' },
+        },
+      },
+    });
+    expect(sdmx.source).toBe('ecb');
+    expect(sdmx.flowRef).toBe('EXR');
+    expect(sdmx.key).toBe('D.USD.EUR.SP00.A');
+
+    const sec = buildExampleValues({
+      id: 'sec.fullTextSearch',
+      inputSchema: { properties: { query: { type: 'string' } } },
+    });
+    expect(sec.query).toBe('revenue');
+  });
+});
+
 describe('날짜 필드 헬퍼', () => {
   test('날짜 이름/설명인 필드만 날짜 필드로 본다', () => {
     expect(isDateFieldName('from', '시작일 YYYY-MM-DD')).toBe(true);

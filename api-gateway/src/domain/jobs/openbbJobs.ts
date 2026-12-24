@@ -291,7 +291,7 @@ export function createOpenbbJobs(
     version: 1,
     inputSchema: objSchema({
       currency: strProp('통화 (기본 BTC)'),
-      kind: strProp('종류 future|option|spot|future_combo (기본 future)'),
+      kind: { type: 'string', enum: ['future', 'option', 'spot', 'future_combo'], description: '종류 (기본 future)' },
       expired: boolProp('만료 상품 포함 여부 (기본 false)'),
     }),
     outputSchema: objSchema({
@@ -339,10 +339,10 @@ export function createOpenbbJobs(
       'Deribit 공개 시장 데이터(ticker, 주문장, 최근 거래, 북 요약)를 조회합니다. method에 따라 필요한 파라미터가 다릅니다.',
     version: 1,
     inputSchema: objSchema({
-      method: strProp('ticker|order_book|trades|book_summary'),
+      method: { type: 'string', enum: ['ticker', 'order_book', 'trades', 'book_summary'], description: '조회 방식' },
       instrumentName: strProp('상품명 (ticker/order_book/trades 필수, 예: BTC-PERPETUAL)'),
       currency: strProp('통화 (book_summary 필수, 기본 BTC)'),
-      kind: strProp('종류 (book_summary용 future|option, 기본 option)'),
+      kind: { type: 'string', enum: ['future', 'option'], description: '종류 (book_summary용, 기본 option)' },
       depth: intProp('주문장 깊이 (기본 10, 최대 50)'),
       count: intProp('거래 건수/요약 반환 수 (기본 20, 최대 100)'),
     }, ['method']),
@@ -457,7 +457,7 @@ export function createOpenbbJobs(
     version: 1,
     inputSchema: objSchema({
       currency: strProp('통화 (기본 BTC)'),
-      resolution: intProp('해상도 초 단위 3600|7200|43200|86400 (기본 3600)'),
+      resolution: { type: 'string', enum: ['3600', '7200', '43200', '86400'], description: '해상도 초 단위 (기본 3600)' },
       startDate: strProp('시작일 ISO (기본 7일 전)'),
       endDate: strProp('종료일 ISO (기본 지금)'),
     }),
@@ -469,7 +469,13 @@ export function createOpenbbJobs(
     flow: flowSteps('Deribit 공개 API', 'deribit.com/api/v2/public', 'Deribit 변동성 지수 API를 호출합니다.'),
     async run(input, ctx) {
       const currency = (optString(input, 'currency') ?? 'BTC').trim().toUpperCase();
-      const resolution = optEnum(input, 'resolution', ['3600', '7200', '43200', '86400'] as const) ?? '3600';
+      const resolutionRaw =
+        typeof input.resolution === 'number' ? String(input.resolution) : optString(input, 'resolution');
+      const RESOLUTIONS = ['3600', '7200', '43200', '86400'] as const;
+      if (resolutionRaw !== undefined && !(RESOLUTIONS as readonly string[]).includes(resolutionRaw)) {
+        throw JobError.invalid('resolution must be one of: 3600, 7200, 43200, 86400');
+      }
+      const resolution: string = resolutionRaw ?? '3600';
       const endMs = optString(input, 'endDate') ? Date.parse(optString(input, 'endDate') as string) : Date.now();
       const startMs = optString(input, 'startDate')
         ? Date.parse(optString(input, 'startDate') as string)
@@ -509,7 +515,7 @@ export function createOpenbbJobs(
       'ECB SDMX 공개 API에서 데이터플로우의 시계열을 가져옵니다. flowRef와 키는 ECB 데이터플로우 정의를 따릅니다 (예: EXR, D.USD.EUR.SP00.A). OECD는 엔드포인트 패턴이 검증되지 않아 제외했습니다.',
     version: 1,
     inputSchema: objSchema({
-      source: strProp('ecb (기본 ecb)'),
+      source: { type: 'string', enum: ['ecb'], description: '출처 (기본 ecb)' },
       flowRef: strProp('데이터플로우 참조 (예: EXR)'),
       key: strProp('시계열 키 (기본 전체)'),
       startPeriod: strProp('시작 기간 (예: 2024-01-01)'),
@@ -526,7 +532,7 @@ export function createOpenbbJobs(
     async run(input, ctx) {
       const source = optEnum(input, 'source', ['ecb'] as const) ?? 'ecb';
       const flowRef = reqString(input, 'flowRef');
-      const key = optString(input, 'key') ?? '.';
+      const key = optString(input, 'key') ?? (flowRef === 'EXR' ? 'D.USD.EUR.SP00.A' : '.');
       const limit = Math.min(5000, Math.max(1, optInteger(input, 'limit') ?? 500));
       const base =
         source === 'ecb'
@@ -601,7 +607,7 @@ export function createOpenbbJobs(
       'Kenneth French Data Library의 Fama-French 팩터(Mkt-RF, SMB, HML, RMW, CMA, RF)를 가져옵니다.',
     version: 1,
     inputSchema: objSchema({
-      frequency: strProp('daily|monthly (기본 daily)'),
+      frequency: { type: 'string', enum: ['daily', 'monthly'], description: '주기 (기본 daily)' },
       startDate: strProp('시작일 YYYY-MM-DD (선택)'),
       endDate: strProp('종료일 YYYY-MM-DD (선택)'),
       limit: intProp('최근 N개 행 (기본 500)'),
@@ -773,7 +779,7 @@ export function createOpenbbJobs(
       'CFTC 최신 보고서가 아닌 기간을 지정해 COT 포지션을 조회합니다. disaggregated/financial 보고서와 상품 부분 문자열 필터를 지원합니다.',
     version: 1,
     inputSchema: objSchema({
-      reportType: strProp('disaggregated(기본) | financial'),
+      reportType: { type: 'string', enum: ['disaggregated', 'financial'], description: '보고서 종류 (기본 disaggregated)' },
       commodity: strProp('상품명 부분 문자열 (선택)'),
       startDate: strProp('시작일 YYYY-MM-DD (기본 종료 180일 전)'),
       endDate: strProp('종료일 YYYY-MM-DD (기본 오늘)'),
@@ -1070,7 +1076,7 @@ export function createOpenbbJobs(
       '미 재무부 FiscalData API의 공개 데이터셋(국가부채, 평균금리)을 조회합니다. 키가 필요 없습니다.',
     version: 1,
     inputSchema: objSchema({
-      endpoint: strProp('debt_to_penny|avg_interest_rates'),
+      endpoint: { type: 'string', enum: ['debt_to_penny', 'avg_interest_rates'], description: '데이터셋' },
       startDate: strProp('기준일 하한 YYYY-MM-DD (선택)'),
       endDate: strProp('기준일 상한 YYYY-MM-DD (선택)'),
       limit: intProp('개수 (기본 100, 최대 500)'),

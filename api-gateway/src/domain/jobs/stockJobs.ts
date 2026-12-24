@@ -228,6 +228,12 @@ function browserHeaders(extra?: Record<string, string>): Record<string, string> 
 
 type YahooChartResult = Record<string, unknown>;
 
+function withTimeoutSignal(signal: AbortSignal | undefined, ms: number): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  if (!signal) return timeout;
+  return AbortSignal.any([signal, timeout]);
+}
+
 async function fetchYahooChart(
   fetchImpl: typeof fetch,
   symbol: string,
@@ -235,7 +241,10 @@ async function fetchYahooChart(
   signal?: AbortSignal
 ): Promise<YahooChartResult> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${params.toString()}`;
-  const raw = await fetchJson(fetchImpl, url, { headers: browserHeaders(), signal });
+  const raw = await fetchJson(fetchImpl, url, {
+    headers: browserHeaders(),
+    signal: withTimeoutSignal(signal, 12000),
+  });
   const chart = isRecord(raw) && isRecord(raw.chart) ? raw.chart : undefined;
   const results = chart && Array.isArray(chart.result) ? chart.result : [];
   const first = results[0];
@@ -282,7 +291,7 @@ async function fetchNasdaqJson(
   url: string,
   signal?: AbortSignal
 ): Promise<{ status: number; json: unknown }> {
-  return fetchJsonStatus(fetchImpl, url, { headers: browserHeaders(), signal });
+  return fetchJsonStatus(fetchImpl, url, { headers: browserHeaders(), signal: withTimeoutSignal(signal, 12000) });
 }
 
 // ---------------------------------------------------------------------------
@@ -559,8 +568,11 @@ export function createStockJobs(
       try {
         const params = new URLSearchParams({ interval });
         if (from || to) {
-          if (from) params.set('period1', String(Math.floor(Date.parse(`${from}T00:00:00Z`) / 1000)));
-          if (to) params.set('period2', String(Math.floor(Date.parse(`${to}T23:59:59Z`) / 1000)));
+          // Yahoo는 period1만 주면 400을 내므로 반대쪽 끝을 채운다.
+          const startMs = from ? Date.parse(`${from}T00:00:00Z`) : 0;
+          const endMs = to ? Date.parse(`${to}T23:59:59Z`) : Date.now();
+          params.set('period1', String(Math.floor(startMs / 1000)));
+          params.set('period2', String(Math.floor(endMs / 1000)));
         } else {
           params.set('range', range);
         }
