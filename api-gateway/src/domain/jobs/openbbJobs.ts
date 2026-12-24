@@ -701,7 +701,7 @@ export function createOpenbbJobs(
     flow: flowSteps('FRED API', 'api.stlouisfed.org/fred/series/search', 'FRED 시리즈 검색 API를 호출합니다.'),
     async run(input, ctx) {
       if (!env.fredApiKey) {
-        throw JobError.configMissing('FRED_API_KEY is required for macro.fredSearch');
+        throw JobError.configMissing('FRED_API_KEY is required for macro.fredSearch (HF Space Secrets에 FRED_API_KEY를 설정하세요)');
       }
       const query = reqString(input, 'query');
       const limit = Math.min(100, Math.max(1, optInteger(input, 'limit') ?? 20));
@@ -754,7 +754,7 @@ export function createOpenbbJobs(
     flow: flowSteps('EIA API v2', 'api.eia.gov/v2', 'EIA v2 루트 경로 목록을 호출합니다.'),
     async run(_input, ctx) {
       if (!env.eiaApiKey) {
-        throw JobError.configMissing('EIA_API_KEY is required for macro.eiaRoutes');
+        throw JobError.configMissing('EIA_API_KEY is required for macro.eiaRoutes (HF Space Secrets에 EIA_API_KEY를 설정하세요)');
       }
       const params = new URLSearchParams({ api_key: env.eiaApiKey });
       const raw = await fetchJson(fetchImpl, `https://api.eia.gov/v2/?${params.toString()}`, {
@@ -971,7 +971,7 @@ export function createOpenbbJobs(
     flow: flowSteps('Congress.gov API', 'api.congress.gov/v3/member', 'Congress 의원 목록 API를 호출합니다.'),
     async run(input, ctx) {
       if (!env.congressApiKey) {
-        throw JobError.configMissing('CONGRESS_API_KEY is required for congress.members');
+        throw JobError.configMissing('CONGRESS_API_KEY is required for congress.members (HF Space Secrets에 CONGRESS_API_KEY를 설정하세요)');
       }
       const limit = Math.min(250, Math.max(1, optInteger(input, 'limit') ?? 20));
       const offset = Math.max(0, optInteger(input, 'offset') ?? 0);
@@ -1028,7 +1028,7 @@ export function createOpenbbJobs(
     flow: flowSteps('Congress.gov API', 'api.congress.gov/v3/committee', 'Congress 위원회 목록 API를 호출합니다.'),
     async run(input, ctx) {
       if (!env.congressApiKey) {
-        throw JobError.configMissing('CONGRESS_API_KEY is required for congress.committees');
+        throw JobError.configMissing('CONGRESS_API_KEY is required for congress.committees (HF Space Secrets에 CONGRESS_API_KEY를 설정하세요)');
       }
       const limit = Math.min(250, Math.max(1, optInteger(input, 'limit') ?? 20));
       const offset = Math.max(0, optInteger(input, 'offset') ?? 0);
@@ -1131,7 +1131,7 @@ export function createOpenbbJobs(
     flow: flowSteps('USDA QuickStats', 'quickstats.nass.usda.gov/api', 'QuickStats API를 호출합니다.'),
     async run(input, ctx) {
       if (!env.usdaApiKey) {
-        throw JobError.configMissing('USDA_API_KEY is required for usda.quickStats');
+        throw JobError.configMissing('USDA_API_KEY is required for usda.quickStats (HF Space Secrets에 USDA_API_KEY를 설정하세요)');
       }
       const limit = Math.min(500, Math.max(1, optInteger(input, 'limit') ?? 100));
       const params = new URLSearchParams({

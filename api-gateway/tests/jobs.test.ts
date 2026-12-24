@@ -209,6 +209,14 @@ describe('catalog and health', () => {
     expect(health.status).toBe(200);
     const healthBody = (await health.json()) as Record<string, unknown>;
     expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 40 });
+    expect(healthBody.providersConfigured).toEqual({
+      fred: false,
+      eia: false,
+      bls: false,
+      cftc: false,
+      congress: false,
+      usda: false,
+    });
 
     const response = await app.handle(new Request('http://localhost/jobs'));
     const body = (await response.json()) as { data: Array<{ id: string }> };

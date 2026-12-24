@@ -42,5 +42,13 @@ export interface HealthBody {
   jobs: number;
   upstreamConfigured: boolean;
   supabaseConfigured: boolean;
+  providersConfigured?: {
+    fred: boolean;
+    eia: boolean;
+    bls: boolean;
+    cftc: boolean;
+    congress: boolean;
+    usda: boolean;
+  };
   timestamp: string;
 }

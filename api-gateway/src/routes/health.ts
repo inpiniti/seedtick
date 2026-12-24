@@ -14,6 +14,15 @@ export function createHealthRoute(env: ApiGatewayEnv, registry: JobRegistry) {
       return Boolean(config.url && config.key);
     })(),
     hypeDailyCollect: Boolean(env.hypeDailyCollect),
+    // 키 값 자체는 노출하지 않고 프로바이더별 설정 여부만 드러낸다.
+    providersConfigured: {
+      fred: Boolean(env.fredApiKey),
+      eia: Boolean(env.eiaApiKey),
+      bls: Boolean(env.blsApiKey),
+      cftc: Boolean((env.cftcApiKeyId && env.cftcApiKeySecret) || env.cftcApiKey),
+      congress: Boolean(env.congressApiKey),
+      usda: Boolean(env.usdaApiKey),
+    },
     timestamp: new Date().toISOString(),
   }));
 }

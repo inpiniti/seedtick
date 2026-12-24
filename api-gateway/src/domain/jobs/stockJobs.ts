@@ -905,7 +905,7 @@ export function createStockJobs(
     flow: flowSteps('FRED API 조회', 'api.stlouisfed.org/fred/series/observations', '서버 env의 FRED 키로 시리즈 관측치를 받아 날짜 순으로 정리합니다.'),
     async run(input, ctx) {
       if (!env.fredApiKey) {
-        throw JobError.configMissing('FRED_API_KEY is required for macro.fredSeries');
+        throw JobError.configMissing('FRED_API_KEY is required for macro.fredSeries (HF Space Secrets에 FRED_API_KEY를 설정하세요)');
       }
       const seriesId = reqString(input, 'seriesId').toUpperCase();
       const params = new URLSearchParams({
@@ -964,7 +964,7 @@ export function createStockJobs(
     flow: flowSteps('EIA API 조회', 'api.eia.gov/v2/seriesid', '서버 env의 EIA 키로 시리즈 데이터를 받아 기간 순으로 정리합니다.'),
     async run(input, ctx) {
       if (!env.eiaApiKey) {
-        throw JobError.configMissing('EIA_API_KEY is required for macro.eiaSeries');
+        throw JobError.configMissing('EIA_API_KEY is required for macro.eiaSeries (HF Space Secrets에 EIA_API_KEY를 설정하세요)');
       }
       const seriesId = reqString(input, 'seriesId');
       const frequency = optString(input, 'frequency');
@@ -1236,7 +1236,7 @@ export function createStockJobs(
     ),
     async run(input, ctx) {
       if (!env.congressApiKey) {
-        throw JobError.configMissing('CONGRESS_API_KEY is required for macro.congressBills');
+        throw JobError.configMissing('CONGRESS_API_KEY is required for macro.congressBills (HF Space Secrets에 CONGRESS_API_KEY를 설정하세요)');
       }
       const limit = Math.min(250, Math.max(1, optInteger(input, 'limit') ?? 20));
       const offset = Math.max(0, optInteger(input, 'offset') ?? 0);

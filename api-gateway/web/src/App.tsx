@@ -15,8 +15,20 @@ const GROUP_LABELS: Record<string, string> = {
   supabase: 'Supabase',
 };
 
+// OpenBB 프로바이더 잡(cboe/deribit/sec 등)은 별도 그룹으로 늘리지 않고 주식/거시경제에 합친다.
+const GROUP_ALIASES: Record<string, string> = {
+  cboe: 'stock',
+  deribit: 'stock',
+  famafrench: 'stock',
+  sec: 'stock',
+  congress: 'macro',
+  treasury: 'macro',
+  usda: 'macro',
+};
+
 function groupOf(jobId: string): string {
-  return jobId.split('.')[0] ?? jobId;
+  const prefix = jobId.split('.')[0] ?? jobId;
+  return GROUP_ALIASES[prefix] ?? prefix;
 }
 
 function typeLabel(prop: SchemaProp): string {
