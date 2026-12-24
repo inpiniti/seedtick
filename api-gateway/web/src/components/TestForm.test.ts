@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildJobInput } from './TestForm';
+import { buildJobInput } from '../testFormInput';
 import type { JobCatalogEntry } from '../types';
 
 const entry = {

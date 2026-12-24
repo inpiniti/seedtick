@@ -1,70 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Loader2, Play, Square } from 'lucide-react';
 import { executeJob } from '../api';
+import { buildJobInput } from '../testFormInput';
 import type { JobCatalogEntry, SchemaProp } from '../types';
 
 const LONG_TEXT_FIELDS = new Set(['text', 'prompt', 'system', 'input', 'message', 'messages']);
-
-/**
- * 폼 문자열 값들을 잡 입력 객체로 변환한다.
- * 빈 선택값은 보내지 않고(서버 기본값 사용), 필수 누락과 JSON 오류는 메시지를 던진다.
- */
-export function buildJobInput(
-  entry: Pick<JobCatalogEntry, 'inputSchema'>,
-  values: Record<string, string>
-): Record<string, unknown> {
-  const props = entry.inputSchema.properties ?? {};
-  const required = new Set(entry.inputSchema.required ?? []);
-  const out: Record<string, unknown> = {};
-  const missing: string[] = [];
-
-  for (const [name, prop] of Object.entries(props) as Array<[string, SchemaProp]>) {
-    const raw = values[name] ?? '';
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      if (required.has(name)) missing.push(name);
-      continue;
-    }
-    if (prop.type === 'boolean') {
-      out[name] = trimmed === 'true';
-    } else if (prop.type === 'integer') {
-      const parsed = Number(trimmed);
-      if (!Number.isInteger(parsed)) throw new Error(`${name}은(는) 정수여야 해요`);
-      out[name] = parsed;
-    } else if (prop.type === 'number') {
-      const parsed = Number(trimmed);
-      if (!Number.isFinite(parsed)) throw new Error(`${name}은(는) 숫자여야 해요`);
-      out[name] = parsed;
-    } else if (prop.type === 'array') {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed) as unknown;
-      } catch {
-        throw new Error(`${name}은(는) JSON 배열로 입력해 주세요`);
-      }
-      if (!Array.isArray(parsed)) throw new Error(`${name}은(는) JSON 배열로 입력해 주세요`);
-      out[name] = parsed;
-    } else if (prop.type === 'object') {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed) as unknown;
-      } catch {
-        throw new Error(`${name}은(는) JSON 객체로 입력해 주세요`);
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error(`${name}은(는) JSON 객체로 입력해 주세요`);
-      }
-      out[name] = parsed;
-    } else {
-      out[name] = raw;
-    }
-  }
-
-  if (missing.length > 0) {
-    throw new Error(`필수 필드를 입력해 주세요: ${missing.join(', ')}`);
-  }
-  return out;
-}
 
 interface ExecuteOutcome {
   status: number;
