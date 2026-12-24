@@ -2,6 +2,8 @@ export interface SchemaProp {
   type?: string;
   enum?: string[];
   description?: string;
+  minimum?: number;
+  maximum?: number;
   items?: Record<string, unknown>;
   properties?: Record<string, SchemaProp>;
   required?: string[];

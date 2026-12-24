@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildJobInput } from '../testFormInput';
+import { buildExampleValues, buildJobInput } from '../testFormInput';
 import type { JobCatalogEntry } from '../types';
 
 const entry = {
@@ -60,5 +60,66 @@ describe('buildJobInput', () => {
     expect(() => buildJobInput(entry, { symbol: 'AAPL', extra: '[1]' })).toThrow(
       'extra은(는) JSON 객체로 입력해 주세요'
     );
+  });
+});
+
+describe('buildExampleValues', () => {
+  test('티커/시리즈/상품 같은 핵심 필드에 바로 쓸 예시를 채운다', () => {
+    expect(
+      buildExampleValues({
+        id: 'stock.quote',
+        inputSchema: { properties: { symbol: { type: 'string' } }, required: ['symbol'] },
+      })
+    ).toEqual({ symbol: 'AAPL' });
+    expect(
+      buildExampleValues({
+        id: 'macro.fredSeries',
+        inputSchema: { properties: { seriesId: { type: 'string' } } },
+      })
+    ).toEqual({ seriesId: 'DGS10' });
+    expect(
+      buildExampleValues({
+        id: 'macro.eiaSeries',
+        inputSchema: { properties: { seriesId: { type: 'string' } } },
+      })
+    ).toEqual({ seriesId: 'PET.RWTC.D' });
+  });
+
+  test('enum은 첫 값을 고르고 range는 1y를 우선하며 boolean은 비워 둔다', () => {
+    const values = buildExampleValues({
+      id: 'stock.historical',
+      inputSchema: {
+        properties: {
+          range: { type: 'string', enum: ['1d', '5d', '1y', '5y'] },
+          stream: { type: 'boolean' },
+        },
+      },
+    });
+    expect(values.range).toBe('1y');
+    expect(values.stream).toBeUndefined();
+  });
+
+  test('정수 예시는 스키마 최대값을 넘지 않는다', () => {
+    const values = buildExampleValues({
+      id: 'llm.imageGenerations',
+      inputSchema: { properties: { n: { type: 'integer', minimum: 1, maximum: 6 } } },
+    });
+    expect(values.n).toBe('1');
+    const limited = buildExampleValues({
+      id: 'stock.news',
+      inputSchema: { properties: { limit: { type: 'integer', maximum: 6 } } },
+    });
+    expect(limited.limit).toBe('6');
+  });
+
+  test('frames 예시는 JSON 배열 한 프레임으로 파싱된다', () => {
+    const values = buildExampleValues({
+      id: 'video.analyzeHighlights',
+      inputSchema: { properties: { frames: { type: 'array' } } },
+    });
+    const parsed = JSON.parse(values.frames ?? '[]') as Array<Record<string, unknown>>;
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.timestamp).toBe(0);
+    expect(String(parsed[0]?.dataUrl)).toContain('data:image/png;base64,');
   });
 });

@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Loader2, Play, Square } from 'lucide-react';
 import { executeJob } from '../api';
-import { buildJobInput } from '../testFormInput';
+import { buildExampleValues, buildJobInput } from '../testFormInput';
 import type { JobCatalogEntry, SchemaProp } from '../types';
 
 const LONG_TEXT_FIELDS = new Set(['text', 'prompt', 'system', 'input', 'message', 'messages']);
@@ -97,7 +97,7 @@ function FieldControl({
 export default function TestForm({ entry, token }: { entry: JobCatalogEntry; token: string }) {
   const props = entry.inputSchema.properties ?? {};
   const required = new Set(entry.inputSchema.required ?? []);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(() => buildExampleValues(entry));
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<ExecuteOutcome | null>(null);
   const [clientError, setClientError] = useState<string | null>(null);

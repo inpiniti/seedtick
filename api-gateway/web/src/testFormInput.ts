@@ -64,3 +64,78 @@ export function buildJobInput(
   }
   return out;
 }
+
+const EXAMPLE_FRAME_JSON = JSON.stringify([
+  {
+    timestamp: 0,
+    dataUrl:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  },
+]);
+
+/** 필드 하나에 대한 테스트 예시값. 예시가 없으면 빈 문자열(미지정)을 돌려준다. */
+export function exampleValueForField(jobId: string, name: string, prop: SchemaProp): string {
+  const lower = name.toLowerCase();
+  if (prop.enum && prop.enum.length > 0) {
+    if (lower === 'range' && prop.enum.includes('1y')) return '1y';
+    return prop.enum[0] ?? '';
+  }
+  if (prop.type === 'boolean') return '';
+  if (prop.type === 'integer') {
+    if (lower.includes('year')) {
+      const year = new Date().getUTCFullYear();
+      return lower.startsWith('end') ? String(year) : String(year - 1);
+    }
+    let value = lower === 'limit' ? 20 : lower === 'offset' ? 0 : 1;
+    if (typeof prop.maximum === 'number') value = Math.min(value, prop.maximum);
+    if (typeof prop.minimum === 'number') value = Math.max(value, prop.minimum);
+    return String(value);
+  }
+  if (prop.type === 'number') {
+    if (lower === 'videoduration') return '10';
+    if (lower === 'temperature') return '0.7';
+    return '1';
+  }
+  if (prop.type === 'array') {
+    if (lower === 'frames') return EXAMPLE_FRAME_JSON;
+    if (lower === 'seriesids') return '["LNS14000000"]';
+    if (lower === 'segments') return '[{"id":"seg-1","originalText":"아기가 웃는 모습"}]';
+    return '';
+  }
+  if (prop.type === 'object') return '';
+
+  // string
+  if (lower === 'symbol' || lower === 'ticker') return 'AAPL';
+  if (lower === 'seriesid') {
+    if (jobId.includes('eia')) return 'PET.RWTC.D';
+    if (jobId.includes('bls')) return 'LNS14000000';
+    return 'DGS10';
+  }
+  if (lower === 'text' || lower === 'input') return '안녕하세요. 테스트 문장입니다.';
+  if (lower === 'prompt') return '안녕하세요라고 한국어로 인사해 주세요';
+  if (lower === 'system') return '친절하고 정확하게 답해 주세요';
+  if (lower === 'message') return '안녕하세요';
+  if (lower === 'commodity') return 'GOLD';
+  if (lower === 'form') return '10-K';
+  if (lower === 'videoname') return 'test.mp4';
+  if (lower === 'language' || lower === 'locale') return 'ko';
+  if (lower.includes('date') || lower.includes('time')) {
+    return lower.startsWith('to') || lower.includes('end') ? '2024-12-31' : '2024-01-01';
+  }
+  if (lower.startsWith('from') || lower.startsWith('start')) return '2024-01-01';
+  return '';
+}
+
+/** 테스트 폼에 미리 채울 예시값 묶음. 빈 예시는 포함하지 않는다. */
+export function buildExampleValues(
+  entry: Pick<JobCatalogEntry, 'id' | 'inputSchema'>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, prop] of Object.entries(entry.inputSchema.properties ?? {}) as Array<
+    [string, SchemaProp]
+  >) {
+    const example = exampleValueForField(entry.id, name, prop);
+    if (example !== '') out[name] = example;
+  }
+  return out;
+}
