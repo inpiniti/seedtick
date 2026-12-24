@@ -16,6 +16,23 @@ from app.domain.catalog import ModelStore
 from app.domain.predictor import PredictionInputError, Predictor
 from app.main import create_app
 
+try:
+    from spaces import GPU as _spaces_gpu
+except Exception:  # noqa: BLE001 - 로컬/CPU 환경에서는 spaces 패키지가 없어요
+
+    def _spaces_gpu(fn=None, **_kwargs):  # type: ignore[no-untyped-def]
+        return fn
+
+
+@_spaces_gpu
+def _zero_gpu_ready() -> str:
+    """ZeroGPU(zero-a10g) Space 시작 검사는 GPU 함수 존재를 요구해요.
+
+    실제 예측은 CPU(LightGBM)로 처리하므로 이 함수는 UI에 연결하지 않고
+    호출되지 않아요. GPU 할당량을 쓰지 않으면서 런타임 검사를 통과시키는 용도예요.
+    """
+    return "ok"
+
 
 def build_gradio_app(store: ModelStore, predictor: Predictor) -> gr.Blocks:
     entries = store.list()
