@@ -189,12 +189,16 @@
   ],
   "rewrites": [
     {
-      "source": "/v1/:path*",
-      "destination": "https://younginpiniti-ai-gateway.hf.space/v1/:path*"
+      "source": "/jobs/:path*",
+      "destination": "https://younginpiniti-api-gateway.hf.space/jobs/:path*"
+    },
+    {
+      "source": "/models",
+      "destination": "https://younginpiniti-api-gateway.hf.space/models"
     },
     {
       "source": "/health",
-      "destination": "https://younginpiniti-ai-gateway.hf.space/health"
+      "destination": "https://younginpiniti-api-gateway.hf.space/health"
     },
     {
       "source": "/studio",

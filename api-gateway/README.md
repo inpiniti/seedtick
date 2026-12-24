@@ -12,30 +12,26 @@ pinned: false
 
 Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래핑해 실행하는 서버입니다.
 모든 잡은 동일한 계약(`{ id, inputSchema, outputSchema, run(input) }`)을 따르며,
-`GET /jobs` 카탈로그의 스키마만으로 호출하거나 루트의 React Flow 에디터에서 연결할 수 있습니다.
+`GET /jobs` 카탈로그의 스키마만으로 호출할 수 있습니다. 클라이언트(reportist-video 등)는
+프롬프트를 만들지 않고 필요한 데이터만 보내고, 프롬프트 구성과 AI 게이트웨이 호출은 서버가 합니다.
 
-## 잡 에디터 화면 (React Flow)
+## API 뷰어 화면
 
-`GET /`가 `@xyflow/react` 기반 에디터를 서빙합니다 (`web/` 빌드 산출물, shadcn 스타일 컴포넌트).
+`GET /`가 읽기 전용 뷰어를 서빙합니다 (`web/` 빌드 산출물). 화면에서는 아무것도 조작하지 않아요.
 
-- 왼쪽 팔레트에서 잡을 클릭해 노드를 추가합니다.
-- 노드 오른쪽 핸들을 끌어 연결하면 앞 노드 출력이 다음 노드 입력으로 넘어갑니다.
-- 노드를 클릭하면 잡 스키마로 만든 입력 폼에서 값을 설정합니다. 노드 안 폼은 스크롤 없이 내용만큼 커집니다.
-- boolean 입력은 Switch, 노력도는 RadioGroup, 모델은 유형(텍스트 전용/이미지 입력 등)을 먼저 고른 뒤 검색해 고르는 Combobox로 설정합니다. 선택한 모델이 지원하는 노력도 단계·도구 호출·이미지 입력에 맞춰 폼 항목이 달라집니다.
-- 연결을 클릭하면 출처 필드(`text`, `$.text` 등)와 대상 필드(`prompt` 등)를 매핑합니다.
-- 저장한 워크플로는 다시 불러오거나 **그룹 노드**로 추가해 재귀적으로 실행할 수 있습니다.
-- 실행은 브라우저가 위상 순서대로 노드를 실행합니다 (레벨별 병렬).
-  워크플로 정의는 브라우저 `localStorage`에 저장합니다.
-  서버 영속 실행기(run 이력 포함)는 후속 단계입니다.
+- 왼쪽에 API 목록이 그룹별로 쭉 나열됩니다. 클릭하면 오른쪽에 상세가 나타나요.
+- 상세에는 설명, 로직 흐름 다이어그램(클라이언트 → 게이트웨이 처리 → AI 게이트웨이 호출 → 응답),
+  입력/출력 필드 표, 원본 스키마 JSON, 호출 예시(curl)가 표시됩니다.
+- 잡 실행은 API로만 합니다 (`POST /jobs/:jobId/execute`).
 
 ## 실행 API
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/` | React Flow 잡 에디터 UI (빌드 없을 때 JSON 요약 폴백) |
+| GET | `/` | API 뷰어 UI (읽기 전용, 빌드 없을 때 JSON 요약 폴백) |
 | GET | `/health` | 상태 확인 (공개) |
-| GET | `/jobs` | 잡 카탈로그 (공개, 시크릿 미포함) |
-| GET | `/models` | 게이트웨이 모델 목록 프록시 (공개, 에디터 모델 선택기용) |
+| GET | `/jobs` | 잡 카탈로그 (공개, 시크릿 미포함, `flow` 로직 단계 포함) |
+| GET | `/models` | 게이트웨이 모델 목록 프록시 (공개) |
 | GET | `/jobs/:jobId` | 잡 1개 상세 스키마 |
 | POST | `/jobs/:jobId/execute` | 잡 실행 `{ "input": { ... } }` |
 | POST | `/jobs/execute` | 잡 실행 `{ "jobId": "...", "input": { ... } }` |
@@ -55,6 +51,8 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `llm.speechModels` | `GET /v1/audio/speech/models` | `model` |
 | `llm.transcriptions` | `POST /v1/audio/transcriptions` | `fileBase64` 또는 `fileUrl`, `language`, `responseFormat` |
 | `llm.models` | `GET /v1/models` | `refresh` (선택) → 정규화된 모델 목록 `{ data, total }` |
+| `video.analyzeHighlights` | `POST /v1/chat/completions` (비전) | `frames[{timestamp,dataUrl}]`, `videoDuration`, `highlightMode`(story/quick-cut), `model`, `locale` → 정제된 `segments` + 추천 제목/썸네일. reportist-video가 로컬 추출 프레임만 보냅니다 |
+| `video.refineSubtitles` | `POST /v1/chat/completions` | `segments[{id,originalText,...}]`, `tone`, `locale`, `highlightMode` → `subtitles` 맵 (20컷 청크 병렬, 실패 시 룰 폴백) |
 | `supabase.crud` | PostgREST `/rest/v1/:table` | `operation`(select/insert/upsert/update/delete), `table`, `rows`/`values`, `filters` |
 | `youtube.hypeLeaderboard` | `GET youtube.com/feed/hype` + 플레이리스트 | `country`(기본 KR), `locale`(기본 ko), `scope`(overall/topics/all), `includePlaylists` |
 | `youtube.videoTranscript` | `GET youtube.com/watch?v=` | `videoId`, `locale`, `maxCaptionChars` |
@@ -72,8 +70,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 ### 출력 규약
 
 - `llm.chatCompletions`: `{ text, model, finishReason, message, usage?, raw }`로 정규화합니다.
-  `stream: true`면 SSE를 끝까지 읽어 합산한 `{ streamed: true, text, toolCalls?, finishReason, chunkCount }`를 반환합니다
-  (워크플로 하위 노드가 최종 텍스트를 받기 위한 기본값).
+  `stream: true`면 SSE를 끝까지 읽어 합산한 `{ streamed: true, text, toolCalls?, finishReason, chunkCount }`를 반환합니다.
 - `llm.messages`: 텍스트 블록을 합친 `text`와 원본을 함께 반환합니다. 스트림도 합산합니다.
 - `llm.speech`: 바이너리 음성은 `{ audioBase64, mimeType, format, bytes }`로 반환합니다.
   `outputDelivery: "url"` 등 JSON 응답이면 `{ url?, raw }`입니다.
@@ -98,7 +95,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 `url`/`key`를 잡 입력에 넣으면 그 프로젝트를 사용하고, 없으면 서버 환경변수
 `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`를 사용합니다.
 입력이 우선이라는 뜻은 호출자가 자격증명을 직접 전달할 수 있다는 것이므로,
-저장되는 워크플로에서는 env 기본값을 쓰는 것을 권장하며 입력한 키는 응답에 되돌리지 않습니다.
+env 기본값을 쓰는 것을 권장하며 입력한 키는 응답에 되돌리지 않습니다.
 
 ## 사용 예
 
@@ -145,9 +142,9 @@ seedtick `main`에 `api-gateway/**` 변경이 push되면 GitHub Actions
 ## 로드맵
 
 1. **서버 영속 실행기**: 그래프(nodes/edges/매핑)를 서버에 저장하고 노드별 재시도/취소/이력을 남기는
-   `workflows`/`runs` API. 현재 에디터 실행은 브라우저 오케스트레이션입니다.
-2. **reportist-video 위임**: 현재 video 화면이 게이트웨이를 직접 호출하는 잡다한 로직
-   (모델 선택, 프롬프트 조립, 크롭 사진 첨부, 스트리밍 파싱, TTS/자막 변환)을
-   이 서버의 잡/그룹 잡으로 옮기고, 화면은 크롭한 사진(`imageBase64`)만 던지는 형태로 단순화.
+   `workflows`/`runs` API.
+2. **reportist-video 위임 (완료)**: video 화면이 게이트웨이를 직접 호출하던 프롬프트 조립·스트리밍 파싱·자막 변환을
+   `video.analyzeHighlights` / `video.refineSubtitles` 잡으로 옮겼고, 화면은 로컬 추출 프레임과 컷 원문만 던집니다.
+   모델 목록은 공개 프록시 `GET /models`, 음성 합성은 `llm.speech` / `llm.speechModels` 잡으로 통일했습니다.
 3. **analyzer 래핑 잡**: screener/datapack/report 단계와 stock·swing 도구를 잡으로 등록해
    동일한 계약으로 연결.

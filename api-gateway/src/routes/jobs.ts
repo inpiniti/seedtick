@@ -52,7 +52,7 @@ export function createJobsRoute(env: ApiGatewayEnv, registry: JobRegistry) {
     if (!job) throw new JobError(404, 'JOB_NOT_FOUND', `Unknown job: ${jobId}`);
     const input = extractInput(body);
     const started = Date.now();
-    const output = await job.run(input, { signal });
+    const output = await job.run(input, { signal, headers });
     return {
       ok: true as const,
       jobId: job.id,

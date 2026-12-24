@@ -11,6 +11,29 @@ export type SpeechResult =
   | { kind: 'json'; data: unknown; contentType: string }
   | { kind: 'text'; text: string; contentType: string };
 
+const USER_HEADER_KEYS = [
+  'x-user-api-key',
+  'x-user-provider',
+  'x-user-model',
+  'x-user-base-url',
+] as const;
+
+/**
+ * 실행 요청 헤더에서 BYOK(사용자 본인 API 키) 관련 X-User-* 만 골라 업스트림으로 전파한다.
+ * reportist-video가 사용자 제공사 키로 분석할 때 게이트웨이가 그대로 넘기던 헤더 계약이다.
+ */
+export function pickUserHeaders(
+  headers: Record<string, string | undefined> | undefined
+): Record<string, string> {
+  if (!headers) return {};
+  const picked: Record<string, string> = {};
+  for (const key of USER_HEADER_KEYS) {
+    const value = headers[key]?.trim();
+    if (value) picked[key] = value;
+  }
+  return picked;
+}
+
 interface OpenAiStreamChunk {
   id?: string;
   model?: string;
@@ -93,14 +116,15 @@ export class GatewayClient {
   async getJson(
     path: string,
     query: Record<string, string | undefined>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    headers?: Record<string, string>
   ): Promise<unknown> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== '') params.set(key, value);
     }
     const suffix = params.toString() ? `?${params.toString()}` : '';
-    const response = await this.raw(path + suffix, { method: 'GET', signal });
+    const response = await this.raw(path + suffix, { method: 'GET', headers, signal });
     return this.ensureOk(response, `GET ${path}`);
   }
 
@@ -108,11 +132,16 @@ export class GatewayClient {
   async postJson(
     path: string,
     body: Record<string, unknown>,
-    options: { signal?: AbortSignal; stream?: boolean; anthropicStream?: boolean } = {}
+    options: {
+      signal?: AbortSignal;
+      stream?: boolean;
+      anthropicStream?: boolean;
+      headers?: Record<string, string>;
+    } = {}
   ): Promise<unknown> {
     const response = await this.raw(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...options.headers },
       body: JSON.stringify(body),
       signal: options.signal,
     });
@@ -131,9 +160,14 @@ export class GatewayClient {
   async postForm(
     path: string,
     form: FormData,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; headers?: Record<string, string> } = {}
   ): Promise<{ value: unknown; isJson: boolean }> {
-    const response = await this.raw(path, { method: 'POST', body: form, signal: options.signal });
+    const response = await this.raw(path, {
+      method: 'POST',
+      headers: options.headers,
+      body: form,
+      signal: options.signal,
+    });
     if (!response.ok) {
       return { value: await this.ensureOk(response, `POST ${path}`), isJson: false };
     }
@@ -143,11 +177,12 @@ export class GatewayClient {
   async postSpeech(
     path: string,
     body: Record<string, unknown>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    headers?: Record<string, string>
   ): Promise<SpeechResult> {
     const response = await this.raw(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal,
     });

@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import type { GatewayClient } from '../clients/GatewayClient.ts';
+import { type GatewayClient, pickUserHeaders } from '../clients/GatewayClient.ts';
 import { JobError } from '../errors.ts';
 import { normalizeGatewayModels } from '../modelCatalog.ts';
 import type { JobContext, JobDefinition } from '../types.ts';
@@ -352,6 +352,7 @@ export function createLlmJobs(
       const raw = await client.postJson('/v1/chat/completions', body, {
         signal: ctx.signal,
         stream,
+        headers: pickUserHeaders(ctx.headers),
       });
       return stream ? raw : normalizeChatResponse(raw);
     },
@@ -420,6 +421,7 @@ export function createLlmJobs(
         signal: ctx.signal,
         stream,
         anthropicStream: true,
+        headers: pickUserHeaders(ctx.headers),
       });
       return stream ? raw : normalizeMessagesResponse(raw);
     },
@@ -473,7 +475,7 @@ export function createLlmJobs(
       setIfDefined(body, 'quality', optString(input, 'quality'));
       setIfDefined(body, 'style', optEnum(input, 'style', ['vivid', 'natural'] as const));
       setIfDefined(body, 'user', optString(input, 'user'));
-      return client.postJson(path, body, { signal: ctx.signal });
+      return client.postJson(path, body, { signal: ctx.signal, headers: pickUserHeaders(ctx.headers) });
     },
   });
 
@@ -554,7 +556,7 @@ export function createLlmJobs(
         'timestamp_granularities',
         optStringArray(input, 'timestampGranularities', 'timestamp_granularities')
       );
-      const result = await client.postSpeech('/v1/audio/speech', body, ctx.signal);
+      const result = await client.postSpeech('/v1/audio/speech', body, ctx.signal, pickUserHeaders(ctx.headers));
       if (result.kind === 'binary') {
         return {
           audioBase64: Buffer.from(result.bytes).toString('base64'),
@@ -612,7 +614,24 @@ export function createLlmJobs(
     }),
     async run(input, ctx) {
       const model = reqString(input, 'model');
-      return client.getJson('/v1/audio/speech/models', { model }, ctx.signal);
+      const raw = await client.getJson(
+        '/v1/audio/speech/models',
+        { model },
+        ctx.signal,
+        pickUserHeaders(ctx.headers)
+      );
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+      const record = raw as Record<string, unknown>;
+      const rawVoices = Array.isArray(record.voices) ? record.voices : [];
+      const voices = rawVoices.flatMap((voice) => {
+        if (typeof voice === 'string') return voice ? [voice] : [];
+        if (voice && typeof voice === 'object') {
+          const id = (voice as Record<string, unknown>).id;
+          return typeof id === 'string' && id ? [id] : [];
+        }
+        return [];
+      });
+      return { ...record, voices };
     },
   };
 
@@ -680,6 +699,7 @@ export function createLlmJobs(
       }
       const result = await client.postForm('/v1/audio/transcriptions', form, {
         signal: ctx.signal,
+        headers: pickUserHeaders(ctx.headers),
       });
       if (result.isJson) {
         return {

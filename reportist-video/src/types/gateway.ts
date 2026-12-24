@@ -69,6 +69,11 @@ export function getModelInputModalities(model?: FreeModelMeta | null): string[] 
 
 export type ReasoningEffortOption = 'high' | 'medium' | 'low' | 'minimal' | 'none' | 'max';
 
+/**
+ * api-gateway 접속 설정.
+ * baseUrl은 api-gateway 루트 URL(/v1 미포함), gatewaySecret은 실행 인증 시크릿(API_GATEWAY_SECRET)이다.
+ * AI 게이트웨이 주소/시크릿은 서버(api-gateway)에만 있다.
+ */
 export interface GatewayConfig {
   baseUrl: string;
   gatewaySecret: string;

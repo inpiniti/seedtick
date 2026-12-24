@@ -1,7 +1,8 @@
-// src/services/speechService.ts - 게이트웨이 음성 합성(/v1/audio/speech) 클라이언트와 나레이션 자막 큐 생성
+// src/services/speechService.ts - api-gateway 잡(llm.speech 등)으로 음성을 합성하는 클라이언트와 나레이션 자막 큐 생성
 import type { FreeModelMeta, GatewayConfig } from '../types/gateway.ts';
 import type { NarrationClip, NarrationCue } from '../types/video.ts';
 import { DEFAULT_CONFIG } from './gatewayClient.ts';
+import { executeApiGatewayJob } from './apiGatewayClient.ts';
 import { getStoredUserApiKeyConfig, isByokActive } from './userApiKeyService.ts';
 
 export const TTS_MODEL_STORAGE_KEY = 'reportist_video_tts_model';
@@ -102,11 +103,9 @@ export function setStoredNarrationVolume(volume: number): void {
   }
 }
 
-/** BYOK(내 API 키) 활성 시 본 분석과 동일한 헤더를 붙인다. */
-function buildAuthHeaders(config: GatewayConfig): Record<string, string> {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${config.gatewaySecret}`,
-  };
+/** BYOK(내 API 키) 활성 시 본 분석과 동일한 헤더를 붙인다. (실행 인증은 executeApiGatewayJob이 붙인다) */
+function buildByokHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
   const activeUserKeyConfig = isByokActive() ? getStoredUserApiKeyConfig() : null;
   if (activeUserKeyConfig?.apiKey?.trim()) {
     headers['X-User-Api-Key'] = activeUserKeyConfig.apiKey.trim();
@@ -136,8 +135,7 @@ export async function fetchSpeechModels(
     const timer = setTimeout(() => controller.abort(), 30_000);
     let res: Response;
     try {
-      res = await fetch(`${config.baseUrl.replace(/\/+$/, '')}/v1/models`, {
-        headers: buildAuthHeaders(config),
+      res = await fetch(`${config.baseUrl.replace(/\/+$/, '')}/models`, {
         signal: controller.signal,
       });
     } finally {
@@ -175,23 +173,24 @@ export async function fetchSpeechVoices(
   const trimmed = model.trim();
   if (!trimmed) return null;
   try {
-    const res = await fetch(
-      `${config.baseUrl.replace(/\/+$/, '')}/v1/audio/speech/models?model=${encodeURIComponent(trimmed)}`,
-      { headers: buildAuthHeaders(config), signal }
+    const json = await executeApiGatewayJob<Record<string, unknown>>(
+      'llm.speechModels',
+      { model: trimmed },
+      { config, signal, headers: buildByokHeaders() }
     );
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      model?: string;
-      voice_type?: string;
-      voices?: string[];
-      response_formats?: string[];
-      timestamp_granularities?: string[];
-      languages?: string[];
-    };
+    const rawVoices = Array.isArray(json?.voices) ? json.voices : [];
+    const voices = rawVoices.flatMap((voice) => {
+      if (typeof voice === 'string') return voice ? [voice] : [];
+      if (voice && typeof voice === 'object') {
+        const id = (voice as Record<string, unknown>).id;
+        return typeof id === 'string' && id ? [id] : [];
+      }
+      return [];
+    });
     return {
       model: typeof json.model === 'string' ? json.model : trimmed,
       voiceType: json.voice_type === 'enum' ? 'enum' : 'string',
-      voices: Array.isArray(json.voices) ? json.voices.filter((v) => typeof v === 'string') : [],
+      voices,
       responseFormats: Array.isArray(json.response_formats) ? json.response_formats : [],
       timestampGranularities: Array.isArray(json.timestamp_granularities)
         ? json.timestamp_granularities.filter((v) => typeof v === 'string')
@@ -273,11 +272,11 @@ function parsePcmParams(contentType: string): { sampleRate: number; channels: nu
 }
 
 /**
- * 게이트웨이 /v1/audio/speech로 음성을 합성해 Blob과 길이를 돌려준다.
+ * api-gateway의 llm.speech 잡으로 음성을 합성해 Blob과 길이를 돌려준다.
  *
  * 모델마다 지원하는 응답 형식과 음성 지정 여부가 다르다 (예: HeyGen은 음성 필수 + pcm만 지원).
  * mp3를 강제하면 게이트웨이가 업스트림 400을 전부 소진한 뒤 "키 없음"으로 뭉뚱그려 돌려주므로,
- * 합성 전에 모델 카탈로그로 형식을 고르고, 음성이 비어 있으면 첫 지원 음성을 자동으로 넣어 보낸다.
+ * 합성 전에 모델 카탈로그(llm.speechModels 잡)로 형식을 고르고, 음성이 비어 있으면 첫 지원 음성을 자동으로 넣어 보낸다.
  */
 /** 단어 타임스탬프를 지원하는 모델이 돌려주는 단어별 발화 구간 (초). */
 export interface WordTiming {
@@ -331,83 +330,62 @@ export async function synthesizeSpeech({
     // 카탈로그 조회 실패 시 기존 기본값(mp3)으로 진행한다.
   }
 
-  const speechUrl = `${config.baseUrl.replace(/\/+$/, '')}/v1/audio/speech`;
-  const buildSpeechBody = (withTimestamps: boolean) => ({
-    model: modelId,
-    input: trimmed,
-    ...(effectiveVoice ? { voice: effectiveVoice } : {}),
-    ...(language?.trim() ? { language: language.trim() } : {}),
-    ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
-    response_format: responseFormat,
-    // 단어 타임스탬프를 요청한다. 지원 모델은 JSON({audio: base64, media_type, words})을 돌려주고,
-    // 미지원 모델은 무시하고 오디오 바이트를 그대로 돌려준다.
-    ...(withTimestamps ? { timestamp_granularities: ['word'] } : {}),
-  });
-  const postSpeech = (withTimestamps: boolean) =>
-    fetch(speechUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...buildAuthHeaders(config),
+  const runSpeechJob = (withTimestamps: boolean) =>
+    executeApiGatewayJob<Record<string, unknown>>(
+      'llm.speech',
+      {
+        text: trimmed,
+        model: modelId,
+        ...(effectiveVoice ? { voice: effectiveVoice } : {}),
+        ...(language?.trim() ? { language: language.trim() } : {}),
+        ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
+        responseFormat,
+        ...(withTimestamps ? { timestampGranularities: ['word'] } : {}),
       },
-      body: JSON.stringify(buildSpeechBody(withTimestamps)),
-      signal,
-    });
+      { config, signal, headers: buildByokHeaders() }
+    );
 
-  let res = await postSpeech(wantWordTimestamps);
-  if (wantWordTimestamps && !res.ok && !signal?.aborted) {
-    // 일부 제공사/모델은 타임스탬프 요청을 거절하는데 게이트웨이는 "키 없음"으로 뭉뚱그린다.
-    // 타임스탬프 없이 한 번 더 시도해 (자막 비례 추정으로) 합성 자체는 살린다.
+  let output: Record<string, unknown>;
+  try {
+    output = await runSpeechJob(wantWordTimestamps);
+  } catch (firstErr) {
+    if (!wantWordTimestamps || signal?.aborted) throw firstErr;
+    // 타임스탬프 요청을 거절하는 모델도 타임스탬프 없이 한 번 더 시도해 (자막 비례 추정으로) 합성 자체는 살린다.
     try {
-      const retryRes = await postSpeech(false);
-      if (retryRes.ok) res = retryRes;
+      output = await runSpeechJob(false);
     } catch {
-      // 재시도 네트워크 오류 시 첫 응답의 오류 메시지를 그대로 노출한다.
+      throw firstErr;
     }
   }
 
-  if (!res.ok) {
-    let message = `음성 합성 실패 (HTTP ${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: { message?: string } };
-      if (json?.error?.message) message = json.error.message;
-    } catch {
-      // 본문이 JSON이 아니면 상태 코드 메시지를 그대로 쓴다.
+  const blobFromBytes = (bytes: Uint8Array<ArrayBuffer>, mediaType: string): Blob => {
+    if (mediaType.includes('audio/pcm') || responseFormat === 'pcm') {
+      const { sampleRate, channels } = parsePcmParams(mediaType);
+      return pcmToWavBlob(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+        sampleRate,
+        channels
+      );
     }
-    throw new Error(message);
-  }
+    return new Blob([bytes], { type: mediaType || 'audio/mpeg' });
+  };
 
-  const contentType = res.headers.get('content-type') ?? '';
-
-  // 타임스탬프 지원 모델의 JSON 응답: base64 오디오 + media_type + 단어 구간.
-  if (contentType.includes('json')) {
-    const json = (await res.json().catch(() => null)) as {
-      audio?: string;
-      media_type?: string;
-      words?: Array<{ text?: unknown; start?: unknown; end?: unknown }>;
-      error?: { message?: string };
-    } | null;
-    if (json?.error?.message) throw new Error(json.error.message);
-    if (json && typeof json.audio === 'string' && json.audio.length > 0) {
-      const mediaType = typeof json.media_type === 'string' ? json.media_type : '';
-      const bytes = base64ToBytes(json.audio);
-      let blob: Blob;
-      if (mediaType.includes('audio/pcm') || responseFormat === 'pcm') {
-        const { sampleRate, channels } = parsePcmParams(mediaType);
-        blob = pcmToWavBlob(
-          bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
-          sampleRate,
-          channels
-        );
-      } else {
-        blob = new Blob([bytes], { type: mediaType || 'audio/mpeg' });
-      }
+  // 타임스탬프 지원 모델은 JSON({audio: base64, media_type, words})으로 돌아온다 (잡 output.raw).
+  const raw = output.raw;
+  if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    const recError = rec.error as Record<string, unknown> | undefined;
+    if (typeof recError?.message === 'string') throw new Error(recError.message);
+    if (typeof rec.audio === 'string' && rec.audio.length > 0) {
+      const mediaType = typeof rec.media_type === 'string' ? rec.media_type : '';
+      const blob = blobFromBytes(base64ToBytes(rec.audio), mediaType);
       const wordTimings: WordTiming[] = [];
-      if (Array.isArray(json.words)) {
-        for (const w of json.words) {
-          const wordText = typeof w?.text === 'string' ? w.text : '';
-          const start = Number(w?.start);
-          const end = Number(w?.end);
+      if (Array.isArray(rec.words)) {
+        for (const w of rec.words) {
+          const word = w as Record<string, unknown>;
+          const wordText = typeof word?.text === 'string' ? word.text : '';
+          const start = Number(word?.start);
+          const end = Number(word?.end);
           if (wordText && Number.isFinite(start) && Number.isFinite(end) && end >= start) {
             wordTimings.push({ text: wordText, start, end });
           }
@@ -421,18 +399,27 @@ export async function synthesizeSpeech({
         wordTimings: wordTimings.length > 0 ? wordTimings : undefined,
       };
     }
-    // JSON인데 오디오가 없으면 아래 바이트 경로로 떨어지지 않도록 명시적으로 실패시킨다.
-    throw new Error('음성 합성 결과가 비어 있어요. 다시 시도해 주세요.');
+    if (typeof rec.url === 'string' && rec.url) {
+      const res = await fetch(rec.url);
+      if (!res.ok) throw new Error('음성 합성 결과를 받지 못했어요. 다시 시도해 주세요.');
+      const mediaType = res.headers.get('content-type') ?? '';
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const blob = blobFromBytes(bytes, mediaType);
+      const duration = await measureAudioDuration(blob);
+      return { blob, duration, voice: effectiveVoice || undefined };
+    }
   }
 
-  let blob = await res.blob();
-  if (!blob || blob.size === 0) throw new Error('음성 합성 결과가 비어 있어요. 다시 시도해 주세요.');
-  if (responseFormat === 'pcm' || contentType.includes('audio/pcm')) {
-    const { sampleRate, channels } = parsePcmParams(contentType);
-    blob = pcmToWavBlob(await blob.arrayBuffer(), sampleRate, channels);
+  // 바이너리 음성은 잡이 audioBase64로 반환한다.
+  const audioBase64 = output.audioBase64;
+  if (typeof audioBase64 === 'string' && audioBase64.length > 0) {
+    const mediaType = typeof output.mimeType === 'string' ? output.mimeType : '';
+    const blob = blobFromBytes(base64ToBytes(audioBase64), mediaType);
+    const duration = await measureAudioDuration(blob);
+    return { blob, duration, voice: effectiveVoice || undefined };
   }
-  const duration = await measureAudioDuration(blob);
-  return { blob, duration, voice: effectiveVoice || undefined };
+
+  throw new Error('음성 합성 결과가 비어 있어요. 다시 시도해 주세요.');
 }
 
 /** base64 문자열을 바이트 배열로 푼다 (청크 단위 디코딩으로 긴 오디오에서도 안전). */

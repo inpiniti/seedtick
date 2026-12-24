@@ -1,6 +1,6 @@
 import { Elysia } from 'elysia';
 
-// React Flow 잡 에디터(web/dist) 정적 서빙.
+// API 뷰어(web/dist) 정적 서빙.
 // 빌드 산출물이 없으면(로컬 서버만 실행) JSON 요약으로 폴백한다.
 const MIME_BY_EXT: Record<string, string> = {
   js: 'text/javascript; charset=utf-8',
@@ -28,7 +28,7 @@ export function createUiRoute(webDistDir: string, jobIds: string[]) {
         ok: true,
         service: 'api-gateway',
         description: 'Reportist API Gateway job server (LLM jobs + Supabase CRUD)',
-        ui: 'React Flow 에디터 빌드가 필요해요: api-gateway/web에서 bun run build',
+        ui: '뷰어 빌드가 필요해요: api-gateway/web에서 bun run build',
         endpoints: {
           health: '/health',
           jobs: '/jobs',

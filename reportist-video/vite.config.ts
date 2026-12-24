@@ -60,12 +60,16 @@ export default defineConfig({
   server: {
     port: 5175,
     proxy: {
-      '/v1': {
-        target: 'https://younginpiniti-ai-gateway.hf.space',
+      '/jobs': {
+        target: 'https://younginpiniti-api-gateway.hf.space',
+        changeOrigin: true,
+      },
+      '/models': {
+        target: 'https://younginpiniti-api-gateway.hf.space',
         changeOrigin: true,
       },
       '/health': {
-        target: 'https://younginpiniti-ai-gateway.hf.space',
+        target: 'https://younginpiniti-api-gateway.hf.space',
         changeOrigin: true,
       },
     },

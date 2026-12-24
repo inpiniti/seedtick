@@ -14,10 +14,10 @@
 1. **순수 브라우저 처리 (100% Client-Side Privacy)**
    - 대용량 원본 영상을 외부 서버로 업로드하지 않고 브라우저 로컬 메모리(Blob URL)에서 안전하게 처리합니다.
 2. **비디오 전용 LLM 모델 & 추론 노력(Reasoning Effort) 선택**
-   - AI Gateway(`reportist-ai-gateway`)에서 비디오 모달리티를 지원하는 고성능 비전 모델(`Thinking Machines Inkling`, `Dots Studio Dots3-Note` 등)만 선별 제공합니다.
+   - api-gateway(`api-gateway`의 `video.analyzeHighlights` 잡)를 경유해 AI Gateway에서 비디오 모달리티를 지원하는 고성능 비전 모델(`Thinking Machines Inkling`, `Dots Studio Dots3-Note` 등)만 선별 제공합니다. 브라우저는 AI 게이트웨이를 직접 호출하지 않아요.
    - 추론 노력(High, Medium, Low) 옵션을 통해 분석의 깊이를 조절할 수 있습니다.
 3. **고속 브라우저 캔버스 압축 (Vercel 4.5MB Serverless 제한 준수)**
-   - 원본 비디오를 HTML5 Canvas 기반 초경량 비디오로 빠르게 리샘플링하여 AI Gateway로 순차 전송합니다.
+   - 원본 비디오를 HTML5 Canvas 기반 초경량 비디오로 빠르게 리샘플링하여 추출한 프레임만 api-gateway 잡으로 전송합니다. 프롬프트와 AI 호출은 서버가 하고, 클라이언트는 구간 결과만 받아요.
 4. **극적 구간 JSON 자동 추출 및 검증**
    - 최소 1초 이상(`duration >= 1.0s`), 겹침 없는 타임스탬프 구간을 엄격히 파싱 및 클러스터링합니다.
 5. **순수 브라우저단 영상 컷 & 이어붙이기 (Stitching)**

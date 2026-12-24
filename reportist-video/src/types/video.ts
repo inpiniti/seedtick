@@ -259,7 +259,7 @@ export interface NarrationCue {
 export interface NarrationClip {
   /** 합성에 사용한 원문 */
   text: string;
-  /** 음성 합성 모델 ID (게이트웨이 /v1/audio/speech) */
+  /** 음성 합성 모델 ID (api-gateway llm.speech 잡) */
   modelId: string;
   /** 모델이 지원하는 음성 ID (없으면 모델 기본값) */
   voice?: string;
