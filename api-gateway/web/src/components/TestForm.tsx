@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Loader2, Play, Square } from 'lucide-react';
 import { executeJob } from '../api';
 import {
@@ -29,6 +29,107 @@ interface ExecuteOutcome {
 
 const inputClass =
   'h-9 w-full rounded-lg border border-[#32323a] bg-[#17171a] px-3 text-[13.5px] text-[#ececf1] outline-none placeholder:text-[#6d6d76] focus:border-[#2f6fed]';
+
+/**
+ * 자동완성 필드. 팝업을 열면 입력값을 비워 전체 목록을 보여주고 타이핑하면 필터링한다.
+ * 항목을 선택하지 않고 닫으면 이전에 확정된 값으로 되돌린다. 다만 목록 값을 정확히 입력했거나
+ * Enter로 확정한 자유 입력(목록에 없는 코드)은 그대로 둔다.
+ */
+function AutocompleteField({
+  name,
+  options,
+  value,
+  onChange,
+}: {
+  name: string;
+  options: FieldOption[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const committedRef = useRef(value);
+  const committedInSessionRef = useRef(false);
+
+  const updateDraft = (next: string) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  const commit = (next: string) => {
+    committedRef.current = next;
+    committedInSessionRef.current = true;
+    updateDraft(next);
+    onChange(next);
+  };
+
+  // 예시 채우기처럼 외부에서 값이 바뀌면 표시값도 맞춘다.
+  useEffect(() => {
+    if (value !== committedRef.current) {
+      committedRef.current = value;
+      draftRef.current = value;
+      setDraft(value);
+    }
+  }, [value]);
+
+  return (
+    <Autocomplete
+      autoHighlight
+      items={options}
+      itemToStringValue={(item) => (item as FieldOption).value}
+      value={draft}
+      onValueChange={(next, details) => {
+        updateDraft(next);
+        if (details.reason === 'item-press') commit(next);
+      }}
+      onOpenChange={(open) => {
+        if (open) {
+          committedInSessionRef.current = false;
+          updateDraft('');
+        } else if (!committedInSessionRef.current) {
+          const current = draftRef.current;
+          if (options.some((option) => option.value === current)) {
+            commit(current);
+          } else {
+            updateDraft(committedRef.current);
+          }
+        }
+      }}
+    >
+      <AutocompleteInput
+        aria-label={name}
+        placeholder={name}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return;
+          const current = draftRef.current.trim();
+          if (!current) return;
+          const hasMatch = options.some((option) =>
+            option.value.toLowerCase().includes(current.toLowerCase())
+          );
+          // 목록에 없는 자유 입력은 Enter로 확정한다. 매칭이 있으면 Enter는 항목 선택으로 처리된다.
+          if (!hasMatch) {
+            e.preventDefault();
+            commit(current);
+          }
+        }}
+      />
+      <AutocompleteContent>
+        <AutocompleteEmpty>목록에 없어요. Enter를 누르면 입력한 값을 그대로 쓸 수 있어요.</AutocompleteEmpty>
+        <AutocompleteList>
+          {(item) => {
+            const option = item as FieldOption;
+            return (
+              <AutocompleteItem key={option.value} value={option}>
+                <span className="font-mono text-[12.5px] font-semibold text-[#ececf1]">{option.value}</span>
+                <span className="truncate text-[#9a9aa3]">{option.label.replace(`${option.value} — `, '')}</span>
+              </AutocompleteItem>
+            );
+          }}
+        </AutocompleteList>
+      </AutocompleteContent>
+    </Autocomplete>
+  );
+}
 
 function FieldControl({
   jobId,
@@ -142,32 +243,7 @@ function FieldControl({
   }
 
   if (options) {
-    return (
-      <Autocomplete
-        // mode none: 입력값으로 목록을 좁히지 않고 항상 전체 선택지를 보여준다.
-        mode="none"
-        items={options}
-        itemToStringValue={(item) => (item as FieldOption).value}
-        value={value}
-        onValueChange={(next) => onChange(next)}
-      >
-        <AutocompleteInput aria-label={name} placeholder={name} />
-        <AutocompleteContent>
-          <AutocompleteEmpty>목록에 없어요. 입력한 값을 그대로 쓸 수 있어요.</AutocompleteEmpty>
-          <AutocompleteList>
-            {(item) => {
-              const option = item as FieldOption;
-              return (
-                <AutocompleteItem key={option.value} value={option}>
-                  <span className="font-mono text-[12.5px] font-semibold text-[#ececf1]">{option.value}</span>
-                  <span className="truncate text-[#9a9aa3]">{option.label.replace(`${option.value} — `, '')}</span>
-                </AutocompleteItem>
-              );
-            }}
-          </AutocompleteList>
-        </AutocompleteContent>
-      </Autocomplete>
-    );
+    return <AutocompleteField name={name} options={options} value={value} onChange={onChange} />;
   }
 
   return (
