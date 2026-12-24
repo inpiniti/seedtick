@@ -88,7 +88,8 @@ function AutocompleteField({
           updateDraft('');
         } else if (!committedInSessionRef.current) {
           const current = draftRef.current;
-          if (options.some((option) => option.value === current)) {
+          // 빈 값은 팝업을 연 것만으로 확정하지 않는다(선택 안 함 항목을 직접 골라야 지운다).
+          if (current !== '' && options.some((option) => option.value === current)) {
             commit(current);
           } else {
             updateDraft(committedRef.current);
@@ -120,8 +121,14 @@ function AutocompleteField({
             const option = item as FieldOption;
             return (
               <AutocompleteItem key={option.value} value={option}>
-                <span className="font-mono text-[12.5px] font-semibold text-[#ececf1]">{option.value}</span>
-                <span className="truncate text-[#9a9aa3]">{option.label.replace(`${option.value} — `, '')}</span>
+                {option.value === '' ? (
+                  <span className="text-[#9a9aa3]">선택 안 함 (빈 값)</span>
+                ) : (
+                  <>
+                    <span className="font-mono text-[12.5px] font-semibold text-[#ececf1]">{option.value}</span>
+                    <span className="truncate text-[#9a9aa3]">{option.label.replace(`${option.value} — `, '')}</span>
+                  </>
+                )}
               </AutocompleteItem>
             );
           }}
@@ -136,12 +143,14 @@ function FieldControl({
   name,
   prop,
   value,
+  required = false,
   onChange,
 }: {
   jobId: string;
   name: string;
   prop: SchemaProp;
   value: string;
+  required?: boolean;
   onChange: (value: string) => void;
 }) {
   const options = fieldOptionsFor(jobId, name, prop);
@@ -243,7 +252,9 @@ function FieldControl({
   }
 
   if (options) {
-    return <AutocompleteField name={name} options={options} value={value} onChange={onChange} />;
+    // 선택 필드는 값을 비울 수 있게 목록 맨 위에 빈 선택지를 둔다.
+    const fieldOptions = required ? options : [{ value: '', label: '선택 안 함 (빈 값)' }, ...options];
+    return <AutocompleteField name={name} options={fieldOptions} value={value} onChange={onChange} />;
   }
 
   return (
@@ -369,6 +380,7 @@ export default function TestForm({ entry, token }: { entry: JobCatalogEntry; tok
                     name={name}
                     prop={prop}
                     value={values[name] ?? ''}
+                    required={required.has(name)}
                     onChange={(value) => setValue(name, value)}
                   />
                 </div>
