@@ -1,7 +1,21 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Loader2, Play, Square } from 'lucide-react';
 import { executeJob } from '../api';
-import { buildExampleValues, buildJobInput, fieldOptionsFor } from '../testFormInput';
+import {
+  buildExampleValues,
+  buildJobInput,
+  fieldOptionsFor,
+  type FieldOption,
+} from '../testFormInput';
+import {
+  Autocomplete,
+  AutocompleteContent,
+  AutocompleteEmpty,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteList,
+} from './ui/autocomplete';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import type { JobCatalogEntry, SchemaProp } from '../types';
 
 const LONG_TEXT_FIELDS = new Set(['text', 'prompt', 'system', 'input', 'message', 'messages']);
@@ -30,39 +44,48 @@ function FieldControl({
   onChange: (value: string) => void;
 }) {
   const options = fieldOptionsFor(jobId, name, prop);
+
   if (prop.enum && prop.enum.length > 0) {
+    const items = prop.enum.map((option) => ({ label: option, value: option }));
     return (
-      <select
-        aria-label={name}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={inputClass}
-      >
-        <option value="">미지정</option>
-        {prop.enum.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
+      <Select items={items} value={value || null} onValueChange={(next) => onChange(next ?? '')}>
+        <SelectTrigger aria-label={name}>
+          <SelectValue placeholder="미지정" />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   }
+
   if (prop.type === 'boolean') {
+    const items = [
+      { label: '켜기', value: 'true' },
+      { label: '끄기', value: 'false' },
+    ];
     return (
-      <select
-        aria-label={name}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={inputClass}
-      >
-        <option value="">미지정</option>
-        <option value="true">켜기</option>
-        <option value="false">끄기</option>
-      </select>
+      <Select items={items} value={value || null} onValueChange={(next) => onChange(next ?? '')}>
+        <SelectTrigger aria-label={name}>
+          <SelectValue placeholder="미지정" />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   }
+
   if (options && prop.type === 'array') {
-    let current = '';
+    let current: string | null = null;
     try {
       const parsed = JSON.parse(value) as unknown;
       if (Array.isArray(parsed) && typeof parsed[0] === 'string') current = parsed[0];
@@ -70,23 +93,25 @@ function FieldControl({
       // JSON이 아니면 미지정으로 보여준다
     }
     return (
-      <select
-        aria-label={name}
+      <Select
+        items={options}
         value={current}
-        onChange={(event) =>
-          onChange(event.target.value ? JSON.stringify([event.target.value]) : '')
-        }
-        className={inputClass}
+        onValueChange={(next) => onChange(next ? JSON.stringify([next]) : '')}
       >
-        <option value="">미지정</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        <SelectTrigger aria-label={name}>
+          <SelectValue placeholder="미지정" />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   }
+
   if (prop.type === 'array' || prop.type === 'object') {
     return (
       <textarea
@@ -99,6 +124,7 @@ function FieldControl({
       />
     );
   }
+
   if (prop.type === 'string' && LONG_TEXT_FIELDS.has(name)) {
     return (
       <textarea
@@ -111,26 +137,43 @@ function FieldControl({
       />
     );
   }
-  const listId = `field-options-${jobId}-${name}`;
-  return (
-    <>
-      <input
-        aria-label={name}
-        type={prop.type === 'integer' || prop.type === 'number' ? 'number' : 'text'}
-        list={options ? listId : undefined}
+
+  if (options) {
+    return (
+      <Autocomplete
+        items={options}
+        itemToStringValue={(item) => (item as FieldOption).value}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={name}
-        className={inputClass}
-      />
-      {options && (
-        <datalist id={listId}>
-          {options.map((option) => (
-            <option key={option.value} value={option.value} label={option.label} />
-          ))}
-        </datalist>
-      )}
-    </>
+        onValueChange={(next) => onChange(next)}
+      >
+        <AutocompleteInput aria-label={name} placeholder={name} />
+        <AutocompleteContent>
+          <AutocompleteEmpty>목록에 없어요. 입력한 값을 그대로 쓸 수 있어요.</AutocompleteEmpty>
+          <AutocompleteList>
+            {(item) => {
+              const option = item as FieldOption;
+              return (
+                <AutocompleteItem key={option.value} value={option}>
+                  <span className="font-mono text-[12.5px] font-semibold text-[#ececf1]">{option.value}</span>
+                  <span className="truncate text-[#9a9aa3]">{option.label.replace(`${option.value} — `, '')}</span>
+                </AutocompleteItem>
+              );
+            }}
+          </AutocompleteList>
+        </AutocompleteContent>
+      </Autocomplete>
+    );
+  }
+
+  return (
+    <input
+      aria-label={name}
+      type={prop.type === 'integer' || prop.type === 'number' ? 'number' : 'text'}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={name}
+      className={inputClass}
+    />
   );
 }
 

@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
     "@xyflow/react": "^12.3.6",
     "lucide-react": "^0.525.0",
     "react": "^19.1.0",
