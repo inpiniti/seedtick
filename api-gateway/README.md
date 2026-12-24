@@ -51,6 +51,14 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `llm.speechModels` | `GET /v1/audio/speech/models` | `model` |
 | `llm.transcriptions` | `POST /v1/audio/transcriptions` | `fileBase64` 또는 `fileUrl`, `language`, `responseFormat` |
 | `llm.models` | `GET /v1/models` | `refresh` (선택) → 정규화된 모델 목록 `{ data, total }` |
+| `stock.quote` | Yahoo 차트 → Nasdaq 폴백 | `symbol` → 현재가·변동률·고저·거래량·52주 고저 (`source` 포함) |
+| `stock.historical` | Yahoo 차트 → Nasdaq 폴백 | `symbol`, `range`(또는 `from`/`to`), `limit` → 일별 OHLCV 행 (날짜 오름차순) |
+| `stock.financials` | SEC EDGAR XBRL company facts | `symbol`, `statement`(income/balance/cashflow/all), `limit` → 연례(10-K) 재무제표 행 |
+| `stock.filings` | SEC EDGAR submissions | `symbol`, `form`(선택), `limit` → 최근 공시 목록 (원문 링크 포함) |
+| `stock.news` | Yahoo RSS 헤드라인 | `symbol`, `limit` → 최신 뉴스 제목/링크/발행 시각 |
+| `macro.fredSeries` | FRED (`FRED_API_KEY` 필수) | `seriesId`(예: DGS10), `startDate`, `endDate`, `limit` → 관측치 |
+| `macro.eiaSeries` | EIA v2 (`EIA_API_KEY` 필수) | `seriesId`(예: PET.RWTC.D), `frequency`, `limit` → 에너지 지표 |
+| `macro.blsSeries` | BLS v2 (`BLS_API_KEY` 선택) | `seriesIds`(예: LNS14000000), `startYear`, `endYear` → 노동·물가 지표 |
 | `video.analyzeHighlights` | `POST /v1/chat/completions` (비전) | `frames[{timestamp,dataUrl}]`, `videoDuration`, `highlightMode`(story/quick-cut), `model`, `locale` → 정제된 `segments` + 추천 제목/썸네일. reportist-video가 로컬 추출 프레임만 보냅니다 |
 | `video.refineSubtitles` | `POST /v1/chat/completions` | `segments[{id,originalText,...}]`, `tone`, `locale`, `highlightMode` → `subtitles` 맵 (20컷 청크 병렬, 실패 시 룰 폴백) |
 | `video.synthesizeSpeech` | `GET /v1/audio/speech/models` + `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `speed` → 카탈로그로 음성·형식(mp3 우선)·타임스탬프 지원을 골라 합성 (타임스탬프 거절 시 재시도). 바이너리는 `audioBase64`, 단어 구간은 `raw` |

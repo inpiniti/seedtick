@@ -4,8 +4,10 @@ import { fetchCatalog, fetchHealth } from './api';
 import FlowDiagram from './components/FlowDiagram';
 import type { HealthBody, JobCatalogEntry, JsonSchemaView, SchemaProp } from './types';
 
-const GROUP_ORDER = ['video', 'llm', 'youtube', 'supabase'] as const;
+const GROUP_ORDER = ['stock', 'macro', 'video', 'llm', 'youtube', 'supabase'] as const;
 const GROUP_LABELS: Record<string, string> = {
+  stock: '주식 리서치',
+  macro: '거시경제',
   video: '영상',
   llm: 'LLM',
   youtube: 'YouTube',

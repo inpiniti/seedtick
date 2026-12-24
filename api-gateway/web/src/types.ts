@@ -14,7 +14,7 @@ export interface JsonSchemaView {
   [key: string]: unknown;
 }
 
-export type JobFlowStepKind = 'client' | 'process' | 'llm' | 'output';
+export type JobFlowStepKind = 'client' | 'process' | 'llm' | 'external' | 'output';
 
 export interface JobFlowStep {
   id: string;

@@ -21,6 +21,12 @@ export interface ApiGatewayEnv {
   hypeSummaryLimit?: number;
   /** 하이프 요약 생성에 쓸 LLM 모델 (미지정 시 게이트웨이 기본 모델) */
   hypeLlmModel?: string;
+  /** FRED API 키 (macro.fredSeries 필수) */
+  fredApiKey?: string;
+  /** EIA API 키 (macro.eiaSeries 필수) */
+  eiaApiKey?: string;
+  /** BLS 등록 키 (없으면 제한된 조회, macro.blsSeries 선택) */
+  blsApiKey?: string;
 }
 
 /** 하이프 수집/조회용 Supabase 접속 정보 (HYPE_SUPABASE_* 우선, SUPABASE_* 폴백). */
@@ -57,6 +63,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       return Number.isFinite(parsed) ? Math.min(200, Math.max(0, parsed)) : 20;
     })(),
     hypeLlmModel: source.HYPE_LLM_MODEL?.trim() || undefined,
+    fredApiKey: source.FRED_API_KEY?.trim() || undefined,
+    eiaApiKey: source.EIA_API_KEY?.trim() || undefined,
+    blsApiKey: source.BLS_API_KEY?.trim() || undefined,
   };
 }
 

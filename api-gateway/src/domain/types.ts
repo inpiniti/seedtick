@@ -11,13 +11,13 @@ export interface JobContext {
 
 /**
  * 로직 흐름 한 단계. 뷰어(web)가 노드 다이어그램으로 그린다.
- * kind: client=호출자 처리, process=게이트웨이 내부 처리, llm=AI 게이트웨이 호출, output=응답
+ * kind: client=호출자 처리, process=게이트웨이 내부 처리, llm=AI 게이트웨이 호출, external=외부 데이터 API, output=응답
  */
 export interface JobFlowStep {
   id: string;
   label: string;
   sublabel?: string;
-  kind: 'client' | 'process' | 'llm' | 'output';
+  kind: 'client' | 'process' | 'llm' | 'external' | 'output';
   description?: string;
 }
 

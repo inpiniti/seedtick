@@ -10,13 +10,14 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import { Bot, Check, Globe, Settings, Workflow, type LucideIcon } from 'lucide-react';
+import { Bot, Check, Database, Globe, Settings, Workflow, type LucideIcon } from 'lucide-react';
 import type { JobCatalogEntry, JobFlowStep, JobFlowStepKind } from '../types';
 
 const KIND_META: Record<JobFlowStepKind, { label: string; color: string; Icon: LucideIcon }> = {
   client: { label: '클라이언트', color: '#6ea8ff', Icon: Globe },
   process: { label: '게이트웨이 처리', color: '#9a9aa3', Icon: Settings },
   llm: { label: 'AI 게이트웨이 호출', color: '#3ecf8e', Icon: Bot },
+  external: { label: '외부 데이터', color: '#f5c451', Icon: Database },
   output: { label: '응답', color: '#ececf1', Icon: Check },
 };
 
@@ -82,7 +83,7 @@ const MAX_COLUMN_ROWS = 3;
  * LLM 단계가 없으면 한 줄로 배치한다.
  */
 function layoutSteps(steps: JobFlowStep[]): Array<{ step: JobFlowStep; index: number; x: number; y: number }> {
-  const llmIndex = steps.findIndex((s) => s.kind === 'llm');
+  const llmIndex = steps.findIndex((s) => s.kind === 'llm' || s.kind === 'external');
   if (llmIndex >= 0) {
     const left = steps.slice(0, llmIndex);
     const right = steps.slice(llmIndex + 1);
@@ -109,7 +110,7 @@ export default function FlowDiagram({ entry }: { entry: JobCatalogEntry }) {
 
   const selectedStep =
     steps.find((s) => s.id === selectedId) ??
-    steps.find((s) => s.kind === 'llm') ??
+    steps.find((s) => s.kind === 'llm' || s.kind === 'external') ??
     steps[0];
 
   const laidOut = useMemo(() => layoutSteps(steps), [steps]);
