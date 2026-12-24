@@ -144,6 +144,39 @@ export function buildExampleValues(
   return out;
 }
 
+/** 캘린더 피커를 붙일 문자열 필드인지(이름/설명 기준). */
+export function isDateFieldName(name: string, description?: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.includes('date') || lower.includes('time')) return true;
+  if (lower === 'from' || lower === 'to' || lower === 'start' || lower === 'end') return true;
+  return /YYYY-MM-DD/.test(description ?? '');
+}
+
+/** 입력값 앞부분의 YYYY-MM-DD를 로컬 날짜로 파싱한다. 잘못된 날짜면 undefined. */
+export function parseDateInputValue(value: string): Date | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  if (!match) return undefined;
+  const [, y, m, d] = match;
+  const date = new Date(Number(y), Number(m) - 1, Number(d));
+  if (date.getFullYear() !== Number(y) || date.getMonth() !== Number(m) - 1 || date.getDate() !== Number(d)) {
+    return undefined;
+  }
+  return date;
+}
+
+/** 로컬 날짜를 YYYY-MM-DD로 포맷한다(타임존 밀림 방지). */
+export function formatDateInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** 캘린더에서 고른 날짜를 필드 값으로 만든다. DateTime 필드는 시작/종료 시각을 채운다. */
+export function pickedDateFieldValue(date: Date, dateTime: boolean, endOfDay: boolean): string {
+  const day = formatDateInputValue(date);
+  if (!dateTime) return day;
+  return `${day}T${endOfDay ? '23:59:59' : '00:00:00'}Z`;
+}
+
 export interface FieldOption {
   value: string;
   label: string;

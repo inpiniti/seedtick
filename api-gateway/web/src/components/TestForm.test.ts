@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { buildExampleValues, buildJobInput, fieldOptionsFor } from '../testFormInput';
+import {
+  buildExampleValues,
+  buildJobInput,
+  fieldOptionsFor,
+  formatDateInputValue,
+  isDateFieldName,
+  parseDateInputValue,
+  pickedDateFieldValue,
+} from '../testFormInput';
 import type { JobCatalogEntry } from '../types';
 
 const entry = {
@@ -190,5 +198,31 @@ describe('fieldOptionsFor', () => {
       fieldOptionsFor('stock.historical', 'range', { type: 'string', enum: ['1d', '1y'] })
     ).toBeUndefined();
     expect(fieldOptionsFor('stock.quote', 'limit', { type: 'integer' })).toBeUndefined();
+  });
+});
+
+describe('날짜 필드 헬퍼', () => {
+  test('날짜 이름/설명인 필드만 날짜 필드로 본다', () => {
+    expect(isDateFieldName('from', '시작일 YYYY-MM-DD')).toBe(true);
+    expect(isDateFieldName('to', '종료일 YYYY-MM-DD')).toBe(true);
+    expect(isDateFieldName('startDate')).toBe(true);
+    expect(isDateFieldName('fromDateTime')).toBe(true);
+    expect(isDateFieldName('symbol')).toBe(false);
+    expect(isDateFieldName('limit', '개수')).toBe(false);
+  });
+
+  test('YYYY-MM-DD와 DateTime 값에서 날짜를 파싱하고 잘못된 날짜는 버린다', () => {
+    expect(formatDateInputValue(parseDateInputValue('2024-01-01') ?? new Date(0))).toBe('2024-01-01');
+    expect(formatDateInputValue(parseDateInputValue('2024-12-31T23:59:59Z') ?? new Date(0))).toBe('2024-12-31');
+    expect(parseDateInputValue('2024-02-31')).toBeUndefined();
+    expect(parseDateInputValue('')).toBeUndefined();
+    expect(parseDateInputValue('DGS10')).toBeUndefined();
+  });
+
+  test('캘린더에서 고른 날짜를 필드 값으로 만든다', () => {
+    const picked = new Date(2026, 11, 24);
+    expect(pickedDateFieldValue(picked, false, false)).toBe('2026-12-24');
+    expect(pickedDateFieldValue(picked, true, false)).toBe('2026-12-24T00:00:00Z');
+    expect(pickedDateFieldValue(picked, true, true)).toBe('2026-12-24T23:59:59Z');
   });
 });

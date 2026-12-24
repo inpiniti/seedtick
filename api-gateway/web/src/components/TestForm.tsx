@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Loader2, Play, Square } from 'lucide-react';
+import { CalendarIcon, Loader2, Play, Square } from 'lucide-react';
+import { ko } from 'react-day-picker/locale';
 import { executeJob } from '../api';
+import { Calendar } from './ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import {
   buildExampleValues,
   buildJobInput,
   fieldOptionsFor,
+  isDateFieldName,
+  parseDateInputValue,
+  pickedDateFieldValue,
   type FieldOption,
 } from '../testFormInput';
 import {
@@ -138,6 +144,60 @@ function AutocompleteField({
   );
 }
 
+/**
+ * 날짜 입력 필드. 텍스트로 직접 입력해도 되고, 달력 아이콘으로 shadcn Calendar에서 골라도 된다.
+ * DateTime 필드는 고른 날짜의 시작(하한)/종료(상한) 시각으로 채운다.
+ */
+function DateField({
+  name,
+  value,
+  onChange,
+}: {
+  name: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const lower = name.toLowerCase();
+  const isDateTime = lower.includes('datetime');
+  const isEnd = lower.startsWith('to') || lower.includes('end');
+  const selected = parseDateInputValue(value);
+
+  return (
+    <div className="relative">
+      <input
+        aria-label={name}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={isDateTime ? 'YYYY-MM-DDTHH:MM:SSZ' : 'YYYY-MM-DD'}
+        className={`${inputClass} pr-9`}
+      />
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          type="button"
+          aria-label={`${name} 날짜 선택`}
+          className="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-[#9a9aa3] outline-none transition hover:bg-[#232329] hover:text-[#ececf1]"
+        >
+          <CalendarIcon className="size-4" />
+        </PopoverTrigger>
+        <PopoverContent className="w-auto">
+          <Calendar
+            mode="single"
+            locale={ko}
+            selected={selected}
+            defaultMonth={selected ?? new Date()}
+            onSelect={(date) => {
+              if (!date) return;
+              onChange(pickedDateFieldValue(date, isDateTime, isEnd));
+              setOpen(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
 function FieldControl({
   jobId,
   name,
@@ -255,6 +315,10 @@ function FieldControl({
     // 선택 필드는 값을 비울 수 있게 목록 맨 위에 빈 선택지를 둔다.
     const fieldOptions = required ? options : [{ value: '', label: '선택 안 함 (빈 값)' }, ...options];
     return <AutocompleteField name={name} options={fieldOptions} value={value} onChange={onChange} />;
+  }
+
+  if (prop.type === 'string' && isDateFieldName(name, prop.description)) {
+    return <DateField name={name} value={value} onChange={onChange} />;
   }
 
   return (
