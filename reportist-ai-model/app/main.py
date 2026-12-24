@@ -14,10 +14,14 @@ from .domain.predictor import Predictor
 from .ui import UI_HTML
 
 
-def create_app(app_settings: Settings | None = None) -> FastAPI:
+def create_app(
+    app_settings: Settings | None = None,
+    store: ModelStore | None = None,
+    predictor: Predictor | None = None,
+) -> FastAPI:
     cfg = app_settings or default_settings
-    store = ModelStore(cfg.model_dir)
-    predictor = Predictor()
+    store = store or ModelStore(cfg.model_dir)
+    predictor = predictor or Predictor()
 
     app = FastAPI(
         title="Reportist AI Model",
