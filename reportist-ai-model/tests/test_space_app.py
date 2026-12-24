@@ -40,3 +40,24 @@ def test_space_app_serves_api_and_gradio(tmp_path, monkeypatch):
     assert [m["id"] for m in listed.json()["models"]] == ["demo_clf"]
 
     assert hasattr(module, "demo")
+
+    from app.domain.catalog import ModelStore
+
+    entry = ModelStore(model_dir).get("demo_clf")
+    assert entry is not None
+    detail = module.detail_html(entry)
+    assert "데모 분류·회귀" in detail
+    assert "성능" in detail
+    assert "입력 데이터" in detail
+
+    rendered = module.result_html(
+        {
+            "outputs": {"probability": 0.25, "prediction": 0, "expected_value": 0.01,
+                        "label": "negative"},
+            "threshold": 0.5,
+            "latency_ms": 1.2,
+            "predicted_at": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    assert "확률" in rendered
+    assert "25.0%" in rendered
