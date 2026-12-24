@@ -22,7 +22,8 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 - 왼쪽에 API 목록이 그룹별로 쭉 나열됩니다. 클릭하면 오른쪽에 상세가 나타나요.
 - 상세에는 설명, 로직 흐름 다이어그램(클라이언트 → 게이트웨이 처리 → AI 게이트웨이 호출 → 응답),
   입력/출력 필드 표, 원본 스키마 JSON, 호출 예시(curl)가 표시됩니다.
-- 잡 실행은 API로만 합니다 (`POST /jobs/:jobId/execute`).
+- 상세의 테스트 실행 폼에서 입력을 채워 바로 실행하고 응답을 볼 수 있습니다 (Swagger의 Try it out 방식).
+  실행 시크릿은 상단 바 입력란에 저장해 두면 브라우저(localStorage)에만 남아요. 실행 자체는 `POST /jobs/:jobId/execute`로 합니다.
 
 ## 실행 API
 

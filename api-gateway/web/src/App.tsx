@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, Copy, Search } from 'lucide-react';
 import { fetchCatalog, fetchHealth } from './api';
 import FlowDiagram from './components/FlowDiagram';
+import TestForm from './components/TestForm';
 import type { HealthBody, JobCatalogEntry, JsonSchemaView, SchemaProp } from './types';
 
 const GROUP_ORDER = ['stock', 'macro', 'video', 'llm', 'youtube', 'supabase'] as const;
@@ -144,7 +145,7 @@ function CurlExample({ entry }: { entry: JobCatalogEntry }) {
       <pre className="mt-3 overflow-x-auto rounded-lg border border-[#26262b] bg-[#0d0d0f] p-3.5 font-mono text-xs leading-relaxed text-[#ececf1]">
         {curl}
       </pre>
-      <p className="mt-3 text-[13px] text-[#6d6d76]">실행은 API로만 해요. 이 화면은 읽기 전용이에요.</p>
+      <p className="mt-3 text-[13px] text-[#6d6d76]">위 테스트 실행으로 바로 확인하거나 curl로 호출할 수 있어요.</p>
     </section>
   );
 }
@@ -172,6 +173,18 @@ export default function App() {
     const hash = window.location.hash.replace(/^#/, '');
     return hash ? decodeURIComponent(hash) : '';
   });
+  const [token, setToken] = useState(() => localStorage.getItem('api-gateway-secret') ?? '');
+  const [secretInput, setSecretInput] = useState(token);
+  const [secretSaved, setSecretSaved] = useState(false);
+  const saveSecret = () => {
+    const value = secretInput.trim();
+    setToken(value);
+    if (value) localStorage.setItem('api-gateway-secret', value);
+    else localStorage.removeItem('api-gateway-secret');
+    setSecretSaved(true);
+    window.setTimeout(() => setSecretSaved(false), 1600);
+  };
+
   // 게이트웨이 관리 화면처럼 한 섹션만 펼치는 아코디언 (IDE 탐색기 방식)
   const [openGroup, setOpenGroup] = useState<string | null>(() => {
     const hash = window.location.hash.replace(/^#/, '');
@@ -299,6 +312,27 @@ export default function App() {
               ? '연결이 어려워요'
               : '연결 상태 확인 중'}
         </span>
+        <div className="hidden items-center gap-2 sm:flex">
+          <input
+            type="password"
+            value={secretInput}
+            onChange={(event) => setSecretInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') saveSecret();
+            }}
+            placeholder="API_GATEWAY_SECRET"
+            aria-label="실행 시크릿"
+            className="h-9 w-[150px] rounded-lg border border-[#32323a] bg-[#17171a] px-3 text-[13.5px] text-[#ececf1] outline-none placeholder:text-[#6d6d76] focus:border-[#2f6fed] lg:w-[230px]"
+          />
+          <button
+            type="button"
+            onClick={saveSecret}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[#32323a] bg-[#26262c] px-3.5 text-[13.5px] font-semibold text-[#ececf1] transition hover:bg-[#303038] active:scale-[0.98]"
+          >
+            {secretSaved && <Check className="size-4 text-[#3ecf8e]" />}
+            {secretSaved ? '저장했어요' : '저장하기'}
+          </button>
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -450,6 +484,7 @@ export default function App() {
 
               <div className="space-y-4 px-5 py-5">
                 <FlowDiagram entry={selected} />
+                <TestForm key={selected.id} entry={selected} token={token} />
                 <SchemaTable title="입력 필드" schema={selected.inputSchema} />
                 <SchemaTable title="출력 필드" schema={selected.outputSchema} />
                 <CurlExample entry={selected} />
