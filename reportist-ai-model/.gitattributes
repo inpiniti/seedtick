@@ -1,0 +1,2 @@
+# LightGBM 텍스트 모델은 CRLF로 체크아웃되면 Windows에서 로딩 크래시가 나요. LF로 고정해요.
+data/models/**/*.txt text eol=lf
