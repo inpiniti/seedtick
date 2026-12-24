@@ -119,6 +119,32 @@ function compact<T>(entries: Array<[string, T | undefined]>): Record<string, T> 
   return out;
 }
 
+/**
+ * Congress.gov fromDateTime/toDateTime은 `%Y-%m-%dT%H:%M:%SZ` 형식을 강제한다.
+ * 날짜만(`YYYY-MM-DD`) 들어오면 시작/종료 시각으로 채우고, 오프셋 표기는 UTC Z 표기로 바꾼다.
+ */
+function normalizeCongressDateTime(value: string, field: string, endOfDay: boolean): string {
+  const trimmed = value.trim();
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    const [, y, m, d] = dateOnly;
+    const parsed = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+    if (
+      parsed.getUTCFullYear() !== Number(y) ||
+      parsed.getUTCMonth() !== Number(m) - 1 ||
+      parsed.getUTCDate() !== Number(d)
+    ) {
+      throw JobError.invalid(`${field} must be a valid date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)`);
+    }
+    return `${trimmed}T${endOfDay ? '23:59:59' : '00:00:00'}Z`;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw JobError.invalid(`${field} must be YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ`);
+  }
+  return `${parsed.toISOString().slice(0, 19)}Z`;
+}
+
 interface FetchJsonResult {
   status: number;
   json: unknown;
@@ -1188,8 +1214,8 @@ export function createStockJobs(
     inputSchema: objSchema({
       limit: { type: 'integer', description: '가져올 개수 (기본 20, 최대 250)' },
       offset: { type: 'integer', description: '건너뛸 개수 (기본 0)' },
-      fromDateTime: strProp('수정 시각 하한 ISO (예: 2024-01-01T00:00:00Z)'),
-      toDateTime: strProp('수정 시각 상한 ISO'),
+      fromDateTime: strProp('수정 시각 하한 ISO (예: 2024-01-01T00:00:00Z, 날짜만 넣어도 됨)'),
+      toDateTime: strProp('수정 시각 상한 ISO (예: 2024-12-31T23:59:59Z, 날짜만 넣으면 그날 끝으로 계산)'),
     }),
     outputSchema: objSchema({
       bills: {
@@ -1217,8 +1243,12 @@ export function createStockJobs(
       });
       const fromDateTime = optString(input, 'fromDateTime');
       const toDateTime = optString(input, 'toDateTime');
-      if (fromDateTime) params.set('fromDateTime', fromDateTime);
-      if (toDateTime) params.set('toDateTime', toDateTime);
+      if (fromDateTime) {
+        params.set('fromDateTime', normalizeCongressDateTime(fromDateTime, 'fromDateTime', false));
+      }
+      if (toDateTime) {
+        params.set('toDateTime', normalizeCongressDateTime(toDateTime, 'toDateTime', true));
+      }
       const raw = await fetchJson(fetchImpl, `https://api.congress.gov/v3/bill?${params.toString()}`, {
         headers: { Accept: 'application/json' },
         signal: ctx.signal,

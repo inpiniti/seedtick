@@ -112,6 +112,32 @@ describe('buildExampleValues', () => {
     expect(limited.limit).toBe('6');
   });
 
+  test('DateTime 필드는 날짜만이 아니라 UTC 시각까지 채우고, 날짜 필드는 날짜만 채운다', () => {
+    const congress = buildExampleValues({
+      id: 'macro.congressBills',
+      inputSchema: {
+        properties: {
+          fromDateTime: { type: 'string' },
+          toDateTime: { type: 'string' },
+        },
+      },
+    });
+    expect(congress.fromDateTime).toBe('2024-01-01T00:00:00Z');
+    expect(congress.toDateTime).toBe('2024-12-31T23:59:59Z');
+
+    const plainDates = buildExampleValues({
+      id: 'macro.fredSeries',
+      inputSchema: {
+        properties: {
+          startDate: { type: 'string' },
+          endDate: { type: 'string' },
+        },
+      },
+    });
+    expect(plainDates.startDate).toBe('2024-01-01');
+    expect(plainDates.endDate).toBe('2024-12-31');
+  });
+
   test('frames 예시는 JSON 배열 한 프레임으로 파싱된다', () => {
     const values = buildExampleValues({
       id: 'video.analyzeHighlights',

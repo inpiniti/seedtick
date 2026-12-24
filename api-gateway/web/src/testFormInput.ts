@@ -120,7 +120,11 @@ export function exampleValueForField(jobId: string, name: string, prop: SchemaPr
   if (lower === 'videoname') return 'test.mp4';
   if (lower === 'language' || lower === 'locale') return 'ko';
   if (lower.includes('date') || lower.includes('time')) {
-    return lower.startsWith('to') || lower.includes('end') ? '2024-12-31' : '2024-01-01';
+    const isEnd = lower.startsWith('to') || lower.includes('end');
+    const date = isEnd ? '2024-12-31' : '2024-01-01';
+    // DateTime 필드(Congress fromDateTime 등)는 날짜만 넣으면 업스트림이 400을 낸다.
+    if (lower.includes('datetime')) return `${date}T${isEnd ? '23:59:59' : '00:00:00'}Z`;
+    return date;
   }
   if (lower.startsWith('from') || lower.startsWith('start')) return '2024-01-01';
   return '';

@@ -595,6 +595,34 @@ describe('macro.cftcCot / macro.congressBills', () => {
     expect(congressCall?.url).toContain('api_key=congress-test-key');
   });
 
+  test('Congress 날짜만 받은 from/toDateTime을 UTC 시각 형식으로 정규화한다', async () => {
+    const { app, calls } = makeApp();
+    const { status } = await execute(app, 'macro.congressBills', {
+      fromDateTime: '2024-01-01',
+      toDateTime: '2024-12-31',
+    });
+    expect(status).toBe(200);
+    const congressCall = calls.find((c) => c.url.includes('api.congress.gov'));
+    const url = decodeURIComponent(congressCall?.url ?? '');
+    expect(url).toContain('fromDateTime=2024-01-01T00:00:00Z');
+    expect(url).toContain('toDateTime=2024-12-31T23:59:59Z');
+  });
+
+  test('Congress 오프셋 시각은 UTC Z 표기로 바꾸고, 잘못된 날짜는 400으로 막는다', async () => {
+    const { app, calls } = makeApp();
+    const kst = await execute(app, 'macro.congressBills', {
+      fromDateTime: '2024-01-01T09:00:00+09:00',
+    });
+    expect(kst.status).toBe(200);
+    const congressCall = calls.find((c) => c.url.includes('api.congress.gov'));
+    expect(decodeURIComponent(congressCall?.url ?? '')).toContain('fromDateTime=2024-01-01T00:00:00Z');
+
+    const bad = await execute(app, 'macro.congressBills', { toDateTime: '2024-13-40' });
+    expect(bad.status).toBe(400);
+    expect((bad.body.error as Record<string, unknown>).code).toBe('VALIDATION_ERROR');
+    expect(calls.filter((c) => c.url.includes('api.congress.gov'))).toHaveLength(1);
+  });
+
   test('Congress 키가 없으면 503으로 실패한다', async () => {
     const { app } = makeApp('ok', { congressApiKey: undefined });
     const { status, body } = await execute(app, 'macro.congressBills', {});
