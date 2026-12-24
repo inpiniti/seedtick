@@ -521,6 +521,29 @@ export function createLlmJobs(
       url: strProp('outputDelivery=url 인 JSON 응답의 URL'),
       raw: { description: 'JSON/SSE 원본' },
     }),
+    flow: [
+      {
+        id: 'input',
+        label: '요청 입력',
+        sublabel: 'POST /jobs/llm.speech/execute',
+        kind: 'client',
+        description: '읽을 텍스트와 모델/음성/형식을 넘깁니다.',
+      },
+      {
+        id: 'speech',
+        label: 'AI 게이트웨이 호출',
+        sublabel: 'POST /v1/audio/speech',
+        kind: 'llm',
+        description: '음성 합성을 요청합니다.',
+      },
+      {
+        id: 'output',
+        label: '오디오 반환',
+        sublabel: 'audioBase64 / raw',
+        kind: 'output',
+        description: '바이너리는 audioBase64로, JSON/SSE 응답은 raw로 돌려줍니다.',
+      },
+    ],
     async run(input, ctx) {
       const text = optString(input, 'text') ?? optString(input, 'input');
       if (!text) throw JobError.invalid('text is required');
@@ -612,6 +635,36 @@ export function createLlmJobs(
       model: strProp('모델 ID'),
       voices: { type: 'array' },
     }),
+    flow: [
+      {
+        id: 'input',
+        label: '모델 지정',
+        sublabel: 'POST /jobs/llm.speechModels/execute',
+        kind: 'client',
+        description: '음성 목록을 볼 TTS 모델 ID를 넘깁니다.',
+      },
+      {
+        id: 'catalog',
+        label: '음성 카탈로그 조회',
+        sublabel: 'GET /v1/audio/speech/models',
+        kind: 'llm',
+        description: '모델이 쓸 수 있는 음성·언어와 응답 형식을 조회합니다.',
+      },
+      {
+        id: 'normalize',
+        label: '목록 정규화',
+        sublabel: 'voices -> string[]',
+        kind: 'process',
+        description: '객체 형태 음성도 문자열 ID 목록으로 정리해 돌려줍니다.',
+      },
+      {
+        id: 'output',
+        label: '카탈로그 반환',
+        sublabel: 'voices / response_formats',
+        kind: 'output',
+        description: 'voice_type, voices, response_formats, timestamp_granularities를 반환합니다.',
+      },
+    ],
     async run(input, ctx) {
       const model = reqString(input, 'model');
       const raw = await client.getJson(

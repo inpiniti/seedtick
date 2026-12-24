@@ -53,6 +53,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `llm.models` | `GET /v1/models` | `refresh` (선택) → 정규화된 모델 목록 `{ data, total }` |
 | `video.analyzeHighlights` | `POST /v1/chat/completions` (비전) | `frames[{timestamp,dataUrl}]`, `videoDuration`, `highlightMode`(story/quick-cut), `model`, `locale` → 정제된 `segments` + 추천 제목/썸네일. reportist-video가 로컬 추출 프레임만 보냅니다 |
 | `video.refineSubtitles` | `POST /v1/chat/completions` | `segments[{id,originalText,...}]`, `tone`, `locale`, `highlightMode` → `subtitles` 맵 (20컷 청크 병렬, 실패 시 룰 폴백) |
+| `video.synthesizeSpeech` | `GET /v1/audio/speech/models` + `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `speed` → 카탈로그로 음성·형식(mp3 우선)·타임스탬프 지원을 골라 합성 (타임스탬프 거절 시 재시도). 바이너리는 `audioBase64`, 단어 구간은 `raw` |
 | `supabase.crud` | PostgREST `/rest/v1/:table` | `operation`(select/insert/upsert/update/delete), `table`, `rows`/`values`, `filters` |
 | `youtube.hypeLeaderboard` | `GET youtube.com/feed/hype` + 플레이리스트 | `country`(기본 KR), `locale`(기본 ko), `scope`(overall/topics/all), `includePlaylists` |
 | `youtube.videoTranscript` | `GET youtube.com/watch?v=` | `videoId`, `locale`, `maxCaptionChars` |
@@ -145,6 +146,6 @@ seedtick `main`에 `api-gateway/**` 변경이 push되면 GitHub Actions
    `workflows`/`runs` API.
 2. **reportist-video 위임 (완료)**: video 화면이 게이트웨이를 직접 호출하던 프롬프트 조립·스트리밍 파싱·자막 변환을
    `video.analyzeHighlights` / `video.refineSubtitles` 잡으로 옮겼고, 화면은 로컬 추출 프레임과 컷 원문만 던집니다.
-   모델 목록은 공개 프록시 `GET /models`, 음성 합성은 `llm.speech` / `llm.speechModels` 잡으로 통일했습니다.
+   모델 목록은 공개 프록시 `GET /models`, 음성 합성은 `video.synthesizeSpeech` 잡(카탈로그 확인·형식/음성 선택·재시도 서버 수행)으로 옮겼고, 설정 화면의 음성 목록 조회는 `llm.speechModels` 잡을 씁니다.
 3. **analyzer 래핑 잡**: screener/datapack/report 단계와 stock·swing 도구를 잡으로 등록해
    동일한 계약으로 연결.

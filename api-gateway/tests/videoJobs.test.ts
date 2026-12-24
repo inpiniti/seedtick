@@ -80,7 +80,15 @@ const QUICK_CONTENT = JSON.stringify({
   ],
 });
 
-type FakeMode = 'story' | 'quick' | 'empty' | 'refine' | 'refineFail';
+type FakeMode =
+  | 'story'
+  | 'quick'
+  | 'empty'
+  | 'refine'
+  | 'refineFail'
+  | 'voice'
+  | 'voiceOpusOnly'
+  | 'voiceRetry';
 
 function createFakeFetch(calls: RecordedCall[], mode: FakeMode): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
@@ -95,6 +103,39 @@ function createFakeFetch(calls: RecordedCall[], mode: FakeMode): typeof fetch {
     }
     calls.push({ url, init: finalInit, body });
     const parsed = new URL(url);
+
+    if (parsed.pathname === '/v1/audio/speech/models') {
+      const opusOnly = mode === 'voiceOpusOnly';
+      return jsonResponse({
+        object: 'list',
+        model: parsed.searchParams.get('model'),
+        voice_type: 'enum',
+        voices: ['voice-a', 'voice-b'],
+        response_formats: opusOnly ? ['opus'] : ['wav', 'mp3'],
+        timestamp_granularities: opusOnly ? [] : ['word'],
+        languages: ['ko'],
+      });
+    }
+
+    if (parsed.pathname === '/v1/audio/speech') {
+      const wantsTimestamps = Array.isArray(body.timestamp_granularities);
+      if (mode === 'voiceRetry' && wantsTimestamps) {
+        return jsonResponse({ error: { message: '타임스탬프 미지원' } }, 400);
+      }
+      if (wantsTimestamps) {
+        return jsonResponse({
+          audio: 'AQID',
+          media_type: 'audio/mpeg',
+          words: [
+            { text: '안녕', start: 0, end: 0.5 },
+            { text: '월드', start: 0.5, end: 1 },
+          ],
+        });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        headers: { 'content-type': 'audio/mpeg' },
+      });
+    }
 
     if (parsed.pathname === '/v1/chat/completions') {
       const messages = (body.messages ?? []) as Array<Record<string, unknown>>;
@@ -340,5 +381,62 @@ describe('video jobs helpers', () => {
     expect(flow).toHaveLength(5);
     expect(flow[0]?.kind).toBe('client');
     expect(flow[flow.length - 1]?.kind).toBe('output');
+  });
+});
+
+describe('video.synthesizeSpeech', () => {
+  test('카탈로그로 음성·형식·타임스탬프를 골라 합성하고 단어 구간을 돌려준다', async () => {
+    const { app, calls } = makeApp('voice');
+    const { status, body } = await execute(app, 'video.synthesizeSpeech', {
+      text: '안녕 월드',
+      model: 'tts/model',
+      voice: '없는-음성',
+    });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    expect(output.voice).toBe('voice-a');
+    const raw = output.raw as Record<string, unknown>;
+    expect(raw.audio).toBe('AQID');
+    expect(raw.words).toHaveLength(2);
+
+    const catalogCall = calls.find((c) => c.url.includes('/v1/audio/speech/models'));
+    expect(catalogCall?.url).toContain('model=tts%2Fmodel');
+    const speechCall = calls.find((c) => new URL(c.url).pathname === '/v1/audio/speech');
+    expect(speechCall?.body.voice).toBe('voice-a');
+    expect(speechCall?.body.response_format).toBe('mp3');
+    expect(speechCall?.body.timestamp_granularities).toEqual(['word']);
+    expect(speechCall?.body.input).toBe('안녕 월드');
+  });
+
+  test('지원 형식이 없으면 mp3로 폴백하고 타임스탬프 미지원이면 요청하지 않는다', async () => {
+    const { app, calls } = makeApp('voiceOpusOnly');
+    const { status, body } = await execute(app, 'video.synthesizeSpeech', {
+      text: '안녕 월드',
+      model: 'tts/model',
+      voice: 'voice-b',
+    });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    expect(output.voice).toBe('voice-b');
+    expect(output.format).toBe('mp3');
+    expect(output.audioBase64).toBe('AQID');
+    const speechCall = calls.find((c) => new URL(c.url).pathname === '/v1/audio/speech');
+    expect(speechCall?.body.response_format).toBe('mp3');
+    expect(speechCall?.body.timestamp_granularities).toBeUndefined();
+  });
+
+  test('타임스탬프 요청이 거절되면 타임스탬프 없이 다시 시도한다', async () => {
+    const { app, calls } = makeApp('voiceRetry');
+    const { status, body } = await execute(app, 'video.synthesizeSpeech', {
+      text: '안녕 월드',
+      model: 'tts/model',
+      voice: 'voice-a',
+    });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    expect(output.audioBase64).toBe('AQID');
+    const speechCalls = calls.filter((c) => new URL(c.url).pathname === '/v1/audio/speech');
+    expect(speechCalls).toHaveLength(2);
+    expect(speechCalls[1]?.body.timestamp_granularities).toBeUndefined();
   });
 });

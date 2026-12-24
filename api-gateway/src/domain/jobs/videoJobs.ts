@@ -1,4 +1,9 @@
-import { type GatewayClient, pickUserHeaders } from '../clients/GatewayClient.ts';
+import { Buffer } from 'node:buffer';
+import {
+  type GatewayClient,
+  pickUserHeaders,
+  type SpeechResult,
+} from '../clients/GatewayClient.ts';
 import { JobError } from '../errors.ts';
 import type { JobDefinition } from '../types.ts';
 import {
@@ -1265,5 +1270,217 @@ export function createVideoJobs(gateway: GatewayClient): JobDefinition[] {
     },
   };
 
-  return [analyzeHighlights, refineSubtitles];
+
+  const synthesizeSpeech: JobDefinition = {
+    id: 'video.synthesizeSpeech',
+    name: '영상 보이스 합성',
+    description:
+      '내레이션 텍스트를 받아 모델 카탈로그로 음성·응답 형식·단어 타임스탬프 지원을 확인한 뒤 AI 게이트웨이로 음성을 합성합니다. 타임스탬프 요청이 거절되면 타임스탬프 없이 한 번 더 시도합니다. 바이너리 음성은 audioBase64로, 단어 타이밍 JSON은 raw로 반환합니다.',
+    version: 1,
+    inputSchema: objSchema(
+      {
+        text: strProp('읽을 텍스트'),
+        model: strProp('TTS 모델 ID (미지정 시 게이트웨이가 자동 선택해요)'),
+        voice: strProp('음성 ID. enum 모델에서 목록에 없으면 첫 지원 음성으로 바꿔요'),
+        language: strProp('BCP 47 언어 태그'),
+        speed: numProp('속도 0.25~4'),
+        instructions: strProp('연기/톤 지시문'),
+      },
+      ['text']
+    ),
+    outputSchema: objSchema({
+      audioBase64: strProp('인코딩된 오디오 (바이너리 응답 시)'),
+      mimeType: strProp('오디오 MIME 타입'),
+      format: strProp('실제 요청한 응답 형식'),
+      bytes: { type: 'integer' },
+      voice: strProp('실제 쓴 음성 ID'),
+      url: strProp('outputDelivery=url 인 JSON 응답의 URL'),
+      contentType: strProp('응답 MIME 타입 (JSON/텍스트 응답 시)'),
+      raw: { description: 'JSON 응답 원본 ({audio, media_type, words} 등) 또는 SSE 텍스트' },
+    }),
+    flow: [
+      {
+        id: 'client-voice',
+        label: '보이스 설정',
+        sublabel: 'reportist-video',
+        kind: 'client',
+        description: '설정 화면에서 고른 모델/음성과 내레이션 텍스트만 보냅니다.',
+      },
+      {
+        id: 'catalog',
+        label: '모델 카탈로그 확인',
+        sublabel: 'GET /v1/audio/speech/models',
+        kind: 'llm',
+        description: '쓸 수 있는 음성, 응답 형식, 단어 타임스탬프 지원을 확인합니다. 조회에 실패하면 기본값으로 진행해요.',
+      },
+      {
+        id: 'prepare',
+        label: '요청 준비',
+        sublabel: '음성·형식 자동 선택',
+        kind: 'process',
+        description:
+          'enum 모델에서 고른 음성이 목록에 없으면 첫 음성으로 바꾸고, 지원 형식 중 mp3>wav>pcm 순으로 고릅니다.',
+      },
+      {
+        id: 'speech',
+        label: 'AI 게이트웨이 호출',
+        sublabel: 'POST /v1/audio/speech',
+        kind: 'llm',
+        description: '단어 타임스탬프를 함께 요청하고, 거절되면 타임스탬프 없이 한 번 더 시도합니다.',
+      },
+      {
+        id: 'output',
+        label: '오디오 반환',
+        sublabel: 'audioBase64 / raw',
+        kind: 'output',
+        description:
+          '바이너리는 base64로, 단어 구간 JSON은 raw 그대로 돌려줍니다. 클라이언트는 길이 측정과 자막 큐 생성을 합니다.',
+      },
+    ],
+    async run(input, ctx) {
+      const text = optString(input, 'text') ?? optString(input, 'input');
+      if (!text?.trim()) throw JobError.invalid('text is required');
+      const model = optString(input, 'model');
+      const language = optString(input, 'language');
+      const instructions = optString(input, 'instructions');
+      const speed = optNumber(input, 'speed');
+      if (speed !== undefined && (speed < 0.25 || speed > 4)) {
+        throw JobError.invalid('speed must be between 0.25 and 4');
+      }
+      const userHeaders = pickUserHeaders(ctx.headers);
+
+      interface SpeechCatalogInfo {
+        voices: string[];
+        voiceType: string;
+        responseFormats: string[];
+        timestampGranularities: string[] | null;
+      }
+      let catalog: SpeechCatalogInfo | null = null;
+      if (model) {
+        try {
+          const rawCatalog = await gateway.getJson(
+            '/v1/audio/speech/models',
+            { model },
+            ctx.signal,
+            userHeaders
+          );
+          if (rawCatalog && typeof rawCatalog === 'object' && !Array.isArray(rawCatalog)) {
+            const rec = rawCatalog as Record<string, unknown>;
+            const rawVoices = Array.isArray(rec.voices) ? rec.voices : [];
+            const voices = rawVoices.flatMap((voice) => {
+              if (typeof voice === 'string') return voice ? [voice] : [];
+              if (voice && typeof voice === 'object') {
+                const id = (voice as Record<string, unknown>).id;
+                return typeof id === 'string' && id ? [id] : [];
+              }
+              return [];
+            });
+            catalog = {
+              voices,
+              voiceType: typeof rec.voice_type === 'string' ? rec.voice_type : '',
+              responseFormats: Array.isArray(rec.response_formats)
+                ? rec.response_formats.filter((f): f is string => typeof f === 'string')
+                : [],
+              timestampGranularities: Array.isArray(rec.timestamp_granularities)
+                ? rec.timestamp_granularities.filter((f): f is string => typeof f === 'string')
+                : null,
+            };
+          }
+        } catch (err) {
+          if (ctx.signal?.aborted) throw err;
+          catalog = null;
+        }
+      }
+
+      let effectiveVoice = optString(input, 'voice')?.trim() || undefined;
+      if (
+        catalog &&
+        catalog.voiceType === 'enum' &&
+        catalog.voices.length > 0 &&
+        (!effectiveVoice || !catalog.voices.includes(effectiveVoice))
+      ) {
+        effectiveVoice = catalog.voices[0];
+      }
+
+      const SUPPORTED_FORMATS = ['mp3', 'wav', 'pcm'] as const;
+      let responseFormat: string = 'mp3';
+      if (catalog && catalog.responseFormats.length > 0) {
+        responseFormat =
+          SUPPORTED_FORMATS.find((f) => catalog?.responseFormats.includes(f)) ?? 'mp3';
+      }
+
+      const wantTimestamps = catalog?.timestampGranularities
+        ? catalog.timestampGranularities.includes('word')
+        : true;
+
+      const buildBody = (withTimestamps: boolean): Record<string, unknown> => {
+        const body: Record<string, unknown> = {
+          input: text.trim(),
+          response_format: responseFormat,
+        };
+        setIfDefined(body, 'model', model);
+        setIfDefined(body, 'voice', effectiveVoice);
+        setIfDefined(body, 'language', language);
+        setIfDefined(body, 'instructions', instructions);
+        setIfDefined(body, 'speed', speed);
+        if (withTimestamps) body.timestamp_granularities = ['word'];
+        return body;
+      };
+
+      let result: SpeechResult;
+      try {
+        result = await gateway.postSpeech(
+          '/v1/audio/speech',
+          buildBody(wantTimestamps),
+          ctx.signal,
+          userHeaders
+        );
+      } catch (err) {
+        if (!wantTimestamps || ctx.signal?.aborted) throw err;
+        // 타임스탬프 요청을 거절하는 모델도 타임스탬프 없이 한 번 더 시도해 합성 자체는 살린다.
+        try {
+          result = await gateway.postSpeech(
+            '/v1/audio/speech',
+            buildBody(false),
+            ctx.signal,
+            userHeaders
+          );
+        } catch {
+          throw err;
+        }
+      }
+
+      if (result.kind === 'binary') {
+        return {
+          audioBase64: Buffer.from(result.bytes).toString('base64'),
+          mimeType: result.contentType,
+          format: responseFormat,
+          bytes: result.bytes.byteLength,
+          ...(effectiveVoice ? { voice: effectiveVoice } : {}),
+        };
+      }
+      if (result.kind === 'json') {
+        const data = result.data;
+        const url =
+          data && typeof data === 'object' && !Array.isArray(data)
+            ? (data as Record<string, unknown>).url
+            : undefined;
+        return {
+          contentType: result.contentType,
+          format: responseFormat,
+          ...(typeof url === 'string' && url ? { url } : {}),
+          ...(effectiveVoice ? { voice: effectiveVoice } : {}),
+          raw: data,
+        };
+      }
+      return {
+        contentType: result.contentType,
+        format: responseFormat,
+        ...(effectiveVoice ? { voice: effectiveVoice } : {}),
+        raw: result.text,
+      };
+    },
+  };
+
+  return [analyzeHighlights, refineSubtitles, synthesizeSpeech];
 }

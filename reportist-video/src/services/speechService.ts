@@ -276,7 +276,8 @@ function parsePcmParams(contentType: string): { sampleRate: number; channels: nu
  *
  * 모델마다 지원하는 응답 형식과 음성 지정 여부가 다르다 (예: HeyGen은 음성 필수 + pcm만 지원).
  * mp3를 강제하면 게이트웨이가 업스트림 400을 전부 소진한 뒤 "키 없음"으로 뭉뚱그려 돌려주므로,
- * 합성 전에 모델 카탈로그(llm.speechModels 잡)로 형식을 고르고, 음성이 비어 있으면 첫 지원 음성을 자동으로 넣어 보낸다.
+ * 모델 카탈로그 확인과 형식·음성 선택, 타임스탬프 실패 시 재시도는 video.synthesizeSpeech 잡이 서버에서 한다.
+ * 여기서는 응답 오디오를 Blob으로 만들고 길이/단어 구간만 정리한다.
  */
 /** 단어 타임스탬프를 지원하는 모델이 돌려주는 단어별 발화 구간 (초). */
 export interface WordTiming {
@@ -304,62 +305,31 @@ export async function synthesizeSpeech({
   if (!trimmed) throw new Error('합성할 글을 입력해 주세요.');
 
   const modelId = model?.trim() || getStoredTtsModel();
-  let effectiveVoice = voice?.trim() || getStoredTtsVoice();
-  let responseFormat = 'mp3';
-  let wantWordTimestamps = true;
-  try {
-    const catalog = await fetchSpeechVoices(modelId, config, signal);
-    if (catalog) {
-      // 카탈로그가 단어 타임스탬프 미지원을 명시하면 처음부터 요청하지 않는다 (게이트웨이 구버전의 null은 미확인으로 보고 일단 요청).
-      if (catalog.timestampGranularities !== null) {
-        wantWordTimestamps = catalog.timestampGranularities.includes('word');
-      }
-      if (catalog.responseFormats.length > 0) {
-        responseFormat = catalog.responseFormats.includes('mp3')
-          ? 'mp3'
-          : catalog.responseFormats[0];
-      }
-      if (catalog.voiceType === 'enum' && catalog.voices.length > 0) {
-        // 저장된 음성이 이 모델에서 안 통하면(모델을 바꾼 뒤 남은 값) 첫 지원 음성으로 교체한다.
-        if (!effectiveVoice || !catalog.voices.includes(effectiveVoice)) {
-          effectiveVoice = catalog.voices[0];
-        }
-      }
-    }
-  } catch {
-    // 카탈로그 조회 실패 시 기존 기본값(mp3)으로 진행한다.
-  }
+  const requestedVoice = voice?.trim() || getStoredTtsVoice();
 
-  const runSpeechJob = (withTimestamps: boolean) =>
-    executeApiGatewayJob<Record<string, unknown>>(
-      'llm.speech',
-      {
-        text: trimmed,
-        model: modelId,
-        ...(effectiveVoice ? { voice: effectiveVoice } : {}),
-        ...(language?.trim() ? { language: language.trim() } : {}),
-        ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
-        responseFormat,
-        ...(withTimestamps ? { timestampGranularities: ['word'] } : {}),
-      },
-      { config, signal, headers: buildByokHeaders() }
-    );
+  // 카탈로그 확인(음성·형식·타임스탬프 지원)과 타임스탬프 실패 시 재시도는 서버 잡이 한다.
+  const output = await executeApiGatewayJob<Record<string, unknown>>(
+    'video.synthesizeSpeech',
+    {
+      text: trimmed,
+      model: modelId,
+      ...(requestedVoice ? { voice: requestedVoice } : {}),
+      ...(language?.trim() ? { language: language.trim() } : {}),
+      ...(typeof speed === 'number' && Number.isFinite(speed) ? { speed } : {}),
+    },
+    { config, signal, headers: buildByokHeaders() }
+  );
 
-  let output: Record<string, unknown>;
-  try {
-    output = await runSpeechJob(wantWordTimestamps);
-  } catch (firstErr) {
-    if (!wantWordTimestamps || signal?.aborted) throw firstErr;
-    // 타임스탬프 요청을 거절하는 모델도 타임스탬프 없이 한 번 더 시도해 (자막 비례 추정으로) 합성 자체는 살린다.
-    try {
-      output = await runSpeechJob(false);
-    } catch {
-      throw firstErr;
-    }
-  }
+  const effectiveVoice =
+    typeof output.voice === 'string' && output.voice ? output.voice : requestedVoice || undefined;
+  const outputFormat = typeof output.format === 'string' ? output.format : undefined;
 
-  const blobFromBytes = (bytes: Uint8Array<ArrayBuffer>, mediaType: string): Blob => {
-    if (mediaType.includes('audio/pcm') || responseFormat === 'pcm') {
+  const blobFromBytes = (
+    bytes: Uint8Array<ArrayBuffer>,
+    mediaType: string,
+    format?: string
+  ): Blob => {
+    if (mediaType.includes('audio/pcm') || format === 'pcm') {
       const { sampleRate, channels } = parsePcmParams(mediaType);
       return pcmToWavBlob(
         bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
@@ -378,7 +348,7 @@ export async function synthesizeSpeech({
     if (typeof recError?.message === 'string') throw new Error(recError.message);
     if (typeof rec.audio === 'string' && rec.audio.length > 0) {
       const mediaType = typeof rec.media_type === 'string' ? rec.media_type : '';
-      const blob = blobFromBytes(base64ToBytes(rec.audio), mediaType);
+      const blob = blobFromBytes(base64ToBytes(rec.audio), mediaType, outputFormat);
       const wordTimings: WordTiming[] = [];
       if (Array.isArray(rec.words)) {
         for (const w of rec.words) {
@@ -404,7 +374,7 @@ export async function synthesizeSpeech({
       if (!res.ok) throw new Error('음성 합성 결과를 받지 못했어요. 다시 시도해 주세요.');
       const mediaType = res.headers.get('content-type') ?? '';
       const bytes = new Uint8Array(await res.arrayBuffer());
-      const blob = blobFromBytes(bytes, mediaType);
+      const blob = blobFromBytes(bytes, mediaType, outputFormat);
       const duration = await measureAudioDuration(blob);
       return { blob, duration, voice: effectiveVoice || undefined };
     }
@@ -414,7 +384,7 @@ export async function synthesizeSpeech({
   const audioBase64 = output.audioBase64;
   if (typeof audioBase64 === 'string' && audioBase64.length > 0) {
     const mediaType = typeof output.mimeType === 'string' ? output.mimeType : '';
-    const blob = blobFromBytes(base64ToBytes(audioBase64), mediaType);
+    const blob = blobFromBytes(base64ToBytes(audioBase64), mediaType, outputFormat);
     const duration = await measureAudioDuration(blob);
     return { blob, duration, voice: effectiveVoice || undefined };
   }
