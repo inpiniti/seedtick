@@ -40,7 +40,13 @@ const FF_CSV = [
   'Copyright 2026 Kenneth R. French',
 ].join('\n');
 
-function createFakeFetch(calls: RecordedCall[]): typeof fetch {
+interface FakeFetchOptions {
+  secFailures?: number;
+  usdaStatus?: number;
+}
+
+function createFakeFetch(calls: RecordedCall[], options: FakeFetchOptions = {}): typeof fetch {
+  let secAttempts = 0;
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     calls.push({ url, init: init ?? {} });
@@ -198,6 +204,10 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       ]);
     }
     if (url.includes('efts.sec.gov')) {
+      secAttempts++;
+      if (secAttempts <= (options.secFailures ?? 0)) {
+        return jsonResponse({ message: 'Internal server error' }, 500);
+      }
       return jsonResponse({
         hits: {
           total: { value: 1 },
@@ -250,6 +260,9 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
       return jsonResponse({ data: [{ record_date: '2026-11-30', tot_pub_debt_out_amt: '100' }] });
     }
     if (url.includes('quickstats.nass.usda.gov')) {
+      if (options.usdaStatus) {
+        return jsonResponse({ error: ['unauthorized'] }, options.usdaStatus);
+      }
       return jsonResponse({
         data: [
           {
@@ -270,11 +283,11 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
   }) as typeof fetch;
 }
 
-function makeApp(envOverrides: Partial<ApiGatewayEnv> = {}) {
+function makeApp(envOverrides: Partial<ApiGatewayEnv> = {}, fetchOptions: FakeFetchOptions = {}) {
   const calls: RecordedCall[] = [];
   const app = createApp({
     env: { ...testEnv, ...envOverrides },
-    fetchImpl: createFakeFetch(calls),
+    fetchImpl: createFakeFetch(calls, fetchOptions),
     webDistDir: 'C:\\nonexistent-api-gateway-dist',
   });
   return { app, calls };
@@ -411,6 +424,29 @@ describe('macro.sdmxData / famafrench.factors', () => {
     expect(rows[0]?.marketRiskPremium).toBe(0.1);
     expect(rows[0]?.riskFreeRate).toBe(0.03);
   });
+
+  test('Fama-French URL은 ken.french 경로를 쓰고 시작일 지정 시 처음부터 자른다', async () => {
+    const { app, calls } = makeApp();
+    const daily = await execute(app, 'famafrench.factors', {
+      frequency: 'daily',
+      startDate: '2026-01-01',
+      limit: 1,
+    });
+    expect(daily.status).toBe(200);
+    const dailyRows = outputOf(daily.body).rows as Array<Record<string, unknown>>;
+    expect(dailyRows.map((r) => r.date)).toEqual(['2026-01-02']);
+
+    const monthly = await execute(app, 'famafrench.factors', { frequency: 'monthly' });
+    expect(monthly.status).toBe(200);
+    const monthlyRows = outputOf(monthly.body).rows as Array<Record<string, unknown>>;
+    // 기간을 지정하지 않았으면 마지막 행부터 limit을 자른다(기본 500이라 전부 반환).
+    expect(monthlyRows.map((r) => r.date)).toEqual(['2026-01-02', '2026-01-05']);
+
+    const urls = calls.filter((c) => c.url.includes('mba.tuck.dartmouth.edu')).map((c) => c.url);
+    expect(urls[0]).toContain('/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_daily_CSV.zip');
+    expect(urls[1]).toContain('/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_CSV.zip');
+    expect(urls[1]).not.toContain('monthly_CSV');
+  });
 });
 
 describe('macro.fredSearch / macro.eiaRoutes / macro.cftcCotHistory', () => {
@@ -470,6 +506,19 @@ describe('sec.fullTextSearch / congress.*', () => {
     expect(decodeURIComponent(call?.url ?? '')).toContain('forms=10-K');
   });
 
+  test('SEC FTS가 간헐적 500을 내면 재시도하고 계속 실패하면 502이다', async () => {
+    const flaky = makeApp({}, { secFailures: 2 });
+    const recovered = await execute(flaky.app, 'sec.fullTextSearch', { query: 'revenue' });
+    expect(recovered.status).toBe(200);
+    expect(outputOf(recovered.body).total).toBe(1);
+    expect(flaky.calls.filter((c) => c.url.includes('efts.sec.gov'))).toHaveLength(3);
+
+    const down = makeApp({}, { secFailures: 99 });
+    const failed = await execute(down.app, 'sec.fullTextSearch', { query: 'revenue' });
+    expect(failed.status).toBe(502);
+    expect(down.calls.filter((c) => c.url.includes('efts.sec.gov'))).toHaveLength(3);
+  });
+
   test('Congress 의원·위원회를 정규화하고 키가 없으면 503이다', async () => {
     const { app } = makeApp();
     const members = await execute(app, 'congress.members', { limit: 1 });
@@ -522,5 +571,25 @@ describe('treasury.fiscalData / usda.quickStats', () => {
     const decoded = decodeURIComponent(call?.url ?? '');
     expect(decoded).toContain('year__GE=2020');
     expect(decoded).toContain('key=usda-test-key');
+  });
+
+  test('USDA 단일 연도는 기간 필터보다 우선하고 401은 설정 오류로 드러낸다', async () => {
+    const { app, calls } = makeApp();
+    const single = await execute(app, 'usda.quickStats', {
+      year: 2025,
+      startYear: 2020,
+      endYear: 2026,
+    });
+    expect(single.status).toBe(200);
+    const call = calls.find((c) => c.url.includes('quickstats.nass.usda.gov'));
+    const decoded = decodeURIComponent(call?.url ?? '');
+    expect(decoded).toContain('year=2025');
+    expect(decoded).not.toContain('year__GE');
+    expect(decoded).not.toContain('year__LE');
+
+    const rejected = makeApp({}, { usdaStatus: 401 });
+    const res = await execute(rejected.app, 'usda.quickStats', { commodityDesc: 'CORN' });
+    expect(res.status).toBe(503);
+    expect((res.body.error as Record<string, unknown>).code).toBe('CONFIG_MISSING');
   });
 });

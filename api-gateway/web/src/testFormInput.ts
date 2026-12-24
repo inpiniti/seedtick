@@ -116,6 +116,11 @@ export function exampleValueForField(jobId: string, name: string, prop: SchemaPr
   if (lower === 'system') return '친절하고 정확하게 답해 주세요';
   if (lower === 'message') return '안녕하세요';
   if (lower === 'commodity') return 'GOLD';
+  if (lower === 'commoditydesc') return 'CORN';
+  if (lower === 'statisticcatdesc') return 'YIELD';
+  if (lower === 'statename') return 'IOWA';
+  if (lower === 'sectordesc') return 'CROPS';
+  if (lower === 'aggleveldesc') return 'STATE';
   if (lower === 'currency') return 'BTC';
   if (lower === 'instrumentname') return 'BTC-PERPETUAL';
   if (lower === 'query') return 'revenue';

@@ -610,7 +610,7 @@ export function createOpenbbJobs(
       frequency: { type: 'string', enum: ['daily', 'monthly'], description: '주기 (기본 daily)' },
       startDate: strProp('시작일 YYYY-MM-DD (선택)'),
       endDate: strProp('종료일 YYYY-MM-DD (선택)'),
-      limit: intProp('최근 N개 행 (기본 500)'),
+      limit: intProp('행 개수 제한 (시작/종료일 지정 시 처음 N개, 아니면 마지막 N개 · 기본 500)'),
     }),
     outputSchema: objSchema({
       frequency: strProp('주기'),
@@ -625,11 +625,16 @@ export function createOpenbbJobs(
       const startDate = optString(input, 'startDate');
       const endDate = optString(input, 'endDate');
       const limit = Math.min(20000, Math.max(1, optInteger(input, 'limit') ?? 500));
-      const url = `https://mba.tuck.dartmouth.edu/pages/faculty/ken_french/ftp/F-F_Research_Data_Factors_${frequency}_CSV.zip`;
+      // 공식 경로는 ken.french(점) 아래이고, 월간 파일명에는 _monthly가 없다.
+      const zipName =
+        frequency === 'daily'
+          ? 'F-F_Research_Data_Factors_daily_CSV.zip'
+          : 'F-F_Research_Data_Factors_CSV.zip';
+      const url = `https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/${zipName}`;
       const response = await fetchImpl(url, {
         headers: {
           'User-Agent': BROWSER_USER_AGENT,
-          Referer: 'https://mba.tuck.dartmouth.edu/pages/faculty/ken_french/data_library.html',
+          Referer: 'https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html',
         },
         signal: ctx.signal,
       });
@@ -680,9 +685,15 @@ export function createOpenbbJobs(
         rows.push(row);
       }
       let filtered = rows;
-      if (startDate) filtered = filtered.filter((r) => String(r.date) >= startDate);
-      if (endDate) filtered = filtered.filter((r) => String(r.date) <= endDate);
-      if (filtered.length > limit) filtered = filtered.slice(-limit);
+      // 월간 행의 날짜는 YYYY-MM 형식이므로 YYYY-MM-DD 경계와 비교할 때 01일을 붙인다.
+      const dateKey = (value: unknown): string => {
+        const s = String(value);
+        return s.length === 7 ? `${s}-01` : s;
+      };
+      if (startDate) filtered = filtered.filter((r) => dateKey(r.date) >= dateOnly(startDate, 'startDate'));
+      if (endDate) filtered = filtered.filter((r) => dateKey(r.date) <= dateOnly(endDate, 'endDate'));
+      // 시작/종료일을 직접 지정했으면 처음부터 N개, 아니면 최신 N개를 돌려준다.
+      filtered = startDate || endDate ? filtered.slice(0, limit) : filtered.slice(-limit);
       return { frequency, rows: filtered };
     },
   };
@@ -920,10 +931,24 @@ export function createOpenbbJobs(
         params.set('dateRange', 'all');
       }
       if (forms && forms.length > 0) params.set('forms', forms.join(','));
-      const raw = await fetchJson(fetchImpl, `https://efts.sec.gov/LATEST/search-index?${params.toString()}`, {
-        headers: { 'User-Agent': SEC_USER_AGENT, Accept: 'application/json' },
-        signal: ctx.signal,
-      });
+      const searchUrl = `https://efts.sec.gov/LATEST/search-index?${params.toString()}`;
+      // SEC FTS는 같은 요청에도 간헐적으로 500을 반환하므로 5xx만 짧게 재시도한다.
+      let raw: unknown;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          raw = await fetchJson(fetchImpl, searchUrl, {
+            headers: { 'User-Agent': SEC_USER_AGENT, Accept: 'application/json' },
+            signal: ctx.signal,
+          });
+          break;
+        } catch (err) {
+          if (ctx.signal?.aborted) throw err;
+          const status =
+            err instanceof JobError && isRecord(err.details) ? err.details.upstreamStatus : undefined;
+          if (attempt >= 3 || typeof status !== 'number' || status < 500) throw err;
+          await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+        }
+      }
       const record = isRecord(raw) ? raw : {};
       const hitsWrap = isRecord(record.hits) ? record.hits : {};
       const totalVal = hitsWrap.total;
@@ -1123,9 +1148,9 @@ export function createOpenbbJobs(
       stateName: strProp('주 이름 (예: IOWA)'),
       sectorDesc: strProp('섹터 (기본 CROPS)'),
       aggLevelDesc: strProp('집계 수준 (예: STATE, NATIONAL)'),
-      startYear: intProp('시작 연도'),
-      endYear: intProp('종료 연도'),
-      year: intProp('단일 연도'),
+      startYear: intProp('시작 연도 (year 미지정 시)'),
+      endYear: intProp('종료 연도 (year 미지정 시)'),
+      year: intProp('단일 연도 (주면 시작/종료 연도보다 우선)'),
       limit: intProp('반환 행 수 (기본 100, 최대 500)'),
     }),
     outputSchema: objSchema({
@@ -1154,16 +1179,33 @@ export function createOpenbbJobs(
       put('state_name', optString(input, 'stateName'));
       put('agg_level_desc', optString(input, 'aggLevelDesc'));
       const year = optInteger(input, 'year');
-      if (year !== undefined) params.set('year', String(year));
-      const startYear = optInteger(input, 'startYear');
-      if (startYear !== undefined) params.set('year__GE', String(startYear));
-      const endYear = optInteger(input, 'endYear');
-      if (endYear !== undefined) params.set('year__LE', String(endYear));
-      const raw = await fetchJson(
-        fetchImpl,
-        `https://quickstats.nass.usda.gov/api/api_GET/?${params.toString()}`,
-        { headers: { Accept: 'application/json' }, signal: ctx.signal }
-      );
+      if (year !== undefined) {
+        // 단일 연도를 주면 기간 필터보다 우선한다 (셋 다 채운 폼 예시와 충돌하지 않게).
+        params.set('year', String(year));
+      } else {
+        const startYear = optInteger(input, 'startYear');
+        if (startYear !== undefined) params.set('year__GE', String(startYear));
+        const endYear = optInteger(input, 'endYear');
+        if (endYear !== undefined) params.set('year__LE', String(endYear));
+      }
+      let raw: unknown;
+      try {
+        raw = await fetchJson(
+          fetchImpl,
+          `https://quickstats.nass.usda.gov/api/api_GET/?${params.toString()}`,
+          { headers: { Accept: 'application/json' }, signal: ctx.signal }
+        );
+      } catch (err) {
+        const status =
+          err instanceof JobError && isRecord(err.details) ? err.details.upstreamStatus : undefined;
+        // 키가 설정돼 있어도 값이 무효면 업스트림이 401을 준다. 설정 오류로 드러낸다.
+        if (status === 401) {
+          throw JobError.configMissing(
+            'USDA_API_KEY가 QuickStats에서 거부됐어요(401). HF Space Secrets의 USDA_API_KEY를 확인하세요'
+          );
+        }
+        throw err;
+      }
       const record = isRecord(raw) ? raw : {};
       const list = Array.isArray(record.data) ? record.data : [];
       const pick = ['year', 'commodity_desc', 'statisticcat_desc', 'unit_desc', 'state_name', 'agg_level_desc', 'sector_desc', 'group_desc', 'value'];

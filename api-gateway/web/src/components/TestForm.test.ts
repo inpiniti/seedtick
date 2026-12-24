@@ -236,6 +236,24 @@ describe('buildExampleValues (OpenBB 잡)', () => {
       inputSchema: { properties: { query: { type: 'string' } } },
     });
     expect(sec.query).toBe('revenue');
+
+    const usda = buildExampleValues({
+      id: 'usda.quickStats',
+      inputSchema: {
+        properties: {
+          commodityDesc: { type: 'string' },
+          statisticCatDesc: { type: 'string' },
+          stateName: { type: 'string' },
+          sectorDesc: { type: 'string' },
+          aggLevelDesc: { type: 'string' },
+        },
+      },
+    });
+    expect(usda.commodityDesc).toBe('CORN');
+    expect(usda.statisticCatDesc).toBe('YIELD');
+    expect(usda.stateName).toBe('IOWA');
+    expect(usda.sectorDesc).toBe('CROPS');
+    expect(usda.aggLevelDesc).toBe('STATE');
   });
 });
 

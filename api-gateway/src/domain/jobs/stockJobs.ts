@@ -533,7 +533,7 @@ export function createStockJobs(
         interval: strProp('간격 (기본 1d)'),
         from: strProp('시작일 YYYY-MM-DD'),
         to: strProp('종료일 YYYY-MM-DD'),
-        limit: { type: 'integer', description: '마지막 행 개수 제한' },
+        limit: { type: 'integer', description: '행 개수 제한 (from/to 지정 시 처음 N개, 아니면 마지막 N개)' },
       },
       ['symbol']
     ),
@@ -560,7 +560,8 @@ export function createStockJobs(
         let out = rows;
         if (from) out = out.filter((r) => r.date >= from);
         if (to) out = out.filter((r) => r.date <= to);
-        if (limit !== undefined) out = out.slice(-limit);
+        // from/to로 기간을 직접 지정했으면 시작부터 N개, range만 썼으면 최신 N개를 돌려준다.
+        if (limit !== undefined) out = from || to ? out.slice(0, limit) : out.slice(-limit);
         return out;
       };
 

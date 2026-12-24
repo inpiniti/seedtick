@@ -392,6 +392,23 @@ describe('stock.quote / stock.historical', () => {
     expect(rows[1]?.adjClose).toBe(342.01);
   });
 
+  test('히스토리는 from 지정 시 처음부터 limit을 자르고, 없으면 마지막부터 자른다', async () => {
+    const { app } = makeApp();
+    const withFrom = await execute(app, 'stock.historical', {
+      symbol: 'AAPL',
+      from: '2024-01-01',
+      limit: 1,
+    });
+    expect(withFrom.status).toBe(200);
+    const withFromRows = outputOf(withFrom.body).rows as Array<Record<string, unknown>>;
+    expect(withFromRows.map((r) => r.date)).toEqual(['2024-01-02']);
+
+    const recent = await execute(app, 'stock.historical', { symbol: 'AAPL', range: '1mo', limit: 1 });
+    expect(recent.status).toBe(200);
+    const recentRows = outputOf(recent.body).rows as Array<Record<string, unknown>>;
+    expect(recentRows.map((r) => r.date)).toEqual(['2024-01-04']);
+  });
+
   test('히스토리는 Nasdaq로 폴백해 날짜를 ISO로 바꾼다', async () => {
     const { app } = makeApp('yahooFail');
     const { status, body } = await execute(app, 'stock.historical', { symbol: 'AAPL' });
