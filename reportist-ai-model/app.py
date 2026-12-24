@@ -129,13 +129,16 @@ def _esc(value: object) -> str:
 def _fmt_num(key: str, value: object) -> str:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return str(value)
-    if key.endswith("_rows") or "count" in key:
-        return f"{value:,}"
-    if "auc" in key.lower():
+    if key.endswith("_rows") or "count" in key or key in ("best_iteration", "horizon_days"):
+        return f"{int(value):,}"
+    if key.endswith("_pct"):
+        return f"{value:.2f}%"
+    lower = key.lower()
+    if "auc" in lower or lower.endswith("_ic") or lower.endswith("_corr"):
         return f"{value:.4f}"
-    if any(token in key for token in ("rate", "ret", "pct")) and abs(value) <= 1.5:
+    if any(token in lower for token in ("rate", "ret", "accuracy")) and abs(value) <= 1.5:
         return f"{value * 100:.2f}%"
-    return f"{value:,}" if float(value).is_integer() else str(round(value, 4))
+    return f"{int(value):,}" if float(value).is_integer() else str(round(value, 4))
 
 
 def _status_badge(status: str) -> str:
@@ -246,9 +249,16 @@ def result_html(response: dict) -> str:
             f'<div class="sub">기준값 {_esc(response.get("threshold"))}</div></div>'
         )
     if outputs.get("prediction") is not None and outputs.get("probability") is None:
+        raw_pred = outputs["prediction"]
+        shown_pred = (
+            f"{float(raw_pred):.4f}"
+            if isinstance(raw_pred, (int, float)) and not isinstance(raw_pred, bool)
+            else str(raw_pred)
+        )
         cells.append(
             '<div class="aim-result-cell"><div class="k">예측값</div>'
-            f'<div class="v">{_esc(outputs["prediction"])}</div></div>'
+            f'<div class="v">{_esc(shown_pred)}</div>'
+            f'<div class="sub">{_esc(raw_pred)}</div></div>'
         )
     meta_line = ""
     if response.get("latency_ms") is not None:

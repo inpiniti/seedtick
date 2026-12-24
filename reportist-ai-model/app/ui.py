@@ -146,9 +146,10 @@ function toast(msg, isErr) {
 }
 function fmtNum(key, v) {
   if (typeof v !== 'number') return String(v);
-  if (/_rows$|count/.test(key)) return v.toLocaleString('ko-KR');
-  if (/auc/i.test(key)) return v.toFixed(4);
-  if (/(rate|ret|pct)/i.test(key) && Math.abs(v) <= 1.5) return (v * 100).toFixed(2) + '%';
+  if (/_rows$|count|^best_iteration$|^horizon_days$/.test(key)) return Math.round(v).toLocaleString('ko-KR');
+  if (/_pct$/i.test(key)) return v.toFixed(2) + '%';
+  if (/auc|_ic$|_corr$/i.test(key)) return v.toFixed(4);
+  if (/(rate|ret|accuracy)/i.test(key) && Math.abs(v) <= 1.5) return (v * 100).toFixed(2) + '%';
   return Number.isInteger(v) ? v.toLocaleString('ko-KR') : String(Math.round(v * 10000) / 10000);
 }
 function statusBadge(m) {
@@ -298,7 +299,8 @@ function resultCards(r) {
     cells.push('<div class="result-cell"><div class="k">신호</div><div class="v" style="font-size:17px">' + (o.label === 'positive' ? '긍정 신호예요' : '부정 신호예요') + '</div><div class="sub">기준값 ' + r.threshold + '</div></div>');
   }
   if (o.prediction != null && o.probability == null) {
-    cells.push('<div class="result-cell"><div class="k">예측값</div><div class="v">' + esc(o.prediction) + '</div></div>');
+    var shownPred = typeof o.prediction === 'number' ? o.prediction.toFixed(4) : String(o.prediction);
+    cells.push('<div class="result-cell"><div class="k">예측값</div><div class="v">' + esc(shownPred) + '</div><div class="sub">' + esc(o.prediction) + '</div></div>');
   }
   return '<div class="result-grid">' + cells.join('') + '</div>'
     + '<div class="actions" style="margin-top:12px"><button type="button" class="btn oghost" id="copyRespBtn">응답 복사하기</button>'

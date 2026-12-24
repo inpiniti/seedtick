@@ -61,3 +61,21 @@ def test_space_app_serves_api_and_gradio(tmp_path, monkeypatch):
     )
     assert "확률" in rendered
     assert "25.0%" in rendered
+
+    # _pct 접미사 지표는 이미 % 단위이므로 100을 다시 곱하지 않아야 해요
+    assert module._fmt_num("test_top10_mean_pct", 1.39) == "1.39%"
+    assert module._fmt_num("test_rmse_pct", 9.456) == "9.46%"
+    # 소수 비율 지표(rate/ret/accuracy)는 기존대로 % 변환해요
+    assert module._fmt_num("test_base_profit_rate", 0.4278) == "42.78%"
+    assert module._fmt_num("top20pct_selected_mean_net_ret20", 0.0315) == "3.15%"
+    assert module._fmt_num("test_sign_accuracy", 0.521) == "52.10%"
+    assert module._fmt_num("test_spearman_ic", 0.05214) == "0.0521"
+
+    reg_rendered = module.result_html(
+        {
+            "outputs": {"prediction": 1.23456789},
+            "latency_ms": 0.5,
+            "predicted_at": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    assert "1.2346" in reg_rendered
