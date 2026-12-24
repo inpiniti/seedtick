@@ -5,6 +5,7 @@ import { type GatewayModel, normalizeGatewayModels } from '../modelCatalog.ts';
 import type { JobDefinition } from '../types.ts';
 import { type JobCatalogEntry, toCatalogEntry } from '../types.ts';
 import { createLlmJobs } from './llmJobs.ts';
+import { createOpenbbJobs } from './openbbJobs.ts';
 import { createSupabaseJob } from './supabaseJob.ts';
 import { createStockJobs } from './stockJobs.ts';
 import { createVideoJobs } from './videoJobs.ts';
@@ -61,6 +62,7 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
       ...createLlmJobs(gateway, fetchImpl),
       ...createVideoJobs(gateway),
       ...createStockJobs(deps.env, fetchImpl),
+      ...createOpenbbJobs(deps.env, fetchImpl),
       createSupabaseJob(supabase, deps.env),
       ...createYoutubeJobs(fetchImpl, { gateway, supabase, env: deps.env }),
     ],

@@ -62,6 +62,21 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `macro.blsSeries` | BLS v2 (`BLS_API_KEY` 선택) | `seriesIds`(예: LNS14000000), `startYear`, `endYear` → 노동·물가 지표 |
 | `macro.cftcCot` | CFTC 공개보고 Socrata (`CFTC_API_KEY_ID`+`CFTC_API_KEY_SECRET` Basic 인증 선택) | `reportType`(disaggregated/financial), `commodity`, `limit` → 최신 COT 포지션 행 |
 | `macro.congressBills` | Congress.gov v3 (`CONGRESS_API_KEY` 필수) | `limit`, `offset`, `fromDateTime`, `toDateTime` → 최신 법안 목록 |
+| `cboe.historical` | Cboe 지연 시세 (`cdn.cboe.com`) | `symbol`(예: AAPL, _SPX), `from`/`to`, `limit` → 일별 OHLCV |
+| `cboe.optionsChains` | Cboe 지연 옵션 (`cdn.cboe.com`) | `symbol`, `limit` → 옵션체인 스냅샷(행사가·그리스크·IV) |
+| `deribit.instruments` | Deribit 공개 API | `currency`, `kind`(future/option/spot/future_combo), `expired` → 상품 목록 |
+| `deribit.marketData` | Deribit 공개 API | `method`(ticker/order_book/trades/book_summary), `instrumentName`/`currency` → 시장 데이터 |
+| `deribit.volatilityIndex` | Deribit 공개 API | `currency`, `resolution`, `startDate`/`endDate` → 변동성 지수 히스토리 |
+| `macro.sdmxData` | ECB SDMX | `source`(ecb), `flowRef`, `key`, 기간 → SDMX 관측치 펼침 |
+| `famafrench.factors` | Kenneth French Library | `frequency`(daily/monthly), `startDate`/`endDate`, `limit` → Mkt-RF/SMB/HML/RMW/CMA/RF |
+| `macro.fredSearch` | FRED (`FRED_API_KEY` 필수) | `query`, `limit`, `offset` → 시리즈 검색 결과 |
+| `macro.eiaRoutes` | EIA v2 (`EIA_API_KEY` 필수) | (입력 없음) → v2 카테고리 경로 목록 |
+| `macro.cftcCotHistory` | CFTC 공개보고 Socrata | `reportType`, `commodity`, `startDate`/`endDate`, `limit` → 기간 COT 행 |
+| `sec.fullTextSearch` | SEC EDGAR FTS | `query`, `forms`, `startDate`/`endDate`, `limit`/`offset` → 공시 본문 검색 히트 |
+| `congress.members` | Congress.gov v3 (`CONGRESS_API_KEY` 필수) | `limit`, `offset` → 의원 목록 |
+| `congress.committees` | Congress.gov v3 (`CONGRESS_API_KEY` 필수) | `limit`, `offset` → 위원회 목록 |
+| `treasury.fiscalData` | 미 재무부 FiscalData | `endpoint`(debt_to_penny/avg_interest_rates), `startDate`/`endDate`, `limit` → 재정 데이터 행 |
+| `usda.quickStats` | USDA QuickStats (`USDA_API_KEY` 필수) | 품목/주/연도 조건 → 농업 통계 행 |
 | `video.analyzeHighlights` | `POST /v1/chat/completions` (비전) | `frames[{timestamp,dataUrl}]`, `videoDuration`, `highlightMode`(story/quick-cut), `model`, `locale` → 정제된 `segments` + 추천 제목/썸네일. reportist-video가 로컬 추출 프레임만 보냅니다 |
 | `video.refineSubtitles` | `POST /v1/chat/completions` | `segments[{id,originalText,...}]`, `tone`, `locale`, `highlightMode` → `subtitles` 맵 (20컷 청크 병렬, 실패 시 룰 폴백) |
 | `video.synthesizeSpeech` | `GET /v1/audio/speech/models` + `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `speed` → 카탈로그로 음성·형식(mp3 우선)·타임스탬프 지원을 골라 합성 (타임스탬프 거절 시 재시도). 바이너리는 `audioBase64`, 단어 구간은 `raw` |

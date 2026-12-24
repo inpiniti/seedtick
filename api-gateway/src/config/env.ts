@@ -34,6 +34,8 @@ export interface ApiGatewayEnv {
   cftcApiKey?: string;
   /** Congress.gov API 키 (macro.congressBills 필수) */
   congressApiKey?: string;
+  /** USDA QuickStats API 키 (usda.quickStats 필수) */
+  usdaApiKey?: string;
 }
 
 /** 하이프 수집/조회용 Supabase 접속 정보 (HYPE_SUPABASE_* 우선, SUPABASE_* 폴백). */
@@ -77,6 +79,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     cftcApiKeySecret: source.CFTC_API_KEY_SECRET?.trim() || undefined,
     cftcApiKey: source.CFTC_API_KEY?.trim() || undefined,
     congressApiKey: source.CONGRESS_API_KEY?.trim() || undefined,
+    usdaApiKey: source.USDA_API_KEY?.trim() || undefined,
   };
 }
 

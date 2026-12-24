@@ -15,7 +15,8 @@
     "build:web": "cd web && bun install --frozen-lockfile && bun run build"
   },
   "dependencies": {
-    "elysia": "^1.1.0"
+    "elysia": "^1.1.0",
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",
