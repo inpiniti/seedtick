@@ -34,12 +34,10 @@ STOP_LOSS_PCT = -8.0
 TAKE_PROFIT_PCT = 25.0
 MAX_HOLD_BARS = 60
 
-# ratio5_lgbm 정책: 5일 기대수익률(%) 기준. OOS 3년 챌린지 시뮬레이션에서
-# 상위 ~20% 진입(0.15%), 하위 꼬리(약 -0.20%) 3봉 연속 약신호 매도가
-# 무조건 매수 베이스라인보다 우세했다. 판단 창 패스 규칙은 기존 게임과 동일.
-RATIO_BUY_THRESHOLD = 0.15
-RATIO_SELL_THRESHOLD = -0.20
-RATIO_PASS_THRESHOLD = 0.05
+# ratio5_lgbm 정책: 5일 기대수익률(%)만으로 즉시 판단한다.
+# 기대수익률 >= 0.20%면 매수, < 0.20%면 즉시 패스, 보유 중 <= 0.10%면 즉시 매도.
+RATIO_BUY_THRESHOLD = 0.20
+RATIO_SELL_THRESHOLD = 0.10
 
 
 @dataclass
@@ -406,48 +404,18 @@ def ratio_policy_action(
     pred_5d_pct: float,
     *,
     holding: bool,
-    pnl_pct: float | None = None,
-    held_bars: int = 0,
-    elapsed_bars: int = 0,
-    weak_streak: int = 0,
     buy_threshold: float = RATIO_BUY_THRESHOLD,
     sell_threshold: float = RATIO_SELL_THRESHOLD,
-    pass_threshold: float = RATIO_PASS_THRESHOLD,
-    min_hold_bars: int = MIN_HOLD_BARS,
-    sell_streak_need: int = SELL_STREAK_NEED,
 ) -> str:
-    """ratio5_lgbm의 5일 기대수익률(%)로 BUY/SELL/PASS/WAIT를 정한다.
+    """ratio5_lgbm의 5일 기대수익률(%)만으로 BUY/SELL/PASS/WAIT를 정한다.
 
-    손절(-8%)·익절(+25%)·60봉 만료 하드 매도와 흐름 꺾임 이익 보호(+2% 초과,
-    2봉 이상 보유, 약신호)는 기존 게임 규칙과 동일하다.
+    보유 중이면 기대수익률이 sell_threshold 이하일 때 즉시 매도하고,
+    미보유면 buy_threshold 이상일 때 매수하며 그 미만은 즉시 패스한다.
+    이익 보호 매도·손절/익절/만료 강제 매도는 적용하지 않는다.
     """
     if holding:
-        hard_sell = (
-            (pnl_pct is not None and pnl_pct <= STOP_LOSS_PCT)
-            or (pnl_pct is not None and pnl_pct >= TAKE_PROFIT_PCT)
-            or held_bars >= MAX_HOLD_BARS
-        )
-        weak_now = pred_5d_pct < sell_threshold
-        eff_streak = max(int(weak_streak), 1) if weak_now else 0
-        signal_sell = (
-            weak_now and held_bars >= min_hold_bars and eff_streak >= sell_streak_need
-        )
-        profit_sell = (
-            weak_now
-            and pnl_pct is not None
-            and pnl_pct > PROFIT_PROTECT_MIN_PROFIT_PCT
-            and held_bars >= PROFIT_PROTECT_MIN_HOLD_BARS
-        )
-        if hard_sell or signal_sell or profit_sell:
-            return "SELL"
-        return "WAIT"
-    if pred_5d_pct >= buy_threshold:
-        return "BUY"
-    if elapsed_bars >= PASS_FORCE_AFTER_BARS:
-        return "PASS"
-    if elapsed_bars >= PASS_AFTER_BARS and pred_5d_pct < pass_threshold:
-        return "PASS"
-    return "WAIT"
+        return "SELL" if pred_5d_pct <= sell_threshold else "WAIT"
+    return "BUY" if pred_5d_pct >= buy_threshold else "PASS"
 
 
 _benchmark_cache: object | None = None
@@ -604,10 +572,9 @@ def scores_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) ->
 
 
 def ratio_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> dict:
-    """ratio5_lgbm으로 마지막 봉 기준 5일 기대수익률(%)과 약신호 연속을 계산한다.
+    """ratio5_lgbm으로 마지막 봉 기준 5일 기대수익률(%)을 계산한다.
 
-    가격은 보이는 봉의 종가만 쓰고(미래 봉 없음), 최근 최대 3봉까지 같은 방식으로
-    예측해 약신호(< RATIO_SELL_THRESHOLD) 연속 봉 수를 센다.
+    가격은 보이는 봉의 종가만 쓴다(미래 봉 없음).
     """
     cached = _ratio_detail_cache.get(cache_key)
     if cached is not None and cached[0] == len(bars):
@@ -619,20 +586,11 @@ def ratio_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> 
     if booster is None:
         raise AiModelUnavailableError()
     latest_features = _import_latest_ratio_features()
-    preds: list[float] = []
-    for offset in range(min(3, len(closes) - 119)):
-        row = latest_features(closes[: len(closes) - offset])
-        preds.append(float(booster.predict(row.reshape(1, -1))[0]))  # type: ignore[attr-defined]
-    latest = preds[0]
+    row = latest_features(closes)
+    latest = float(booster.predict(row.reshape(1, -1))[0])  # type: ignore[attr-defined]
     if not math.isfinite(latest):
         raise AiModelUnavailableError()
-    weak_streak = 0
-    for pred in preds:
-        if pred < RATIO_SELL_THRESHOLD:
-            weak_streak += 1
-        else:
-            break
-    detail = {"pred_5d_pct": latest, "weak_streak": weak_streak}
+    detail = {"pred_5d_pct": latest}
     if len(_ratio_detail_cache) > 64:
         _ratio_detail_cache.clear()
     _ratio_detail_cache[cache_key] = (len(bars), dict(detail))

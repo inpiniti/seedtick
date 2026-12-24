@@ -1721,14 +1721,7 @@ class TimingService:
                 ai_player.ratio_detail_for_bars, bundle, visible, f"ratio:{cache_key}"
             )
             pred_5d_pct = float(ratio_detail["pred_5d_pct"])
-            action = ai_player.ratio_policy_action(
-                pred_5d_pct,
-                holding=holding,
-                pnl_pct=pnl_pct,
-                held_bars=held_bars,
-                elapsed_bars=elapsed_bars,
-                weak_streak=int(ratio_detail.get("weak_streak", 0)),
-            )
+            action = ai_player.ratio_policy_action(pred_5d_pct, holding=holding)
             if action in ("BUY", "SELL", "PASS"):
                 resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
                 return self._attach_ai(
