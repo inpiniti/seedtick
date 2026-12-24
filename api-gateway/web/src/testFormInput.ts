@@ -168,6 +168,18 @@ const FRED_OPTIONS: FieldOption[] = [
   { value: 'UMCSENT', label: 'UMCSENT — 소비자심리지수 (월별)' },
   { value: 'DEXUSEU', label: 'DEXUSEU — 달러/유로 환율 (일별)' },
   { value: 'GOLDAMGBD228NLBM', label: 'GOLDAMGBD228NLBM — 금 가격 LBMA (일별)' },
+  { value: 'DFF', label: 'DFF — 연방기금금리 유효금리 (일별)' },
+  { value: 'DGS5', label: 'DGS5 — 미국채 5년 금리 (일별)' },
+  { value: 'DGS20', label: 'DGS20 — 미국채 20년 금리 (일별)' },
+  { value: 'TB3MS', label: 'TB3MS — 미국채 3개월 금리 (월별)' },
+  { value: 'T10YIE', label: 'T10YIE — 10년 기대인플레이션 (일별)' },
+  { value: 'CPILFESL', label: 'CPILFESL — 핵심 소비자물가 (월별)' },
+  { value: 'DEXUSUK', label: 'DEXUSUK — 달러/파운드 환율 (일별)' },
+  { value: 'WALCL', label: 'WALCL — 연준 총자산 (주별)' },
+  { value: 'BAMLH0A0HYM2', label: 'BAMLH0A0HYM2 — 하이일드 신용스프레드 (일별)' },
+  { value: 'HOUST', label: 'HOUST — 주택착공 (월별)' },
+  { value: 'M2SL', label: 'M2SL — M2 통화량 (월별)' },
+  { value: 'PSAVERT', label: 'PSAVERT — 개인저축률 (월별)' },
 ];
 
 const EIA_OPTIONS: FieldOption[] = [
@@ -176,7 +188,11 @@ const EIA_OPTIONS: FieldOption[] = [
   { value: 'PET.RWTC.M', label: 'PET.RWTC.M — WTI 원유 스폿 (월별)' },
   { value: 'PET.RWTC.A', label: 'PET.RWTC.A — WTI 원유 스폿 (연간)' },
   { value: 'PET.RBRTE.D', label: 'PET.RBRTE.D — 브렌트유 스폿 (일별)' },
+  { value: 'PET.RBRTE.W', label: 'PET.RBRTE.W — 브렌트유 스폿 (주별)' },
+  { value: 'PET.RBRTE.M', label: 'PET.RBRTE.M — 브렌트유 스폿 (월별)' },
   { value: 'NG.NGIMUSA2.D', label: 'NG.NGIMUSA2.D — 헨리허브 천연가스 스폿 (일별)' },
+  { value: 'NG.NGIMUSA2.W', label: 'NG.NGIMUSA2.W — 헨리허브 천연가스 스폿 (주별)' },
+  { value: 'NG.NGIMUSA2.M', label: 'NG.NGIMUSA2.M — 헨리허브 천연가스 스폿 (월별)' },
 ];
 
 const BLS_OPTIONS: FieldOption[] = [
@@ -185,6 +201,9 @@ const BLS_OPTIONS: FieldOption[] = [
   { value: 'LNS12000000', label: 'LNS12000000 — 취업자 수 (계절조정)' },
   { value: 'CUSR0000SA0', label: 'CUSR0000SA0 — 소비자물가지수 CPI-U (계절조정)' },
   { value: 'CUUR0000SA0', label: 'CUUR0000SA0 — 소비자물가지수 CPI-U (비계절조정)' },
+  { value: 'CES0000000001', label: 'CES0000000001 — 비농업 취업자 수 (계절조정)' },
+  { value: 'LNS13000000', label: 'LNS13000000 — 실업자 수 (계절조정)' },
+  { value: 'LNS11000000', label: 'LNS11000000 — 노동력 수 (계절조정)' },
 ];
 
 const SYMBOL_OPTIONS: FieldOption[] = [
@@ -229,6 +248,42 @@ const FORM_OPTIONS: FieldOption[] = [
   { value: 'SC 13G', label: 'SC 13G — 대량보유 보고(소극)' },
   { value: '13F-HR', label: '13F-HR — 기관 보유 보고' },
   { value: '13F-NT', label: '13F-NT — 13F 위임 보고' },
+  { value: '20-F', label: '20-F — 외국회사 연례보고서' },
+  { value: '40-F', label: '40-F — 캐나다 기업 연례보고서' },
+  { value: '6-K', label: '6-K — 외국회사 임시보고서' },
+  { value: 'S-3', label: 'S-3 — 간이 등록서' },
+  { value: 'F-1', label: 'F-1 — 외국회사 IPO 등록서' },
+  { value: '424B2', label: '424B2 — 모집 설명서' },
+];
+
+// CFTC COT 상품명 부분 문자열 (서버가 대문자 부분 일치로 거른다).
+const COMMODITY_OPTIONS: FieldOption[] = [
+  { value: 'GOLD', label: 'GOLD — 금' },
+  { value: 'SILVER', label: 'SILVER — 은' },
+  { value: 'COPPER', label: 'COPPER — 구리' },
+  { value: 'ALUMINUM', label: 'ALUMINUM — 알루미늄' },
+  { value: 'PLATINUM', label: 'PLATINUM — 백금' },
+  { value: 'PALLADIUM', label: 'PALLADIUM — 팔라듐' },
+  { value: 'CRUDE OIL', label: 'CRUDE OIL — WTI 원유' },
+  { value: 'BRENT', label: 'BRENT — 브렌트유' },
+  { value: 'NATURAL GAS', label: 'NATURAL GAS — 천연가스' },
+  { value: 'HEATING OIL', label: 'HEATING OIL — 난방유' },
+  { value: 'RBOB GASOLINE', label: 'RBOB GASOLINE — 휘발유' },
+  { value: 'CORN', label: 'CORN — 옥수수' },
+  { value: 'WHEAT', label: 'WHEAT — 밀' },
+  { value: 'SOYBEANS', label: 'SOYBEANS — 대두' },
+  { value: 'SOYBEAN OIL', label: 'SOYBEAN OIL — 대두유' },
+  { value: 'SOYBEAN MEAL', label: 'SOYBEAN MEAL — 대두박' },
+  { value: 'LIVE CATTLE', label: 'LIVE CATTLE — 생우' },
+  { value: 'LEAN HOGS', label: 'LEAN HOGS — 돼지' },
+  { value: 'COFFEE', label: 'COFFEE — 커피' },
+  { value: 'SUGAR', label: 'SUGAR — 설탕' },
+  { value: 'COCOA', label: 'COCOA — 코코아' },
+  { value: 'COTTON', label: 'COTTON — 목화' },
+  { value: 'EURO FX', label: 'EURO FX — 유로' },
+  { value: 'JAPANESE YEN', label: 'JAPANESE YEN — 엔' },
+  { value: 'BRITISH POUND', label: 'BRITISH POUND — 파운드' },
+  { value: 'BITCOIN', label: 'BITCOIN — 비트코인' },
 ];
 
 /**
@@ -246,5 +301,6 @@ export function fieldOptionsFor(
   if (jobId === 'macro.blsSeries' && (name === 'seriesId' || name === 'seriesIds')) return BLS_OPTIONS;
   if (jobId.startsWith('stock.') && name === 'symbol') return SYMBOL_OPTIONS;
   if (jobId === 'stock.filings' && name === 'form') return FORM_OPTIONS;
+  if (jobId === 'macro.cftcCot' && name === 'commodity') return COMMODITY_OPTIONS;
   return undefined;
 }

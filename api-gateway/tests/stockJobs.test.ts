@@ -533,6 +533,27 @@ describe('macro 지표', () => {
     expect(sentBody.seriesid).toEqual(['LNS14000000']);
     expect(sentBody.registrationkey).toBeUndefined();
   });
+
+  test('BLS seriesIds와 seriesId를 함께 넣으면 합쳐서 조회하고 중복은 제거한다', async () => {
+    const { app, calls } = makeApp();
+    const merged = await execute(app, 'macro.blsSeries', {
+      seriesIds: ['LNS11300000'],
+      seriesId: 'LNS14000000',
+    });
+    expect(merged.status).toBe(200);
+    const mergedCall = calls.find((c) => c.url.includes('api.bls.gov'));
+    const mergedBody = JSON.parse(String(mergedCall?.init.body ?? '{}')) as Record<string, unknown>;
+    expect(mergedBody.seriesid).toEqual(['LNS11300000', 'LNS14000000']);
+
+    const deduped = await execute(app, 'macro.blsSeries', {
+      seriesIds: ['lns11300000'],
+      seriesId: 'LNS11300000',
+    });
+    expect(deduped.status).toBe(200);
+    const blsCalls = calls.filter((c) => c.url.includes('api.bls.gov'));
+    const dedupedBody = JSON.parse(String(blsCalls[1]?.init.body ?? '{}')) as Record<string, unknown>;
+    expect(dedupedBody.seriesid).toEqual(['LNS11300000']);
+  });
 });
 
 describe('macro.cftcCot / macro.congressBills', () => {

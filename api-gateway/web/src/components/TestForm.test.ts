@@ -163,6 +163,28 @@ describe('fieldOptionsFor', () => {
     expect(fieldOptionsFor('stock.filings', 'form', { type: 'string' })?.[0]?.value).toBe('10-K');
   });
 
+  test('선택지 목록은 한두 개가 아니라 여러 개를 담는다', () => {
+    const fred = fieldOptionsFor('macro.fredSeries', 'seriesId', { type: 'string' }) ?? [];
+    expect(fred.length).toBeGreaterThan(15);
+    expect(fred.some((o) => o.value === 'DGS10')).toBe(true);
+
+    const eia = fieldOptionsFor('macro.eiaSeries', 'seriesId', { type: 'string' }) ?? [];
+    expect(eia.length).toBeGreaterThan(5);
+    expect(eia.some((o) => o.value === 'NG.NGIMUSA2.W')).toBe(true);
+
+    const forms = fieldOptionsFor('stock.filings', 'form', { type: 'string' }) ?? [];
+    expect(forms.length).toBeGreaterThan(10);
+    expect(forms.some((o) => o.value === '20-F')).toBe(true);
+
+    const bls = fieldOptionsFor('macro.blsSeries', 'seriesIds', { type: 'array' }) ?? [];
+    expect(bls.length).toBeGreaterThan(5);
+
+    const commodities = fieldOptionsFor('macro.cftcCot', 'commodity', { type: 'string' }) ?? [];
+    expect(commodities.length).toBeGreaterThan(15);
+    expect(commodities.some((o) => o.value === 'GOLD')).toBe(true);
+    expect(commodities.some((o) => o.value === 'CRUDE OIL')).toBe(true);
+  });
+
   test('enum 필드와 무관한 필드는 선택지를 만들지 않는다', () => {
     expect(
       fieldOptionsFor('stock.historical', 'range', { type: 'string', enum: ['1d', '1y'] })

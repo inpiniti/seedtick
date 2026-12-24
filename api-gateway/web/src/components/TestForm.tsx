@@ -85,18 +85,21 @@ function FieldControl({
   }
 
   if (options && prop.type === 'array') {
-    let current: string | null = null;
+    let current: string[] = [];
     try {
       const parsed = JSON.parse(value) as unknown;
-      if (Array.isArray(parsed) && typeof parsed[0] === 'string') current = parsed[0];
+      if (Array.isArray(parsed)) {
+        current = parsed.filter((v): v is string => typeof v === 'string');
+      }
     } catch {
       // JSON이 아니면 미지정으로 보여준다
     }
     return (
       <Select
         items={options}
+        multiple
         value={current}
-        onValueChange={(next) => onChange(next ? JSON.stringify([next]) : '')}
+        onValueChange={(next) => onChange(next && next.length > 0 ? JSON.stringify(next) : '')}
       >
         <SelectTrigger aria-label={name}>
           <SelectValue placeholder="미지정" />
@@ -141,6 +144,8 @@ function FieldControl({
   if (options) {
     return (
       <Autocomplete
+        // mode none: 입력값으로 목록을 좁히지 않고 항상 전체 선택지를 보여준다.
+        mode="none"
         items={options}
         itemToStringValue={(item) => (item as FieldOption).value}
         value={value}

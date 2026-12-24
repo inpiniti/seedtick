@@ -1011,9 +1011,9 @@ export function createStockJobs(
         seriesIds: {
           type: 'array',
           items: { type: 'string' },
-          description: 'BLS 시리즈 ID 목록 (seriesId 단건도 허용)',
+          description: 'BLS 시리즈 ID 목록 (seriesId 단건과 함께 넣으면 합쳐서 조회)',
         },
-        seriesId: strProp('BLS 시리즈 ID 단건'),
+        seriesId: strProp('BLS 시리즈 ID 단건 (seriesIds와 함께 넣으면 합쳐짐)'),
         startYear: { type: 'integer', description: '시작 연도 (기본 종료연도-9)' },
         endYear: { type: 'integer', description: '종료 연도 (기본 올해)' },
       },
@@ -1029,9 +1029,14 @@ export function createStockJobs(
     async run(input, ctx) {
       const fromArray = optArray(input, 'seriesIds');
       const single = optString(input, 'seriesId');
-      const seriesIds = (fromArray ?? (single ? [single] : undefined))?.filter(
-        (v): v is string => typeof v === 'string' && v.trim() !== ''
-      );
+      // 다건(seriesIds)과 단건(seriesId)을 함께 넣으면 합친다. 이전에는 seriesIds가 있으면 단건을 버렸다.
+      const seriesIds = [
+        ...new Set(
+          [...(fromArray ?? []), ...(single ? [single] : [])]
+            .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+            .map((s) => s.trim().toUpperCase())
+        ),
+      ];
       if (!seriesIds || seriesIds.length === 0) {
         throw JobError.invalid('seriesIds is required');
       }
