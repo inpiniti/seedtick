@@ -126,6 +126,21 @@ MODE_SPEED_MS: dict[TimingMode, int] = {
     "manual": 0,
 }
 CAPITAL_KRW = 10_000_000
+# 마틴게일 배팅: 10,000원에서 시작해 패배하면 2배, 승리하면 기본값으로 리셋한다.
+# 필요한 배팅금이 남은 자본보다 크면 전액(올인)을 건다.
+MARTINGALE_BASE_KRW = 10_000
+MARTINGALE_MAX_DOUBLINGS = 30
+
+
+def martingale_bet_krw(capital_krw: int, loss_streak: int) -> int:
+    """연속 패배 횟수에 따른 다음 라운드 배팅금. 남은 자본을 넘으면 전액(올인)."""
+    capital = max(0, int(capital_krw))
+    if capital <= 0:
+        return 0
+    streak = max(0, min(int(loss_streak), MARTINGALE_MAX_DOUBLINGS))
+    return min(MARTINGALE_BASE_KRW * (2**streak), capital)
+
+
 SLIPPAGE_PCT = 0.5  # 매수 +0.5%, 매도 -0.5% 체결
 # 결정 요청이 서버에 도착할 때 허용 봉이 클릭 시점보다 최대 이만큼 앞선 체결을
 # 클릭 시점에 그려져 있던 봉으로 되감는다(요청 비행 시간 + 차트 스태거 흡수).
@@ -222,6 +237,8 @@ class RoundState:
     # AI 플레이어가 판단을 시작한 기준 봉. 재개/중간 토글 시 판단 창을 새로 센다.
     ai_start_idx: int | None = None
     capital_krw: int = CAPITAL_KRW
+    # 이번 라운드에 걸 배팅금. 게임 세션이 있으면 마틴게일 규칙으로 정해진다.
+    bet_krw: int = 0
     status: Literal["playing", "long", "revealed"] = "playing"
     entry_idx: int | None = None
     entry_price: float | None = None
@@ -486,6 +503,15 @@ class TimingService:
 
         round_id = uuid.uuid4().hex[:12]
         now = time.monotonic()
+        state_capital = int(game["capital"]) if game else (
+            capital_krw if capital_krw is not None else CAPITAL_KRW
+        )
+        # 게임 세션은 마틴게일 배팅금을 쓰고, 토큰 없는 자유 연습은 기존처럼 전액을 건다.
+        state_bet = (
+            martingale_bet_krw(state_capital, int(game.get("bet_streak") or 0))
+            if game
+            else max(0, state_capital)
+        )
         state = RoundState(
             round_id=round_id,
             symbol=symbol,
@@ -500,9 +526,8 @@ class TimingService:
             end_idx=len(bars) - 1,
             created_at=now,
             last_accessed_at=now,
-            capital_krw=int(game["capital"]) if game else (
-                capital_krw if capital_krw is not None else CAPITAL_KRW
-            ),
+            capital_krw=state_capital,
+            bet_krw=state_bet,
             mode=mode,
             speed_ms=speed_ms,
             is_manual=(mode == "manual"),
@@ -536,6 +561,7 @@ class TimingService:
             speed_ms=speed_ms,
             mode=mode,
             capital_krw=state.capital_krw,
+            bet_krw=state.bet_krw,
             fx_rate=FX_RATE_KRW.get(selected_market, 1.0),
             replay_bars=replay_bars,
             total_bars=len(bars),
@@ -902,6 +928,7 @@ class TimingService:
             "cur_loss_streak": 0,
             "max_win_streak": 0,
             "max_loss_streak": 0,
+            "bet_streak": 0,
             "sum_wait_days": 0,
             "pause_count": 0,
             "client_id": client_id,
@@ -999,6 +1026,10 @@ class TimingService:
             rounds_played=payload["rounds"],
             trades_count=payload["trades"],
             win_trades_count=payload["win_trades"],
+            bet_krw=martingale_bet_krw(
+                int(payload["capital"]), int(payload.get("bet_streak") or 0)
+            ),
+            bet_streak=int(payload.get("bet_streak") or 0),
             game_token=token,
         )
 
@@ -1065,6 +1096,8 @@ class TimingService:
         if is_sell:
             pnl_pct = round(result.pnl_pct, 2)
             hold = int(result.holding_bars or 0)
+            # 마틴게일: 승리하면 기본 배팅으로 리셋, 패배하면 다음 판 배팅을 2배로.
+            changes["bet_streak"] = 0 if is_win else int(game.get("bet_streak") or 0) + 1
             if is_win:
                 changes["sum_win_pct"] = round(float(game.get("sum_win_pct") or 0.0) + pnl_pct, 2)
                 changes["max_win_pct"] = max(float(game.get("max_win_pct") or 0.0), pnl_pct)
@@ -1252,6 +1285,12 @@ class TimingService:
         # 자동 진행 시계를 이어간다. 복원 시점에 cursor까지 흘러간 것처럼 맞춘다.
         now = time.monotonic()
         created_at = now - max(0, cursor - decision_idx) * speed_ms / 1000
+        restored_capital = int(row["capital_krw"])
+        restored_bet = (
+            martingale_bet_krw(restored_capital, int(game.get("bet_streak") or 0))
+            if game
+            else max(0, restored_capital)
+        )
         return RoundState(
             round_id=round_id,
             symbol=symbol,
@@ -1266,7 +1305,8 @@ class TimingService:
             end_idx=len(bars) - 1,
             created_at=created_at,
             last_accessed_at=now,
-            capital_krw=int(row["capital_krw"]),
+            capital_krw=restored_capital,
+            bet_krw=restored_bet,
             status=status,  # type: ignore[arg-type]
             entry_idx=entry_idx,
             entry_price=(
@@ -1308,6 +1348,7 @@ class TimingService:
             current_time=relative_label(state.cursor, state.decision_idx),
             elapsed_bars=state.cursor - state.decision_idx,
             remaining_bars=max(0, state.end_idx - state.cursor),
+            bet_krw=state.bet_krw,
             entry_price=state.entry_price,
             entry_time=(
                 PLAY_TIME_BASE + state.entry_idx if state.entry_idx is not None else None
@@ -1437,6 +1478,7 @@ class TimingService:
             exit_time=state.bars[idx].time,
             future_bars=state.bars[idx + 1 :],
             capital_krw=state.capital_krw,
+            bet_krw=state.bet_krw,
             holding_bars=idx - state.entry_idx if is_sell and state.entry_idx is not None else 0,
             auto_closed=auto_closed,
             instant=instant,

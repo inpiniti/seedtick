@@ -127,6 +127,7 @@ export function LobbyView({
             <kbd translate="no">→</kbd> {t("lobby.nextBar")}
           </span>
         </div>
+        <p className="lobby-martingale lobby-anim">{t("lobby.martingale")}</p>
       </div>
 
       <div className="lobby-side">

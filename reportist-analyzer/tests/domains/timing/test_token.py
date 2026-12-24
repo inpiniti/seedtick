@@ -46,3 +46,4 @@ def test_expired_and_bad_payload_rejected():
     assert verify_game_token(issue_game_token(sample_payload(v=99))) is None
     assert verify_game_token(issue_game_token(sample_payload(years=7))) is None
     assert verify_game_token(issue_game_token(sample_payload(mode="9s"))) is None
+    assert verify_game_token(issue_game_token(sample_payload(bet_streak=-1))) is None

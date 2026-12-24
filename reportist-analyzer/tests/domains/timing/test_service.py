@@ -613,3 +613,72 @@ async def test_pause_rejected_in_manual_mode(service):
 async def test_zero_capital_round_is_allowed(service):
     created = await service.create_round(market="US", rng=random.Random(7), capital_krw=0)
     assert created.capital_krw == 0
+
+
+def test_martingale_bet_caps_at_capital():
+    from app.domains.timing.service import martingale_bet_krw
+
+    assert martingale_bet_krw(10_000_000, 0) == 10_000
+    assert martingale_bet_krw(10_000_000, 1) == 20_000
+    assert martingale_bet_krw(10_000_000, 9) == 5_120_000
+    # 1024만원이 필요한데 자본이 1000만원뿐이면 전액(올인)을 건다.
+    assert martingale_bet_krw(10_000_000, 10) == 10_000_000
+    assert martingale_bet_krw(10_000_000, 11) == 10_000_000
+    assert martingale_bet_krw(0, 3) == 0
+    assert martingale_bet_krw(5_000, 0) == 5_000
+
+
+@pytest.mark.asyncio
+async def test_martingale_bet_doubles_on_loss_and_resets_on_win(service):
+    session = service.start_game(years=1, mode="manual")
+    assert session.bet_krw == 10_000
+    assert session.bet_streak == 0
+
+    created = await service.create_round(
+        market="US", rng=random.Random(7), mode="manual", game_token=session.game_token
+    )
+    assert created.bet_krw == 10_000
+    assert created.game is not None
+    assert created.game.bet_krw == 10_000
+
+    # 같은 봉에서 매수·매도하면 슬리피지 때문에 확정적으로 패배한다.
+    await service.decide(created.round_id, "BUY")
+    lost = await service.decide(created.round_id, "SELL")
+    result = lost.result
+    assert result is not None
+    assert result.pnl_pct < 0
+    assert result.bet_krw == 10_000
+    assert result.pnl_krw == round(10_000 * result.pnl_pct / 100)
+    assert lost.game is not None
+    assert lost.game.bet_streak == 1
+    assert lost.game.bet_krw == 20_000
+    assert lost.game.capital_krw == session.capital_krw + result.pnl_krw
+
+    # 패스는 승패가 없으니 연패 횟수와 다음 배팅금을 유지한다.
+    passed_round = await service.create_round(
+        market="US", rng=random.Random(7), game_token=lost.game.game_token
+    )
+    assert passed_round.bet_krw == 20_000
+    passed = await service.decide(passed_round.round_id, "PASS")
+    assert passed.game is not None
+    assert passed.game.bet_streak == 1
+    assert passed.game.bet_krw == 20_000
+    assert passed.game.capital_krw == lost.game.capital_krw
+
+    # 가격이 오른 뒤 매도하면 승리 → 배팅이 기본값으로 리셋된다.
+    won_round = await service.create_round(
+        market="US", rng=random.Random(7), game_token=passed.game.game_token
+    )
+    assert won_round.bet_krw == 20_000
+    await service.decide(won_round.round_id, "BUY")
+    for _ in range(20):
+        await service.advance(won_round.round_id)
+    won = await service.decide(won_round.round_id, "SELL")
+    win_result = won.result
+    assert win_result is not None
+    assert win_result.pnl_pct > 0
+    assert win_result.bet_krw == 20_000
+    assert win_result.pnl_krw == round(20_000 * win_result.pnl_pct / 100)
+    assert won.game is not None
+    assert won.game.bet_streak == 0
+    assert won.game.bet_krw == 10_000

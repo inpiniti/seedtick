@@ -82,6 +82,8 @@ async def test_timing_api_full_flow(patched):
         session = started.json()
         assert session["target_days"] == 250
         assert session["game_token"]
+        assert session["bet_krw"] == 10_000
+        assert session["bet_streak"] == 0
 
         created = await ac.post(
             "/api/timing/rounds",
@@ -91,6 +93,7 @@ async def test_timing_api_full_flow(patched):
         round_data = created.json()
         assert round_data["game"]["rounds_played"] == 1
         assert round_data["game"]["game_id"] == session["game_id"]
+        assert round_data["bet_krw"] == 10_000
 
         decided = await ac.post(
             f"/api/timing/rounds/{round_data['round_id']}/decision", json={"action": "PASS"}

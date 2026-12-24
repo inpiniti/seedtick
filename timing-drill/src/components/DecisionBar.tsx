@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, type PointerEvent } from "react";
-import { t, useLocale } from "../i18n";
+import { formatKrw, t, useLocale } from "../i18n";
 import { spawnButtonRipple } from "../motion/buttonRipple";
 import { EASE, gsap, prefersReducedMotion } from "../motion/gsapSetup";
 import type { TimingMode, UserAction } from "../types";
@@ -11,6 +11,7 @@ interface DecisionBarProps {
   disabled?: boolean;
   paused?: boolean;
   slippagePct: number;
+  betKrw?: number | null;
   mode: TimingMode;
   onDecide: (action: UserAction) => void;
   onAdvance: () => void;
@@ -28,6 +29,7 @@ export const DecisionBar = memo(function DecisionBar({
   disabled = false,
   paused = false,
   slippagePct,
+  betKrw = null,
   mode,
   onDecide,
   onAdvance,
@@ -95,15 +97,22 @@ export const DecisionBar = memo(function DecisionBar({
           })
         : t("decision.aiWaiting")
   }${llmVerdictLabel ? ` · ${llmVerdictLabel}` : ""}`;
+  const betAmount = betKrw != null ? formatKrw(betKrw) : null;
   const hint = paused
     ? t("decision.pausedHint")
     : aiEnabled
       ? aiStatusText
       : manual
-        ? t("decision.manualHint", { slippage: slippagePct })
+        ? betAmount != null
+          ? t("decision.manualHintBet", { amount: betAmount, slippage: slippagePct })
+          : t("decision.manualHint", { slippage: slippagePct })
         : holding
-          ? t("decision.sellHint", { slippage: slippagePct })
-          : t("decision.buyHint", { slippage: slippagePct });
+          ? betAmount != null
+            ? t("decision.sellHintBet", { amount: betAmount, slippage: slippagePct })
+            : t("decision.sellHint", { slippage: slippagePct })
+          : betAmount != null
+            ? t("decision.buyHintBet", { amount: betAmount, slippage: slippagePct })
+            : t("decision.buyHint", { slippage: slippagePct });
 
   return (
     <section className="decision" aria-label={t("decision.aria")}>

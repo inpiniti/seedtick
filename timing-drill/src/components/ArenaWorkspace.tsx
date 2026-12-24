@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { EquityPoint } from "../analytics";
 import { MODE_BEAT_MS } from "../hooks/useDrillSession";
-import { marketLabel as marketName, t, useLocale } from "../i18n";
+import { formatKrw, marketLabel as marketName, t, useLocale } from "../i18n";
 import { marketBadgeClass } from "../markets";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "../motion/gsapSetup";
 import { playSfx } from "../motion/sfx";
@@ -292,7 +292,11 @@ export function ArenaWorkspace({
     holding && entryForHud !== null && entryForHud !== undefined && currentForHud !== null
       ? ((currentForHud - entryForHud) / entryForHud) * 100
       : 0;
-  const holdingKrw = holding ? (capitalKrw * holdingPct) / 100 : 0;
+  const currentBetKrw = round.bet_krw ?? view?.bet_krw ?? result?.bet_krw ?? null;
+  const stakeKrw = currentBetKrw ?? capitalKrw;
+  const holdingKrw = holding ? (stakeKrw * holdingPct) / 100 : 0;
+  const nextBetKrw = view?.game?.bet_krw ?? null;
+  const nextBetStreak = view?.game?.bet_streak ?? 0;
   const hudTone = holdingPct > 0 ? "up" : holdingPct < 0 ? "down" : "";
   const beatMs = MODE_BEAT_MS[round.mode ?? selectedMode];
   const hudProps = useMemo(
@@ -366,6 +370,12 @@ export function ArenaWorkspace({
                 )}
               </strong>
             </span>
+            {currentBetKrw != null && (
+              <span className="stat">
+                <span className="stat-label">{t("arena.bet")}</span>
+                <strong translate="no">{formatKrw(currentBetKrw)}</strong>
+              </span>
+            )}
           </div>
         </section>
 
@@ -427,6 +437,9 @@ export function ArenaWorkspace({
         {revealed && result ? (
           <RevealPanel
             result={result}
+            betKrw={result.bet_krw ?? round.bet_krw ?? null}
+            nextBetKrw={nextBetKrw}
+            nextBetStreak={nextBetStreak}
             isGameOver={gameOver}
             detailed={isDesktop}
             onNext={onNextOrFinish}
@@ -441,6 +454,7 @@ export function ArenaWorkspace({
               disabled={hasRecovery}
               paused={paused}
               slippagePct={slippagePct}
+              betKrw={currentBetKrw}
               mode={round.mode}
               aiEnabled={aiEnabled}
               aiProbProfit20d={view?.ai_prob_profit_20d ?? null}
