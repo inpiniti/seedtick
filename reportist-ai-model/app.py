@@ -41,24 +41,51 @@ def _zero_gpu_ready() -> str:
 
 
 SPACE_CSS = """
-.gradio-container{background:#0a0a0b!important;color:#ececf1!important;max-width:100%!important;padding:0!important;
+.gradio-container{background:#0a0a0b!important;color:#ececf1!important;max-width:none!important;width:100%!important;
+margin:0!important;padding:0!important;height:100dvh!important;overflow:hidden!important;
 --body-background-fill:#0a0a0b;--background-fill-primary:#101012;--background-fill-secondary:#151518;
 --block-background-fill:#101012;--block-border-color:#26262b;--input-background-fill:#17171a;
 --border-color-primary:#26262b;--border-color-accent:#32323a;--body-text-color:#ececf1;
---body-text-color-subdued:#9a9aa3;--label-text-color:#9a9aa3}
+--body-text-color-subdued:#9a9aa3;--label-text-color:#9a9aa3;--label-background-fill:transparent;
+--button-secondary-background-fill:#26262c;--button-secondary-background-fill-hover:#303038;
+--button-secondary-border-color:#32323a;--button-secondary-text-color:#ececf1;
+--button-primary-background-fill:#2f6fed;--button-primary-background-fill-hover:#3d7dff;
+--button-primary-text-color:#fff;--button-primary-border-color:transparent}
 .gradio-container footer{display:none!important}
-body{background:#0a0a0b!important}
-.aim-head{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid #26262b;background:#101012}
+.gradio-container .contain{max-width:none!important;width:100%!important;margin:0!important;padding:0!important}
+.gradio-container .main.fillable{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
+.gradio-container .main.fillable>.wrap{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
+body{background:#0a0a0b!important;overflow:hidden!important}
+.aim-layout{gap:0!important;padding:0!important;flex-wrap:nowrap!important}
+.aim-layout label span{background:transparent!important;color:#9a9aa3!important}
+.aim-side [data-testid="block-info"]{display:none!important}
+.aim-main [data-testid="block-info"]{background:transparent!important;color:#9a9aa3!important}
+.aim-sub{color:#ececf1;font-size:13px;font-weight:650;margin:14px 0 4px}
+.aim-head{display:flex;align-items:center;gap:14px;height:52px;box-sizing:border-box;padding:8px 16px;border-bottom:1px solid #26262b;background:#101012}
 .aim-head h1{font-size:14px;font-weight:650;margin:0;color:#ececf1}
 .aim-head .hint{color:#6d6d76;font-size:12.5px}
-.aim-side{background:#101012;border-right:1px solid #26262b;padding:12px;align-self:flex-start}
+.aim-side{background:#101012;border-right:1px solid #26262b;padding:12px!important;width:304px!important;
+flex:0 0 304px!important;height:calc(100dvh - 53px);overflow-y:auto;border-radius:0!important;box-sizing:border-box}
+.aim-side .form{background:transparent!important;border:none!important;box-shadow:none!important;padding:0!important}
+.aim-model-radio input[type="radio"]{display:none!important}
+.aim-model-radio label span{font-weight:600}
+@media (max-width:900px){
+.aim-layout{flex-wrap:wrap!important}
+.aim-side{width:100%!important;flex:1 1 100%!important;height:auto!important;max-height:36dvh;border-right:none;border-bottom:1px solid #26262b}
+.aim-main{height:calc(100dvh - 53px - 36dvh)!important}
+}
 .aim-model-radio fieldset{border:none!important;background:transparent!important;box-shadow:none!important}
 .aim-model-radio label{display:block!important;width:100%;padding:10px 11px!important;border-radius:10px!important;
 border:1px solid transparent!important;background:transparent!important;margin:0 0 4px!important;cursor:pointer}
 .aim-model-radio label:hover{background:#1c1c20!important}
 .aim-model-radio label:has(input:checked){background:#232329!important;border-color:#32323a!important}
 .aim-model-radio label span{color:#ececf1!important;font-weight:600}
-.aim-main{padding:4px 10px 40px 4px}
+.aim-main{flex:1!important;min-width:0!important;height:calc(100dvh - 53px);overflow-y:auto!important;
+padding:22px 20px 40px!important;background:#0a0a0b;border-radius:0!important;box-sizing:border-box}
+.aim-main{flex-direction:column!important}
+.aim-wrap{max-width:880px;margin:0 auto;width:100%}
+.aim-main .tabs{background:transparent!important}
+.aim-main .tabitem{border-color:#26262b!important}
 .aim-card{background:#101012;border:1px solid #26262b;border-radius:16px;padding:18px;margin-bottom:14px;color:#ececf1}
 .aim-card h3{font-size:14px;font-weight:700;margin:0 0 10px;color:#ececf1}
 .aim-card p{color:#9a9aa3;font-size:14px;line-height:1.65;white-space:pre-wrap;margin:0}
@@ -89,6 +116,9 @@ font-size:11.5px;font-weight:600;line-height:1.6;white-space:nowrap;color:#9a9aa
 .aim-error{background:rgba(242,85,90,.12);border:1px solid rgba(242,85,90,.4);color:#ffb3b8;
 border-radius:12px;padding:14px;font-size:13.5px;white-space:pre-wrap;margin-bottom:14px}
 .aim-empty{color:#6d6d76;font-size:14px;padding:28px 8px;text-align:center}
+.aim-predict{background:#101012!important;border:1px solid #26262b!important;border-radius:16px!important;padding:18px!important}
+.aim-predict .block{background:transparent!important;border-color:transparent!important;box-shadow:none!important}
+.aim-predict-title{font-size:14px;font-weight:700;margin:0 0 6px;color:#ececf1}
 """
 
 
@@ -320,10 +350,11 @@ def build_gradio_app(store: ModelStore, predictor: Predictor) -> gr.Blocks:
             '<div class="aim-head"><h1>AI 모델 관리</h1>'
             '<span class="hint">저장된 모델 카탈로그와 예측 테스트예요</span></div>'
         )
-        with gr.Row(equal_height=False):
+        with gr.Row(equal_height=False, elem_classes="aim-layout"):
             with gr.Column(scale=1, min_width=280, elem_classes="aim-side"):
                 search_box = gr.Textbox(
-                    label="모델 검색", placeholder="이름·ID로 검색해요", lines=1
+                    label="모델 검색", placeholder="모델 검색", lines=1,
+                    elem_classes="aim-search",
                 )
                 model_radio = gr.Radio(
                     choices=choices_now(),
@@ -333,10 +364,11 @@ def build_gradio_app(store: ModelStore, predictor: Predictor) -> gr.Blocks:
                 )
                 refresh_button = gr.Button("새로고침")
             with gr.Column(scale=3, elem_classes="aim-main"):
-                detail_out = gr.HTML(value=detail_for(first_id()))
-                gr.HTML('<section class="aim-card"><h3>예측 테스트</h3></section>')
-                with gr.Tabs():
-                    with gr.Tab("폼 입력"):
+                with gr.Column(elem_classes="aim-wrap"):
+                    detail_out = gr.HTML(value=detail_for(first_id()))
+                    with gr.Group(elem_classes="aim-predict"):
+                        gr.HTML('<h3 class="aim-predict-title">예측 테스트</h3>')
+                        gr.HTML('<div class="aim-sub">폼 입력</div>')
 
                         @gr.render(inputs=model_radio)
                         def render_form(model_id: str | None):
@@ -380,7 +412,7 @@ def build_gradio_app(store: ModelStore, predictor: Predictor) -> gr.Blocks:
 
                             form_button.click(predict_form, boxes, form_out)
 
-                    with gr.Tab("JSON 입력"):
+                        gr.HTML('<div class="aim-sub">JSON 입력</div>')
                         json_box = gr.Textbox(
                             value=fill_sample(first_id()),
                             label="입력 JSON",
