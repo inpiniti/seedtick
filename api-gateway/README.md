@@ -77,6 +77,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `congress.committees` | Congress.gov v3 (`CONGRESS_API_KEY` 필수) | `limit`, `offset` → 위원회 목록 |
 | `treasury.fiscalData` | 미 재무부 FiscalData | `endpoint`(debt_to_penny/avg_interest_rates), `startDate`/`endDate`, `limit` → 재정 데이터 행 |
 | `usda.quickStats` | USDA QuickStats (`USDA_API_KEY` 필수) | 품목/주/연도 조건 → 농업 통계 행 |
+| `fdc.foods` | USDA FoodData Central (`FDC_API_KEY` 필수, `USDA_API_KEY` 폴백) | `operation`(search/list/get/multiple), `query`/`fdcId`/`fdcIds` → 식품 검색·조회 |
 | `video.analyzeHighlights` | `POST /v1/chat/completions` (비전) | `frames[{timestamp,dataUrl}]`, `videoDuration`, `highlightMode`(story/quick-cut), `model`, `locale` → 정제된 `segments` + 추천 제목/썸네일. reportist-video가 로컬 추출 프레임만 보냅니다 |
 | `video.refineSubtitles` | `POST /v1/chat/completions` | `segments[{id,originalText,...}]`, `tone`, `locale`, `highlightMode` → `subtitles` 맵 (20컷 청크 병렬, 실패 시 룰 폴백) |
 | `video.synthesizeSpeech` | `GET /v1/audio/speech/models` + `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `speed` → 카탈로그로 음성·형식(mp3 우선)·타임스탬프 지원을 골라 합성 (타임스탬프 거절 시 재시도). 바이너리는 `audioBase64`, 단어 구간은 `raw` |

@@ -254,6 +254,22 @@ describe('buildExampleValues (OpenBB 잡)', () => {
     expect(usda.stateName).toBe('IOWA');
     expect(usda.sectorDesc).toBe('CROPS');
     expect(usda.aggLevelDesc).toBe('STATE');
+
+    const fdc = buildExampleValues({
+      id: 'fdc.foods',
+      inputSchema: {
+        properties: {
+          operation: { type: 'string', enum: ['search', 'list', 'get', 'multiple'] },
+          query: { type: 'string' },
+          fdcId: { type: 'integer' },
+          fdcIds: { type: 'array' },
+        },
+      },
+    });
+    expect(fdc.operation).toBe('search');
+    expect(fdc.query).toBe('apple');
+    expect(fdc.fdcId).toBe('454004');
+    expect(fdc.fdcIds).toBe('[454004, 2715733]');
   });
 });
 

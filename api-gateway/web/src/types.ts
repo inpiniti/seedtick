@@ -49,6 +49,7 @@ export interface HealthBody {
     cftc: boolean;
     congress: boolean;
     usda: boolean;
+    fdc: boolean;
   };
   timestamp: string;
 }

@@ -24,6 +24,7 @@ const GROUP_ALIASES: Record<string, string> = {
   congress: 'macro',
   treasury: 'macro',
   usda: 'macro',
+  fdc: 'macro',
 };
 
 function groupOf(jobId: string): string {

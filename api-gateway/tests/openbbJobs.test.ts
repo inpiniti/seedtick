@@ -16,6 +16,7 @@ const testEnv: ApiGatewayEnv = {
   eiaApiKey: 'eia-test-key',
   congressApiKey: 'congress-test-key',
   usdaApiKey: 'usda-test-key',
+  fdcApiKey: 'fdc-test-key',
 };
 
 interface RecordedCall {
@@ -43,6 +44,7 @@ const FF_CSV = [
 interface FakeFetchOptions {
   secFailures?: number;
   usdaStatus?: number;
+  fdcStatus?: number;
 }
 
 function createFakeFetch(calls: RecordedCall[], options: FakeFetchOptions = {}): typeof fetch {
@@ -278,6 +280,41 @@ function createFakeFetch(calls: RecordedCall[], options: FakeFetchOptions = {}):
           },
         ],
       });
+    }
+    if (url.includes('api.nal.usda.gov/fdc')) {
+      if (options.fdcStatus) {
+        return jsonResponse(
+          { error: { code: 'API_KEY_INVALID', message: 'An invalid api_key was supplied.' } },
+          options.fdcStatus
+        );
+      }
+      if (url.includes('/foods/search')) {
+        return jsonResponse({
+          totalHits: 2,
+          currentPage: 1,
+          totalPages: 1,
+          foods: [
+            { fdcId: 454004, description: 'APPLE', dataType: 'Branded' },
+            { fdcId: 2715733, description: 'Honey study' },
+          ],
+        });
+      }
+      if (url.includes('/foods/list')) {
+        return jsonResponse([{ fdcId: 454004, description: 'APPLE', foodNutrients: [] }]);
+      }
+      if (/\/food\/\d+/.test(url)) {
+        return jsonResponse({
+          fdcId: 454004,
+          description: 'APPLE',
+          foodNutrients: [{ nutrientId: 1008, amount: 52 }],
+        });
+      }
+      if (url.includes('/foods')) {
+        return jsonResponse([
+          { fdcId: 454004, description: 'APPLE' },
+          { fdcId: 2715733, description: 'Honey study' },
+        ]);
+      }
     }
     return jsonResponse({ error: `unhandled ${url}` }, 404);
   }) as typeof fetch;
@@ -591,5 +628,69 @@ describe('treasury.fiscalData / usda.quickStats', () => {
     const res = await execute(rejected.app, 'usda.quickStats', { commodityDesc: 'CORN' });
     expect(res.status).toBe(503);
     expect((res.body.error as Record<string, unknown>).code).toBe('CONFIG_MISSING');
+  });
+});
+
+describe('fdc.foods', () => {
+  test('검색은 FDC 키로 foods/search를 호출하고 목록을 반환한다', async () => {
+    const { app, calls } = makeApp();
+    const { status, body } = await execute(app, 'fdc.foods', { query: 'apple', pageSize: 2 });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    expect(output.operation).toBe('search');
+    expect(output.totalHits).toBe(2);
+    const foods = output.foods as Array<Record<string, unknown>>;
+    expect(foods[0]?.fdcId).toBe(454004);
+    const call = calls.find((c) => c.url.includes('api.nal.usda.gov/fdc'));
+    const decoded = decodeURIComponent(call?.url ?? '');
+    expect(decoded).toContain('/fdc/v1/foods/search');
+    expect(decoded).toContain('api_key=fdc-test-key');
+    expect(decoded).toContain('query=apple');
+    expect(decoded).toContain('pageSize=2');
+  });
+
+  test('단건/목록/다중 조회와 필수 입력 검증을 한다', async () => {
+    const { app, calls } = makeApp();
+    const got = await execute(app, 'fdc.foods', { operation: 'get', fdcId: 454004 });
+    expect(got.status).toBe(200);
+    expect((outputOf(got.body).food as Record<string, unknown>).description).toBe('APPLE');
+    const getCall = calls.find((c) => c.url.includes('/food/454004'));
+    expect(decodeURIComponent(getCall?.url ?? '')).toContain('format=abridged');
+
+    const missing = await execute(app, 'fdc.foods', { operation: 'get' });
+    expect(missing.status).toBe(400);
+
+    const listed = await execute(app, 'fdc.foods', { operation: 'list' });
+    expect(listed.status).toBe(200);
+    expect(outputOf(listed.body).foods).toHaveLength(1);
+
+    const multiple = await execute(app, 'fdc.foods', {
+      operation: 'multiple',
+      fdcIds: [454004, 2715733],
+    });
+    expect(multiple.status).toBe(200);
+    expect(outputOf(multiple.body).foods).toHaveLength(2);
+    const multiCall = calls.find((c) => c.url.includes('/fdc/v1/foods?'));
+    expect(decodeURIComponent(multiCall?.url ?? '')).toContain('fdcIds=454004,2715733');
+
+    const emptyIds = await execute(app, 'fdc.foods', { operation: 'multiple', fdcIds: [] });
+    expect(emptyIds.status).toBe(400);
+  });
+
+  test('FDC 키가 없으면 USDA 키로 폴백하고 둘 다 없거나 무효면 503이다', async () => {
+    const fallback = makeApp({ fdcApiKey: undefined });
+    const res = await execute(fallback.app, 'fdc.foods', { query: 'apple' });
+    expect(res.status).toBe(200);
+    const call = fallback.calls.find((c) => c.url.includes('api.nal.usda.gov/fdc'));
+    expect(decodeURIComponent(call?.url ?? '')).toContain('api_key=usda-test-key');
+
+    const noKey = makeApp({ fdcApiKey: undefined, usdaApiKey: undefined });
+    const missing = await execute(noKey.app, 'fdc.foods', { query: 'apple' });
+    expect(missing.status).toBe(503);
+
+    const rejected = makeApp({}, { fdcStatus: 403 });
+    const invalid = await execute(rejected.app, 'fdc.foods', { query: 'apple' });
+    expect(invalid.status).toBe(503);
+    expect((invalid.body.error as Record<string, unknown>).code).toBe('CONFIG_MISSING');
   });
 });

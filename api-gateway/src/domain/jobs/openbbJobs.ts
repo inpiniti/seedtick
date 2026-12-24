@@ -4,6 +4,7 @@ import type { ApiGatewayEnv } from '../../config/env.ts';
 import { JobError } from '../errors.ts';
 import type { JobDefinition, JobFlowStep } from '../types.ts';
 import {
+  optArray,
   optBoolean,
   optEnum,
   optInteger,
@@ -1201,7 +1202,7 @@ export function createOpenbbJobs(
         // 키가 설정돼 있어도 값이 무효면 업스트림이 401을 준다. 설정 오류로 드러낸다.
         if (status === 401) {
           throw JobError.configMissing(
-            'USDA_API_KEY가 QuickStats에서 거부됐어요(401). HF Space Secrets의 USDA_API_KEY를 확인하세요'
+            'USDA_API_KEY가 QuickStats에서 거부됐어요(401). QuickStats(NASS) 발급 키인지 확인하세요. FoodData Central 키는 fdc.foods에서만 쓸 수 있어요'
           );
         }
         throw err;
@@ -1223,6 +1224,131 @@ export function createOpenbbJobs(
     },
   };
 
+  const fdcFoods: JobDefinition = {
+    id: 'fdc.foods',
+    name: 'USDA FoodData Central 식품',
+    description:
+      'USDA FoodData Central(FDC) API로 식품을 검색·조회합니다. fdc.nal.usda.gov에서 발급받은 키가 필요하며(FDC_API_KEY, 없으면 USDA_API_KEY 폴백) 농업 통계용 QuickStats 키와는 별개입니다.',
+    version: 1,
+    inputSchema: objSchema({
+      operation: {
+        type: 'string',
+        enum: ['search', 'list', 'get', 'multiple'],
+        description: '조회 방식 (기본 search)',
+      },
+      query: strProp('검색어 (search용, 예: apple)'),
+      fdcId: intProp('식품 ID (get용)'),
+      fdcIds: {
+        type: 'array',
+        items: { type: 'integer' },
+        description: '식품 ID 목록 (multiple용)',
+      },
+      dataType: strProp('데이터 타입 필터 (예: Branded, Survey) (선택)'),
+      pageSize: intProp('페이지당 개수 (기본 10, 최대 200)'),
+      pageNumber: intProp('페이지 번호 (기본 1)'),
+      sortBy: strProp('정렬 기준 (dataType, description 등) (선택)'),
+      sortOrder: { type: 'string', enum: ['asc', 'desc'], description: '정렬 방향 (선택)' },
+      format: { type: 'string', enum: ['abridged', 'full'], description: '응답 형식 (기본 abridged)' },
+    }),
+    outputSchema: objSchema({
+      operation: strProp('조회 방식'),
+      totalHits: intProp('검색 결과 수 (search)'),
+      totalPages: intProp('전체 페이지 수 (search)'),
+      currentPage: intProp('현재 페이지 (search)'),
+      foods: { type: 'array', description: '식품 목록 (search/list/multiple)' },
+      food: { type: 'object', description: '식품 단건 (get)' },
+    }),
+    flow: flowSteps('USDA FoodData Central', 'api.nal.usda.gov/fdc/v1', 'FDC API를 호출해 식품 검색·조회 결과를 반환합니다.'),
+    async run(input, ctx) {
+      const apiKey = env.fdcApiKey ?? env.usdaApiKey;
+      if (!apiKey) {
+        throw JobError.configMissing(
+          'FDC_API_KEY is required for fdc.foods (HF Space Secrets에 FDC_API_KEY를 설정하세요. fdc.nal.usda.gov 발급 키만 해당해요)'
+        );
+      }
+      const operation = optEnum(input, 'operation', ['search', 'list', 'get', 'multiple'] as const) ?? 'search';
+      const pageSize = Math.min(200, Math.max(1, optInteger(input, 'pageSize') ?? 10));
+      const pageNumber = Math.max(1, optInteger(input, 'pageNumber') ?? 1);
+      const format = optEnum(input, 'format', ['abridged', 'full'] as const);
+      const params = new URLSearchParams({ api_key: apiKey });
+      const put = (param: string, value: string | undefined) => {
+        if (value) params.set(param, value);
+      };
+
+      let path: string;
+      if (operation === 'search') {
+        const query = optString(input, 'query')?.trim();
+        if (!query) throw JobError.invalid('검색어(query)가 필요해요');
+        path = '/foods/search';
+        params.set('query', query);
+        params.set('pageSize', String(pageSize));
+        params.set('pageNumber', String(pageNumber));
+        put('dataType', optString(input, 'dataType'));
+        put('sortBy', optString(input, 'sortBy'));
+        put('sortOrder', optEnum(input, 'sortOrder', ['asc', 'desc'] as const));
+      } else if (operation === 'list') {
+        path = '/foods/list';
+        params.set('pageSize', String(pageSize));
+        params.set('pageNumber', String(pageNumber));
+        put('dataType', optString(input, 'dataType'));
+        put('format', format);
+      } else if (operation === 'get') {
+        const fdcId = optInteger(input, 'fdcId');
+        if (fdcId === undefined || fdcId < 1) throw JobError.invalid('식품 ID(fdcId)가 필요해요');
+        path = `/food/${fdcId}`;
+        params.set('format', format ?? 'abridged');
+      } else {
+        const rawIds = optArray(input, 'fdcIds');
+        const ids = (rawIds ?? []).map((v) =>
+          typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : Number.NaN
+        );
+        if (ids.length === 0 || ids.some((id) => !Number.isInteger(id) || id < 1)) {
+          throw JobError.invalid('식품 ID 목록(fdcIds)이 필요해요');
+        }
+        path = '/foods';
+        params.set('fdcIds', ids.join(','));
+        params.set('format', format ?? 'abridged');
+      }
+
+      let raw: unknown;
+      try {
+        raw = await fetchJson(fetchImpl, `https://api.nal.usda.gov/fdc/v1${path}?${params.toString()}`, {
+          headers: { Accept: 'application/json' },
+          signal: ctx.signal,
+        });
+      } catch (err) {
+        const status =
+          err instanceof JobError && isRecord(err.details) ? err.details.upstreamStatus : undefined;
+        // FDC는 잘못된 키에 403 API_KEY_INVALID를 반환한다. 설정 오류로 드러낸다.
+        if (status === 403) {
+          throw JobError.configMissing(
+            'FDC_API_KEY가 거부됐어요(403). fdc.nal.usda.gov에서 발급받은 키인지 확인하세요. QuickStats 키는 쓸 수 없어요'
+          );
+        }
+        throw err;
+      }
+
+      if (operation === 'get') {
+        if (!isRecord(raw)) throw JobError.upstream('FDC 응답 형식을 해석하지 못했어요');
+        return { operation, food: raw };
+      }
+      if (operation === 'search') {
+        const record = isRecord(raw) ? raw : {};
+        return {
+          operation,
+          ...compact<number>([
+            ['totalHits', toNum(record.totalHits)],
+            ['totalPages', toNum(record.totalPages)],
+            ['currentPage', toNum(record.currentPage)],
+          ]),
+          foods: Array.isArray(record.foods) ? record.foods : [],
+        };
+      }
+      if (!Array.isArray(raw)) throw JobError.upstream('FDC 응답 형식을 해석하지 못했어요');
+      return { operation, foods: raw };
+    },
+  };
+
   return [
     cboeHistorical,
     cboeOptionsChains,
@@ -1239,5 +1365,6 @@ export function createOpenbbJobs(
     congressCommittees,
     treasuryFiscalData,
     usdaQuickStats,
+    fdcFoods,
   ];
 }

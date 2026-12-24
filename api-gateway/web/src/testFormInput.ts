@@ -82,6 +82,7 @@ export function exampleValueForField(jobId: string, name: string, prop: SchemaPr
   }
   if (prop.type === 'boolean') return '';
   if (prop.type === 'integer') {
+    if (lower === 'fdcid') return '454004';
     if (lower.includes('year')) {
       const year = new Date().getUTCFullYear();
       return lower.startsWith('end') ? String(year) : String(year - 1);
@@ -99,6 +100,7 @@ export function exampleValueForField(jobId: string, name: string, prop: SchemaPr
   if (prop.type === 'array') {
     if (lower === 'frames') return EXAMPLE_FRAME_JSON;
     if (lower === 'seriesids') return '["LNS14000000"]';
+    if (lower === 'fdcids') return '[454004, 2715733]';
     if (lower === 'segments') return '[{"id":"seg-1","originalText":"아기가 웃는 모습"}]';
     return '';
   }
@@ -123,7 +125,7 @@ export function exampleValueForField(jobId: string, name: string, prop: SchemaPr
   if (lower === 'aggleveldesc') return 'STATE';
   if (lower === 'currency') return 'BTC';
   if (lower === 'instrumentname') return 'BTC-PERPETUAL';
-  if (lower === 'query') return 'revenue';
+  if (lower === 'query') return jobId.startsWith('fdc.') ? 'apple' : 'revenue';
   if (lower === 'flowref') return 'EXR';
   if (lower === 'key') return jobId.includes('sdmx') ? 'D.USD.EUR.SP00.A' : '';
   if (lower === 'form') return '10-K';

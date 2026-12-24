@@ -22,6 +22,7 @@ export function createHealthRoute(env: ApiGatewayEnv, registry: JobRegistry) {
       cftc: Boolean((env.cftcApiKeyId && env.cftcApiKeySecret) || env.cftcApiKey),
       congress: Boolean(env.congressApiKey),
       usda: Boolean(env.usdaApiKey),
+      fdc: Boolean(env.fdcApiKey ?? env.usdaApiKey),
     },
     timestamp: new Date().toISOString(),
   }));

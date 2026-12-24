@@ -34,8 +34,10 @@ export interface ApiGatewayEnv {
   cftcApiKey?: string;
   /** Congress.gov API 키 (macro.congressBills 필수) */
   congressApiKey?: string;
-  /** USDA QuickStats API 키 (usda.quickStats 필수) */
+  /** USDA QuickStats(NASS) API 키 (usda.quickStats 필수). FoodData Central 키와 별개입니다. */
   usdaApiKey?: string;
+  /** USDA FoodData Central(FDC) API 키 (fdc.foods 필수, 없으면 usdaApiKey로 폴백) */
+  fdcApiKey?: string;
 }
 
 /** 하이프 수집/조회용 Supabase 접속 정보 (HYPE_SUPABASE_* 우선, SUPABASE_* 폴백). */
@@ -80,6 +82,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     cftcApiKey: source.CFTC_API_KEY?.trim() || undefined,
     congressApiKey: source.CONGRESS_API_KEY?.trim() || undefined,
     usdaApiKey: source.USDA_API_KEY?.trim() || undefined,
+    fdcApiKey: source.FDC_API_KEY?.trim() || undefined,
   };
 }
 
