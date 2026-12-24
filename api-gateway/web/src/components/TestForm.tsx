@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Loader2, Play, Square } from 'lucide-react';
 import { executeJob } from '../api';
-import { buildExampleValues, buildJobInput } from '../testFormInput';
+import { buildExampleValues, buildJobInput, fieldOptionsFor } from '../testFormInput';
 import type { JobCatalogEntry, SchemaProp } from '../types';
 
 const LONG_TEXT_FIELDS = new Set(['text', 'prompt', 'system', 'input', 'message', 'messages']);
@@ -17,16 +17,19 @@ const inputClass =
   'h-9 w-full rounded-lg border border-[#32323a] bg-[#17171a] px-3 text-[13.5px] text-[#ececf1] outline-none placeholder:text-[#6d6d76] focus:border-[#2f6fed]';
 
 function FieldControl({
+  jobId,
   name,
   prop,
   value,
   onChange,
 }: {
+  jobId: string;
   name: string;
   prop: SchemaProp;
   value: string;
   onChange: (value: string) => void;
 }) {
+  const options = fieldOptionsFor(jobId, name, prop);
   if (prop.enum && prop.enum.length > 0) {
     return (
       <select
@@ -58,6 +61,32 @@ function FieldControl({
       </select>
     );
   }
+  if (options && prop.type === 'array') {
+    let current = '';
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed) && typeof parsed[0] === 'string') current = parsed[0];
+    } catch {
+      // JSON이 아니면 미지정으로 보여준다
+    }
+    return (
+      <select
+        aria-label={name}
+        value={current}
+        onChange={(event) =>
+          onChange(event.target.value ? JSON.stringify([event.target.value]) : '')
+        }
+        className={inputClass}
+      >
+        <option value="">미지정</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
   if (prop.type === 'array' || prop.type === 'object') {
     return (
       <textarea
@@ -82,15 +111,26 @@ function FieldControl({
       />
     );
   }
+  const listId = `field-options-${jobId}-${name}`;
   return (
-    <input
-      aria-label={name}
-      type={prop.type === 'integer' || prop.type === 'number' ? 'number' : 'text'}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={name}
-      className={inputClass}
-    />
+    <>
+      <input
+        aria-label={name}
+        type={prop.type === 'integer' || prop.type === 'number' ? 'number' : 'text'}
+        list={options ? listId : undefined}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={name}
+        className={inputClass}
+      />
+      {options && (
+        <datalist id={listId}>
+          {options.map((option) => (
+            <option key={option.value} value={option.value} label={option.label} />
+          ))}
+        </datalist>
+      )}
+    </>
   );
 }
 
@@ -201,6 +241,7 @@ export default function TestForm({ entry, token }: { entry: JobCatalogEntry; tok
                 {prop.description && <p className="mb-1.5 mt-1 text-xs leading-relaxed text-[#9a9aa3]">{prop.description}</p>}
                 <div id={`field-${entry.id}-${name}`}>
                   <FieldControl
+                    jobId={entry.id}
                     name={name}
                     prop={prop}
                     value={values[name] ?? ''}

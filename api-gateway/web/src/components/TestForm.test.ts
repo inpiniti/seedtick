@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildExampleValues, buildJobInput } from '../testFormInput';
+import { buildExampleValues, buildJobInput, fieldOptionsFor } from '../testFormInput';
 import type { JobCatalogEntry } from '../types';
 
 const entry = {
@@ -121,5 +121,26 @@ describe('buildExampleValues', () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.timestamp).toBe(0);
     expect(String(parsed[0]?.dataUrl)).toContain('data:image/png;base64,');
+  });
+});
+
+describe('fieldOptionsFor', () => {
+  test('잡/필드별로 고를 수 있는 선택지를 돌려준다', () => {
+    expect(fieldOptionsFor('macro.fredSeries', 'seriesId', { type: 'string' })?.[0]?.value).toBe('DGS10');
+    expect(fieldOptionsFor('macro.eiaSeries', 'seriesId', { type: 'string' })?.[0]?.value).toBe(
+      'PET.RWTC.D'
+    );
+    expect(fieldOptionsFor('macro.blsSeries', 'seriesIds', { type: 'array' })?.[0]?.label).toContain(
+      '실업률'
+    );
+    expect(fieldOptionsFor('stock.quote', 'symbol', { type: 'string' })?.some((o) => o.value === 'AAPL')).toBe(true);
+    expect(fieldOptionsFor('stock.filings', 'form', { type: 'string' })?.[0]?.value).toBe('10-K');
+  });
+
+  test('enum 필드와 무관한 필드는 선택지를 만들지 않는다', () => {
+    expect(
+      fieldOptionsFor('stock.historical', 'range', { type: 'string', enum: ['1d', '1y'] })
+    ).toBeUndefined();
+    expect(fieldOptionsFor('stock.quote', 'limit', { type: 'integer' })).toBeUndefined();
   });
 });

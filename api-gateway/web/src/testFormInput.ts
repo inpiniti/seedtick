@@ -139,3 +139,108 @@ export function buildExampleValues(
   }
   return out;
 }
+
+export interface FieldOption {
+  value: string;
+  label: string;
+}
+
+const FRED_OPTIONS: FieldOption[] = [
+  { value: 'DGS10', label: 'DGS10 — 미국채 10년 금리 (일별)' },
+  { value: 'DGS2', label: 'DGS2 — 미국채 2년 금리 (일별)' },
+  { value: 'DGS3MO', label: 'DGS3MO — 미국채 3개월 금리 (일별)' },
+  { value: 'DGS30', label: 'DGS30 — 미국채 30년 금리 (일별)' },
+  { value: 'FEDFUNDS', label: 'FEDFUNDS — 연방기금금리 (월별)' },
+  { value: 'UNRATE', label: 'UNRATE — 실업률 (월별)' },
+  { value: 'CPIAUCSL', label: 'CPIAUCSL — 소비자물가지수 (월별)' },
+  { value: 'PCEPI', label: 'PCEPI — 개인소비지출 물가지수 (월별)' },
+  { value: 'GDP', label: 'GDP — 국내총생산 (분기별)' },
+  { value: 'PAYEMS', label: 'PAYEMS — 비농업 고용자수 (월별)' },
+  { value: 'INDPRO', label: 'INDPRO — 산업생산지수 (월별)' },
+  { value: 'VIXCLS', label: 'VIXCLS — VIX 공포지수 (일별)' },
+  { value: 'SP500', label: 'SP500 — S&P500 지수 (일별)' },
+  { value: 'T10Y2Y', label: 'T10Y2Y — 10년-2년 금리차 (일별)' },
+  { value: 'MORTGAGE30US', label: 'MORTGAGE30US — 30년 고정 모기지 금리 (주별)' },
+  { value: 'UMCSENT', label: 'UMCSENT — 소비자심리지수 (월별)' },
+  { value: 'DEXUSEU', label: 'DEXUSEU — 달러/유로 환율 (일별)' },
+  { value: 'GOLDAMGBD228NLBM', label: 'GOLDAMGBD228NLBM — 금 가격 LBMA (일별)' },
+];
+
+const EIA_OPTIONS: FieldOption[] = [
+  { value: 'PET.RWTC.D', label: 'PET.RWTC.D — WTI 원유 스폿 (일별)' },
+  { value: 'PET.RWTC.W', label: 'PET.RWTC.W — WTI 원유 스폿 (주별)' },
+  { value: 'PET.RWTC.M', label: 'PET.RWTC.M — WTI 원유 스폿 (월별)' },
+  { value: 'PET.RWTC.A', label: 'PET.RWTC.A — WTI 원유 스폿 (연간)' },
+  { value: 'PET.RBRTE.D', label: 'PET.RBRTE.D — 브렌트유 스폿 (일별)' },
+  { value: 'NG.NGIMUSA2.D', label: 'NG.NGIMUSA2.D — 헨리허브 천연가스 스폿 (일별)' },
+];
+
+const BLS_OPTIONS: FieldOption[] = [
+  { value: 'LNS14000000', label: 'LNS14000000 — 실업률 (계절조정)' },
+  { value: 'LNS11300000', label: 'LNS11300000 — 노동력 참가율 (계절조정)' },
+  { value: 'LNS12000000', label: 'LNS12000000 — 취업자 수 (계절조정)' },
+  { value: 'CUSR0000SA0', label: 'CUSR0000SA0 — 소비자물가지수 CPI-U (계절조정)' },
+  { value: 'CUUR0000SA0', label: 'CUUR0000SA0 — 소비자물가지수 CPI-U (비계절조정)' },
+];
+
+const SYMBOL_OPTIONS: FieldOption[] = [
+  { value: 'AAPL', label: 'AAPL — Apple' },
+  { value: 'MSFT', label: 'MSFT — Microsoft' },
+  { value: 'NVDA', label: 'NVDA — NVIDIA' },
+  { value: 'AMZN', label: 'AMZN — Amazon' },
+  { value: 'GOOGL', label: 'GOOGL — Alphabet' },
+  { value: 'META', label: 'META — Meta' },
+  { value: 'TSLA', label: 'TSLA — Tesla' },
+  { value: 'AVGO', label: 'AVGO — Broadcom' },
+  { value: 'LLY', label: 'LLY — Eli Lilly' },
+  { value: 'JPM', label: 'JPM — JPMorgan Chase' },
+  { value: 'V', label: 'V — Visa' },
+  { value: 'UNH', label: 'UNH — UnitedHealth' },
+  { value: 'XOM', label: 'XOM — Exxon Mobil' },
+  { value: 'MA', label: 'MA — Mastercard' },
+  { value: 'HD', label: 'HD — Home Depot' },
+  { value: 'PG', label: 'PG — Procter & Gamble' },
+  { value: 'COST', label: 'COST — Costco' },
+  { value: 'WMT', label: 'WMT — Walmart' },
+  { value: 'SPY', label: 'SPY — S&P500 ETF' },
+  { value: 'QQQ', label: 'QQQ — Nasdaq100 ETF' },
+  { value: 'DIA', label: 'DIA — Dow ETF' },
+  { value: 'IWM', label: 'IWM — Russell2000 ETF' },
+  { value: '^GSPC', label: '^GSPC — S&P500 지수' },
+  { value: '^IXIC', label: '^IXIC — Nasdaq종합지수' },
+  { value: '^DJI', label: '^DJI — 다우지수' },
+  { value: 'BTC-USD', label: 'BTC-USD — 비트코인' },
+];
+
+const FORM_OPTIONS: FieldOption[] = [
+  { value: '10-K', label: '10-K — 연례보고서' },
+  { value: '10-K/A', label: '10-K/A — 연례보고서 정정' },
+  { value: '10-Q', label: '10-Q — 분기보고서' },
+  { value: '8-K', label: '8-K — 임시보고서(중요 사건)' },
+  { value: '8-K/A', label: '8-K/A — 임시보고서 정정' },
+  { value: '4', label: '4 — 내부자 거래 보고' },
+  { value: 'S-1', label: 'S-1 — IPO 등록서' },
+  { value: 'DEF 14A', label: 'DEF 14A — 주주총회 위임장' },
+  { value: 'SC 13D', label: 'SC 13D — 대량보유 보고(적극)' },
+  { value: 'SC 13G', label: 'SC 13G — 대량보유 보고(소극)' },
+  { value: '13F-HR', label: '13F-HR — 기관 보유 보고' },
+  { value: '13F-NT', label: '13F-NT — 13F 위임 보고' },
+];
+
+/**
+ * 필드에 제안할 선택지 목록. 문자열 필드는 datalist(직접 입력도 가능),
+ * 배열 필드는 단일 선택 드롭다운으로 쓴다. enum 필드는 스키마 enum을 쓰므로 제외한다.
+ */
+export function fieldOptionsFor(
+  jobId: string,
+  name: string,
+  prop: SchemaProp
+): FieldOption[] | undefined {
+  if (prop.enum && prop.enum.length > 0) return undefined;
+  if (jobId === 'macro.fredSeries' && name === 'seriesId') return FRED_OPTIONS;
+  if (jobId === 'macro.eiaSeries' && name === 'seriesId') return EIA_OPTIONS;
+  if (jobId === 'macro.blsSeries' && (name === 'seriesId' || name === 'seriesIds')) return BLS_OPTIONS;
+  if (jobId.startsWith('stock.') && name === 'symbol') return SYMBOL_OPTIONS;
+  if (jobId === 'stock.filings' && name === 'form') return FORM_OPTIONS;
+  return undefined;
+}
