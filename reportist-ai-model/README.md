@@ -69,12 +69,14 @@ python scripts/register_timing_model.py
 ```bash
 pip install -r requirements.txt
 python run.py            # http://localhost:8000 (로컬 개발)
-python app.py            # http://localhost:7860 (HF Gradio Space 진입점, /gradio에 최소 UI 마운트)
+python app.py            # http://localhost:7860 (HF Gradio Space 진입점, Gradio UI launch)
 pytest -q
 ```
 
 HF Space에는 `app.py`, `app/` 패키지, `data/models/`, `requirements.txt`와
 `sdk: gradio` README frontmatter를 올리고, 예측은 CPU로 처리해요 (GPU 불필요).
+단, ZeroGPU(`zero-a10g`) Space는 플랫폼 서버가 7860을 점유해 uvicorn 직접 실행이
+안 되므로 Space에서는 Gradio UI만 서빙하고, REST API는 `run.py`/Docker 배포에서 유지해요.
 
 ## 환경 변수
 

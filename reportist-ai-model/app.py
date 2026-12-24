@@ -1,10 +1,8 @@
-"""HF Gradio Space 진입점: FastAPI(기존 UI·REST API)를 유지하고 최소 Gradio UI를 /gradio에 마운트해요.
+"""HF Gradio Space 진입점: 최소 Gradio UI를 launch로 서빙해요.
 
-- `/`           : 기존 커스텀 모델 열람 UI
-- `/api/models` : REST API (api-gateway 연동용으로 그대로 유지)
-- `/gradio/`    : Space 런타임 기대를 충족하는 최소 Gradio 예측 UI
-
-Space는 app.py를 실행하고 7860 포트를 기다려요.
+ZeroGPU(zero-a10g) Space는 플랫폼이 7860 포트를 점유하므로 uvicorn 직접 실행이
+안 돼요. 그래서 Space에서는 Gradio UI만 서빙하고, FastAPI REST API(`fastapi_app`)는
+run.py/Docker 배포에서 그대로 유지해요.
 """
 
 from __future__ import annotations
@@ -12,7 +10,6 @@ from __future__ import annotations
 import json
 
 import gradio as gr
-import uvicorn
 
 from app.config import Settings
 from app.domain.catalog import ModelStore
@@ -77,8 +74,10 @@ def build_gradio_app(store: ModelStore, predictor: Predictor) -> gr.Blocks:
 settings = Settings.from_env()
 store = ModelStore(settings.model_dir)
 predictor = Predictor()
-app = create_app(settings, store=store, predictor=predictor)
-app = gr.mount_gradio_app(app, build_gradio_app(store, predictor), path="/gradio")
+fastapi_app = create_app(settings, store=store, predictor=predictor)
+demo = build_gradio_app(store, predictor)
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=7860)
+    # ZeroGPU(zero-a10g) Space는 플랫폼 서버가 7860을 점유하므로 uvicorn 직접 바인딩 대신
+    # Gradio 런타임에 launch로 서빙해야 해요. REST API는 run.py/FastAPI 배포에서 유지해요.
+    demo.launch()

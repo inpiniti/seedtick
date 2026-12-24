@@ -1,4 +1,4 @@
-"""HF Gradio Space 진입점(app.py)이 FastAPI와 /gradio 마운트를 제공하는지 확인해요."""
+"""HF Gradio Space 진입점(app.py)이 FastAPI 앱과 Gradio Blocks를 제공하는지 확인해요."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def test_space_app_serves_api_and_gradio(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_MODEL_DIR", str(model_dir))
 
     module = _load_space_app(model_dir)
-    client = TestClient(module.app)
+    client = TestClient(module.fastapi_app)
 
     health = client.get("/health")
     assert health.status_code == 200
@@ -39,5 +39,4 @@ def test_space_app_serves_api_and_gradio(tmp_path, monkeypatch):
     assert listed.status_code == 200
     assert [m["id"] for m in listed.json()["models"]] == ["demo_clf"]
 
-    gradio_page = client.get("/gradio/", follow_redirects=False)
-    assert gradio_page.status_code in (200, 307)
+    assert hasattr(module, "demo")
