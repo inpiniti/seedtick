@@ -27,6 +27,13 @@ export interface ApiGatewayEnv {
   eiaApiKey?: string;
   /** BLS 등록 키 (없으면 제한된 조회, macro.blsSeries 선택) */
   blsApiKey?: string;
+  /** CFTC Socrata API 키 ID + Secret 쌍 (있으면 Basic 인증, macro.cftcCot 선택) */
+  cftcApiKeyId?: string;
+  cftcApiKeySecret?: string;
+  /** CFTC Socrata 앱 토큰 (선택, 있으면 X-App-Token으로 함께 전송) */
+  cftcApiKey?: string;
+  /** Congress.gov API 키 (macro.congressBills 필수) */
+  congressApiKey?: string;
 }
 
 /** 하이프 수집/조회용 Supabase 접속 정보 (HYPE_SUPABASE_* 우선, SUPABASE_* 폴백). */
@@ -66,6 +73,10 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     fredApiKey: source.FRED_API_KEY?.trim() || undefined,
     eiaApiKey: source.EIA_API_KEY?.trim() || undefined,
     blsApiKey: source.BLS_API_KEY?.trim() || undefined,
+    cftcApiKeyId: source.CFTC_API_KEY_ID?.trim() || undefined,
+    cftcApiKeySecret: source.CFTC_API_KEY_SECRET?.trim() || undefined,
+    cftcApiKey: source.CFTC_API_KEY?.trim() || undefined,
+    congressApiKey: source.CONGRESS_API_KEY?.trim() || undefined,
   };
 }
 

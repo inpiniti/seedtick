@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import type { ApiGatewayEnv } from '../../config/env.ts';
 import { JobError } from '../errors.ts';
 import type { JobDefinition, JobFlowStep } from '../types.ts';
@@ -1053,5 +1054,214 @@ export function createStockJobs(
     },
   };
 
-  return [quote, historical, financials, filings, news, fredSeries, eiaSeries, blsSeries];
+
+  const CFTC_DATASETS = {
+    disaggregated: '72hh-3qpy',
+    financial: '6dca-aqww',
+  } as const;
+
+  const cftcCot: JobDefinition = {
+    id: 'macro.cftcCot',
+    name: 'CFTC COT 포지션',
+    description:
+      'CFTC 커밋먼트오브트레이더스 최신 보고서를 가져옵니다. disaggregated(생산자·스왑·머니매니저 등)와 financial(상업·비상업) 보고서를 고를 수 있고, commodity 부분 문자열로 거릅니다. 키(CFTC_API_KEY_ID/SECRET Basic 인증 또는 CFTC_API_KEY 앱 토큰)가 있으면 서버 env가 자동으로 붙습니다.',
+    version: 1,
+    inputSchema: objSchema({
+      reportType: {
+        type: 'string',
+        enum: ['disaggregated', 'financial'],
+        description: 'disaggregated(기본) | financial',
+      },
+      commodity: strProp('상품명 부분 문자열 (예: GOLD, CRUDE OIL). 대소문자를 가리지 않아요'),
+      limit: { type: 'integer', description: '가져올 행 수 (기본 50, 최대 500)' },
+    }),
+    outputSchema: objSchema({
+      reportType: strProp('보고서 종류'),
+      reportDate: strProp('보고일자 YYYY-MM-DD'),
+      rows: {
+        type: 'array',
+        description: '[{market, commodity, openInterest, ...포지션}] 상품명순',
+      },
+    }),
+    flow: flowSteps(
+      'CFTC 공개보고 조회',
+      'publicreporting.cftc.gov/resource/{dataset}',
+      '최신 보고일자를 먼저 찾고 그 날짜 행을 SoQL로 가져옵니다. ID+Secret 키가 있으면 Basic 인증으로 붙입니다.'
+    ),
+    async run(input, ctx) {
+      const reportType = optEnum(input, 'reportType', ['disaggregated', 'financial'] as const) ?? 'disaggregated';
+      const commodity = optString(input, 'commodity')?.trim();
+      const limit = Math.min(500, Math.max(1, optInteger(input, 'limit') ?? 50));
+      const dataset = CFTC_DATASETS[reportType];
+
+      const headers: Record<string, string> = {
+        'User-Agent': BROWSER_USER_AGENT,
+        Accept: 'application/json',
+      };
+      if (env.cftcApiKeyId && env.cftcApiKeySecret) {
+        const encoded = Buffer.from(`${env.cftcApiKeyId}:${env.cftcApiKeySecret}`).toString('base64');
+        headers.Authorization = `Basic ${encoded}`;
+      }
+      if (env.cftcApiKey) headers['X-App-Token'] = env.cftcApiKey;
+
+      const baseUrl = `https://publicreporting.cftc.gov/resource/${dataset}.json`;
+      const latestParams = new URLSearchParams();
+      latestParams.set('$select', 'report_date_as_yyyy_mm_dd');
+      latestParams.set('$order', 'report_date_as_yyyy_mm_dd DESC');
+      latestParams.set('$limit', '1');
+      const latestRaw = await fetchJson(fetchImpl, `${baseUrl}?${latestParams.toString()}`, {
+        headers,
+        signal: ctx.signal,
+      });
+      const latestList = Array.isArray(latestRaw) ? latestRaw : [];
+      const latestRow = isRecord(latestList[0]) ? latestList[0] : {};
+      const rawDate = typeof latestRow.report_date_as_yyyy_mm_dd === 'string' ? latestRow.report_date_as_yyyy_mm_dd : '';
+      const reportDate = rawDate.slice(0, 10);
+      if (!reportDate) throw JobError.upstream('CFTC 최신 보고일자를 찾지 못했어요');
+
+      const params = new URLSearchParams();
+      const conditions = [`report_date_as_yyyy_mm_dd = '${reportDate}T00:00:00.000'`];
+      if (commodity) {
+        const escaped = commodity.toUpperCase().replace(/'/g, "''");
+        conditions.push(`upper(commodity_name) like '%${escaped}%'`);
+      }
+      params.set('$where', conditions.join(' AND '));
+      params.set('$order', 'commodity_name ASC');
+      params.set('$limit', String(limit));
+      const raw = await fetchJson(fetchImpl, `${baseUrl}?${params.toString()}`, {
+        headers,
+        signal: ctx.signal,
+      });
+      const rawRows = Array.isArray(raw) ? raw : [];
+
+      const rows = rawRows
+        .filter((row): row is Record<string, unknown> => isRecord(row))
+        .map((row) => {
+          const base: Record<string, unknown> = {
+            market: typeof row.contract_market_name === 'string' ? row.contract_market_name : undefined,
+            commodity: typeof row.commodity_name === 'string' ? row.commodity_name : undefined,
+            commodityCode:
+              typeof row.cftc_commodity_code === 'string' ? row.cftc_commodity_code.trim() : undefined,
+            openInterest: toNum(row.open_interest_all),
+          };
+          const cleaned = compact<number | string>(Object.entries(base) as Array<[string, number | string | undefined]>);
+          const extras: Record<string, number | undefined> =
+            reportType === 'disaggregated'
+              ? {
+                  producerLong: toNum(row.prod_merc_positions_long),
+                  producerShort: toNum(row.prod_merc_positions_short),
+                  swapLong: toNum(row.swap_positions_long_all),
+                  swapShort: toNum(row.swap__positions_short_all),
+                  managedMoneyLong: toNum(row.m_money_positions_long_all),
+                  managedMoneyShort: toNum(row.m_money_positions_short_all),
+                  managedMoneySpread: toNum(row.m_money_positions_spread),
+                  otherReportableLong: toNum(row.other_rept_positions_long),
+                  otherReportableShort: toNum(row.other_rept_positions_short),
+                  totalReportableLong: toNum(row.tot_rept_positions_long_all),
+                  totalReportableShort: toNum(row.tot_rept_positions_short),
+                  nonReportableLong: toNum(row.nonrept_positions_long_all),
+                  nonReportableShort: toNum(row.nonrept_positions_short_all),
+                }
+              : {
+                  nonCommercialLong: toNum(row.noncomm_positions_long_all),
+                  nonCommercialShort: toNum(row.noncomm_positions_short_all),
+                  commercialLong: toNum(row.comm_positions_long_all),
+                  commercialShort: toNum(row.comm_positions_short_all),
+                  totalReportableLong: toNum(row.tot_rept_positions_long_all),
+                  totalReportableShort: toNum(row.tot_rept_positions_short),
+                  nonReportableLong: toNum(row.nonrept_positions_long_all),
+                  nonReportableShort: toNum(row.nonrept_positions_short_all),
+                };
+          return { ...cleaned, ...compact<number>(Object.entries(extras) as Array<[string, number | undefined]>) };
+        });
+
+      return { reportType, reportDate, rows };
+    },
+  };
+
+  const congressBills: JobDefinition = {
+    id: 'macro.congressBills',
+    name: '미국 의회 법안',
+    description:
+      'Congress.gov 최신 법안 목록을 가져옵니다. 서버 env CONGRESS_API_KEY가 필요합니다.',
+    version: 1,
+    inputSchema: objSchema({
+      limit: { type: 'integer', description: '가져올 개수 (기본 20, 최대 250)' },
+      offset: { type: 'integer', description: '건너뛸 개수 (기본 0)' },
+      fromDateTime: strProp('수정 시각 하한 ISO (예: 2024-01-01T00:00:00Z)'),
+      toDateTime: strProp('수정 시각 상한 ISO'),
+    }),
+    outputSchema: objSchema({
+      bills: {
+        type: 'array',
+        description: '[{number, congress, title, latestAction, latestActionDate, originChamber, updatedAt, url}]',
+      },
+      total: { type: 'integer', description: '전체 법안 수 (응답 pagination 기준)' },
+    }),
+    flow: flowSteps(
+      'Congress.gov 조회',
+      'api.congress.gov/v3/bill',
+      '서버 env의 Congress 키로 최신 법안 목록을 가져와 제목·최근 조치로 정리합니다.'
+    ),
+    async run(input, ctx) {
+      if (!env.congressApiKey) {
+        throw JobError.configMissing('CONGRESS_API_KEY is required for macro.congressBills');
+      }
+      const limit = Math.min(250, Math.max(1, optInteger(input, 'limit') ?? 20));
+      const offset = Math.max(0, optInteger(input, 'offset') ?? 0);
+      const params = new URLSearchParams({
+        api_key: env.congressApiKey,
+        format: 'json',
+        limit: String(limit),
+        offset: String(offset),
+      });
+      const fromDateTime = optString(input, 'fromDateTime');
+      const toDateTime = optString(input, 'toDateTime');
+      if (fromDateTime) params.set('fromDateTime', fromDateTime);
+      if (toDateTime) params.set('toDateTime', toDateTime);
+      const raw = await fetchJson(fetchImpl, `https://api.congress.gov/v3/bill?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+        signal: ctx.signal,
+      });
+      const record = isRecord(raw) ? raw : {};
+      const billsRaw = Array.isArray(record.bills) ? record.bills : [];
+      const pagination = isRecord(record.pagination) ? record.pagination : {};
+      const bills = billsRaw
+        .filter((b): b is Record<string, unknown> => isRecord(b))
+        .map((b) => {
+          const latestAction = isRecord(b.latestAction) ? b.latestAction : {};
+          return compact<string | number>([
+            ['number', typeof b.number === 'string' ? b.number : undefined],
+            ['congress', typeof b.congress === 'number' ? b.congress : undefined],
+            ['title', typeof b.title === 'string' ? b.title : undefined],
+            ['latestAction', typeof latestAction.text === 'string' ? latestAction.text : undefined],
+            [
+              'latestActionDate',
+              typeof latestAction.actionDate === 'string' ? latestAction.actionDate : undefined,
+            ],
+            ['originChamber', typeof b.originChamber === 'string' ? b.originChamber : undefined],
+            ['introducedDate', typeof b.introducedDate === 'string' ? b.introducedDate : undefined],
+            ['updatedAt', typeof b.updateDate === 'string' ? b.updateDate : undefined],
+            ['url', typeof b.url === 'string' ? b.url : undefined],
+          ]);
+        });
+      return {
+        bills,
+        ...(typeof pagination.total === 'number' ? { total: pagination.total } : {}),
+      };
+    },
+  };
+
+  return [
+    quote,
+    historical,
+    financials,
+    filings,
+    news,
+    fredSeries,
+    eiaSeries,
+    blsSeries,
+    cftcCot,
+    congressBills,
+  ];
 }

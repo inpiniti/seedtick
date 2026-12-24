@@ -59,6 +59,8 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | `macro.fredSeries` | FRED (`FRED_API_KEY` 필수) | `seriesId`(예: DGS10), `startDate`, `endDate`, `limit` → 관측치 |
 | `macro.eiaSeries` | EIA v2 (`EIA_API_KEY` 필수) | `seriesId`(예: PET.RWTC.D), `frequency`, `limit` → 에너지 지표 |
 | `macro.blsSeries` | BLS v2 (`BLS_API_KEY` 선택) | `seriesIds`(예: LNS14000000), `startYear`, `endYear` → 노동·물가 지표 |
+| `macro.cftcCot` | CFTC 공개보고 Socrata (`CFTC_API_KEY_ID`+`CFTC_API_KEY_SECRET` Basic 인증 선택) | `reportType`(disaggregated/financial), `commodity`, `limit` → 최신 COT 포지션 행 |
+| `macro.congressBills` | Congress.gov v3 (`CONGRESS_API_KEY` 필수) | `limit`, `offset`, `fromDateTime`, `toDateTime` → 최신 법안 목록 |
 | `video.analyzeHighlights` | `POST /v1/chat/completions` (비전) | `frames[{timestamp,dataUrl}]`, `videoDuration`, `highlightMode`(story/quick-cut), `model`, `locale` → 정제된 `segments` + 추천 제목/썸네일. reportist-video가 로컬 추출 프레임만 보냅니다 |
 | `video.refineSubtitles` | `POST /v1/chat/completions` | `segments[{id,originalText,...}]`, `tone`, `locale`, `highlightMode` → `subtitles` 맵 (20컷 청크 병렬, 실패 시 룰 폴백) |
 | `video.synthesizeSpeech` | `GET /v1/audio/speech/models` + `POST /v1/audio/speech` | `text`, `model`, `voice`, `language`, `speed` → 카탈로그로 음성·형식(mp3 우선)·타임스탬프 지원을 골라 합성 (타임스탬프 거절 시 재시도). 바이너리는 `audioBase64`, 단어 구간은 `raw` |

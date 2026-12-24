@@ -200,7 +200,7 @@ describe('catalog and health', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { service: string; jobs: string[] };
     expect(body.service).toBe('api-gateway');
-    expect(body.jobs).toHaveLength(23);
+    expect(body.jobs).toHaveLength(25);
   });
 
   test('lists all jobs without exposing secrets', async () => {
@@ -208,7 +208,7 @@ describe('catalog and health', () => {
     const health = await app.handle(new Request('http://localhost/health'));
     expect(health.status).toBe(200);
     const healthBody = (await health.json()) as Record<string, unknown>;
-    expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 23 });
+    expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 25 });
 
     const response = await app.handle(new Request('http://localhost/jobs'));
     const body = (await response.json()) as { data: Array<{ id: string }> };
@@ -232,6 +232,8 @@ describe('catalog and health', () => {
       'macro.fredSeries',
       'macro.eiaSeries',
       'macro.blsSeries',
+      'macro.cftcCot',
+      'macro.congressBills',
       'supabase.crud',
       'youtube.hypeLeaderboard',
       'youtube.videoTranscript',

@@ -13,6 +13,7 @@ const testEnv: ApiGatewayEnv = {
   supabaseKey: 'env-service-key',
   fredApiKey: 'fred-test-key',
   eiaApiKey: 'eia-test-key',
+  congressApiKey: 'congress-test-key',
 };
 
 interface RecordedCall {
@@ -250,6 +251,71 @@ function createFakeFetch(calls: RecordedCall[], mode: FakeMode): typeof fetch {
       });
     }
 
+    if (parsed.hostname === 'publicreporting.cftc.gov') {
+      if (parsed.searchParams.has('$select')) {
+        return jsonResponse([{ report_date_as_yyyy_mm_dd: '2026-12-21T00:00:00.000' }]);
+      }
+      if (parsed.pathname.includes('6dca-aqww')) {
+        return jsonResponse([
+          {
+            contract_market_name: 'GOLD - COMMODITY EXCHANGE INC.',
+            commodity_name: 'GOLD',
+            cftc_commodity_code: '088 ',
+            report_date_as_yyyy_mm_dd: '2026-12-21T00:00:00.000',
+            open_interest_all: '1000',
+            noncomm_positions_long_all: '400',
+            noncomm_positions_short_all: '100',
+            comm_positions_long_all: '50',
+            comm_positions_short_all: '200',
+            tot_rept_positions_long_all: '450',
+            tot_rept_positions_short: '300',
+            nonrept_positions_long_all: '550',
+            nonrept_positions_short_all: '700',
+          },
+        ]);
+      }
+      return jsonResponse([
+        {
+          contract_market_name: 'GOLD - COMMODITY EXCHANGE INC.',
+          commodity_name: 'GOLD',
+          cftc_commodity_code: '088 ',
+          report_date_as_yyyy_mm_dd: '2026-12-21T00:00:00.000',
+          open_interest_all: '1000',
+          prod_merc_positions_long: '100',
+          prod_merc_positions_short: '50',
+          swap_positions_long_all: '200',
+          swap__positions_short_all: '10',
+          m_money_positions_long_all: '300',
+          m_money_positions_short_all: '20',
+          m_money_positions_spread: '5',
+          other_rept_positions_long: '40',
+          other_rept_positions_short: '30',
+          tot_rept_positions_long_all: '640',
+          tot_rept_positions_short: '90',
+          nonrept_positions_long_all: '360',
+          nonrept_positions_short_all: '910',
+        },
+      ]);
+    }
+
+    if (parsed.hostname === 'api.congress.gov') {
+      return jsonResponse({
+        bills: [
+          {
+            number: '1234',
+            congress: 119,
+            title: '예시 법안 제목',
+            latestAction: { text: '소개됨', actionDate: '2026-12-20' },
+            originChamber: 'House',
+            introducedDate: '2026-12-19',
+            updateDate: '2026-12-23T00:00:00Z',
+            url: 'https://api.congress.gov/v3/bill/119/hr/1234',
+          },
+        ],
+        pagination: { count: 1, total: 999 },
+      });
+    }
+
     return jsonResponse({ error: `unhandled ${url}` }, 404);
   }) as typeof fetch;
 }
@@ -466,5 +532,73 @@ describe('macro 지표', () => {
     const sentBody = JSON.parse(String(blsCall?.init.body ?? '{}')) as Record<string, unknown>;
     expect(sentBody.seriesid).toEqual(['LNS14000000']);
     expect(sentBody.registrationkey).toBeUndefined();
+  });
+});
+
+describe('macro.cftcCot / macro.congressBills', () => {
+  test('CFTC 최신 보고일자 행을 정규화하고 상품으로 거른다', async () => {
+    const { app, calls } = makeApp();
+    const { status, body } = await execute(app, 'macro.cftcCot', {
+      reportType: 'disaggregated',
+      commodity: 'GOLD',
+      limit: 10,
+    });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    expect(output.reportDate).toBe('2026-12-21');
+    const rows = output.rows as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.commodity).toBe('GOLD');
+    expect(rows[0]?.openInterest).toBe(1000);
+    expect(rows[0]?.managedMoneyLong).toBe(300);
+    expect(rows[0]?.producerShort).toBe(50);
+    const cftcCalls = calls.filter((c) => c.url.includes('publicreporting.cftc.gov'));
+    expect(cftcCalls).toHaveLength(2);
+    expect(decodeURIComponent(cftcCalls[1]?.url ?? '')).toContain('GOLD');
+    const headers = (cftcCalls[1]?.init.headers ?? {}) as Record<string, string>;
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  test('CFTC ID+Secret가 있으면 Basic 인증을 붙인다', async () => {
+    const { app, calls } = makeApp('ok', {
+      cftcApiKeyId: 'key-id',
+      cftcApiKeySecret: 'key-secret',
+    });
+    const { status } = await execute(app, 'macro.cftcCot', {});
+    expect(status).toBe(200);
+    const cftcCall = calls.find((c) => c.url.includes('publicreporting.cftc.gov'));
+    const headers = (cftcCall?.init.headers ?? {}) as Record<string, string>;
+    expect(headers.Authorization).toBe(`Basic ${btoa('key-id:key-secret')}`);
+  });
+
+  test('CFTC financial 보고서는 비상업 포지션을 돌려준다', async () => {
+    const { app } = makeApp();
+    const { status, body } = await execute(app, 'macro.cftcCot', { reportType: 'financial' });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    const rows = output.rows as Array<Record<string, unknown>>;
+    expect(rows[0]?.nonCommercialLong).toBe(400);
+    expect(rows[0]?.commercialShort).toBe(200);
+  });
+
+  test('Congress 최신 법안을 제목·최근 조치로 정리한다', async () => {
+    const { app, calls } = makeApp();
+    const { status, body } = await execute(app, 'macro.congressBills', { limit: 5 });
+    expect(status).toBe(200);
+    const output = outputOf(body);
+    expect(output.total).toBe(999);
+    const bills = output.bills as Array<Record<string, unknown>>;
+    expect(bills[0]?.title).toBe('예시 법안 제목');
+    expect(bills[0]?.latestAction).toBe('소개됨');
+    expect(bills[0]?.latestActionDate).toBe('2026-12-20');
+    const congressCall = calls.find((c) => c.url.includes('api.congress.gov'));
+    expect(congressCall?.url).toContain('api_key=congress-test-key');
+  });
+
+  test('Congress 키가 없으면 503으로 실패한다', async () => {
+    const { app } = makeApp('ok', { congressApiKey: undefined });
+    const { status, body } = await execute(app, 'macro.congressBills', {});
+    expect(status).toBe(503);
+    expect((body.error as Record<string, unknown>).code).toBe('CONFIG_MISSING');
   });
 });
