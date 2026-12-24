@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import {
-  formatKrw,
   formatPrice,
   formatSignedKrw,
   formatSignedPct,
@@ -16,9 +15,6 @@ import type { DecisionResult } from "../types";
 
 interface RevealPanelProps {
   result: DecisionResult;
-  betKrw?: number | null;
-  nextBetKrw?: number | null;
-  nextBetStreak?: number;
   isGameOver?: boolean;
   /** 데스크탑 사이드바에서만 판정·체결가·미래 도달률을 추가로 노출한다. */
   detailed?: boolean;
@@ -36,9 +32,6 @@ function price(value: number | null): string {
 
 export function RevealPanel({
   result,
-  betKrw = null,
-  nextBetKrw = null,
-  nextBetStreak = 0,
   isGameOver = false,
   detailed = false,
   onNext,
@@ -60,7 +53,6 @@ export function RevealPanel({
     : isSell
       ? formatSignedKrw(result.pnl_krw)
       : t("reveal.notEntered");
-  const stakeKrw = betKrw ?? result.bet_krw ?? null;
 
   const showReturnOdometer = !result.instant && isSell;
   const returnOdoRef = useOdometer(result.pnl_pct, signedPct, 0);
@@ -93,12 +85,7 @@ export function RevealPanel({
           <strong className={`reveal-value ${pnlTone}`}>
             {showReturnOdometer ? <span ref={returnOdoRef}>{turnReturnText}</span> : turnReturnText}
           </strong>
-          <span className="reveal-sub">
-            {turnMoneyText}
-            {!result.instant && isSell && stakeKrw != null
-              ? ` · ${t("reveal.betOf", { amount: formatKrw(stakeKrw) })}`
-              : ""}
-          </span>
+          <span className="reveal-sub">{turnMoneyText}</span>
         </div>
         <div className="reveal-item">
           <span className="reveal-label">{t("reveal.periodUsed")}</span>
@@ -145,25 +132,6 @@ export function RevealPanel({
             <strong className="reveal-value small down">{signedPct(result.worst_return_pct)}</strong>
             <span className="reveal-sub">{price(result.worst_price)}</span>
           </div>
-        </div>
-      )}
-
-      {!isGameOver && nextBetKrw != null && (
-        <div className="bet-next reveal-item">
-          <span className="bet-next-label">{t("reveal.nextBet")}</span>
-          <strong className="bet-next-value" translate="no">
-            {formatKrw(nextBetKrw)}
-          </strong>
-          <span className="bet-next-note">
-            {isSell
-              ? result.pnl_krw > 0
-                ? t("reveal.betReset")
-                : t("reveal.betDoubled")
-              : t("reveal.betKept")}
-            {nextBetStreak > 0
-              ? ` · ${t("reveal.lossStreak", { count: nextBetStreak })}`
-              : ""}
-          </span>
         </div>
       )}
 

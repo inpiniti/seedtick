@@ -53,8 +53,6 @@ class DecisionResult(BaseModel):
     exit_time: int = 0
     pnl_pct: float
     pnl_krw: int
-    # 이번 라운드에 걸었던 마틴게일 배팅금(원). 손익은 이 금액을 기준으로 계산한다.
-    bet_krw: int = 0
     holding_bars: int
     best_price: float
     worst_price: float
@@ -87,8 +85,6 @@ class RoundCreated(BaseModel):
     daily_bars: list[TimingBar]
     speed_ms: int
     capital_krw: int
-    # 이번 라운드의 마틴게일 배팅금(원).
-    bet_krw: int = 0
     fx_rate: float
     replay_bars: int
     total_bars: int
@@ -111,8 +107,6 @@ class ViewResponse(BaseModel):
     current_time: str
     elapsed_bars: int
     remaining_bars: int
-    # 이번 라운드의 마틴게일 배팅금(원). 구 서버 응답에는 없을 수 있다.
-    bet_krw: int = 0
     entry_price: float | None = None
     # 플레이 중 가린 시간(PLAY_TIME_BASE+idx) 기준 진입 봉. 보유 중 라이브 마커용이며,
     # 해답 공개 후 마커는 result.entry_time(실제 시간)을 쓴다. 구 서버는 내려주지 않는다.
@@ -192,10 +186,6 @@ class GameSession(BaseModel):
     rounds_played: int
     trades_count: int
     win_trades_count: int
-    # 다음 라운드에 걸 배팅금(원)과 연속 패배 횟수. 10,000원에서 시작해
-    # 패배하면 2배, 승리하면 기본값으로 리셋하며 자본을 넘지 않는다.
-    bet_krw: int = 0
-    bet_streak: int = 0
     game_token: str
 
 

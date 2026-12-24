@@ -127,7 +127,6 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.current_time === next.current_time &&
     previous.elapsed_bars === next.elapsed_bars &&
     previous.remaining_bars === next.remaining_bars &&
-    previous.bet_krw === next.bet_krw &&
     previous.entry_price === next.entry_price &&
     previous.paused === next.paused &&
     previous.week52_low === next.week52_low &&
@@ -139,8 +138,6 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.game?.rounds_played === next.game?.rounds_played &&
     previous.game?.trades_count === next.game?.trades_count &&
     previous.game?.win_trades_count === next.game?.win_trades_count &&
-    previous.game?.bet_krw === next.game?.bet_krw &&
-    previous.game?.bet_streak === next.game?.bet_streak &&
     previous.ai_action === next.ai_action &&
     previous.ai_model === next.ai_model &&
     previous.ai_prob_profit_20d === next.ai_prob_profit_20d &&
@@ -168,8 +165,6 @@ function isSameGameSession(previous: GameSession | null, next: GameSession): boo
     previous.rounds_played === next.rounds_played &&
     previous.trades_count === next.trades_count &&
     previous.win_trades_count === next.win_trades_count &&
-    previous.bet_krw === next.bet_krw &&
-    previous.bet_streak === next.bet_streak &&
     previous.game_token === next.game_token
   );
 }

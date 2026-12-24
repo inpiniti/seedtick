@@ -30,7 +30,7 @@ V2_INT_KEYS = (
     "min_capital", "peak_capital", "sum_win_hold_days", "sum_loss_hold_days",
     "pass_count", "pass_good_count", "pass_miss_count", "auto_close_count",
     "max_win_streak", "max_loss_streak", "cur_win_streak", "cur_loss_streak",
-    "sum_wait_days", "pause_count", "play_duration_sec", "bet_streak",
+    "sum_wait_days", "pause_count", "play_duration_sec",
 )
 V2_FLOAT_KEYS = ("sum_win_pct", "sum_loss_pct", "max_win_pct", "max_loss_pct", "mdd_pct")
 V2_TEXT_KEYS = ("archetype", "client_id")

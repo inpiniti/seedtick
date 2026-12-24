@@ -797,35 +797,6 @@
   padding: 8px 10px;
 }
 
-.bet-next {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin-top: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-2, transparent);
-}
-
-.bet-next-label {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.bet-next-value {
-  font-family: var(--font-mono);
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.bet-next-note {
-  flex-basis: 100%;
-  color: var(--sub);
-  font-size: 11px;
-}
-
 .reveal-actions {
   display: grid;
   grid-template-columns: 1fr;

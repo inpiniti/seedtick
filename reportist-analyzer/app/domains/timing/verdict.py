@@ -21,7 +21,6 @@ def build_result(
     exit_price: float,
     future_bars: list[TimingBar],
     capital_krw: int,
-    bet_krw: int | None = None,
     entry_time: int | None = None,
     exit_time: int = 0,
     holding_bars: int = 0,
@@ -56,9 +55,7 @@ def build_result(
         if entry_fill is not None and exit_fill is not None
         else 0.0
     )
-    # 마틴게일 배팅금이 있으면 손익은 전체 자본이 아니라 그 배팅금 기준으로 계산한다.
-    stake_krw = capital_krw if bet_krw is None else bet_krw
-    pnl_krw = round(stake_krw * pnl_pct / 100)
+    pnl_krw = round(capital_krw * pnl_pct / 100)
     future_days = len({bar.label[:10] for bar in future_bars})
 
     if is_sell:
@@ -84,7 +81,6 @@ def build_result(
         exit_time=exit_time,
         pnl_pct=pnl_pct,
         pnl_krw=pnl_krw,
-        bet_krw=stake_krw,
         holding_bars=holding_bars,
         best_price=round(best_price, 2),
         worst_price=round(worst_price, 2),

@@ -143,14 +143,6 @@
   gap: 5px;
 }
 
-.lobby-martingale {
-  margin: 0;
-  max-width: 480px;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
 /* ── 우측 설정 콘솔 (중첩 카드 없이 1px 헤어라인 프레임) ── */
 /* CTA 버튼은 카드 밖에 두고 이 래퍼가 카드+버튼 열을 묶는다 */
 .lobby-side {
@@ -453,7 +445,6 @@
 
   .lobby-eyebrow,
   .lobby-shortcuts,
-  .lobby-martingale,
   .lobby-preview-foot {
     display: none;
   }

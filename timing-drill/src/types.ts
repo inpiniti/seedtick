@@ -51,8 +51,6 @@ export interface DecisionResult {
   exit_time: number;
   pnl_pct: number;
   pnl_krw: number;
-  /** 이번 라운드에 걸었던 마틴게일 배팅금(원). 구버전 서버 응답에는 없을 수 있다. */
-  bet_krw?: number;
   holding_bars: number;
   best_price: number;
   worst_price: number;
@@ -80,8 +78,6 @@ export interface RoundCreated {
   daily_bars: Bar[];
   speed_ms: number;
   capital_krw: number;
-  /** 이번 라운드의 마틴게일 배팅금(원). 구버전 서버 응답에는 없을 수 있다. */
-  bet_krw?: number;
   fx_rate: number;
   replay_bars: number;
   total_bars: number;
@@ -119,10 +115,6 @@ export interface GameSession {
   rounds_played: number;
   trades_count: number;
   win_trades_count: number;
-  /** 다음 라운드에 걸 배팅금(원). 10,000원부터 시작해 패배하면 2배, 승리하면 리셋한다. */
-  bet_krw?: number;
-  /** 연속 패배 횟수. 다음 라운드 배팅금을 결정한다. */
-  bet_streak?: number;
   game_token: string;
 }
 
@@ -133,8 +125,6 @@ export interface ViewResponse {
   current_time: string;
   elapsed_bars: number;
   remaining_bars: number;
-  /** 이번 라운드의 마틴게일 배팅금(원). 구버전 서버 응답에는 없을 수 있다. */
-  bet_krw?: number;
   entry_price: number | null;
   /** 플레이 중 가린 시간 기준 진입 봉(보유 중 라이브 마커용). 구 서버에서는 없을 수 있다. */
   entry_time?: number | null;
