@@ -13,6 +13,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-vault/` | Bun, Elysia, TS, Biome (독립 Vercel 계정 볼트) | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `api-gateway/` | Bun, Elysia, TS, Biome + React Flow/shadcn 웹 (HF Space Docker, 잡 실행 서버) | `bun run typecheck && bun test && bun run build:web` (+ `npx biome check <changed-files>`) |
 | `reportist-analyzer/` | Python 3.11+, FastAPI, pytest, Ruff | `pytest -q` (+ `ruff check <changed-files>`) |
+| `reportist-ai-model/` | Python 3.11+, FastAPI, pytest, Ruff (모델 저장·예측만) | `pytest -q` (+ `ruff check <changed-files>`) |
 | `persistent-lab/` | Python 3.11+, pytest, Ruff (reportist-ai-gateway 지속 연구 루프, 분석 전용) | `python -m pytest -q && ruff check .` |
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |
