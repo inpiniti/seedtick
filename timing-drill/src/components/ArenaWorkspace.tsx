@@ -447,6 +447,8 @@ export function ArenaWorkspace({
               aiExpectedRet20dNet={view?.ai_expected_ret_20d_net ?? null}
               aiProbUp5d={view?.ai_prob_up_5d ?? null}
               aiExpectedRet5dPct={view?.ai_expected_ret_5d_pct ?? null}
+              aiProbWinCompound={view?.ai_prob_win_compound ?? null}
+              aiExpectedLogRetPct={view?.ai_expected_log_ret_pct ?? null}
               aiLlmVerdict={view?.ai_llm_verdict ?? null}
               onToggleAi={onToggleAi}
               onDecide={stableDecide}

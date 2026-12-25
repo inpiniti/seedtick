@@ -128,6 +128,9 @@ class ViewResponse(BaseModel):
     # ratio5_lgbm의 5일 상승 확률(0~1)과 기대수익률(%). 다른 모델이 판단했거나 구 서버면 None.
     ai_prob_up_5d: float | None = None
     ai_expected_ret_5d_pct: float | None = None
+    # compound_lgbm의 트레일링 순승률(0~1)과 기대 복리 로그수익률(%). 다른 모델이면 None.
+    ai_prob_win_compound: float | None = None
+    ai_expected_log_ret_pct: float | None = None
     # LLM 감사 게이트(TIMING_LLM_GATE)가 판정 직전에 낸 IR 판정·근거. 게이트 OFF면 비어 있다.
     ai_llm_verdict: str | None = None
     ai_llm_trace: list[str] = Field(default_factory=list)

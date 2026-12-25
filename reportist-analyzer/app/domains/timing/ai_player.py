@@ -27,6 +27,8 @@ DEFAULT_MODEL_DIR = ANALYZER_ROOT / "data" / "timing_model" / "model"
 DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "timing_lgbm.pkl"
 RATIO_MODEL_DIR = ANALYZER_ROOT / "data" / "timing_model" / "model_ratio"
 RATIO_MODEL_ID = "ratio5_lgbm"
+COMPOUND_MODEL_DIR = ANALYZER_ROOT / "data" / "timing_model" / "model_compound"
+COMPOUND_MODEL_ID = "compound_lgbm"
 
 SELL_PROB_THRESHOLD = 0.42
 SELL_EXPECTED_RET_THRESHOLD = -0.02
@@ -42,6 +44,14 @@ RATIO_SELL_THRESHOLD = 0.10
 RATIO_BUY_PROB_THRESHOLD = 0.55
 RATIO_SELL_PROB_THRESHOLD = 0.50
 
+# compound_lgbm 정책: 48피처 복리·트레일링 전용 모델.
+# 매수: 기대 복리 로그수익률 >= +0.65% AND 왕복 1% 차감 순승률 >= 44.5%, 그 외 즉시 패스.
+# 매도: 익절 상한 없이 하드 손절(-10%) 또는 진입 이후 고점 대비 트레일링 스탑(-15%).
+COMPOUND_BUY_LOG_RET_THRESHOLD = 0.65
+COMPOUND_BUY_PROB_THRESHOLD = 0.445
+COMPOUND_STOP_LOSS_PCT = -10.0
+COMPOUND_TRAIL_STOP_PCT = -15.0
+
 
 @dataclass
 class AiModelBundle:
@@ -56,12 +66,17 @@ class AiModelBundle:
     # isotonic 보정 breakpoints {"x_thresholds": [...], "y_thresholds": [...]}. 없으면 원본 확률 그대로.
     calibration: dict | None = None
     model_id: str = "timing_lgbm"
+    buy_log_ret_threshold: float = COMPOUND_BUY_LOG_RET_THRESHOLD
+    stop_loss_pct: float = COMPOUND_STOP_LOSS_PCT
+    trail_stop_pct: float = COMPOUND_TRAIL_STOP_PCT
 
 
 _rl_bundle: AiModelBundle | None = None
 _rl_cache: dict[str, tuple[int, str, float]] = {}
 _ratio_bundle: AiModelBundle | None = None
 _ratio_detail_cache: dict[str, tuple[int, dict]] = {}
+_compound_bundle: AiModelBundle | None = None
+_compound_detail_cache: dict[str, tuple[int, dict]] = {}
 
 
 _bundle: AiModelBundle | None = None
@@ -89,23 +104,75 @@ def ratio_model_dir() -> Path:
     return Path(override) if override else RATIO_MODEL_DIR
 
 
+def compound_model_dir() -> Path:
+    override = os.environ.get("TIMING_COMPOUND_MODEL_DIR", "").strip()
+    return Path(override) if override else COMPOUND_MODEL_DIR
+
+
 def selected_ai_model() -> str:
-    """타이밍 게임 AI 플레이어가 쓸 모델. 기본 ratio5, TIMING_AI_MODEL=legacy면 기존 모델."""
+    """타이밍 게임 AI 플레이어가 쓸 모델. 기본 compound, TIMING_AI_MODEL=ratio5|legacy로 전환."""
     raw = os.environ.get("TIMING_AI_MODEL", "").strip().lower()
     if raw in ("legacy", "timing_lgbm", "lgbm"):
         return "legacy"
-    return "ratio5"
+    if raw in ("ratio5", "ratio", "ratio5_lgbm"):
+        return "ratio5"
+    return "compound"
 
 
 def reset_cache_for_tests() -> None:
-    global _bundle, _rl_bundle, _ratio_bundle
+    global _bundle, _rl_bundle, _ratio_bundle, _compound_bundle
     _bundle = None
     _rl_bundle = None
     _ratio_bundle = None
+    _compound_bundle = None
     _score_cache.clear()
     _rl_cache.clear()
     _detail_cache.clear()
     _ratio_detail_cache.clear()
+    _compound_detail_cache.clear()
+
+
+def load_compound_bundle() -> AiModelBundle:
+    """compound_lgbm(복리·트레일링 48피처) 번들을 로드한다."""
+    global _compound_bundle
+    if _compound_bundle is not None:
+        return _compound_bundle
+    try:
+        import lightgbm as lgb
+
+        directory = compound_model_dir()
+        clf_path = directory / "clf_model.txt"
+        reg_path = directory / "reg_model.txt"
+        meta_path = directory / "model_meta.json"
+        if not (clf_path.exists() and reg_path.exists() and meta_path.exists()):
+            raise AiModelUnavailableError()
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        policy = meta.get("policy") or {}
+        buy_log_ret = float(policy.get("buy_log_ret_threshold", COMPOUND_BUY_LOG_RET_THRESHOLD))
+        buy_prob = float(policy.get("buy_prob_threshold", COMPOUND_BUY_PROB_THRESHOLD))
+        sl_raw = abs(float(policy.get("stop_loss_pct", abs(COMPOUND_STOP_LOSS_PCT))))
+        trail_raw = abs(float(policy.get("trail_stop_pct", abs(COMPOUND_TRAIL_STOP_PCT))))
+        _compound_bundle = AiModelBundle(
+            classifier=None,
+            regressor=None,
+            feature_columns=list(meta["feature_columns"]),
+            buy_prob_threshold=buy_prob,
+            booster_clf=lgb.Booster(model_file=str(clf_path)),
+            booster_reg=lgb.Booster(model_file=str(reg_path)),
+            kind="compound",
+            model_id=COMPOUND_MODEL_ID,
+            buy_log_ret_threshold=buy_log_ret,
+            stop_loss_pct=-sl_raw,
+            trail_stop_pct=-trail_raw,
+        )
+    except AiModelUnavailableError:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).exception(
+            "compound 모델 로딩 실패 (dir=%s)", compound_model_dir()
+        )
+        raise AiModelUnavailableError() from exc
+    return _compound_bundle
 
 
 def load_ratio_bundle() -> AiModelBundle:
@@ -430,6 +497,33 @@ def ratio_policy_action(
     return "BUY" if (strong_exp and strong_prob) else "PASS"
 
 
+def compound_policy_action(
+    pred_log_ret_pct: float,
+    prob_win: float,
+    *,
+    holding: bool,
+    pnl_pct: float | None = None,
+    drawdown_from_peak_pct: float | None = None,
+    buy_log_ret_threshold: float = COMPOUND_BUY_LOG_RET_THRESHOLD,
+    buy_prob_threshold: float = COMPOUND_BUY_PROB_THRESHOLD,
+    stop_loss_pct: float = COMPOUND_STOP_LOSS_PCT,
+    trail_stop_pct: float = COMPOUND_TRAIL_STOP_PCT,
+) -> str:
+    """compound_lgbm의 기대 복리 로그수익률(%)과 트레일링 순승률(0~1)로 BUY/SELL/PASS/WAIT를 정한다.
+
+    - 미보유: 기대 복리 >= buy_log_ret_threshold 이고 순승률 >= buy_prob_threshold 이면 매수, 아니면 즉시 패스.
+    - 보유 중: 익절 상한 없이 하드 손절(pnl_pct <= stop_loss_pct) 또는
+      진입 후 고점 대비 트레일링 스탑(drawdown_from_peak_pct <= trail_stop_pct)일 때만 매도, 아니면 유지.
+    """
+    if holding:
+        hit_stop = pnl_pct is not None and pnl_pct <= stop_loss_pct
+        hit_trail = drawdown_from_peak_pct is not None and drawdown_from_peak_pct <= trail_stop_pct
+        return "SELL" if (hit_stop or hit_trail) else "WAIT"
+    strong_exp = pred_log_ret_pct >= buy_log_ret_threshold
+    strong_prob = prob_win >= buy_prob_threshold
+    return "BUY" if (strong_exp and strong_prob) else "PASS"
+
+
 _benchmark_cache: object | None = None
 _benchmark_loaded = False
 
@@ -478,6 +572,14 @@ def _import_latest_ratio_features():
     from ratio_features import latest_ratio_features
 
     return latest_ratio_features
+
+
+def _import_latest_compound_features():
+    if str(_FEATURES_DIR) not in sys.path:
+        sys.path.insert(0, str(_FEATURES_DIR))
+    from compound_features import latest_compound_features
+
+    return latest_compound_features
 
 
 def _apply_calibration(bundle: AiModelBundle, prob: float) -> float:
@@ -609,6 +711,39 @@ def ratio_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> 
     if len(_ratio_detail_cache) > 64:
         _ratio_detail_cache.clear()
     _ratio_detail_cache[cache_key] = (len(bars), dict(detail))
+    return detail
+
+
+def compound_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> dict:
+    """compound_lgbm으로 마지막 봉 기준 기대 복리 로그수익률(%)과 트레일링 순승률(0~1)을 계산한다.
+
+    보이는 봉의 OHLCV만 사용한다(미래 봉 없음).
+    """
+    cached = _compound_detail_cache.get(cache_key)
+    if cached is not None and cached[0] == len(bars):
+        return dict(cached[1])
+    if len(bars) < 125:
+        raise AiModelUnavailableError()
+    reg_booster = bundle.booster_reg if bundle.booster_reg is not None else bundle.regressor
+    clf_booster = bundle.booster_clf if bundle.booster_clf is not None else bundle.classifier
+    if reg_booster is None or clf_booster is None:
+        raise AiModelUnavailableError()
+    latest_features = _import_latest_compound_features()
+    closes = [float(bar.close) for bar in bars]
+    opens = [float(bar.open) for bar in bars]
+    highs = [float(bar.high) for bar in bars]
+    lows = [float(bar.low) for bar in bars]
+    volumes = [float(bar.volume) for bar in bars]
+    x = latest_features(closes, opens, highs, lows, volumes).reshape(1, -1)
+    latest_reg = float(reg_booster.predict(x)[0])  # type: ignore[attr-defined]
+    latest_clf = float(clf_booster.predict(x)[0])  # type: ignore[attr-defined]
+    if not (math.isfinite(latest_reg) and math.isfinite(latest_clf)):
+        raise AiModelUnavailableError()
+    prob_win = max(0.0, min(1.0, latest_clf))
+    detail = {"pred_log_ret_pct": latest_reg, "prob_win": prob_win}
+    if len(_compound_detail_cache) > 64:
+        _compound_detail_cache.clear()
+    _compound_detail_cache[cache_key] = (len(bars), dict(detail))
     return detail
 
 

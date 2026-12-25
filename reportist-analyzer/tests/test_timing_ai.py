@@ -395,15 +395,18 @@ def test_ai_step_auto_first_call_ignores_clock_drift_before_toggle(monkeypatch):
     assert resp.status == "playing"
 
 
-def test_selected_ai_model_defaults_to_ratio5_and_can_force_legacy(monkeypatch):
+def test_selected_ai_model_defaults_to_compound_and_can_override(monkeypatch):
     monkeypatch.delenv("TIMING_AI_MODEL", raising=False)
-    assert ai_player.selected_ai_model() == "ratio5"
+    assert ai_player.selected_ai_model() == "compound"
     for raw in ("legacy", "timing_lgbm", "lgbm", "LEGACY"):
         monkeypatch.setenv("TIMING_AI_MODEL", raw)
         assert ai_player.selected_ai_model() == "legacy"
-    for raw in ("ratio5", "Ratio5", "", "unknown"):
+    for raw in ("ratio5", "Ratio5", "ratio", "ratio5_lgbm"):
         monkeypatch.setenv("TIMING_AI_MODEL", raw)
         assert ai_player.selected_ai_model() == "ratio5"
+    for raw in ("compound", "Compound", "", "unknown"):
+        monkeypatch.setenv("TIMING_AI_MODEL", raw)
+        assert ai_player.selected_ai_model() == "compound"
 
 
 def test_ratio_policy_action_thresholds_and_holds():
@@ -585,3 +588,95 @@ def test_ai_step_ratio5_sells_at_sell_prob_threshold(monkeypatch):
     assert resp.status == "revealed"
     assert resp.ai_expected_ret_5d_pct == 0.45
     assert resp.ai_prob_up_5d == 0.50
+
+
+def test_compound_policy_action_entry_stop_and_trailing():
+    # 미보유: 기대 복리 >= +0.65% AND 트레일링 순승률 >= 44.5% 만 매수, 그 외 즉시 패스
+    assert ai_player.compound_policy_action(0.65, 0.445, holding=False) == "BUY"
+    assert ai_player.compound_policy_action(1.50, 0.52, holding=False) == "BUY"
+    assert ai_player.compound_policy_action(0.64, 0.60, holding=False) == "PASS"
+    assert ai_player.compound_policy_action(2.00, 0.444, holding=False) == "PASS"
+    # 보유: 익절 상한 없이 손절(-10%) 또는 고점 대비 트레일링(-15%)일 때만 매도
+    assert ai_player.compound_policy_action(-5.0, 0.20, holding=True, pnl_pct=40.0, drawdown_from_peak_pct=-5.0) == "WAIT"
+    assert ai_player.compound_policy_action(2.0, 0.60, holding=True, pnl_pct=-10.0, drawdown_from_peak_pct=-10.0) == "SELL"
+    assert ai_player.compound_policy_action(2.0, 0.60, holding=True, pnl_pct=15.0, drawdown_from_peak_pct=-15.0) == "SELL"
+    assert ai_player.compound_policy_action(2.0, 0.60, holding=True, pnl_pct=-9.9, drawdown_from_peak_pct=-14.9) == "WAIT"
+
+
+def test_compound_detail_for_bars_uses_bundled_model():
+    """배포에 포함된 compound_lgbm 48피처 부스터(회귀+분류)가 로드되고 유한값을 내는지 확인."""
+    ai_player.reset_cache_for_tests()
+    try:
+        bundle = ai_player.load_compound_bundle()
+        assert bundle.model_id == "compound_lgbm"
+        assert len(bundle.feature_columns) == 48
+        assert bundle.booster_clf is not None and bundle.booster_reg is not None
+        bars = _bars(260)
+        detail = ai_player.compound_detail_for_bars(bundle, bars, "compound-real-model-smoke")
+        assert -100.0 <= detail["pred_log_ret_pct"] <= 100.0
+        assert 0.0 <= detail["prob_win"] <= 1.0
+        assert set(detail) == {"pred_log_ret_pct", "prob_win"}
+    finally:
+        ai_player.reset_cache_for_tests()
+
+
+def _patch_compound(monkeypatch, pred_log_ret_pct: float, prob_win: float):
+    bundle = ai_player.AiModelBundle(
+        classifier=None,
+        regressor=None,
+        feature_columns=[],
+        buy_prob_threshold=ai_player.COMPOUND_BUY_PROB_THRESHOLD,
+        kind="compound",
+        model_id="compound_lgbm",
+        buy_log_ret_threshold=ai_player.COMPOUND_BUY_LOG_RET_THRESHOLD,
+        stop_loss_pct=ai_player.COMPOUND_STOP_LOSS_PCT,
+        trail_stop_pct=ai_player.COMPOUND_TRAIL_STOP_PCT,
+    )
+    monkeypatch.delenv("TIMING_AI_MODEL", raising=False)
+    monkeypatch.setattr(ai_player, "load_compound_bundle", lambda: bundle)
+    monkeypatch.setattr(
+        ai_player,
+        "compound_detail_for_bars",
+        lambda bundle, bars, key: {"pred_log_ret_pct": pred_log_ret_pct, "prob_win": prob_win},
+    )
+    return bundle
+
+
+def test_ai_step_compound_buys_and_tracks_peak_trailing_stop(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    _patch_compound(monkeypatch, 1.25, 0.51)
+
+    # 1) 진입: cursor 241에서 매수
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "BUY"
+    assert resp.status == "long"
+    assert resp.ai_model == "compound_lgbm"
+    assert resp.ai_expected_log_ret_pct == 1.25
+    assert resp.ai_prob_win_compound == 0.51
+    assert resp.ai_prob_up_5d is None
+
+    # 2) +40% 급등(+25% 초과해도 익절 상한 없이 유지!)
+    entry_p = float(state.entry_price)
+    state.bars[242].close = round(entry_p * 1.40, 2)
+    resp2 = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp2.ai_action == "WAIT"
+    assert resp2.status == "long"
+
+    # 3) 고점(1.40x) 대비 -16% 하락 → 진입가 대비 여전히 +17.6% 이익이지만 트레일링 스탑 발동으로 매도!
+    state.bars[243].close = round(state.bars[242].close * 0.84, 2)
+    resp3 = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp3.ai_action == "SELL"
+    assert resp3.status == "revealed"
+    assert resp3.ai_model == "compound_lgbm"
+
+
+def test_ai_step_compound_passes_when_below_threshold(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    _patch_compound(monkeypatch, 0.40, 0.48)
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "PASS"
+    assert resp.status == "revealed"
+    assert resp.ai_model == "compound_lgbm"
+    assert state.result is not None and state.result.action == "PASS"

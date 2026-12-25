@@ -1602,6 +1602,8 @@ class TimingService:
         model_id: str | None = None,
         expected_ret_5d_pct: float | None = None,
         prob_up_5d: float | None = None,
+        prob_win_compound: float | None = None,
+        expected_log_ret_pct: float | None = None,
     ) -> ViewResponse:
         resp.ai_action = action
         resp.ai_model = model_id
@@ -1610,6 +1612,12 @@ class TimingService:
         resp.ai_prob_up_5d = round(prob_up_5d, 4) if prob_up_5d is not None else None
         resp.ai_expected_ret_5d_pct = (
             round(expected_ret_5d_pct, 4) if expected_ret_5d_pct is not None else None
+        )
+        resp.ai_prob_win_compound = (
+            round(prob_win_compound, 4) if prob_win_compound is not None else None
+        )
+        resp.ai_expected_log_ret_pct = (
+            round(expected_log_ret_pct, 4) if expected_log_ret_pct is not None else None
         )
         if llm_info is not None:
             resp.ai_llm_verdict = str(llm_info.get("verdict") or "") or None
@@ -1630,8 +1638,13 @@ class TimingService:
             raise RoundStateError("일시정지 중에는 AI도 매매할 수 없어요. 이어서 보기를 눌러 주세요.")
         if state.interval != "1d":
             raise RoundStateError("AI 플레이어는 일봉 라운드에서만 사용할 수 있어요.")
-        use_ratio_model = ai_player.selected_ai_model() == "ratio5"
-        bundle = ai_player.load_ratio_bundle() if use_ratio_model else ai_player.ensure_available()
+        selected_model = ai_player.selected_ai_model()
+        if selected_model == "compound":
+            bundle = ai_player.load_compound_bundle()
+        elif selected_model == "ratio5":
+            bundle = ai_player.load_ratio_bundle()
+        else:
+            bundle = ai_player.ensure_available()
 
         current_now = now if now is not None else time.monotonic()
         first_ai_step = state.ai_start_idx is None
@@ -1675,7 +1688,53 @@ class TimingService:
         visible = state.bars[: state.cursor + 1]
         cache_key = f"{round_id}:{state.cursor}:{state.entry_idx}"
         elapsed_bars = max(0, state.cursor - (state.ai_start_idx if state.ai_start_idx is not None else state.decision_idx))
-        if use_ratio_model:
+        if selected_model == "compound":
+            # compound_lgbm은 진입 시 48피처 복리·승률로 판단하고, 보유 중에는 익절 상한 없이 손절/트레일링으로 청산한다.
+            drawdown_from_peak_pct: float | None = None
+            if holding and state.entry_price and state.entry_idx is not None:
+                peak_close = max(
+                    [float(state.entry_price)]
+                    + [float(bar.close) for bar in state.bars[state.entry_idx : state.cursor + 1]]
+                )
+                if peak_close > 0:
+                    drawdown_from_peak_pct = (current_close / peak_close - 1.0) * 100.0
+            comp_detail = await asyncio.to_thread(
+                ai_player.compound_detail_for_bars, bundle, visible, f"compound:{cache_key}"
+            )
+            pred_log_ret_pct = float(comp_detail["pred_log_ret_pct"])
+            prob_win = float(comp_detail["prob_win"])
+            action = ai_player.compound_policy_action(
+                pred_log_ret_pct,
+                prob_win,
+                holding=holding,
+                pnl_pct=pnl_pct,
+                drawdown_from_peak_pct=drawdown_from_peak_pct,
+                buy_log_ret_threshold=bundle.buy_log_ret_threshold,
+                buy_prob_threshold=bundle.buy_prob_threshold,
+                stop_loss_pct=bundle.stop_loss_pct,
+                trail_stop_pct=bundle.trail_stop_pct,
+            )
+            if action in ("BUY", "SELL", "PASS"):
+                resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
+                return self._attach_ai(
+                    resp,
+                    action,
+                    None,
+                    None,
+                    model_id=bundle.model_id,
+                    prob_win_compound=prob_win,
+                    expected_log_ret_pct=pred_log_ret_pct,
+                )
+            return self._attach_ai(
+                self._response(state, catchup),
+                "WAIT",
+                None,
+                None,
+                model_id=bundle.model_id,
+                prob_win_compound=prob_win,
+                expected_log_ret_pct=pred_log_ret_pct,
+            )
+        if selected_model == "ratio5":
             # ratio5_lgbm은 5일 기대수익률(%)과 상승 확률(승률)만 쓰는 별도 정책이라 기존 LLM 감사/RL 게이트를 거치지 않는다.
             ratio_detail = await asyncio.to_thread(
                 ai_player.ratio_detail_for_bars, bundle, visible, f"ratio:{cache_key}"

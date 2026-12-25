@@ -19,6 +19,8 @@ interface DecisionBarProps {
   aiExpectedRet20dNet?: number | null;
   aiProbUp5d?: number | null;
   aiExpectedRet5dPct?: number | null;
+  aiProbWinCompound?: number | null;
+  aiExpectedLogRetPct?: number | null;
   aiLlmVerdict?: string | null;
   onToggleAi?: () => void;
 }
@@ -37,6 +39,8 @@ export const DecisionBar = memo(function DecisionBar({
   aiExpectedRet20dNet = null,
   aiProbUp5d = null,
   aiExpectedRet5dPct = null,
+  aiProbWinCompound = null,
+  aiExpectedLogRetPct = null,
   aiLlmVerdict = null,
   onToggleAi,
 }: DecisionBarProps) {
@@ -83,13 +87,21 @@ export const DecisionBar = memo(function DecisionBar({
             : aiLlmVerdict === "ABSTAIN"
               ? t("decision.aiLlmAbstain")
               : null;
+  const aiCompoundExpText =
+    aiExpectedLogRetPct !== null
+      ? `${aiExpectedLogRetPct >= 0 ? "+" : ""}${aiExpectedLogRetPct.toFixed(2)}%`
+      : null;
+  const aiCompoundProbText =
+    aiProbWinCompound !== null ? `${(aiProbWinCompound * 100).toFixed(1)}%` : null;
   const aiRet5dText =
     aiExpectedRet5dPct !== null
       ? `${aiExpectedRet5dPct >= 0 ? "+" : ""}${aiExpectedRet5dPct.toFixed(2)}%`
       : null;
   const aiProb5dText = aiProbUp5d !== null ? `${(aiProbUp5d * 100).toFixed(1)}%` : null;
   const aiStatusText = `${
-    aiRet5dText !== null
+    aiCompoundExpText !== null && aiCompoundProbText !== null
+      ? t("decision.aiHintCompound", { prob: aiCompoundProbText, exp: aiCompoundExpText })
+      : aiRet5dText !== null
       ? aiProb5dText !== null
         ? t("decision.aiHintRatio5WithProb", { prob: aiProb5dText, exp: aiRet5dText })
         : t("decision.aiHintRatio5", { exp: aiRet5dText })

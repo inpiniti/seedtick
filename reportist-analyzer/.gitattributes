@@ -3,3 +3,5 @@ data/timing_model/model/*.txt text eol=lf
 data/timing_model/model/*.json text eol=lf
 data/timing_model/model_ratio/*.txt text eol=lf
 data/timing_model/model_ratio/*.json text eol=lf
+data/timing_model/model_compound/*.txt text eol=lf
+data/timing_model/model_compound/*.json text eol=lf
