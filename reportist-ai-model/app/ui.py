@@ -292,8 +292,10 @@ function resultCards(r) {
     cells.push('<div class="result-cell"><div class="k">확률</div><div class="v">' + (o.probability * 100).toFixed(1) + '%</div><div class="sub">' + o.probability.toFixed(4) + '</div></div>');
   }
   if (o.expected_value != null) {
-    var pct = Math.abs(o.expected_value) <= 1.5;
-    cells.push('<div class="result-cell"><div class="k">기대값</div><div class="v">' + (pct ? (o.expected_value * 100).toFixed(2) + '%' : o.expected_value.toFixed(4)) + '</div><div class="sub">' + o.expected_value + '</div></div>');
+    var shownEv = r.target_unit === 'percent'
+      ? (o.expected_value >= 0 ? '+' : '') + o.expected_value.toFixed(2) + '%'
+      : (Math.abs(o.expected_value) <= 1.5 ? (o.expected_value * 100).toFixed(2) + '%' : o.expected_value.toFixed(4));
+    cells.push('<div class="result-cell"><div class="k">기대값</div><div class="v">' + shownEv + '</div><div class="sub">' + o.expected_value + '</div></div>');
   }
   if (o.label != null) {
     cells.push('<div class="result-cell"><div class="k">신호</div><div class="v" style="font-size:17px">' + (o.label === 'positive' ? '긍정 신호예요' : '부정 신호예요') + '</div><div class="sub">기준값 ' + r.threshold + '</div></div>');

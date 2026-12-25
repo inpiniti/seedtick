@@ -18,6 +18,7 @@ from ratio_features import (  # noqa: E402
 )
 from train_ratio_model import (  # noqa: E402
     align_spy_return_pct,
+    evaluate_classifier_predictions,
     evaluate_predictions,
     split_time_with_embargo,
 )
@@ -181,4 +182,22 @@ def test_evaluate_predictions_reports_baseline_costs_and_spy():
     assert abs(metrics["test_top10_net_03_mean_pct"] - (metrics["test_top10_mean_pct"] - 0.3)) < 1e-9
     assert "test_top10_vs_spy_mean_pct" in metrics
     assert "2024" in metrics["yearly"]
+
+
+def test_evaluate_classifier_predictions_reports_auc_and_combo():
+    dates = pd.date_range("2024-01-02", periods=100, freq="B")
+    tdates = dates + pd.Timedelta(days=7)
+    actual = np.linspace(-3.0, 3.0, len(dates))
+    prob = np.linspace(0.30, 0.70, len(dates))
+    reg_pred = np.linspace(-0.20, 0.40, len(dates))
+
+    m = evaluate_classifier_predictions(
+        prob, actual, dates.to_numpy(), tdates.to_numpy(), reg_pred=reg_pred
+    )
+    assert m["test_clf_auc"] > 0.99
+    assert m["test_clf_brier"] < m["test_clf_brier_baseline"]
+    assert m["clf_ge_60"]["count"] > 0
+    assert m["clf_ge_60"]["win_rate"] == 1.0
+    assert m["combo_exp020_prob60"]["count"] > 0
+    assert m["combo_exp020_prob60"]["count"] <= m["reg_only_ge_020"]["count"]
 

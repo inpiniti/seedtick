@@ -17,6 +17,7 @@ interface DecisionBarProps {
   aiEnabled?: boolean;
   aiProbProfit20d?: number | null;
   aiExpectedRet20dNet?: number | null;
+  aiProbUp5d?: number | null;
   aiExpectedRet5dPct?: number | null;
   aiLlmVerdict?: string | null;
   onToggleAi?: () => void;
@@ -34,6 +35,7 @@ export const DecisionBar = memo(function DecisionBar({
   aiEnabled = false,
   aiProbProfit20d = null,
   aiExpectedRet20dNet = null,
+  aiProbUp5d = null,
   aiExpectedRet5dPct = null,
   aiLlmVerdict = null,
   onToggleAi,
@@ -85,9 +87,12 @@ export const DecisionBar = memo(function DecisionBar({
     aiExpectedRet5dPct !== null
       ? `${aiExpectedRet5dPct >= 0 ? "+" : ""}${aiExpectedRet5dPct.toFixed(2)}%`
       : null;
+  const aiProb5dText = aiProbUp5d !== null ? `${(aiProbUp5d * 100).toFixed(1)}%` : null;
   const aiStatusText = `${
     aiRet5dText !== null
-      ? t("decision.aiHintRatio5", { exp: aiRet5dText })
+      ? aiProb5dText !== null
+        ? t("decision.aiHintRatio5WithProb", { prob: aiProb5dText, exp: aiRet5dText })
+        : t("decision.aiHintRatio5", { exp: aiRet5dText })
       : aiProbProfit20d !== null && aiExpectedRet20dNet !== null
         ? t("decision.aiHint", {
             prob: `${Math.round(aiProbProfit20d * 100)}%`,

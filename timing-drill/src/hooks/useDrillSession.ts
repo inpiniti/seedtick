@@ -142,6 +142,7 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.ai_model === next.ai_model &&
     previous.ai_prob_profit_20d === next.ai_prob_profit_20d &&
     previous.ai_expected_ret_20d_net === next.ai_expected_ret_20d_net &&
+    previous.ai_prob_up_5d === next.ai_prob_up_5d &&
     previous.ai_expected_ret_5d_pct === next.ai_expected_ret_5d_pct &&
     previous.ai_llm_verdict === next.ai_llm_verdict
   );

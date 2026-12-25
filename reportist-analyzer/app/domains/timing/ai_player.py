@@ -34,10 +34,13 @@ STOP_LOSS_PCT = -8.0
 TAKE_PROFIT_PCT = 25.0
 MAX_HOLD_BARS = 60
 
-# ratio5_lgbm 정책: 5일 기대수익률(%)만으로 즉시 판단한다.
-# 기대수익률 >= 0.20%면 매수, < 0.20%면 즉시 패스, 보유 중 <= 0.10%면 즉시 매도.
+# ratio5_lgbm 정책: 5일 기대수익률(%)과 5일 상승 확률(승률)로 즉시 판단한다.
+# 매수: 기대수익률 >= +0.20% AND 상승 확률 >= 60%, 그 외 즉시 패스.
+# 매도: 보유 중 기대수익률 <= +0.10% OR 상승 확률 <= 55%, 그 외 유지.
 RATIO_BUY_THRESHOLD = 0.20
 RATIO_SELL_THRESHOLD = 0.10
+RATIO_BUY_PROB_THRESHOLD = 0.60
+RATIO_SELL_PROB_THRESHOLD = 0.55
 
 
 @dataclass
@@ -106,7 +109,7 @@ def reset_cache_for_tests() -> None:
 
 
 def load_ratio_bundle() -> AiModelBundle:
-    """ratio5_lgbm(비율 캔들 20피처 5일 수익률 회귀) 번들을 로드한다."""
+    """ratio5_lgbm(비율 캔들 20피처 5일 상승 확률·수익률) 번들을 로드한다."""
     global _ratio_bundle
     if _ratio_bundle is not None:
         return _ratio_bundle
@@ -114,16 +117,18 @@ def load_ratio_bundle() -> AiModelBundle:
         import lightgbm as lgb
 
         directory = ratio_model_dir()
+        clf_path = directory / "clf_model.txt"
         reg_path = directory / "reg_model.txt"
         meta_path = directory / "model_meta.json"
-        if not (reg_path.exists() and meta_path.exists()):
+        if not (clf_path.exists() and reg_path.exists() and meta_path.exists()):
             raise AiModelUnavailableError()
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         _ratio_bundle = AiModelBundle(
             classifier=None,
             regressor=None,
             feature_columns=list(meta["feature_columns"]),
-            buy_prob_threshold=RATIO_BUY_THRESHOLD,
+            buy_prob_threshold=RATIO_BUY_PROB_THRESHOLD,
+            booster_clf=lgb.Booster(model_file=str(clf_path)),
             booster_reg=lgb.Booster(model_file=str(reg_path)),
             kind="ratio5",
             model_id=RATIO_MODEL_ID,
@@ -402,20 +407,27 @@ def policy_action(
 
 def ratio_policy_action(
     pred_5d_pct: float,
+    prob_up_5d: float | None = None,
     *,
     holding: bool,
     buy_threshold: float = RATIO_BUY_THRESHOLD,
     sell_threshold: float = RATIO_SELL_THRESHOLD,
+    buy_prob_threshold: float = RATIO_BUY_PROB_THRESHOLD,
+    sell_prob_threshold: float = RATIO_SELL_PROB_THRESHOLD,
 ) -> str:
-    """ratio5_lgbm의 5일 기대수익률(%)만으로 BUY/SELL/PASS/WAIT를 정한다.
+    """ratio5_lgbm의 5일 기대수익률(%)과 상승 확률(승률)로 BUY/SELL/PASS/WAIT를 정한다.
 
-    보유 중이면 기대수익률이 sell_threshold 이하일 때 즉시 매도하고,
-    미보유면 buy_threshold 이상일 때 매수하며 그 미만은 즉시 패스한다.
-    이익 보호 매도·손절/익절/만료 강제 매도는 적용하지 않는다.
+    - 보유 중: 기대수익률 <= sell_threshold 이거나 상승 확률 <= sell_prob_threshold 이면 즉시 매도, 아니면 유지.
+    - 미보유: 기대수익률 >= buy_threshold 이고 상승 확률 >= buy_prob_threshold 이면 매수, 아니면 즉시 패스.
+    - 이익 보호 매도·손절/익절/만료 강제 매도는 적용하지 않는다.
     """
     if holding:
-        return "SELL" if pred_5d_pct <= sell_threshold else "WAIT"
-    return "BUY" if pred_5d_pct >= buy_threshold else "PASS"
+        weak_exp = pred_5d_pct <= sell_threshold
+        weak_prob = prob_up_5d is not None and prob_up_5d <= sell_prob_threshold
+        return "SELL" if (weak_exp or weak_prob) else "WAIT"
+    strong_exp = pred_5d_pct >= buy_threshold
+    strong_prob = prob_up_5d is None or prob_up_5d >= buy_prob_threshold
+    return "BUY" if (strong_exp and strong_prob) else "PASS"
 
 
 _benchmark_cache: object | None = None
@@ -572,7 +584,7 @@ def scores_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) ->
 
 
 def ratio_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> dict:
-    """ratio5_lgbm으로 마지막 봉 기준 5일 기대수익률(%)을 계산한다.
+    """ratio5_lgbm으로 마지막 봉 기준 5일 기대수익률(%)과 상승 확률(0~1)을 계산한다.
 
     가격은 보이는 봉의 종가만 쓴다(미래 봉 없음).
     """
@@ -582,15 +594,18 @@ def ratio_detail_for_bars(bundle: AiModelBundle, bars: list, cache_key: str) -> 
     closes = [float(bar.close) for bar in bars]
     if len(closes) < 120:
         raise AiModelUnavailableError()
-    booster = bundle.booster_reg if bundle.booster_reg is not None else bundle.regressor
-    if booster is None:
+    reg_booster = bundle.booster_reg if bundle.booster_reg is not None else bundle.regressor
+    clf_booster = bundle.booster_clf if bundle.booster_clf is not None else bundle.classifier
+    if reg_booster is None or clf_booster is None:
         raise AiModelUnavailableError()
     latest_features = _import_latest_ratio_features()
-    row = latest_features(closes)
-    latest = float(booster.predict(row.reshape(1, -1))[0])  # type: ignore[attr-defined]
-    if not math.isfinite(latest):
+    x = latest_features(closes).reshape(1, -1)
+    latest_reg = float(reg_booster.predict(x)[0])  # type: ignore[attr-defined]
+    latest_clf = float(clf_booster.predict(x)[0])  # type: ignore[attr-defined]
+    if not (math.isfinite(latest_reg) and math.isfinite(latest_clf)):
         raise AiModelUnavailableError()
-    detail = {"pred_5d_pct": latest}
+    prob_up = max(0.0, min(1.0, latest_clf))
+    detail = {"pred_5d_pct": latest_reg, "prob_up_5d": prob_up}
     if len(_ratio_detail_cache) > 64:
         _ratio_detail_cache.clear()
     _ratio_detail_cache[cache_key] = (len(bars), dict(detail))

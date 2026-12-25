@@ -1601,11 +1601,13 @@ class TimingService:
         *,
         model_id: str | None = None,
         expected_ret_5d_pct: float | None = None,
+        prob_up_5d: float | None = None,
     ) -> ViewResponse:
         resp.ai_action = action
         resp.ai_model = model_id
         resp.ai_prob_profit_20d = round(prob, 4) if prob is not None else None
         resp.ai_expected_ret_20d_net = round(exp_ret, 4) if exp_ret is not None else None
+        resp.ai_prob_up_5d = round(prob_up_5d, 4) if prob_up_5d is not None else None
         resp.ai_expected_ret_5d_pct = (
             round(expected_ret_5d_pct, 4) if expected_ret_5d_pct is not None else None
         )
@@ -1674,12 +1676,13 @@ class TimingService:
         cache_key = f"{round_id}:{state.cursor}:{state.entry_idx}"
         elapsed_bars = max(0, state.cursor - (state.ai_start_idx if state.ai_start_idx is not None else state.decision_idx))
         if use_ratio_model:
-            # ratio5_lgbm은 5일 기대수익률(%)만 쓰는 별도 정책이라 기존 LLM 감사/RL 게이트를 거치지 않는다.
+            # ratio5_lgbm은 5일 기대수익률(%)과 상승 확률(승률)만 쓰는 별도 정책이라 기존 LLM 감사/RL 게이트를 거치지 않는다.
             ratio_detail = await asyncio.to_thread(
                 ai_player.ratio_detail_for_bars, bundle, visible, f"ratio:{cache_key}"
             )
             pred_5d_pct = float(ratio_detail["pred_5d_pct"])
-            action = ai_player.ratio_policy_action(pred_5d_pct, holding=holding)
+            prob_up_5d = float(ratio_detail["prob_up_5d"])
+            action = ai_player.ratio_policy_action(pred_5d_pct, prob_up_5d, holding=holding)
             if action in ("BUY", "SELL", "PASS"):
                 resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
                 return self._attach_ai(
@@ -1689,6 +1692,7 @@ class TimingService:
                     None,
                     model_id=bundle.model_id,
                     expected_ret_5d_pct=pred_5d_pct,
+                    prob_up_5d=prob_up_5d,
                 )
             return self._attach_ai(
                 self._response(state, catchup),
@@ -1697,6 +1701,7 @@ class TimingService:
                 None,
                 model_id=bundle.model_id,
                 expected_ret_5d_pct=pred_5d_pct,
+                prob_up_5d=prob_up_5d,
             )
         detail = await asyncio.to_thread(ai_player.scores_detail_for_bars, bundle, visible, cache_key)
         prob, exp_ret = float(detail["prob"]), float(detail["exp_ret"])

@@ -167,6 +167,103 @@
       "w120_min",
       "w120_max_time",
       "w120_min_time"
-    ]
+    ],
+    "test_clf_auc": 0.5548964046274957,
+    "test_clf_brier": 0.2452007095847396,
+    "test_clf_brier_baseline": 0.24885913213768,
+    "test_clf_logloss": 0.6827186241498304,
+    "test_base_up_rate": 0.4662232644810067,
+    "clf_prob_quantiles": {
+      "q10": 0.40873259834646,
+      "q25": 0.4452357538333178,
+      "q50": 0.4764359627522549,
+      "q75": 0.5015548894795822,
+      "q90": 0.5222743444168395,
+      "q95": 0.5356429109553229,
+      "q99": 0.5739466935708352,
+      "max": 0.8556153107041558
+    },
+    "clf_ge_55": {
+      "count": 115265,
+      "share": 0.02479643218784064,
+      "win_rate": 0.5717607252852124,
+      "mean_pct": 1.5436986446498904,
+      "median_pct": 0.2915210723876953,
+      "vs_spy_mean_pct": 1.1351282639792453
+    },
+    "clf_ge_60": {
+      "count": 21448,
+      "share": 0.004614010129395793,
+      "win_rate": 0.6456079820962327,
+      "mean_pct": 2.7784472454715936,
+      "median_pct": 0.2892949730157852,
+      "vs_spy_mean_pct": 2.285438332009558
+    },
+    "reg_only_ge_020": {
+      "count": 737121,
+      "share": 0.15857346888242987,
+      "win_rate": 0.5130623059172104,
+      "mean_pct": 0.9116520780973091,
+      "median_pct": 0.2051307111978531,
+      "vs_spy_mean_pct": 0.5500698836551158
+    },
+    "combo_exp020_prob55": {
+      "count": 97113,
+      "share": 0.020891475461395633,
+      "win_rate": 0.5615108172953157,
+      "mean_pct": 1.8156522277639453,
+      "median_pct": 0.7764631509780884,
+      "vs_spy_mean_pct": 1.366365076234727
+    },
+    "combo_exp020_prob60": {
+      "count": 16811,
+      "share": 0.0036164735306449397,
+      "win_rate": 0.6138242817203022,
+      "mean_pct": 3.517506921016096,
+      "median_pct": 2.6086959838867188,
+      "vs_spy_mean_pct": 2.9493786469919403
+    },
+    "clf_recipe": "bin_std",
+    "clf_best_iteration": 540,
+    "clf_validation": {
+      "bin_std": {
+        "best_iteration": 540,
+        "val_logloss": 0.6787076352624246,
+        "val_brier": 0.24360310414630176,
+        "val_auc": 0.561408960051463
+      },
+      "bin_deep": {
+        "best_iteration": 258,
+        "val_logloss": 0.6787627361156484,
+        "val_brier": 0.24362390287810637,
+        "val_auc": 0.5613528065021571
+      },
+      "bin_reg": {
+        "best_iteration": 359,
+        "val_logloss": 0.6787674958019928,
+        "val_brier": 0.24362396263924466,
+        "val_auc": 0.5614222913723493
+      }
+    }
+  },
+  "classifier_config": {
+    "label": "fut_ret_5d_pct > 0",
+    "recipe": "bin_std",
+    "params": {
+      "objective": "binary",
+      "metric": "binary_logloss",
+      "learning_rate": 0.03,
+      "num_leaves": 63,
+      "max_depth": 8,
+      "min_child_samples": 500,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.9,
+      "reg_lambda": 10.0,
+      "seed": 42,
+      "n_jobs": -1,
+      "verbose": -1
+    },
+    "best_iteration": 540
   }
 }

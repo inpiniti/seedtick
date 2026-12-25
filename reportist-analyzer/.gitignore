@@ -46,9 +46,10 @@ data/timing_model/model/*
 !data/timing_model/model/calibration.json
 !data/timing_model/model/rl_policy.npz
 !data/timing_model/model/rl_meta.json
-# ratio5_lgbm (비율 캔들 20피처 5일 수익률) 배포용 네이티브 부스터
+# ratio5_lgbm (비율 캔들 20피처 5일 상승 확률·수익률) 배포용 네이티브 부스터
 !data/timing_model/model_ratio/
 data/timing_model/model_ratio/*
+!data/timing_model/model_ratio/clf_model.txt
 !data/timing_model/model_ratio/reg_model.txt
 !data/timing_model/model_ratio/model_meta.json
 !data/timing_model/model_us_cs/

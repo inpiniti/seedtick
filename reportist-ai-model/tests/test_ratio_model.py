@@ -25,10 +25,15 @@ def test_ratio_model_predicts():
     detail = client.get("/api/models/ratio5_lgbm").json()
     assert detail["status"] == "ready"
     assert len(detail["feature_columns"]) == 20
+    assert detail["predictor"] == "classifier_regressor"
 
     sample = detail["sample_input"]
     assert set(sample) == set(detail["feature_columns"])
     res = client.post("/api/models/ratio5_lgbm/predict", json=sample)
     assert res.status_code == 200
-    outputs = res.json()["outputs"]
-    assert math.isfinite(outputs["prediction"])
+    body = res.json()
+    outputs = body["outputs"]
+    assert 0.0 <= outputs["probability"] <= 1.0
+    assert math.isfinite(outputs["expected_value"])
+    assert outputs["label"] in ("positive", "negative")
+    assert body["target_unit"] == "percent"

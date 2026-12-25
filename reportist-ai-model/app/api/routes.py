@@ -108,6 +108,7 @@ def make_router(store: ModelStore, predictor: Predictor, secret: str | None) -> 
             "inputs": {name: inputs[name] for name in entry.meta.feature_columns},
             "outputs": outputs,
             "threshold": entry.meta.threshold,
+            "target_unit": entry.meta.metrics.get("target_unit"),
         }
 
     return router

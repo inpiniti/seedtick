@@ -1,13 +1,13 @@
 {
   "id": "ratio5_lgbm",
-  "name": "비율 캔들 LightGBM (5일 뒤 수익률)",
-  "description": "5/20/60/120일 수정주가 차트를 구간 최대가 기준 가격 비율(12개)과 최고·최저가 발생 시점 비율(8개), 총 20개 피처로 정규화해 5거래일 뒤 수익률(%)을 예측해요. 종목·국가·시기·거시 정보는 피처에 넣지 않았어요. 학습 데이터는 현존 상장 종목 기준(상장폐지 미포함, 생존 편향 존재)이며 예측값은 수수료·세금·슬리피지 차감 전 수익률이에요.",
-  "purpose": "차트 가격·시간 비율만으로 단기(5거래일) 수익률 예측력을 검증하기 위한 실험 모델이에요. 예측만 하고 주문은 실행하지 않아요.",
-  "version": "1.0.0",
-  "created_at": "2026-12-24",
-  "updated_at": "2026-12-24",
+  "name": "비율 캔들 LightGBM (5일 상승 확률·수익률)",
+  "description": "5/20/60/120일 수정주가 차트를 구간 최대가 기준 가격 비율(12개)과 최고·최저가 발생 시점 비율(8개), 총 20개 피처로 정규화해 5거래일 뒤 상승 확률과 수익률(%)을 예측해요. 종목·국가·시기·거시 정보는 피처에 넣지 않았어요. 학습 데이터는 현존 상장 종목 기준(상장폐지 미포함, 생존 편향 존재)이며 예측값은 수수료·세금·슬리피지 차감 전 수익률이에요.",
+  "purpose": "차트 가격·시간 비율만으로 단기(5거래일) 상승 확률과 기대수익률을 예측하기 위한 모델이에요. 예측만 하고 주문은 실행하지 않아요.",
+  "version": "1.1.0",
+  "created_at": "2026-12-25",
+  "updated_at": "2026-12-25",
   "kind": "lgbm_native",
-  "predictor": "regressor",
+  "predictor": "classifier_regressor",
   "feature_columns": [
     "w5_start",
     "w5_cur",
@@ -30,7 +30,7 @@
     "w120_max_time",
     "w120_min_time"
   ],
-  "threshold": null,
+  "threshold": 0.6,
   "calibration": null,
   "metrics": {
     "train_rows": 7902094,
@@ -144,17 +144,95 @@
       "w120_min",
       "w120_max_time",
       "w120_min_time"
-    ]
+    ],
+    "test_clf_auc": 0.5548964046274957,
+    "test_clf_brier": 0.2452007095847396,
+    "test_clf_brier_baseline": 0.24885913213768,
+    "test_clf_logloss": 0.6827186241498304,
+    "test_base_up_rate": 0.4662232644810067,
+    "clf_prob_quantiles": {
+      "q10": 0.40873259834646,
+      "q25": 0.4452357538333178,
+      "q50": 0.4764359627522549,
+      "q75": 0.5015548894795822,
+      "q90": 0.5222743444168395,
+      "q95": 0.5356429109553229,
+      "q99": 0.5739466935708352,
+      "max": 0.8556153107041558
+    },
+    "clf_ge_55": {
+      "count": 115265,
+      "share": 0.02479643218784064,
+      "win_rate": 0.5717607252852124,
+      "mean_pct": 1.5436986446498904,
+      "median_pct": 0.2915210723876953,
+      "vs_spy_mean_pct": 1.1351282639792453
+    },
+    "clf_ge_60": {
+      "count": 21448,
+      "share": 0.004614010129395793,
+      "win_rate": 0.6456079820962327,
+      "mean_pct": 2.7784472454715936,
+      "median_pct": 0.2892949730157852,
+      "vs_spy_mean_pct": 2.285438332009558
+    },
+    "reg_only_ge_020": {
+      "count": 737121,
+      "share": 0.15857346888242987,
+      "win_rate": 0.5130623059172104,
+      "mean_pct": 0.9116520780973091,
+      "median_pct": 0.2051307111978531,
+      "vs_spy_mean_pct": 0.5500698836551158
+    },
+    "combo_exp020_prob55": {
+      "count": 97113,
+      "share": 0.020891475461395633,
+      "win_rate": 0.5615108172953157,
+      "mean_pct": 1.8156522277639453,
+      "median_pct": 0.7764631509780884,
+      "vs_spy_mean_pct": 1.366365076234727
+    },
+    "combo_exp020_prob60": {
+      "count": 16811,
+      "share": 0.0036164735306449397,
+      "win_rate": 0.6138242817203022,
+      "mean_pct": 3.517506921016096,
+      "median_pct": 2.6086959838867188,
+      "vs_spy_mean_pct": 2.9493786469919403
+    },
+    "clf_recipe": "bin_std",
+    "clf_best_iteration": 540,
+    "clf_validation": {
+      "bin_std": {
+        "best_iteration": 540,
+        "val_logloss": 0.6787076352624246,
+        "val_brier": 0.24360310414630176,
+        "val_auc": 0.561408960051463
+      },
+      "bin_deep": {
+        "best_iteration": 258,
+        "val_logloss": 0.6787627361156484,
+        "val_brier": 0.24362390287810637,
+        "val_auc": 0.5613528065021571
+      },
+      "bin_reg": {
+        "best_iteration": 359,
+        "val_logloss": 0.6787674958019928,
+        "val_brier": 0.24362396263924466,
+        "val_auc": 0.5614222913723493
+      }
+    }
   },
   "tags": [
     "ratio",
     "lightgbm",
+    "classifier",
     "regressor",
     "f20"
   ],
-  "classifier_file": null,
+  "classifier_file": "clf_model.txt",
   "regressor_file": "reg_model.txt",
-  "output_description": "prediction은 5거래일 뒤 예상 수익률(% 단위, 거래비용 차감 전)이에요. 예: 1.5이면 +1.5%예요.",
+  "output_description": "probability는 5거래일 뒤 상승 확률(y > 0%)이에요. expected_value는 5거래일 뒤 예상 수익률(% 단위, 거래비용 차감 전)이에요. 기준값(0.60)을 넘으면 label이 positive예요.",
   "sample_input": {
     "w5_start": 80.0,
     "w5_cur": 90.0,

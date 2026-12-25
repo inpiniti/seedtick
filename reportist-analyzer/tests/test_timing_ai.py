@@ -407,18 +407,19 @@ def test_selected_ai_model_defaults_to_ratio5_and_can_force_legacy(monkeypatch):
 
 
 def test_ratio_policy_action_thresholds_and_holds():
-    # 미보유: 5일 기대수익률 +0.20% 이상만 매수, 미만은 대기 없이 즉시 패스
-    assert ai_player.ratio_policy_action(0.20, holding=False) == "BUY"
-    assert ai_player.ratio_policy_action(0.19, holding=False) == "PASS"
-    assert ai_player.ratio_policy_action(0.15, holding=False) == "PASS"
-    assert ai_player.ratio_policy_action(0.10, holding=False) == "PASS"
-    assert ai_player.ratio_policy_action(-0.30, holding=False) == "PASS"
-    # 보유: 기대수익률 +0.10% 이하이면 즉시 매도, 아니면 유지
-    assert ai_player.ratio_policy_action(0.10, holding=True) == "SELL"
-    assert ai_player.ratio_policy_action(-0.30, holding=True) == "SELL"
-    assert ai_player.ratio_policy_action(0.11, holding=True) == "WAIT"
-    # 이익 보호 매도·손절/익절/만료 강제 매도가 없어 기대수익률만 본다
-    assert ai_player.ratio_policy_action(0.50, holding=True) == "WAIT"
+    # 미보유: 5일 기대수익률 +0.20% 이상 AND 상승 확률 60% 이상만 매수, 그 외 즉시 패스
+    assert ai_player.ratio_policy_action(0.20, 0.60, holding=False) == "BUY"
+    assert ai_player.ratio_policy_action(0.50, 0.72, holding=False) == "BUY"
+    assert ai_player.ratio_policy_action(0.19, 0.72, holding=False) == "PASS"
+    assert ai_player.ratio_policy_action(0.50, 0.59, holding=False) == "PASS"
+    assert ai_player.ratio_policy_action(0.10, 0.50, holding=False) == "PASS"
+    assert ai_player.ratio_policy_action(-0.30, 0.40, holding=False) == "PASS"
+    # 보유: 기대수익률 +0.10% 이하 OR 상승 확률 55% 이하이면 즉시 매도, 둘 다 초과해야 유지
+    assert ai_player.ratio_policy_action(0.10, 0.70, holding=True) == "SELL"
+    assert ai_player.ratio_policy_action(0.40, 0.55, holding=True) == "SELL"
+    assert ai_player.ratio_policy_action(-0.30, 0.40, holding=True) == "SELL"
+    assert ai_player.ratio_policy_action(0.11, 0.56, holding=True) == "WAIT"
+    assert ai_player.ratio_policy_action(0.50, 0.65, holding=True) == "WAIT"
 
 
 def test_ratio_detail_for_bars_returns_latest_prediction(monkeypatch):
@@ -427,43 +428,50 @@ def test_ratio_detail_for_bars_returns_latest_prediction(monkeypatch):
     def fake_latest(values):
         return np.array([-1.0 if float(values[-1]) < 50.0 else 1.0])
 
-    class FakeBooster:
+    class FakeRegBooster:
         def predict(self, x):
             return x[:, 0]
+
+    class FakeClfBooster:
+        def predict(self, x):
+            return np.where(x[:, 0] < 0, 0.42, 0.64)
 
     monkeypatch.setattr(ai_player, "_import_latest_ratio_features", lambda: fake_latest)
     bundle = ai_player.AiModelBundle(
         classifier=None,
         regressor=None,
         feature_columns=[],
-        buy_prob_threshold=ai_player.RATIO_BUY_THRESHOLD,
-        booster_reg=FakeBooster(),
+        buy_prob_threshold=ai_player.RATIO_BUY_PROB_THRESHOLD,
+        booster_clf=FakeClfBooster(),
+        booster_reg=FakeRegBooster(),
         kind="ratio5",
         model_id="ratio5_lgbm",
     )
     bars = _bars(130)
     bars[129].close = 40.0
     detail = ai_player.ratio_detail_for_bars(bundle, bars, "ratio-detail-latest-weak")
-    assert detail == {"pred_5d_pct": -1.0}
+    assert detail == {"pred_5d_pct": -1.0, "prob_up_5d": 0.42}
     bars[129].close = 100.0
     detail2 = ai_player.ratio_detail_for_bars(bundle, bars, "ratio-detail-latest-strong")
-    assert detail2 == {"pred_5d_pct": 1.0}
+    assert detail2 == {"pred_5d_pct": 1.0, "prob_up_5d": 0.64}
     # 120봉 미만은 판단할 수 없어 503으로 실패해요
     with pytest.raises(AiModelUnavailableError):
         ai_player.ratio_detail_for_bars(bundle, bars[:119], "ratio-detail-short")
 
 
 def test_ratio_detail_for_bars_uses_bundled_model():
-    """배포에 포함된 ratio5_lgbm 네이티브 부스터가 실제로 로드되고 유한값을 내는지 확인."""
+    """배포에 포함된 ratio5_lgbm 네이티브 부스터(회귀+분류)가 로드되고 유한값을 내는지 확인."""
     ai_player.reset_cache_for_tests()
     try:
         bundle = ai_player.load_ratio_bundle()
         assert bundle.model_id == "ratio5_lgbm"
         assert len(bundle.feature_columns) == 20
+        assert bundle.booster_clf is not None and bundle.booster_reg is not None
         bars = _bars(150)
         detail = ai_player.ratio_detail_for_bars(bundle, bars, "ratio-real-model-smoke")
         assert -50.0 <= detail["pred_5d_pct"] <= 100.0
-        assert set(detail) == {"pred_5d_pct"}
+        assert 0.0 <= detail["prob_up_5d"] <= 1.0
+        assert set(detail) == {"pred_5d_pct", "prob_up_5d"}
     finally:
         ai_player.reset_cache_for_tests()
 
@@ -478,12 +486,12 @@ def test_load_ratio_bundle_unavailable_without_files(monkeypatch):
         ai_player.reset_cache_for_tests()
 
 
-def _patch_ratio(monkeypatch, pred_5d_pct: float):
+def _patch_ratio(monkeypatch, pred_5d_pct: float, prob_up_5d: float = 0.65):
     bundle = ai_player.AiModelBundle(
         classifier=None,
         regressor=None,
         feature_columns=[],
-        buy_prob_threshold=ai_player.RATIO_BUY_THRESHOLD,
+        buy_prob_threshold=ai_player.RATIO_BUY_PROB_THRESHOLD,
         kind="ratio5",
         model_id="ratio5_lgbm",
     )
@@ -492,7 +500,7 @@ def _patch_ratio(monkeypatch, pred_5d_pct: float):
     monkeypatch.setattr(
         ai_player,
         "ratio_detail_for_bars",
-        lambda bundle, bars, key: {"pred_5d_pct": pred_5d_pct},
+        lambda bundle, bars, key: {"pred_5d_pct": pred_5d_pct, "prob_up_5d": prob_up_5d},
     )
     return bundle
 
@@ -500,7 +508,7 @@ def _patch_ratio(monkeypatch, pred_5d_pct: float):
 def test_ai_step_ratio5_buys_and_exposes_model_forecast(monkeypatch):
     service = TimingService()
     _state(service)
-    _patch_ratio(monkeypatch, 0.42)
+    _patch_ratio(monkeypatch, 0.42, 0.64)
     monkeypatch.setattr(
         ai_player,
         "ensure_available",
@@ -519,6 +527,7 @@ def test_ai_step_ratio5_buys_and_exposes_model_forecast(monkeypatch):
     assert resp.status == "long"
     assert resp.ai_model == "ratio5_lgbm"
     assert resp.ai_expected_ret_5d_pct == 0.42
+    assert resp.ai_prob_up_5d == 0.64
     assert resp.ai_prob_profit_20d is None
     assert resp.ai_expected_ret_20d_net is None
 
@@ -526,13 +535,26 @@ def test_ai_step_ratio5_buys_and_exposes_model_forecast(monkeypatch):
 def test_ai_step_ratio5_passes_below_buy_threshold(monkeypatch):
     service = TimingService()
     state = _state(service)
-    _patch_ratio(monkeypatch, 0.19)
+    _patch_ratio(monkeypatch, 0.19, 0.70)
     resp = asyncio.run(service.ai_step("ai-test-round"))
     assert resp.ai_action == "PASS"
     assert resp.status == "revealed"
     assert resp.ai_model == "ratio5_lgbm"
     assert resp.ai_expected_ret_5d_pct == 0.19
+    assert resp.ai_prob_up_5d == 0.70
     assert state.ai_start_idx == 240
+    assert state.result is not None and state.result.action == "PASS"
+
+
+def test_ai_step_ratio5_passes_below_buy_prob_threshold(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    _patch_ratio(monkeypatch, 0.45, 0.59)
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "PASS"
+    assert resp.status == "revealed"
+    assert resp.ai_expected_ret_5d_pct == 0.45
+    assert resp.ai_prob_up_5d == 0.59
     assert state.result is not None and state.result.action == "PASS"
 
 
@@ -542,9 +564,24 @@ def test_ai_step_ratio5_sells_at_sell_threshold(monkeypatch):
     state.status = "long"
     state.entry_idx = 240
     state.entry_price = state.bars[241].close
-    _patch_ratio(monkeypatch, 0.10)
+    _patch_ratio(monkeypatch, 0.10, 0.65)
     resp = asyncio.run(service.ai_step("ai-test-round"))
     assert resp.ai_action == "SELL"
     assert resp.status == "revealed"
     assert resp.ai_model == "ratio5_lgbm"
     assert resp.ai_expected_ret_5d_pct == 0.10
+    assert resp.ai_prob_up_5d == 0.65
+
+
+def test_ai_step_ratio5_sells_at_sell_prob_threshold(monkeypatch):
+    service = TimingService()
+    state = _state(service)
+    state.status = "long"
+    state.entry_idx = 240
+    state.entry_price = state.bars[241].close
+    _patch_ratio(monkeypatch, 0.45, 0.55)
+    resp = asyncio.run(service.ai_step("ai-test-round"))
+    assert resp.ai_action == "SELL"
+    assert resp.status == "revealed"
+    assert resp.ai_expected_ret_5d_pct == 0.45
+    assert resp.ai_prob_up_5d == 0.55

@@ -236,7 +236,10 @@ def result_html(response: dict) -> str:
         )
     if outputs.get("expected_value") is not None:
         ev = float(outputs["expected_value"])
-        shown = f"{ev * 100:.2f}%" if abs(ev) <= 1.5 else f"{ev:.4f}"
+        if response.get("target_unit") == "percent":
+            shown = f"{ev:+.2f}%"
+        else:
+            shown = f"{ev * 100:.2f}%" if abs(ev) <= 1.5 else f"{ev:.4f}"
         cells.append(
             '<div class="aim-result-cell"><div class="k">기대값</div>'
             f'<div class="v">{shown}</div><div class="sub">{ev}</div></div>'
@@ -329,6 +332,7 @@ def build_gradio_app(store: ModelStore, predictor: Predictor) -> gr.Blocks:
                 "inputs": {name: inputs[name] for name in entry.meta.feature_columns},
                 "outputs": outputs,
                 "threshold": entry.meta.threshold,
+                "target_unit": entry.meta.metrics.get("target_unit"),
             }
         )
 

@@ -141,7 +141,8 @@ export interface ViewResponse {
   ai_model?: string | null;
   ai_prob_profit_20d?: number | null;
   ai_expected_ret_20d_net?: number | null;
-  /** ratio5_lgbm의 5일 기대수익률(%). 다른 모델이 판단했거나 구 서버면 없을 수 있다. */
+  /** ratio5_lgbm의 5일 상승 확률(0~1)과 기대수익률(%). 다른 모델이 판단했거나 구 서버면 없을 수 있다. */
+  ai_prob_up_5d?: number | null;
   ai_expected_ret_5d_pct?: number | null;
   /** LLM 감사 게이트(TIMING_LLM_GATE)가 낸 IR 판정. 게이트 OFF면 없을 수 있다. */
   ai_llm_verdict?: string | null;

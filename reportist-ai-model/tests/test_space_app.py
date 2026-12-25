@@ -79,3 +79,22 @@ def test_space_app_serves_api_and_gradio(tmp_path, monkeypatch):
         }
     )
     assert "1.2346" in reg_rendered
+
+    # target_unit=="percent" 모델의 expected_value는 이미 % 단위이므로 ×100 하지 않아야 해요
+    pct_rendered = module.result_html(
+        {
+            "outputs": {
+                "probability": 0.625,
+                "prediction": 1,
+                "expected_value": 0.35,
+                "label": "positive",
+            },
+            "threshold": 0.6,
+            "target_unit": "percent",
+            "latency_ms": 0.8,
+            "predicted_at": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    assert "62.5%" in pct_rendered
+    assert "+0.35%" in pct_rendered
+    assert "35.00%" not in pct_rendered
