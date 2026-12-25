@@ -407,18 +407,18 @@ def test_selected_ai_model_defaults_to_ratio5_and_can_force_legacy(monkeypatch):
 
 
 def test_ratio_policy_action_thresholds_and_holds():
-    # 미보유: 5일 기대수익률 +0.20% 이상 AND 상승 확률 60% 이상만 매수, 그 외 즉시 패스
-    assert ai_player.ratio_policy_action(0.20, 0.60, holding=False) == "BUY"
+    # 미보유: 5일 기대수익률 +0.20% 이상 AND 상승 확률 55% 이상만 매수, 그 외 즉시 패스
+    assert ai_player.ratio_policy_action(0.20, 0.55, holding=False) == "BUY"
     assert ai_player.ratio_policy_action(0.50, 0.72, holding=False) == "BUY"
     assert ai_player.ratio_policy_action(0.19, 0.72, holding=False) == "PASS"
-    assert ai_player.ratio_policy_action(0.50, 0.59, holding=False) == "PASS"
+    assert ai_player.ratio_policy_action(0.50, 0.54, holding=False) == "PASS"
     assert ai_player.ratio_policy_action(0.10, 0.50, holding=False) == "PASS"
     assert ai_player.ratio_policy_action(-0.30, 0.40, holding=False) == "PASS"
-    # 보유: 기대수익률 +0.10% 이하 OR 상승 확률 55% 이하이면 즉시 매도, 둘 다 초과해야 유지
+    # 보유: 기대수익률 +0.10% 이하 OR 상승 확률 50% 이하이면 즉시 매도, 둘 다 초과해야 유지
     assert ai_player.ratio_policy_action(0.10, 0.70, holding=True) == "SELL"
-    assert ai_player.ratio_policy_action(0.40, 0.55, holding=True) == "SELL"
+    assert ai_player.ratio_policy_action(0.40, 0.50, holding=True) == "SELL"
     assert ai_player.ratio_policy_action(-0.30, 0.40, holding=True) == "SELL"
-    assert ai_player.ratio_policy_action(0.11, 0.56, holding=True) == "WAIT"
+    assert ai_player.ratio_policy_action(0.11, 0.51, holding=True) == "WAIT"
     assert ai_player.ratio_policy_action(0.50, 0.65, holding=True) == "WAIT"
 
 
@@ -549,12 +549,12 @@ def test_ai_step_ratio5_passes_below_buy_threshold(monkeypatch):
 def test_ai_step_ratio5_passes_below_buy_prob_threshold(monkeypatch):
     service = TimingService()
     state = _state(service)
-    _patch_ratio(monkeypatch, 0.45, 0.59)
+    _patch_ratio(monkeypatch, 0.45, 0.54)
     resp = asyncio.run(service.ai_step("ai-test-round"))
     assert resp.ai_action == "PASS"
     assert resp.status == "revealed"
     assert resp.ai_expected_ret_5d_pct == 0.45
-    assert resp.ai_prob_up_5d == 0.59
+    assert resp.ai_prob_up_5d == 0.54
     assert state.result is not None and state.result.action == "PASS"
 
 
@@ -579,9 +579,9 @@ def test_ai_step_ratio5_sells_at_sell_prob_threshold(monkeypatch):
     state.status = "long"
     state.entry_idx = 240
     state.entry_price = state.bars[241].close
-    _patch_ratio(monkeypatch, 0.45, 0.55)
+    _patch_ratio(monkeypatch, 0.45, 0.50)
     resp = asyncio.run(service.ai_step("ai-test-round"))
     assert resp.ai_action == "SELL"
     assert resp.status == "revealed"
     assert resp.ai_expected_ret_5d_pct == 0.45
-    assert resp.ai_prob_up_5d == 0.55
+    assert resp.ai_prob_up_5d == 0.50

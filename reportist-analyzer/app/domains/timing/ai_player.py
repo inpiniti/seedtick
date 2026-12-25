@@ -35,12 +35,12 @@ TAKE_PROFIT_PCT = 25.0
 MAX_HOLD_BARS = 60
 
 # ratio5_lgbm 정책: 5일 기대수익률(%)과 5일 상승 확률(승률)로 즉시 판단한다.
-# 매수: 기대수익률 >= +0.20% AND 상승 확률 >= 60%, 그 외 즉시 패스.
-# 매도: 보유 중 기대수익률 <= +0.10% OR 상승 확률 <= 55%, 그 외 유지.
+# 매수: 기대수익률 >= +0.20% AND 상승 확률 >= 55%, 그 외 즉시 패스.
+# 매도: 보유 중 기대수익률 <= +0.10% OR 상승 확률 <= 50%, 그 외 유지.
 RATIO_BUY_THRESHOLD = 0.20
 RATIO_SELL_THRESHOLD = 0.10
-RATIO_BUY_PROB_THRESHOLD = 0.60
-RATIO_SELL_PROB_THRESHOLD = 0.55
+RATIO_BUY_PROB_THRESHOLD = 0.55
+RATIO_SELL_PROB_THRESHOLD = 0.50
 
 
 @dataclass

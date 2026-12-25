@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = PROJECT_ROOT.parent
 SOURCE_DIR = REPO_ROOT / "reportist-analyzer" / "data" / "timing_model" / "model_ratio"
 TARGET_DIR = PROJECT_ROOT / "data" / "models" / "ratio5_lgbm"
-DEFAULT_BUY_PROB_THRESHOLD = 0.60
+DEFAULT_BUY_PROB_THRESHOLD = 0.55
 
 # 120일 고점 10,000원 -> 저점 2,800원 -> 현재 3,600원 반등 초입의 수학적으로 일관된 예시 차트
 CANONICAL_SAMPLE_INPUT: dict[str, float] = {
@@ -128,7 +128,7 @@ def main() -> None:
         "output_description": (
             "probability는 5거래일 뒤 상승 확률(y > 0%)이에요. "
             "expected_value는 5거래일 뒤 예상 수익률(% 단위, 거래비용 차감 전)이에요. "
-            "기준값(0.60)을 넘으면 label이 positive예요."
+            "기준값(0.55)을 넘으면 label이 positive예요."
             if has_clf
             else "prediction은 5거래일 뒤 예상 수익률(% 단위, 거래비용 차감 전)이에요. 예: 1.5이면 +1.5%예요."
         ),

@@ -30,7 +30,7 @@
     "w120_max_time",
     "w120_min_time"
   ],
-  "threshold": 0.6,
+  "threshold": 0.55,
   "calibration": null,
   "metrics": {
     "train_rows": 7902094,
@@ -232,7 +232,7 @@
   ],
   "classifier_file": "clf_model.txt",
   "regressor_file": "reg_model.txt",
-  "output_description": "probability는 5거래일 뒤 상승 확률(y > 0%)이에요. expected_value는 5거래일 뒤 예상 수익률(% 단위, 거래비용 차감 전)이에요. 기준값(0.60)을 넘으면 label이 positive예요.",
+  "output_description": "probability는 5거래일 뒤 상승 확률(y > 0%)이에요. expected_value는 5거래일 뒤 예상 수익률(% 단위, 거래비용 차감 전)이에요. 기준값(0.55)을 넘으면 label이 positive예요.",
   "sample_input": {
     "w5_start": 80.0,
     "w5_cur": 90.0,
