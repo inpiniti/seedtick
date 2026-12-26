@@ -857,6 +857,15 @@ export class ProxyService {
       const modalityMismatch =
         Boolean(directMeta?.isImageGenerationModel) ||
         Boolean(directOutputs && !directOutputs.includes(outputModality));
+      // 입력 모달리티 사전 검증: 텍스트 전용 모델(예: tokenharbor deepseek-v4-flash:free)에
+      // 이미지 입력을 보내면 업스트림이 400 "does not accept image input"을 돌려주고,
+      // 키를 바꿔도 같은 결과라 슬롯을 낭비한다. 카탈로그가 명시한 입력 모달리티로 먼저 거른다.
+      const directInputs = directMeta?.inputModalities?.length
+        ? directMeta.inputModalities.map((value) => value.toLowerCase())
+        : null;
+      const inputMismatch = Boolean(
+        directInputs && requiredInputs.some((required) => !directInputs.includes(required))
+      );
 
       // 명시 모델 엄격 모드: 지원하지 않거나 제공사에서 내려진(404 확인) 모델은
       // 다른 모델로 대체하지 않고 빈 대상을 반환한다. 호출부가 소진 에러로 변환하므로
@@ -864,6 +873,12 @@ export class ProxyService {
       if (modalityMismatch) {
         console.warn(
           `[Gateway] 요청 모델 ${direct}은(는) ${outputModality} 출력을 지원하지 않아 대체 없이 종료합니다.`
+        );
+        return [];
+      }
+      if (inputMismatch) {
+        console.warn(
+          `[Gateway] 요청 모델 ${direct}은(는) ${requiredInputs.join('+')} 입력을 지원하지 않아 대체 없이 종료합니다.`
         );
         return [];
       }

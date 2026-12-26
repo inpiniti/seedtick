@@ -135,6 +135,46 @@ describe('채팅 대상 모델 필터링', () => {
     expect(targets[0]).toBe(MODEL.id);
   });
 
+  test('텍스트 전용 모델에 이미지 입력이 오면 대체 없이 빈 대상을 반환한다', async () => {
+    const textOnlyModel = {
+      ...MODEL,
+      id: 'deepseek-v4-flash:free',
+      inputModalities: ['text'],
+      outputModalities: ['text'],
+    } as FreeModelMeta;
+    spyOn(modelService, 'findModelById').mockImplementation(
+      (async () => textOnlyModel) as unknown as typeof modelService.findModelById
+    );
+
+    const targets = await internals().resolveTargetModels(
+      textOnlyModel.id,
+      ['text', 'image'],
+      'text'
+    );
+
+    expect(targets).toEqual([]);
+  });
+
+  test('이미지 입력을 지원하는 모델은 이미지 요청을 그대로 통과한다', async () => {
+    const visionModel = {
+      ...MODEL,
+      id: 'nvidia/nemotron-3.5-super-vl:free',
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+    } as FreeModelMeta;
+    spyOn(modelService, 'findModelById').mockImplementation(
+      (async () => visionModel) as unknown as typeof modelService.findModelById
+    );
+
+    const targets = await internals().resolveTargetModels(
+      visionModel.id,
+      ['text', 'image'],
+      'text'
+    );
+
+    expect(targets[0]).toBe(visionModel.id);
+  });
+
   test('도구 호출 전용 모델은 자동 선택 후보에서 제외한다', async () => {
     const toolCallModel = {
       ...MODEL,
