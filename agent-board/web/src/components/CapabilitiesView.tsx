@@ -131,8 +131,8 @@ export function CapabilitiesView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#191f28]">스킬 · MCP · 업그레이드 센터</h1>
-          <p className="mt-1 text-sm text-[#4e5968]">
+          <h1 className="text-2xl font-bold text-[#ececf1]">스킬 · MCP · 업그레이드 센터</h1>
+          <p className="mt-1 text-sm text-[#9a9aa3]">
             로컬 스킬과 MCP를 관리하고, 2주마다 PM이 스스로 점검·업그레이드한 이력을 확인해요.
           </p>
         </div>
@@ -153,7 +153,7 @@ export function CapabilitiesView({
       </div>
 
       {/* 세그먼트 탭 */}
-      <div className="inline-flex rounded-2xl border border-[#e5e8eb] bg-white p-1.5">
+      <div className="inline-flex rounded-2xl border border-[#26262b] bg-[#101012] p-1.5">
         {(
           [
             { id: 'skills', label: `스킬 카탈로그 (${skills.length})` },
@@ -167,8 +167,8 @@ export function CapabilitiesView({
             onClick={() => setSubTab(tab.id)}
             className="rounded-xl px-4 py-2 text-sm font-semibold transition"
             style={{
-              backgroundColor: subTab === tab.id ? '#3182f6' : 'transparent',
-              color: subTab === tab.id ? '#ffffff' : '#4e5968',
+              backgroundColor: subTab === tab.id ? '#2f6fed' : 'transparent',
+              color: subTab === tab.id ? '#ffffff' : '#9a9aa3',
             }}
           >
             {tab.label}
@@ -187,9 +187,9 @@ export function CapabilitiesView({
                 onClick={() => setRoleFilter(role)}
                 className="rounded-full px-3 py-1.5 text-xs font-semibold transition"
                 style={{
-                  backgroundColor: roleFilter === role ? '#191f28' : '#ffffff',
-                  color: roleFilter === role ? '#ffffff' : '#4e5968',
-                  border: '1px solid #e5e8eb',
+                  backgroundColor: roleFilter === role ? '#232329' : '#151518',
+                  color: roleFilter === role ? '#ececf1' : '#9a9aa3',
+                  border: '1px solid #26262b',
                 }}
               >
                 {role === 'all' ? '전체 역할' : role}
@@ -211,42 +211,42 @@ export function CapabilitiesView({
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-semibold text-[#4e5968]">
+                          <span className="rounded-md bg-[#1c1c20] px-2 py-0.5 text-[11px] font-semibold text-[#9a9aa3]">
                             {SOURCE_LABEL[skill.source_type]}
                           </span>
                           {skill.trust_level === 'blocked' ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-[#ffebee] px-2 py-0.5 text-[11px] font-semibold text-[#f04452]">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-[rgba(242,85,90,0.1)] px-2 py-0.5 text-[11px] font-semibold text-[#ff8f94]">
                               <ShieldAlert className="h-3 w-3" />
                               보안 차단
                             </span>
                           ) : (
-                            <span className="rounded-md bg-[#e6f7ef] px-2 py-0.5 text-[11px] font-semibold text-[#03b26c]">
+                            <span className="rounded-md bg-[rgba(47,191,113,0.1)] px-2 py-0.5 text-[11px] font-semibold text-[#3ecf8e]">
                               {skill.trust_level === 'verified' ? '검증됨' : skill.trust_level}
                             </span>
                           )}
                         </div>
-                        <h3 className="mt-2 text-base font-bold text-[#191f28]">{skill.name}</h3>
+                        <h3 className="mt-2 text-base font-bold text-[#ececf1]">{skill.name}</h3>
                       </div>
 
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#4e5968]">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#9a9aa3]">
                         <input
                           type="checkbox"
                           disabled={skill.trust_level === 'blocked'}
                           checked={skill.enabled}
                           onChange={(e) => void onToggleSkill(skill.id, e.target.checked)}
-                          className="h-4 w-4 accent-[#3182f6]"
+                          className="h-4 w-4 accent-[#2f6fed]"
                         />
                         사용
                       </label>
                     </div>
 
-                    <p className="mt-2 text-sm text-[#4e5968]">{skill.description}</p>
+                    <p className="mt-2 text-sm text-[#9a9aa3]">{skill.description}</p>
 
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {skill.role_tags.map((r) => (
                         <span
                           key={r}
-                          className="rounded-full bg-[#e8f3ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#3182f6]"
+                          className="rounded-full bg-[rgba(47,111,237,0.13)] px-2.5 py-0.5 text-[11px] font-semibold text-[#6ea8ff]"
                         >
                           {r}
                         </span>
@@ -254,7 +254,7 @@ export function CapabilitiesView({
                       {skill.language_tags.map((l) => (
                         <span
                           key={l}
-                          className="rounded-full bg-[#f2f4f6] px-2.5 py-0.5 text-[11px] font-medium text-[#4e5968]"
+                          className="rounded-full bg-[#1c1c20] px-2.5 py-0.5 text-[11px] font-medium text-[#9a9aa3]"
                         >
                           {l}
                         </span>
@@ -262,12 +262,12 @@ export function CapabilitiesView({
                     </div>
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-[#e5e8eb] pt-3 text-xs text-[#8b95a1]">
+                  <div className="mt-4 flex items-center justify-between border-t border-[#26262b] pt-3 text-xs text-[#6d6d76]">
                     <span>v{skill.version}</span>
                     <button
                       type="button"
                       onClick={() => setPreviewSkill(skill)}
-                      className="font-semibold text-[#3182f6] hover:underline"
+                      className="font-semibold text-[#6ea8ff] hover:underline"
                     >
                       SKILL.md 미리보기
                     </button>
@@ -293,29 +293,29 @@ export function CapabilitiesView({
             </button>
           </div>
 
-          <div className="ab-card divide-y divide-[#e5e8eb]">
+          <div className="ab-card divide-y divide-[#26262b]">
             {mcps.map((mcp) => (
               <div key={mcp.id} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Plug className="h-4 w-4 text-[#3182f6]" />
-                    <span className="text-base font-bold text-[#191f28]">{mcp.name}</span>
-                    <span className="font-mono text-xs text-[#8b95a1]">{mcp.slug}</span>
-                    <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-semibold text-[#4e5968]">
+                    <Plug className="h-4 w-4 text-[#6ea8ff]" />
+                    <span className="text-base font-bold text-[#ececf1]">{mcp.name}</span>
+                    <span className="font-mono text-xs text-[#6d6d76]">{mcp.slug}</span>
+                    <span className="rounded-md bg-[#1c1c20] px-2 py-0.5 text-[11px] font-semibold text-[#9a9aa3]">
                       {mcp.transport}
                     </span>
                   </div>
-                  <p className="text-sm text-[#4e5968]">{mcp.description}</p>
-                  <p className="font-mono text-xs text-[#8b95a1]">
+                  <p className="text-sm text-[#9a9aa3]">{mcp.description}</p>
+                  <p className="font-mono text-xs text-[#6d6d76]">
                     {mcp.command_or_url} {mcp.args_json.join(' ')}
                   </p>
                   {mcp.required_env_keys.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
-                      <span className="text-[#8b95a1]">필요 로컬 env 키:</span>
+                      <span className="text-[#6d6d76]">필요 로컬 env 키:</span>
                       {mcp.required_env_keys.map((key) => (
                         <span
                           key={key}
-                          className="rounded-md bg-[#f7f9fc] px-2 py-0.5 font-mono text-[11px] text-[#4e5968]"
+                          className="rounded-md bg-[#151518] px-2 py-0.5 font-mono text-[11px] text-[#9a9aa3]"
                         >
                           {key}
                         </span>
@@ -330,16 +330,16 @@ export function CapabilitiesView({
                     style={{
                       backgroundColor:
                         mcp.health_status === 'healthy'
-                          ? '#e6f7ef'
+                          ? 'rgba(47,191,113,0.1)'
                           : mcp.health_status === 'missing_env'
-                            ? '#fff4e5'
-                            : '#f2f4f6',
+                            ? 'rgba(245,196,81,0.1)'
+                            : '#1c1c20',
                       color:
                         mcp.health_status === 'healthy'
-                          ? '#03b26c'
+                          ? '#3ecf8e'
                           : mcp.health_status === 'missing_env'
-                            ? '#d97706'
-                            : '#4e5968',
+                            ? '#f5c451'
+                            : '#9a9aa3',
                     }}
                   >
                     {mcp.health_status === 'healthy'
@@ -349,7 +349,7 @@ export function CapabilitiesView({
                         : mcp.health_status}
                   </span>
                   {mcp.health_detail ? (
-                    <p className="mt-1 max-w-xs text-xs text-[#8b95a1]">{mcp.health_detail}</p>
+                    <p className="mt-1 max-w-xs text-xs text-[#6d6d76]">{mcp.health_detail}</p>
                   ) : null}
                 </div>
               </div>
@@ -365,10 +365,10 @@ export function CapabilitiesView({
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-5 w-5 text-[#3182f6]" />
-                  <h2 className="text-lg font-bold text-[#191f28]">2주 주기 자가 업그레이드</h2>
+                  <Sparkles className="h-5 w-5 text-[#6ea8ff]" />
+                  <h2 className="text-lg font-bold text-[#ececf1]">2주 주기 자가 업그레이드</h2>
                 </div>
-                <p className="mt-1 text-sm text-[#4e5968]">
+                <p className="mt-1 text-sm text-[#9a9aa3]">
                   새 업데이트나 반복 실패 패턴이 없으면 건드리지 않고 넘어가며, 변경이 생기면 자동 백업 후 반영해요.
                 </p>
               </div>
@@ -387,15 +387,15 @@ export function CapabilitiesView({
               </button>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-4 border-t border-[#e5e8eb] pt-5 sm:grid-cols-3">
+            <div className="mt-5 grid grid-cols-1 gap-4 border-t border-[#26262b] pt-5 sm:grid-cols-3">
               <div>
-                <p className="text-xs text-[#8b95a1]">다음 자동 점검</p>
-                <p className="mt-1 text-lg font-bold text-[#3182f6]">
+                <p className="text-xs text-[#6d6d76]">다음 자동 점검</p>
+                <p className="mt-1 text-lg font-bold text-[#6ea8ff]">
                   {formatDday(latestUpgrade?.next_check_at)}
                 </p>
               </div>
               <div>
-                <label className="block text-xs text-[#8b95a1]" htmlFor="upgrade-days">
+                <label className="block text-xs text-[#6d6d76]" htmlFor="upgrade-days">
                   점검 주기 (일)
                 </label>
                 <input
@@ -413,14 +413,14 @@ export function CapabilitiesView({
                 />
               </div>
               <div className="flex items-center">
-                <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-[#191f28]">
+                <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-[#ececf1]">
                   <input
                     type="checkbox"
                     checked={settings.auto_apply_upgrades}
                     onChange={(e) =>
                       void onUpdateUpgradeSettings({ auto_apply_upgrades: e.target.checked })
                     }
-                    className="h-4 w-4 accent-[#3182f6]"
+                    className="h-4 w-4 accent-[#2f6fed]"
                   />
                   변경 발견 시 스냅샷 백업 후 자동 적용
                 </label>
@@ -429,15 +429,15 @@ export function CapabilitiesView({
           </div>
 
           <section className="ab-card p-6">
-            <h3 className="inline-flex items-center gap-2 text-base font-bold text-[#191f28]">
-              <History className="h-4 w-4 text-[#4e5968]" />
+            <h3 className="inline-flex items-center gap-2 text-base font-bold text-[#ececf1]">
+              <History className="h-4 w-4 text-[#9a9aa3]" />
               점검 및 업그레이드 이력
             </h3>
 
             {upgradeChecks.length === 0 ? (
-              <p className="mt-4 text-sm text-[#8b95a1]">아직 점검 이력이 없어요.</p>
+              <p className="mt-4 text-sm text-[#6d6d76]">아직 점검 이력이 없어요.</p>
             ) : (
-              <div className="mt-4 divide-y divide-[#e5e8eb]">
+              <div className="mt-4 divide-y divide-[#26262b]">
                 {upgradeChecks.map((check) => (
                   <div key={check.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-1">
@@ -447,13 +447,13 @@ export function CapabilitiesView({
                           style={{
                             color:
                               check.status === 'applied'
-                                ? '#3182f6'
+                                ? '#6ea8ff'
                                 : check.status === 'failed'
-                                  ? '#f04452'
-                                  : '#03b26c',
+                                  ? '#ff8f94'
+                                  : '#3ecf8e',
                           }}
                         />
-                        <span className="text-sm font-bold text-[#191f28]">
+                        <span className="text-sm font-bold text-[#ececf1]">
                           {check.status === 'no_changes'
                             ? '변경 없음 (유지)'
                             : check.status === 'applied'
@@ -462,13 +462,13 @@ export function CapabilitiesView({
                                 ? '이전 스냅샷으로 롤백됨'
                                 : '점검 실패'}
                         </span>
-                        <span className="text-xs text-[#8b95a1]">
+                        <span className="text-xs text-[#6d6d76]">
                           · {formatRelativeTime(check.checked_at)} ({check.trigger_type})
                         </span>
                       </div>
-                      <p className="text-sm text-[#4e5968]">{check.summary}</p>
+                      <p className="text-sm text-[#9a9aa3]">{check.summary}</p>
                       {check.applied_changes_json.length > 0 ? (
-                        <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs text-[#4e5968]">
+                        <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs text-[#9a9aa3]">
                           {check.applied_changes_json.map((line, i) => (
                             <li key={i}>{line}</li>
                           ))}
@@ -506,13 +506,13 @@ export function CapabilitiesView({
       {/* SKILL.md 미리보기 모달 */}
       {previewSkill ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
           role="dialog"
           aria-modal="true"
         >
           <div className="ab-card max-h-[85vh] w-full max-w-2xl overflow-y-auto p-6">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-[#191f28]">{previewSkill.name}</h3>
+              <h3 className="text-lg font-bold text-[#ececf1]">{previewSkill.name}</h3>
               <button
                 type="button"
                 onClick={() => setPreviewSkill(null)}
@@ -522,9 +522,9 @@ export function CapabilitiesView({
               </button>
             </div>
             {previewSkill.local_path ? (
-              <p className="mt-1 font-mono text-xs text-[#8b95a1]">{previewSkill.local_path}</p>
+              <p className="mt-1 font-mono text-xs text-[#6d6d76]">{previewSkill.local_path}</p>
             ) : null}
-            <pre className="mt-4 overflow-x-auto rounded-xl bg-[#f7f9fc] p-4 text-xs leading-relaxed text-[#333d4b] whitespace-pre-wrap">
+            <pre className="mt-4 overflow-x-auto rounded-xl bg-[#151518] p-4 text-xs leading-relaxed text-[#c9c9d1] whitespace-pre-wrap">
               {previewSkill.content_preview}
             </pre>
           </div>
@@ -534,18 +534,18 @@ export function CapabilitiesView({
       {/* MCP 추가 모달 */}
       {mcpModalOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
           role="dialog"
           aria-modal="true"
         >
           <form onSubmit={handleAddMcp} className="ab-card w-full max-w-lg space-y-4 p-6">
-            <h3 className="text-lg font-bold text-[#191f28]">새 MCP 서버 등록</h3>
-            <p className="text-xs text-[#4e5968]">
+            <h3 className="text-lg font-bold text-[#ececf1]">새 MCP 서버 등록</h3>
+            <p className="text-xs text-[#9a9aa3]">
               실제 시크릿 값은 DB에 넣지 않고, 로컬 PC의 `.env` 키 이름만 등록해요.
             </p>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#4e5968]">슬러그</label>
+                <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">슬러그</label>
                 <input
                   required
                   value={mcpSlug}
@@ -555,7 +555,7 @@ export function CapabilitiesView({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#4e5968]">표시 이름</label>
+                <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">표시 이름</label>
                 <input
                   required
                   value={mcpName}
@@ -566,7 +566,7 @@ export function CapabilitiesView({
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4e5968]">설명</label>
+              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">설명</label>
               <input
                 value={mcpDesc}
                 onChange={(e) => setMcpDesc(e.target.value)}
@@ -576,7 +576,7 @@ export function CapabilitiesView({
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#4e5968]">전송 방식</label>
+                <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">전송 방식</label>
                 <select
                   value={mcpTransport}
                   onChange={(e) => setMcpTransport(e.target.value as 'stdio' | 'http' | 'sse')}
@@ -588,7 +588,7 @@ export function CapabilitiesView({
                 </select>
               </div>
               <div className="col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+                <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                   명령어 또는 URL
                 </label>
                 <input
@@ -601,7 +601,7 @@ export function CapabilitiesView({
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                 인자 (공백으로 구분)
               </label>
               <input
@@ -612,7 +612,7 @@ export function CapabilitiesView({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                 필요한 로컬 환경변수 키 이름 (쉼표 구분, 값 입력 금지)
               </label>
               <input

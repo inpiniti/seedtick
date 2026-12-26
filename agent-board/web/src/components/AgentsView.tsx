@@ -248,8 +248,8 @@ export function AgentsView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#191f28]">에이전트 설정실</h1>
-          <p className="mt-1 text-sm text-[#4e5968]">
+          <h1 className="text-2xl font-bold text-[#ececf1]">에이전트 설정실</h1>
+          <p className="mt-1 text-sm text-[#9a9aa3]">
             PM과 동적 서브에이전트의 실행 경로(Claude 직접 · T3 Code), AI-Gateway 모델, 스킬, MCP를 관리해요.
           </p>
         </div>
@@ -269,15 +269,15 @@ export function AgentsView({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#e8f3ff] px-2.5 py-1 text-xs font-bold text-[#3182f6]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(47,111,237,0.13)] px-2.5 py-1 text-xs font-bold text-[#6ea8ff]">
                   <Sparkles className="h-3.5 w-3.5" />
                   마스터 PM
                 </span>
-                <span className="font-mono text-xs text-[#8b95a1]">{pmAgent.slug}</span>
-                <span className="text-xs text-[#8b95a1]">· v{pmAgent.version}</span>
+                <span className="font-mono text-xs text-[#6d6d76]">{pmAgent.slug}</span>
+                <span className="text-xs text-[#6d6d76]">· v{pmAgent.version}</span>
               </div>
-              <h2 className="text-xl font-bold text-[#191f28]">{pmAgent.display_name}</h2>
-              <p className="max-w-2xl text-sm text-[#4e5968]">{pmAgent.description}</p>
+              <h2 className="text-xl font-bold text-[#ececf1]">{pmAgent.display_name}</h2>
+              <p className="max-w-2xl text-sm text-[#9a9aa3]">{pmAgent.description}</p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -305,10 +305,10 @@ export function AgentsView({
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[#e5e8eb] pt-5 sm:grid-cols-4">
+          <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[#26262b] pt-5 sm:grid-cols-4">
             <div>
-              <p className="text-xs text-[#8b95a1]">실행 경로</p>
-              <p className="mt-1 text-sm font-bold text-[#191f28]">
+              <p className="text-xs text-[#6d6d76]">실행 경로</p>
+              <p className="mt-1 text-sm font-bold text-[#ececf1]">
                 {pmAgent.execution_mode === 't3_code'
                   ? 'T3 Code 스레드'
                   : pmAgent.execution_mode === 'auto'
@@ -317,24 +317,24 @@ export function AgentsView({
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#8b95a1]">모델 라우팅</p>
-              <p className="mt-1 text-sm font-bold text-[#191f28]">
+              <p className="text-xs text-[#6d6d76]">모델 라우팅</p>
+              <p className="mt-1 text-sm font-bold text-[#ececf1]">
                 {pmAgent.model_id}{' '}
-                <span className="text-xs font-medium text-[#8b95a1]">
+                <span className="text-xs font-medium text-[#6d6d76]">
                   ({pmAgent.provider_route === 'ai_gateway' ? 'AI Gateway' : 'Claude 기본'})
                 </span>
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#8b95a1]">탑재 역량</p>
-              <p className="mt-1 text-sm font-bold text-[#191f28]">
+              <p className="text-xs text-[#6d6d76]">탑재 역량</p>
+              <p className="mt-1 text-sm font-bold text-[#ececf1]">
                 스킬 {(agentSkillMap[pmAgent.id] ?? []).length}개 · MCP{' '}
                 {(agentMcpMap[pmAgent.id] ?? []).length}개
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#8b95a1]">다음 2주 업그레이드 점검</p>
-              <p className="mt-1 text-sm font-bold text-[#3182f6]">
+              <p className="text-xs text-[#6d6d76]">다음 2주 업그레이드 점검</p>
+              <p className="mt-1 text-sm font-bold text-[#6ea8ff]">
                 {formatDday(latestUpgrade?.next_check_at)}
               </p>
             </div>
@@ -345,15 +345,15 @@ export function AgentsView({
       {/* 동적 서브에이전트 로스터 */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-bold text-[#191f28]">
+          <h2 className="text-lg font-bold text-[#ececf1]">
             전문 서브에이전트 풀 ({subagents.length})
           </h2>
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-[#4e5968]">
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-[#9a9aa3]">
             <input
               type="checkbox"
               checked={showArchived}
               onChange={(e) => setShowArchived(e.target.checked)}
-              className="h-4 w-4 accent-[#3182f6]"
+              className="h-4 w-4 accent-[#2f6fed]"
             />
             보관된 일회성 에이전트도 보기
           </label>
@@ -373,30 +373,30 @@ export function AgentsView({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-semibold text-[#4e5968]">
+                        <span className="rounded-md bg-[#1c1c20] px-2 py-0.5 text-[11px] font-semibold text-[#9a9aa3]">
                           {agent.specialty_role}
                         </span>
-                        <span className="rounded-md bg-[#e8f3ff] px-2 py-0.5 text-[11px] font-semibold text-[#3182f6]">
+                        <span className="rounded-md bg-[rgba(47,111,237,0.13)] px-2 py-0.5 text-[11px] font-semibold text-[#6ea8ff]">
                           {agent.created_by === 'pm' ? 'PM 생성' : '직접 등록'}
                         </span>
                         {agent.permission_mode === 'read_only' ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-md bg-[#e6f7ef] px-2 py-0.5 text-[11px] font-semibold text-[#03b26c]">
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-[rgba(47,191,113,0.1)] px-2 py-0.5 text-[11px] font-semibold text-[#3ecf8e]">
                             <Shield className="h-3 w-3" />
                             읽기 전용
                           </span>
                         ) : null}
                       </div>
-                      <h3 className="mt-2 text-base font-bold text-[#191f28]">
+                      <h3 className="mt-2 text-base font-bold text-[#ececf1]">
                         {agent.display_name}
                       </h3>
-                      <p className="font-mono text-xs text-[#8b95a1]">{agent.slug}</p>
+                      <p className="font-mono text-xs text-[#6d6d76]">{agent.slug}</p>
                     </div>
-                    <span className="text-xs font-semibold text-[#8b95a1]">
+                    <span className="text-xs font-semibold text-[#6d6d76]">
                       사용 {agent.usage_count}회
                     </span>
                   </div>
 
-                  <p className="mt-2.5 text-sm text-[#4e5968]">
+                  <p className="mt-2.5 text-sm text-[#9a9aa3]">
                     {agent.description || '설명이 아직 없어요.'}
                   </p>
 
@@ -404,7 +404,7 @@ export function AgentsView({
                     {agent.languages.map((lang) => (
                       <span
                         key={lang}
-                        className="rounded-full bg-[#f7f9fc] px-2.5 py-0.5 text-xs font-medium text-[#4e5968]"
+                        className="rounded-full bg-[#151518] px-2.5 py-0.5 text-xs font-medium text-[#9a9aa3]"
                       >
                         {lang}
                       </span>
@@ -412,9 +412,9 @@ export function AgentsView({
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e8eb] pt-3.5 text-xs text-[#8b95a1]">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#26262b] pt-3.5 text-xs text-[#6d6d76]">
                   <div className="flex items-center gap-2">
-                    <Cpu className="h-3.5 w-3.5 text-[#3182f6]" />
+                    <Cpu className="h-3.5 w-3.5 text-[#6ea8ff]" />
                     <span>
                       {agent.model_id} ·{' '}
                       {agent.execution_mode === 't3_code' ? 'T3 Code' : 'Claude 직접'}
@@ -426,7 +426,7 @@ export function AgentsView({
                     <button
                       type="button"
                       onClick={() => openEditor(agent)}
-                      className="rounded-lg bg-[#f2f4f6] px-3 py-1.5 font-semibold text-[#191f28] transition hover:bg-[#e5e8eb]"
+                      className="rounded-lg bg-[#1c1c20] px-3 py-1.5 font-semibold text-[#ececf1] transition hover:bg-[#26262b]"
                     >
                       설정
                     </button>
@@ -441,7 +441,7 @@ export function AgentsView({
       {/* 에이전트 상세 편집 모달 */}
       {draft ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="agent-editor-title"
@@ -452,15 +452,15 @@ export function AgentsView({
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Bot className="h-5 w-5 text-[#3182f6]" />
-                <h2 id="agent-editor-title" className="text-lg font-bold text-[#191f28]">
+                <Bot className="h-5 w-5 text-[#6ea8ff]" />
+                <h2 id="agent-editor-title" className="text-lg font-bold text-[#ececf1]">
                   {draft.id ? `${draft.display_name} 설정 편집` : '새 전문 서브에이전트 만들기'}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setDraft(null)}
-                className="text-sm font-semibold text-[#8b95a1] hover:text-[#191f28]"
+                className="text-sm font-semibold text-[#6d6d76] hover:text-[#ececf1]"
               >
                 닫기
               </button>
@@ -470,7 +470,7 @@ export function AgentsView({
               {/* 기본 정보 */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#4e5968]">표시 이름</label>
+                  <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">표시 이름</label>
                   <input
                     required
                     value={draft.display_name}
@@ -480,7 +480,7 @@ export function AgentsView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+                  <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                     고유 슬러그 (영문)
                   </label>
                   <input
@@ -493,7 +493,7 @@ export function AgentsView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#4e5968]">전문 역할</label>
+                  <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">전문 역할</label>
                   <input
                     value={draft.specialty_role}
                     onChange={(e) => setDraft({ ...draft, specialty_role: e.target.value })}
@@ -502,7 +502,7 @@ export function AgentsView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+                  <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                     전문 언어/스택 (쉼표 구분)
                   </label>
                   <input
@@ -515,7 +515,7 @@ export function AgentsView({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#4e5968]">역할 설명</label>
+                <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">역할 설명</label>
                 <input
                   value={draft.description}
                   onChange={(e) => setDraft({ ...draft, description: e.target.value })}
@@ -525,11 +525,11 @@ export function AgentsView({
               </div>
 
               {/* 실행 경로 & 모델 라우팅 */}
-              <div className="border-t border-[#e5e8eb] pt-4">
-                <h3 className="text-sm font-bold text-[#191f28]">실행 경로 및 모델 라우팅</h3>
+              <div className="border-t border-[#26262b] pt-4">
+                <h3 className="text-sm font-bold text-[#ececf1]">실행 경로 및 모델 라우팅</h3>
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">실행 하네스</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">실행 하네스</label>
                     <select
                       value={draft.execution_mode}
                       onChange={(e) =>
@@ -543,7 +543,7 @@ export function AgentsView({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                       프로바이더 경로
                     </label>
                     <select
@@ -558,7 +558,7 @@ export function AgentsView({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">추론 강도</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">추론 강도</label>
                     <select
                       value={draft.reasoning_effort}
                       onChange={(e) =>
@@ -578,7 +578,7 @@ export function AgentsView({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">주 모델</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">주 모델</label>
                     <input
                       list="gateway-model-options"
                       value={draft.model_id}
@@ -592,7 +592,7 @@ export function AgentsView({
                     </datalist>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                       폴백 모델 (선택)
                     </label>
                     <input
@@ -605,7 +605,7 @@ export function AgentsView({
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#4e5968]">
+                      <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                         예산 상한($)
                       </label>
                       <input
@@ -621,7 +621,7 @@ export function AgentsView({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#4e5968]">최대 턴</label>
+                      <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">최대 턴</label>
                       <input
                         type="number"
                         min="3"
@@ -636,11 +636,11 @@ export function AgentsView({
               </div>
 
               {/* 권한 및 워크트리 */}
-              <div className="border-t border-[#e5e8eb] pt-4">
-                <h3 className="text-sm font-bold text-[#191f28]">권한 및 격리 정책</h3>
+              <div className="border-t border-[#26262b] pt-4">
+                <h3 className="text-sm font-bold text-[#ececf1]">권한 및 격리 정책</h3>
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">권한 수준</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">권한 수준</label>
                     <select
                       value={draft.permission_mode}
                       onChange={(e) =>
@@ -654,7 +654,7 @@ export function AgentsView({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">워크트리 격리</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">워크트리 격리</label>
                     <select
                       value={draft.worktree_policy}
                       onChange={(e) =>
@@ -668,7 +668,7 @@ export function AgentsView({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5968]">라이프사이클</label>
+                    <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">라이프사이클</label>
                     <select
                       disabled={draft.role_type === 'pm'}
                       value={draft.lifecycle}
@@ -686,8 +686,8 @@ export function AgentsView({
               </div>
 
               {/* 시스템 프롬프트 */}
-              <div className="border-t border-[#e5e8eb] pt-4">
-                <label className="mb-1.5 block text-sm font-bold text-[#191f28]">시스템 프롬프트</label>
+              <div className="border-t border-[#26262b] pt-4">
+                <label className="mb-1.5 block text-sm font-bold text-[#ececf1]">시스템 프롬프트</label>
                 <textarea
                   rows={5}
                   value={draft.system_prompt}
@@ -698,8 +698,8 @@ export function AgentsView({
               </div>
 
               {/* 스킬 장착 */}
-              <div className="border-t border-[#e5e8eb] pt-4">
-                <h3 className="text-sm font-bold text-[#191f28]">
+              <div className="border-t border-[#26262b] pt-4">
+                <h3 className="text-sm font-bold text-[#ececf1]">
                   장착 스킬 ({draft.skillIds.length}개 선택됨)
                 </h3>
                 <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -710,7 +710,7 @@ export function AgentsView({
                       return (
                         <label
                           key={skill.id}
-                          className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#e5e8eb] p-3 transition hover:bg-[#f7f9fc]"
+                          className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#26262b] p-3 transition hover:bg-[#1c1c20]"
                         >
                           <input
                             type="checkbox"
@@ -718,11 +718,11 @@ export function AgentsView({
                             onChange={() =>
                               setDraft({ ...draft, skillIds: toggleId(draft.skillIds, skill.id) })
                             }
-                            className="mt-0.5 h-4 w-4 accent-[#3182f6]"
+                            className="mt-0.5 h-4 w-4 accent-[#2f6fed]"
                           />
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#191f28]">{skill.name}</p>
-                            <p className="truncate text-xs text-[#8b95a1]">{skill.description}</p>
+                            <p className="text-sm font-semibold text-[#ececf1]">{skill.name}</p>
+                            <p className="truncate text-xs text-[#6d6d76]">{skill.description}</p>
                           </div>
                         </label>
                       );
@@ -731,8 +731,8 @@ export function AgentsView({
               </div>
 
               {/* MCP 장착 */}
-              <div className="border-t border-[#e5e8eb] pt-4">
-                <h3 className="text-sm font-bold text-[#191f28]">
+              <div className="border-t border-[#26262b] pt-4">
+                <h3 className="text-sm font-bold text-[#ececf1]">
                   연결 MCP 서버 ({draft.mcpIds.length}개 선택됨)
                 </h3>
                 <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -741,7 +741,7 @@ export function AgentsView({
                     return (
                       <label
                         key={mcp.id}
-                        className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#e5e8eb] p-3 transition hover:bg-[#f7f9fc]"
+                        className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#26262b] p-3 transition hover:bg-[#1c1c20]"
                       >
                         <input
                           type="checkbox"
@@ -749,26 +749,26 @@ export function AgentsView({
                           onChange={() =>
                             setDraft({ ...draft, mcpIds: toggleId(draft.mcpIds, mcp.id) })
                           }
-                          className="mt-0.5 h-4 w-4 accent-[#3182f6]"
+                          className="mt-0.5 h-4 w-4 accent-[#2f6fed]"
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <p className="text-sm font-semibold text-[#191f28]">{mcp.name}</p>
+                            <p className="text-sm font-semibold text-[#ececf1]">{mcp.name}</p>
                             <span
                               className="text-[11px] font-semibold"
                               style={{
                                 color:
                                   mcp.health_status === 'healthy'
-                                    ? '#03b26c'
+                                    ? '#3ecf8e'
                                     : mcp.health_status === 'missing_env'
-                                      ? '#ff9500'
-                                      : '#8b95a1',
+                                      ? '#f5c451'
+                                      : '#6d6d76',
                               }}
                             >
                               {mcp.health_status}
                             </span>
                           </div>
-                          <p className="truncate text-xs text-[#8b95a1]">{mcp.description}</p>
+                          <p className="truncate text-xs text-[#6d6d76]">{mcp.description}</p>
                         </div>
                       </label>
                     );
@@ -777,7 +777,7 @@ export function AgentsView({
               </div>
             </div>
 
-            <div className="mt-6 flex justify-end gap-2 border-t border-[#e5e8eb] pt-4">
+            <div className="mt-6 flex justify-end gap-2 border-t border-[#26262b] pt-4">
               <button
                 type="button"
                 onClick={() => setDraft(null)}

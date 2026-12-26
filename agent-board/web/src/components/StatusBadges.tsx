@@ -1,18 +1,19 @@
 // StatusBadges.tsx - 토스 스타일 상태 배지, 스켈레톤, 빈 상태, 날짜 포맷 유틸
 
+import { TONES } from '../theme';
 import type { PostStatus, PostType, Priority, RunnerRecord, TaskStatus } from '../types';
 
 export const POST_STATUS_META: Record<
   PostStatus,
   { label: string; bg: string; color: string }
 > = {
-  inbox: { label: '접수됨', bg: '#f2f4f6', color: '#4e5968' },
-  triaging: { label: 'PM 분석 중', bg: '#e8f3ff', color: '#3182f6' },
-  in_progress: { label: '작업 중', bg: '#e8f3ff', color: '#1b64da' },
-  review: { label: '검토 중', bg: '#fff4e5', color: '#d97706' },
-  done: { label: '완료됨', bg: '#e6f7ef', color: '#03b26c' },
-  blocked: { label: '답변 필요', bg: '#ffebee', color: '#f04452' },
-  cancelled: { label: '취소됨', bg: '#f2f4f6', color: '#8b95a1' },
+  inbox: { label: '접수됨', bg: TONES.neutral.bg, color: TONES.neutral.color },
+  triaging: { label: 'PM 분석 중', bg: TONES.blue.bg, color: TONES.blue.color },
+  in_progress: { label: '작업 중', bg: TONES.blue.bg, color: TONES.blueStrong.color },
+  review: { label: '검토 중', bg: TONES.amber.bg, color: TONES.amber.color },
+  done: { label: '완료됨', bg: TONES.green.bg, color: TONES.green.color },
+  blocked: { label: '답변 필요', bg: TONES.red.bg, color: TONES.red.color },
+  cancelled: { label: '취소됨', bg: TONES.neutral.bg, color: TONES.neutral.color },
 };
 
 export const POST_TYPE_LABEL: Record<PostType, string> = {
@@ -31,12 +32,12 @@ export const PRIORITY_LABEL: Record<Priority, string> = {
 };
 
 export const TASK_STATUS_META: Record<TaskStatus, { label: string; color: string; bg: string }> = {
-  todo: { label: '대기', color: '#4e5968', bg: '#f2f4f6' },
-  running: { label: '실행 중', color: '#3182f6', bg: '#e8f3ff' },
-  review: { label: '검토', color: '#d97706', bg: '#fff4e5' },
-  done: { label: '완료', color: '#03b26c', bg: '#e6f7ef' },
-  failed: { label: '실패', color: '#f04452', bg: '#ffebee' },
-  blocked: { label: '보류', color: '#f04452', bg: '#ffebee' },
+  todo: { label: '대기', color: TONES.neutral.color, bg: TONES.neutral.bg },
+  running: { label: '실행 중', color: TONES.blue.color, bg: TONES.blue.bg },
+  review: { label: '검토', color: TONES.amber.color, bg: TONES.amber.bg },
+  done: { label: '완료', color: TONES.green.color, bg: TONES.green.bg },
+  failed: { label: '실패', color: TONES.red.color, bg: TONES.red.bg },
+  blocked: { label: '보류', color: TONES.red.color, bg: TONES.red.bg },
 };
 
 export function formatRelativeTime(iso: string | null | undefined): string {
@@ -88,8 +89,8 @@ export function EmptyState({
       <div className="mb-3 text-4xl" aria-hidden="true">
         {icon}
       </div>
-      <h3 className="text-base font-bold text-[#191f28]">{title}</h3>
-      <p className="mt-1.5 max-w-md text-sm text-[#4e5968]">{description}</p>
+      <h3 className="text-base font-bold text-[#ececf1]">{title}</h3>
+      <p className="mt-1.5 max-w-md text-sm text-[#9a9aa3]">{description}</p>
       {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
@@ -101,13 +102,13 @@ export function BoardSkeleton() {
       {[1, 2, 3].map((idx) => (
         <div key={idx} className="ab-card animate-pulse p-5">
           <div className="flex items-center justify-between">
-            <div className="h-5 w-2/5 rounded-md bg-[#e5e8eb]" />
-            <div className="h-6 w-20 rounded-full bg-[#e5e8eb]" />
+            <div className="h-5 w-2/5 rounded-md bg-[#26262b]" />
+            <div className="h-6 w-20 rounded-full bg-[#26262b]" />
           </div>
-          <div className="mt-3 h-4 w-4/5 rounded-md bg-[#f2f4f6]" />
+          <div className="mt-3 h-4 w-4/5 rounded-md bg-[#1c1c20]" />
           <div className="mt-4 flex gap-2">
-            <div className="h-5 w-16 rounded-full bg-[#f2f4f6]" />
-            <div className="h-5 w-20 rounded-full bg-[#f2f4f6]" />
+            <div className="h-5 w-16 rounded-full bg-[#1c1c20]" />
+            <div className="h-5 w-20 rounded-full bg-[#1c1c20]" />
           </div>
         </div>
       ))}

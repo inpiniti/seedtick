@@ -229,8 +229,8 @@ export function BoardView({
           {/* 좌측 메인 컬럼: 본문 + 서브태스크 + 댓글 */}
           <div className="space-y-5 lg:col-span-8">
             <article className="ab-card p-6">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#8b95a1]">
-                <span className="font-semibold text-[#4e5968]">#{selectedPost.post_number}</span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#6d6d76]">
+                <span className="font-semibold text-[#9a9aa3]">#{selectedPost.post_number}</span>
                 <span>·</span>
                 <span>{POST_TYPE_LABEL[selectedPost.post_type]}</span>
                 <span>·</span>
@@ -240,20 +240,20 @@ export function BoardView({
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-start justify-between gap-3">
-                <h1 className="text-xl font-bold text-[#191f28]">{selectedPost.title}</h1>
+                <h1 className="text-xl font-bold text-[#ececf1]">{selectedPost.title}</h1>
                 <PostStatusBadge status={selectedPost.status} />
               </div>
 
-              <div className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed text-[#333d4b]">
+              <div className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed text-[#c9c9d1]">
                 {selectedPost.body_md || '작성된 본문이 없어요.'}
               </div>
 
               {selectedPost.tags.length > 0 ? (
-                <div className="mt-5 flex flex-wrap gap-1.5 border-t border-[#e5e8eb] pt-4">
+                <div className="mt-5 flex flex-wrap gap-1.5 border-t border-[#26262b] pt-4">
                   {selectedPost.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-lg bg-[#f2f4f6] px-2.5 py-1 text-xs font-medium text-[#4e5968]"
+                      className="rounded-lg bg-[#1c1c20] px-2.5 py-1 text-xs font-medium text-[#9a9aa3]"
                     >
                       #{tag}
                     </span>
@@ -266,13 +266,13 @@ export function BoardView({
             <section className="ab-card p-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[#191f28]">PM 작업 분해 및 진행률</h2>
-                  <p className="mt-0.5 text-xs text-[#8b95a1]">
+                  <h2 className="text-base font-bold text-[#ececf1]">PM 작업 분해 및 진행률</h2>
+                  <p className="mt-0.5 text-xs text-[#6d6d76]">
                     PM이 필요한 전문 서브에이전트를 배정해 자율적으로 처리해요.
                   </p>
                 </div>
                 {tasks.length > 0 ? (
-                  <span className="text-sm font-bold text-[#3182f6]">
+                  <span className="text-sm font-bold text-[#6ea8ff]">
                     {doneCount} / {tasks.length} 완료
                   </span>
                 ) : null}
@@ -281,15 +281,15 @@ export function BoardView({
               {detailLoading ? (
                 <div className="mt-4 space-y-2.5">
                   {[1, 2].map((i) => (
-                    <div key={i} className="h-12 animate-pulse rounded-xl bg-[#f2f4f6]" />
+                    <div key={i} className="h-12 animate-pulse rounded-xl bg-[#1c1c20]" />
                   ))}
                 </div>
               ) : tasks.length === 0 ? (
-                <p className="mt-4 rounded-xl bg-[#f7f9fc] px-4 py-4 text-sm text-[#4e5968]">
+                <p className="mt-4 rounded-xl bg-[#151518] px-4 py-4 text-sm text-[#9a9aa3]">
                   아직 분해된 서브태스크가 없어요. PM이 분석을 마치면 여기에 작업 목록이 나타나요.
                 </p>
               ) : (
-                <ul className="mt-4 divide-y divide-[#e5e8eb]">
+                <ul className="mt-4 divide-y divide-[#26262b]">
                   {tasks.map((task) => {
                     const assigned = task.assigned_agent_id
                       ? agentById.get(task.assigned_agent_id)
@@ -299,22 +299,22 @@ export function BoardView({
                       <li key={task.id} className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-start sm:justify-between">
                         <div className="flex items-start gap-2.5">
                           {task.status === 'done' ? (
-                            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#03b26c]" />
+                            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#3ecf8e]" />
                           ) : task.status === 'running' ? (
-                            <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-[#3182f6]" />
+                            <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-[#6ea8ff]" />
                           ) : (
-                            <Circle className="mt-0.5 h-5 w-5 shrink-0 text-[#8b95a1]" />
+                            <Circle className="mt-0.5 h-5 w-5 shrink-0 text-[#6d6d76]" />
                           )}
                           <div>
-                            <p className="text-sm font-semibold text-[#191f28]">{task.title}</p>
+                            <p className="text-sm font-semibold text-[#ececf1]">{task.title}</p>
                             {task.result_summary ? (
-                              <p className="mt-1 text-xs text-[#4e5968]">{task.result_summary}</p>
+                              <p className="mt-1 text-xs text-[#9a9aa3]">{task.result_summary}</p>
                             ) : task.description_md ? (
-                              <p className="mt-1 text-xs text-[#8b95a1]">{task.description_md}</p>
+                              <p className="mt-1 text-xs text-[#6d6d76]">{task.description_md}</p>
                             ) : null}
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#8b95a1]">
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#6d6d76]">
                               {assigned ? (
-                                <span className="inline-flex items-center gap-1 font-medium text-[#3182f6]">
+                                <span className="inline-flex items-center gap-1 font-medium text-[#6ea8ff]">
                                   <Bot className="h-3.5 w-3.5" />
                                   {assigned.display_name}
                                 </span>
@@ -345,15 +345,15 @@ export function BoardView({
             {/* 댓글 스레드 */}
             <section className="ab-card p-6">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-[#191f28]">
+                <h2 className="text-base font-bold text-[#ececf1]">
                   대화 스레드 ({comments.length})
                 </h2>
-                <span className="text-xs text-[#8b95a1]">댓글을 남기면 PM이 이어서 자동 처리해요</span>
+                <span className="text-xs text-[#6d6d76]">댓글을 남기면 PM이 이어서 자동 처리해요</span>
               </div>
 
-              <div className="mt-4 divide-y divide-[#e5e8eb]">
+              <div className="mt-4 divide-y divide-[#26262b]">
                 {comments.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-[#8b95a1]">
+                  <p className="py-6 text-center text-sm text-[#6d6d76]">
                     아직 대화가 없어요. 추가 지시나 의견을 아래에 남겨 보세요.
                   </p>
                 ) : (
@@ -366,26 +366,26 @@ export function BoardView({
                             <span
                               className="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
                               style={{
-                                backgroundColor: isHuman ? '#191f28' : '#e8f3ff',
-                                color: isHuman ? '#ffffff' : '#3182f6',
+                                backgroundColor: isHuman ? '#232329' : 'rgba(47,111,237,0.13)',
+                                color: isHuman ? '#ececf1' : '#6ea8ff',
                               }}
                             >
                               {isHuman ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
                             </span>
-                            <span className="text-sm font-bold text-[#191f28]">
+                            <span className="text-sm font-bold text-[#ececf1]">
                               {isHuman ? '나' : comment.author_name}
                             </span>
                             {comment.comment_kind !== 'normal' ? (
-                              <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-medium text-[#4e5968]">
+                              <span className="rounded-md bg-[#1c1c20] px-2 py-0.5 text-[11px] font-medium text-[#9a9aa3]">
                                 {comment.comment_kind}
                               </span>
                             ) : null}
                           </div>
-                          <span className="text-xs text-[#8b95a1]">
+                          <span className="text-xs text-[#6d6d76]">
                             {formatRelativeTime(comment.created_at)}
                           </span>
                         </div>
-                        <div className="mt-2.5 whitespace-pre-wrap pl-9 text-sm leading-relaxed text-[#333d4b]">
+                        <div className="mt-2.5 whitespace-pre-wrap pl-9 text-sm leading-relaxed text-[#c9c9d1]">
                           {comment.body_md}
                         </div>
                       </div>
@@ -395,9 +395,9 @@ export function BoardView({
               </div>
 
               {/* 빠른 멘션 칩 + 댓글 입력 */}
-              <form onSubmit={handleSubmitComment} className="mt-4 border-t border-[#e5e8eb] pt-4">
+              <form onSubmit={handleSubmitComment} className="mt-4 border-t border-[#26262b] pt-4">
                 <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-[#8b95a1]">빠른 호출:</span>
+                  <span className="text-xs text-[#6d6d76]">빠른 호출:</span>
                   {agents
                     .filter((a) => a.status !== 'archived')
                     .slice(0, 6)
@@ -406,7 +406,7 @@ export function BoardView({
                         key={agent.id}
                         type="button"
                         onClick={() => appendMention(agent.slug)}
-                        className="rounded-full bg-[#f2f4f6] px-2.5 py-1 text-xs font-medium text-[#4e5968] transition hover:bg-[#e5e8eb]"
+                        className="rounded-full bg-[#1c1c20] px-2.5 py-1 text-xs font-medium text-[#9a9aa3] transition hover:bg-[#26262b]"
                       >
                         @{agent.slug}
                       </button>
@@ -440,49 +440,49 @@ export function BoardView({
           {/* 우측 사이드 컬럼: 실행 정보 + 실시간 스트림 로그 */}
           <aside className="space-y-5 lg:col-span-4">
             <div className="ab-card p-5">
-              <h3 className="text-sm font-bold text-[#191f28]">실행 상태</h3>
+              <h3 className="text-sm font-bold text-[#ececf1]">실행 상태</h3>
               <dl className="mt-3 space-y-2.5 text-sm">
                 <div className="flex items-center justify-between">
-                  <dt className="text-[#8b95a1]">PM 자동 실행</dt>
-                  <dd className="font-semibold text-[#191f28]">
+                  <dt className="text-[#6d6d76]">PM 자동 실행</dt>
+                  <dd className="font-semibold text-[#ececf1]">
                     {selectedPost.auto_dispatch_pm ? '켜짐' : '꺼짐'}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="text-[#8b95a1]">자동 턴 횟수</dt>
-                  <dd className="font-semibold text-[#191f28]">{selectedPost.auto_turn_count}회</dd>
+                  <dt className="text-[#6d6d76]">자동 턴 횟수</dt>
+                  <dd className="font-semibold text-[#ececf1]">{selectedPost.auto_turn_count}회</dd>
                 </div>
                 <div className="flex items-center justify-between">
-                  <dt className="text-[#8b95a1]">마지막 실행</dt>
-                  <dd className="font-semibold text-[#191f28]">
+                  <dt className="text-[#6d6d76]">마지막 실행</dt>
+                  <dd className="font-semibold text-[#ececf1]">
                     {formatRelativeTime(selectedPost.last_dispatched_at)}
                   </dd>
                 </div>
                 {latestRun?.model_used ? (
                   <div className="flex items-center justify-between gap-2">
-                    <dt className="text-[#8b95a1]">최근 모델</dt>
-                    <dd className="truncate font-mono text-xs font-semibold text-[#333d4b]">
+                    <dt className="text-[#6d6d76]">최근 모델</dt>
+                    <dd className="truncate font-mono text-xs font-semibold text-[#c9c9d1]">
                       {latestRun.model_used}
                     </dd>
                   </div>
                 ) : null}
                 {selectedPost.t3_thread_id ? (
                   <div className="flex items-center justify-between gap-2">
-                    <dt className="text-[#8b95a1]">T3 스레드</dt>
-                    <dd className="truncate font-mono text-xs text-[#3182f6]">
+                    <dt className="text-[#6d6d76]">T3 스레드</dt>
+                    <dd className="truncate font-mono text-xs text-[#6ea8ff]">
                       {selectedPost.t3_thread_id}
                     </dd>
                   </div>
                 ) : null}
                 {selectedPost.pr_url ? (
                   <div className="flex items-center justify-between gap-2">
-                    <dt className="text-[#8b95a1]">PR 링크</dt>
+                    <dt className="text-[#6d6d76]">PR 링크</dt>
                     <dd>
                       <a
                         href={selectedPost.pr_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-xs font-semibold text-[#3182f6] underline"
+                        className="text-xs font-semibold text-[#6ea8ff] underline"
                       >
                         열기
                       </a>
@@ -495,7 +495,7 @@ export function BoardView({
                 <button
                   type="button"
                   onClick={() => void onCancelRun(runningRun.id)}
-                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffebee] py-2.5 text-sm font-semibold text-[#f04452] transition hover:bg-[#ffdde0]"
+                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[rgba(242,85,90,0.1)] py-2.5 text-sm font-semibold text-[#ff8f94] transition hover:bg-[rgba(242,85,90,0.18)]"
                 >
                   <Square className="h-4 w-4" />
                   진행 중인 실행 중단하기
@@ -505,14 +505,14 @@ export function BoardView({
 
             <div className="ab-card p-5">
               <div className="flex items-center justify-between">
-                <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-[#191f28]">
-                  <Terminal className="h-4 w-4 text-[#3182f6]" />
+                <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-[#ececf1]">
+                  <Terminal className="h-4 w-4 text-[#6ea8ff]" />
                   실시간 실행 로그 ({events.length})
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowLiveLogs((prev) => !prev)}
-                  className="text-xs font-semibold text-[#4e5968] hover:text-[#191f28]"
+                  className="text-xs font-semibold text-[#9a9aa3] hover:text-[#ececf1]"
                 >
                   {showLiveLogs ? '접기' : '펼치기'}
                 </button>
@@ -520,7 +520,7 @@ export function BoardView({
 
               {showLiveLogs ? (
                 events.length === 0 ? (
-                  <p className="mt-3 text-xs text-[#8b95a1]">
+                  <p className="mt-3 text-xs text-[#6d6d76]">
                     아직 수집된 실행 로그가 없어요. 로컬 러너가 작업을 시작하면 여기에 실시간으로 표시돼요.
                   </p>
                 ) : (
@@ -531,18 +531,18 @@ export function BoardView({
                     {events.map((ev) => (
                       <div
                         key={ev.id}
-                        className="rounded-lg bg-[#f7f9fc] px-3 py-2 text-[#333d4b]"
+                        className="rounded-lg bg-[#151518] px-3 py-2 text-[#c9c9d1]"
                       >
-                        <div className="flex items-center justify-between text-[10px] text-[#8b95a1]">
+                        <div className="flex items-center justify-between text-[10px] text-[#6d6d76]">
                           <span
                             className="font-bold uppercase"
                             style={{
                               color:
                                 ev.event_type === 'error'
-                                  ? '#f04452'
+                                  ? '#ff8f94'
                                   : ev.event_type === 'tool_use'
-                                    ? '#3182f6'
-                                    : '#4e5968',
+                                    ? '#6ea8ff'
+                                    : '#9a9aa3',
                             }}
                           >
                             {ev.event_type}
@@ -567,8 +567,8 @@ export function BoardView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#191f28]">협업 게시판</h1>
-          <p className="mt-1 text-sm text-[#4e5968]">
+          <h1 className="text-2xl font-bold text-[#ececf1]">협업 게시판</h1>
+          <p className="mt-1 text-sm text-[#9a9aa3]">
             요청을 올리면 PM이 분석부터 전문 서브에이전트 생성·실행·완료 보고까지 알아서 처리해요.
           </p>
         </div>
@@ -594,9 +594,9 @@ export function BoardView({
                 onClick={() => setStatusFilter(st)}
                 className="rounded-full px-3.5 py-2 text-xs font-semibold transition"
                 style={{
-                  backgroundColor: active ? '#191f28' : '#ffffff',
-                  color: active ? '#ffffff' : '#4e5968',
-                  border: '1px solid #e5e8eb',
+                  backgroundColor: active ? '#232329' : '#151518',
+                  color: active ? '#ececf1' : '#9a9aa3',
+                  border: '1px solid #26262b',
                 }}
               >
                 {st === 'all' ? `전체 (${posts.length})` : POST_STATUS_META[st].label}
@@ -620,12 +620,12 @@ export function BoardView({
             ))}
           </select>
 
-          <div className="inline-flex rounded-xl border border-[#e5e8eb] bg-white p-1">
+          <div className="inline-flex rounded-xl border border-[#26262b] bg-[#101012] p-1">
             <button
               type="button"
               onClick={() => setViewMode('list')}
               aria-label="리스트 보기"
-              className={`rounded-lg p-2 ${viewMode === 'list' ? 'bg-[#e8f3ff] text-[#3182f6]' : 'text-[#8b95a1]'}`}
+              className={`rounded-lg p-2 ${viewMode === 'list' ? 'bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]' : 'text-[#6d6d76]'}`}
             >
               <List className="h-4 w-4" />
             </button>
@@ -633,7 +633,7 @@ export function BoardView({
               type="button"
               onClick={() => setViewMode('kanban')}
               aria-label="칸반 보기"
-              className={`rounded-lg p-2 ${viewMode === 'kanban' ? 'bg-[#e8f3ff] text-[#3182f6]' : 'text-[#8b95a1]'}`}
+              className={`rounded-lg p-2 ${viewMode === 'kanban' ? 'bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]' : 'text-[#6d6d76]'}`}
             >
               <Columns3 className="h-4 w-4" />
             </button>
@@ -659,7 +659,7 @@ export function BoardView({
           }
         />
       ) : viewMode === 'list' ? (
-        <div className="ab-card divide-y divide-[#e5e8eb] overflow-hidden">
+        <div className="ab-card divide-y divide-[#26262b] overflow-hidden">
           {filteredPosts.map((post) => {
             const assigned = post.assigned_agent_id ? agentById.get(post.assigned_agent_id) : null;
             return (
@@ -667,27 +667,27 @@ export function BoardView({
                 key={post.id}
                 type="button"
                 onClick={() => onSelectPost(post.id)}
-                className="flex w-full flex-col gap-2 px-6 py-4 text-left transition hover:bg-[#f7f9fc] focus-visible:outline-2 focus-visible:outline-[#3182f6]"
+                className="flex w-full flex-col gap-2 px-6 py-4 text-left transition hover:bg-[#1c1c20] focus-visible:outline-2 focus-visible:outline-[#2f6fed]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-[#8b95a1]">#{post.post_number}</span>
-                    <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-medium text-[#4e5968]">
+                    <span className="text-xs font-semibold text-[#6d6d76]">#{post.post_number}</span>
+                    <span className="rounded-md bg-[#1c1c20] px-2 py-0.5 text-[11px] font-medium text-[#9a9aa3]">
                       {POST_TYPE_LABEL[post.post_type]}
                     </span>
-                    <span className="text-[15px] font-bold text-[#191f28]">{post.title}</span>
+                    <span className="text-[15px] font-bold text-[#ececf1]">{post.title}</span>
                   </div>
                   <PostStatusBadge status={post.status} />
                 </div>
 
                 {post.body_md ? (
-                  <p className="line-clamp-2 text-sm text-[#4e5968]">{post.body_md}</p>
+                  <p className="line-clamp-2 text-sm text-[#9a9aa3]">{post.body_md}</p>
                 ) : null}
 
-                <div className="flex flex-wrap items-center gap-3 text-xs text-[#8b95a1]">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#6d6d76]">
                   <span>작성: {post.author_name}</span>
                   {assigned ? (
-                    <span className="inline-flex items-center gap-1 font-medium text-[#3182f6]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[#6ea8ff]">
                       <Bot className="h-3.5 w-3.5" />
                       {assigned.display_name}
                     </span>
@@ -695,7 +695,7 @@ export function BoardView({
                   <span>우선순위: {PRIORITY_LABEL[post.priority]}</span>
                   <span>{formatRelativeTime(post.updated_at)}</span>
                   {post.tags.slice(0, 4).map((tag) => (
-                    <span key={tag} className="text-[#4e5968]">
+                    <span key={tag} className="text-[#9a9aa3]">
                       #{tag}
                     </span>
                   ))}
@@ -711,14 +711,14 @@ export function BoardView({
             return (
               <div key={col.status} className="ab-card flex flex-col p-4">
                 <div className="mb-3 flex items-center justify-between">
-                  <span className="text-sm font-bold text-[#191f28]">{col.label}</span>
-                  <span className="rounded-full bg-[#f2f4f6] px-2 py-0.5 text-xs font-semibold text-[#4e5968]">
+                  <span className="text-sm font-bold text-[#ececf1]">{col.label}</span>
+                  <span className="rounded-full bg-[#1c1c20] px-2 py-0.5 text-xs font-semibold text-[#9a9aa3]">
                     {colPosts.length}
                   </span>
                 </div>
-                <div className="divide-y divide-[#e5e8eb]">
+                <div className="divide-y divide-[#26262b]">
                   {colPosts.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-[#8b95a1]">비어 있어요</p>
+                    <p className="py-6 text-center text-xs text-[#6d6d76]">비어 있어요</p>
                   ) : (
                     colPosts.map((post) => (
                       <button
@@ -727,11 +727,11 @@ export function BoardView({
                         onClick={() => onSelectPost(post.id)}
                         className="w-full py-3 text-left transition hover:opacity-80"
                       >
-                        <div className="text-xs text-[#8b95a1]">
+                        <div className="text-xs text-[#6d6d76]">
                           #{post.post_number} · {POST_TYPE_LABEL[post.post_type]}
                         </div>
-                        <p className="mt-1 text-sm font-semibold text-[#191f28]">{post.title}</p>
-                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#8b95a1]">
+                        <p className="mt-1 text-sm font-semibold text-[#ececf1]">{post.title}</p>
+                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#6d6d76]">
                           <span>{formatRelativeTime(post.updated_at)}</span>
                           <MessageSquare className="h-3.5 w-3.5" />
                         </div>
@@ -748,22 +748,22 @@ export function BoardView({
       {/* 새 요청 작성 모달 */}
       {composerOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="composer-title"
         >
           <form onSubmit={handleSubmitPost} className="ab-card w-full max-w-xl p-6">
-            <h2 id="composer-title" className="text-lg font-bold text-[#191f28]">
+            <h2 id="composer-title" className="text-lg font-bold text-[#ececf1]">
               새 요청 올리기
             </h2>
-            <p className="mt-1 text-xs text-[#4e5968]">
+            <p className="mt-1 text-xs text-[#9a9aa3]">
               글을 올리면 로컬 러너가 감지해 PM에게 바로 전달해요.
             </p>
 
             <div className="mt-4 space-y-4">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-title">
+                <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-title">
                   제목
                 </label>
                 <input
@@ -778,7 +778,7 @@ export function BoardView({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-type">
+                  <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-type">
                     유형
                   </label>
                   <select
@@ -793,7 +793,7 @@ export function BoardView({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-priority">
+                  <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-priority">
                     우선순위
                   </label>
                   <select
@@ -811,7 +811,7 @@ export function BoardView({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-body">
+                <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-body">
                   상세 내용
                 </label>
                 <textarea
@@ -825,7 +825,7 @@ export function BoardView({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-tags">
+                <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-tags">
                   태그 (쉼표로 구분)
                 </label>
                 <input
@@ -837,12 +837,12 @@ export function BoardView({
                 />
               </div>
 
-              <label className="flex items-center gap-2.5 text-sm text-[#191f28]">
+              <label className="flex items-center gap-2.5 text-sm text-[#ececf1]">
                 <input
                   type="checkbox"
                   checked={autoDispatch}
                   onChange={(e) => setAutoDispatch(e.target.checked)}
-                  className="h-4 w-4 accent-[#3182f6]"
+                  className="h-4 w-4 accent-[#2f6fed]"
                 />
                 등록 즉시 PM에게 자동으로 맡기기
               </label>

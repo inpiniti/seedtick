@@ -219,24 +219,24 @@ export function App() {
       <div className="flex min-h-screen items-center justify-center px-4">
         <form onSubmit={handleLogin} className="ab-card w-full max-w-md space-y-5 p-7">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[#e8f3ff] text-[#3182f6]">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]">
               <Lock className="h-5 w-5" />
             </span>
             <div>
-              <h1 className="text-xl font-bold text-[#191f28]">Agent Board 로그인</h1>
-              <p className="text-xs text-[#8b95a1]">관리자 전용 계정으로 접속해 주세요.</p>
+              <h1 className="text-xl font-bold text-[#ececf1]">Agent Board 로그인</h1>
+              <p className="text-xs text-[#6d6d76]">관리자 전용 계정으로 접속해 주세요.</p>
             </div>
           </div>
 
           {authError ? (
-            <div className="rounded-xl bg-[#ffebee] px-4 py-3 text-xs font-medium text-[#f04452]">
+            <div className="rounded-xl bg-[rgba(242,85,90,0.1)] px-4 py-3 text-xs font-medium text-[#ff8f94]">
               {authError}
             </div>
           ) : null}
 
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4e5968]" htmlFor="login-email">
+              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]" htmlFor="login-email">
                 이메일
               </label>
               <input
@@ -250,7 +250,7 @@ export function App() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4e5968]" htmlFor="login-pw">
+              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]" htmlFor="login-pw">
                 비밀번호
               </label>
               <input
@@ -524,9 +524,9 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f7f9fc]">
+    <div className="min-h-screen bg-[#0a0a0b]">
       {/* 상단 고정 네비게이션 */}
-      <header className="sticky top-0 z-30 border-b border-[#e5e8eb] bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-[#26262b] bg-[#101012]/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-6">
             <button
@@ -537,10 +537,10 @@ export function App() {
               }}
               className="flex items-center gap-2 text-left"
             >
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#3182f6] text-white">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#2f6fed] text-white">
                 <Bot className="h-5 w-5" />
               </span>
-              <span className="text-base font-bold text-[#191f28]">Agent Board</span>
+              <span className="text-base font-bold text-[#ececf1]">Agent Board</span>
             </button>
 
             <nav className="flex items-center gap-1" aria-label="주요 메뉴">
@@ -560,8 +560,8 @@ export function App() {
                     onClick={() => setActiveTab(item.id)}
                     className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition"
                     style={{
-                      backgroundColor: active ? '#e8f3ff' : 'transparent',
-                      color: active ? '#3182f6' : '#4e5968',
+                      backgroundColor: active ? '#232329' : 'transparent',
+                      color: active ? '#ececf1' : '#9a9aa3',
                     }}
                   >
                     <Icon className="h-4 w-4" />
@@ -575,7 +575,7 @@ export function App() {
           <div className="flex flex-wrap items-center gap-2">
             {/* 로컬 러너 상태 배지 */}
             <div
-              className="inline-flex items-center gap-2 rounded-full border border-[#e5e8eb] bg-[#f7f9fc] px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex items-center gap-2 rounded-full border border-[#26262b] bg-[#151518] px-3 py-1.5 text-xs font-semibold"
               title={
                 primaryRunner
                   ? `${primaryRunner.hostname} · ${primaryRunner.claude_version ?? 'Claude'} · 마지막 핑 ${formatRelativeTime(primaryRunner.last_heartbeat_at)}`
@@ -584,9 +584,9 @@ export function App() {
             >
               <Activity
                 className="h-3.5 w-3.5"
-                style={{ color: runnerOnline ? '#03b26c' : '#8b95a1' }}
+                style={{ color: runnerOnline ? '#3ecf8e' : '#6d6d76' }}
               />
-              <span className="text-[#191f28]">
+              <span className="text-[#ececf1]">
                 {runnerOnline
                   ? `러너 온라인 (${primaryRunner?.active_runs ?? 0}/${primaryRunner?.max_concurrency ?? 3})`
                   : '러너 대기 중'}
@@ -599,8 +599,8 @@ export function App() {
               onClick={() => void handleTogglePause()}
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition"
               style={{
-                backgroundColor: data.settings.paused ? '#ffebee' : '#e6f7ef',
-                color: data.settings.paused ? '#f04452' : '#03b26c',
+                backgroundColor: data.settings.paused ? 'rgba(242,85,90,0.1)' : 'rgba(47,191,113,0.1)',
+                color: data.settings.paused ? '#ff8f94' : '#3ecf8e',
               }}
             >
               {data.settings.paused ? (
@@ -621,7 +621,7 @@ export function App() {
                 type="button"
                 onClick={() => void signOut()}
                 aria-label="로그아웃"
-                className="rounded-xl p-2 text-[#8b95a1] transition hover:bg-[#f2f4f6] hover:text-[#191f28]"
+                className="rounded-xl p-2 text-[#6d6d76] transition hover:bg-[#1c1c20] hover:text-[#ececf1]"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -632,7 +632,7 @@ export function App() {
 
       {/* 데모 안내 배너 */}
       {!isSupabaseConfigured ? (
-        <div className="border-b border-[#d0e5ff] bg-[#e8f3ff] px-4 py-2.5 text-center text-xs font-medium text-[#1b64da]">
+        <div className="border-b border-[rgba(110,168,255,0.45)] bg-[rgba(47,111,237,0.13)] px-4 py-2.5 text-center text-xs font-medium text-[#8ab8ff]">
           현재 미리보기 데모 모드예요. 신규 Supabase 프로젝트의 <code>VITE_SUPABASE_URL</code>과{' '}
           <code>VITE_SUPABASE_ANON_KEY</code>를 설정하면 실시간 협업 보드로 바로 전환돼요.
         </div>
@@ -643,7 +643,7 @@ export function App() {
         <div
           role="status"
           className="fixed bottom-5 right-5 z-50 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-lg"
-          style={{ backgroundColor: toast.tone === 'error' ? '#f04452' : '#191f28' }}
+          style={{ backgroundColor: toast.tone === 'error' ? '#f2555a' : '#232329' }}
         >
           {toast.message}
         </div>
