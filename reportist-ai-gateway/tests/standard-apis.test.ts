@@ -10,6 +10,7 @@ import { sizeToAspectRatio, toOpenAiImageResponse } from '../src/routes/images.t
 import {
   anthropicRequestToChat,
   chatResponseToAnthropic,
+  estimateAnthropicInputTokens,
   openAiStreamToAnthropic,
 } from '../src/routes/messages.ts';
 import { authHeader } from './test-auth.ts';
@@ -113,6 +114,52 @@ describe('Anthropic request translation', () => {
     });
     expect(req.max_tokens).toBe(1024);
   });
+
+  it('forwards top_p, stop_sequences and maps thinking to reasoning_effort', () => {
+    const req = anthropicRequestToChat({
+      model: 'deepseek-4.1',
+      messages: [{ role: 'user', content: 'hi' }],
+      top_p: 0.85,
+      stop_sequences: ['END', 'STOP'],
+      thinking: { type: 'enabled', budget_tokens: 4096 },
+    });
+    expect(req.top_p).toBe(0.85);
+    expect(req.stop).toEqual(['END', 'STOP']);
+    expect(req.reasoning_effort).toBe('medium');
+
+    const disabled = anthropicRequestToChat({
+      messages: [{ role: 'user', content: 'hi' }],
+      thinking: { type: 'disabled' },
+    });
+    expect(disabled.reasoning_effort).toBe('none');
+
+    const adaptive = anthropicRequestToChat({
+      messages: [{ role: 'user', content: 'hi' }],
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' },
+    });
+    expect(adaptive.reasoning_effort).toBe('high');
+
+    const lowBudget = anthropicRequestToChat({
+      messages: [{ role: 'user', content: 'hi' }],
+      thinking: { type: 'enabled', budget_tokens: 1024 },
+    });
+    expect(lowBudget.reasoning_effort).toBe('low');
+
+    const highBudget = anthropicRequestToChat({
+      messages: [{ role: 'user', content: 'hi' }],
+      thinking: { type: 'enabled', budget_tokens: 16000 },
+    });
+    expect(highBudget.reasoning_effort).toBe('high');
+
+    // top_p 범위는 0..1로 보정한다.
+    expect(
+      anthropicRequestToChat({
+        messages: [{ role: 'user', content: 'hi' }],
+        top_p: 2,
+      }).top_p
+    ).toBe(1);
+  });
 });
 
 describe('Anthropic response translation', () => {
@@ -150,6 +197,34 @@ describe('Anthropic response translation', () => {
       { type: 'tool_use', id: 'call_1', name: 'get_weather', input: { city: '서울' } },
     ]);
   });
+
+  it('maps DeepSeek reasoning_content into a thinking block before the answer text', () => {
+    const res = chatResponseToAnthropic({
+      id: 'chatcmpl-reason',
+      object: 'chat.completion',
+      model: 'deepseek-4.1',
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: 'assistant',
+            content: '최종 답변',
+            reasoning_content: '먼저 문제를 정리한다.',
+          },
+          finish_reason: 'stop',
+        },
+      ],
+      usage: { prompt_tokens: 5, completion_tokens: 9, total_tokens: 14 },
+    });
+
+    expect(res.content).toHaveLength(2);
+    expect(res.content[0]).toMatchObject({
+      type: 'thinking',
+      thinking: '먼저 문제를 정리한다.',
+    });
+    expect(typeof res.content[0]?.signature).toBe('string');
+    expect(res.content[1]).toEqual({ type: 'text', text: '최종 답변' });
+  });
 });
 
 describe('OpenAI SSE -> Anthropic SSE translation', () => {
@@ -171,6 +246,25 @@ describe('OpenAI SSE -> Anthropic SSE translation', () => {
     expect(text).toContain('event: message_delta');
     expect(text).toContain('"stop_reason":"end_turn"');
     expect(text).toContain('event: message_stop');
+  });
+
+  it('emits thinking blocks, signature delta, and reasoning_content deltas for DeepSeek streams', async () => {
+    const sse = [
+      'data: {"id":"chatcmpl-2","model":"deepseek-4.1","choices":[{"delta":{"role":"assistant","reasoning_content":"생각 중"},"finish_reason":null}]}',
+      'data: {"id":"chatcmpl-2","model":"deepseek-4.1","choices":[{"delta":{"content":"완료"},"finish_reason":null}]}',
+      'data: {"id":"chatcmpl-2","model":"deepseek-4.1","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}',
+      'data: [DONE]',
+    ].join('\n\n');
+    const source = new Response(sse).body as ReadableStream<Uint8Array>;
+
+    const text = await new Response(openAiStreamToAnthropic(source, 'deepseek-4.1')).text();
+
+    expect(text).toContain('"type":"thinking","thinking":"","signature":""');
+    expect(text).toContain('"type":"thinking_delta","thinking":"생각 중"');
+    expect(text).toContain('"type":"signature_delta"');
+    expect(text).toContain('"type":"text_delta","text":"완료"');
+    expect(text).toContain('"input_tokens":12');
+    expect(text).toContain('"output_tokens":6');
   });
 });
 
@@ -252,6 +346,61 @@ describe('POST /v1/messages route', () => {
     );
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe('POST /v1/messages/count_tokens route', () => {
+  it('requires auth and returns Anthropic-shaped input_tokens estimate', async () => {
+    env.gatewaySecret = 'test-gateway-secret';
+    const unauthorized = await app.handle(
+      new Request('http://localhost/v1/messages/count_tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'deepseek-4.1',
+          messages: [{ role: 'user', content: '안녕하세요' }],
+        }),
+      })
+    );
+    expect(unauthorized.status).toBe(401);
+
+    const response = await app.handle(
+      new Request('http://localhost/v1/messages/count_tokens', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': 'test-gateway-secret',
+        },
+        body: JSON.stringify({
+          model: 'deepseek-4.1',
+          system: 'You are helpful.',
+          messages: [{ role: 'user', content: '안녕하세요' }],
+          tools: [
+            {
+              name: 'lookup',
+              input_schema: { type: 'object', properties: { query: { type: 'string' } } },
+            },
+          ],
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { input_tokens: number };
+    expect(Number.isInteger(json.input_tokens)).toBe(true);
+    expect(json.input_tokens).toBeGreaterThan(0);
+    expect(json.input_tokens).toBe(
+      estimateAnthropicInputTokens({
+        system: 'You are helpful.',
+        messages: [{ role: 'user', content: '안녕하세요' }],
+        tools: [
+          {
+            name: 'lookup',
+            input_schema: { type: 'object', properties: { query: { type: 'string' } } },
+          },
+        ],
+      })
+    );
   });
 });
 

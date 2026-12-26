@@ -386,6 +386,9 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
     expect(json.data.some((m) => m.id === 'deepseek/deepseek-v4.1-flash:free')).toBe(false);
     expect(json.data.some((m) => m.id === 'deepseek-v4.1-flash')).toBe(false);
     expect(json.data.some((m) => m.id === 'deepseek/deepseek-v4.1-flash-free')).toBe(false);
+    expect(
+      json.data.filter((m) => m.id.toLowerCase().includes('deepseek')).map((m) => m.id)
+    ).toEqual(['deepseek-4.1']);
     expect(json.data.find((m) => m.id === 'z-ai/glm-5.3:free')?.owned_by).toBe('naga');
 
     // 출처가 기록된 모델은 타 제공사 슬롯 404로 전역 제외되지 않는다.

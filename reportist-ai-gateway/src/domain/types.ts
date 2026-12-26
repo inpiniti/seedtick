@@ -156,6 +156,9 @@ export interface ChatMessage {
   tool_calls?: ChatToolCall[];
   name?: string;
   refusal?: string | null;
+  /** DeepSeek 등 일부 제공사가 별도 필드로 돌려주는 추론 과정. */
+  reasoning_content?: string;
+  reasoning?: string;
 }
 
 /** OpenAI 호환 tools 배열. 제공사별 확장 필드를 허용하기 위해 느슨하게 유지한다. */
@@ -186,6 +189,8 @@ export interface ChatRequest {
   model?: string;
   messages: ChatMessage[];
   temperature?: number;
+  top_p?: number;
+  stop?: string | string[];
   max_tokens?: number;
   stream?: boolean;
   reasoning_effort?: ReasoningEffortLevel | string;

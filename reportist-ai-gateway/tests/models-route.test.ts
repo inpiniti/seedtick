@@ -42,6 +42,8 @@ FIXTURE_MODELS.push({
 });
 FIXTURE_MODELS.push(
   ...[
+    'deepseek-v4-flash-0731',
+    'deepseek-v4-flash:free',
     'deepseek/deepseek-v4.1-flash-1214:free',
     'opencode/deepseek-v4.1-flash-free',
     'deepseek/deepseek-v4.1-flash:free',
@@ -450,6 +452,12 @@ describe('ModelService & Models Route', () => {
     expect(json.data.some((model) => model.id === 'muse-ember-1.1')).toBe(true);
     expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
     expect(json.data.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
+
+    // DeepSeek Flash 변형은 모두 하나의 공개 별칭으로 합쳐진다.
+    const deepseekIds = json.data
+      .filter((model) => model.id.toLowerCase().includes('deepseek'))
+      .map((model) => model.id);
+    expect(deepseekIds).toEqual(['deepseek-4.1']);
   });
 
   it('ModelService.selectBestModel() should prefer non-training policy model', async () => {

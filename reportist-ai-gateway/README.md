@@ -74,8 +74,10 @@ bun run typecheck
   - `messages`의 `tool_call_id` / `tool_calls`도 유지되어 tool 결과를 포함한 멀티턴 루프가 동작합니다.
   - 도구가 포함된 요청은 자동 모델 선택 시 도구 지원 모델을 우선합니다. (직접 지정한 모델은 그대로 사용)
 - `POST /v1/messages`: Anthropic Claude Messages 규격 엔드포인트
-  - `system` / content blocks(text, image, tool_use, tool_result) / `tools` / `tool_choice`를 내부 OpenAI 호환 호출로 번역하고, 응답과 SSE 스트림(`stream: true`)을 Anthropic 이벤트 형식으로 변환합니다.
+  - `system` / content blocks(text, image, tool_use, tool_result) / `tools` / `tool_choice` / `top_p` / `stop_sequences`를 내부 OpenAI 호환 호출로 번역하고, 응답과 SSE 스트림(`stream: true`)을 Anthropic 이벤트 형식으로 변환합니다.
+  - Claude의 `thinking`(disabled/enabled/adaptive)과 `output_config.effort`는 내부 `reasoning_effort`로 보수적으로 매핑되며, DeepSeek 등의 `reasoning_content`/`reasoning` 출력은 응답의 thinking 블록과 스트림의 `thinking_delta`/`signature_delta`로 변환합니다.
   - 인증은 `Authorization: Bearer <GATEWAY_SECRET>` 또는 Anthropic 표준 `x-api-key: <GATEWAY_SECRET>`를 받습니다. `max_tokens`가 없으면 1024로 기본값을 씁니다.
+- `POST /v1/messages/count_tokens`: Claude Code가 호출하는 토큰 수 추정 엔드포인트. 인증이 필요하며 `{ input_tokens }`를 반환합니다.
 - `POST /v1/images/generations`: OpenAI 규격 이미지 생성 엔드포인트
   - `size`를 `aspect_ratio`로 변환하고, 응답은 `data[].b64_json|url` OpenAI 형식으로 반환합니다.
   - 기본 이미지 모델은 카탈로그에 없으므로 `model`을 명시해야 하며, 없으면 503 `GATEWAY_MODEL_NOT_SUPPORTED`를 반환합니다.
@@ -84,7 +86,7 @@ bun run typecheck
 - `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 엔드포인트. `multipart/form-data`의 `file`을 받아 OpenRouter Transcriptions API로 전달합니다. `model`이 없으면 무료 전사 모델을 자동 선택하고, `response_format: "text"|"srt"|"vtt"`는 게이트웨이가 변환해 반환합니다. `gemini-transcribe-1`을 명시하면 Gemini 직통으로 전사합니다.
 - Gemini 직통 모델(`gemini-*`)은 명시 선택 전용입니다. 채팅에서는 이미지·오디오 입력(`input_audio`) 파트를 변환해 보내며, 음성 합성/전사 무료 티어 모델(`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-transcribe-1`)도 카탈로그에 포함됩니다.
 - 모델 카탈로그(`GET /v1/models`, `GET /v1/models/status?scope=all`)는 OpenRouter의 speech/transcription/image 출력 카탈로그도 함께 조회해 무료 전용 모델(TTS/STT/이미지)을 포함합니다. 관리 UI의 모델 테스트 목록도 같은 기준으로 텍스트 외 출력 모델을 보여주며, 음성 합성/전사 모델은 전용 API로 테스트합니다.
-- 공개 모델 목록은 정규화한 모델 ID 코어·표시명·출력 모달리티가 같고 공통 입력 모달리티가 있는 제공자별 복제본만 하나의 공급자 중립 별칭으로 묶습니다(예: Muse Ember 1.1 → `muse-ember-1.1`). DeepSeek V4.1 Flash는 호환성을 위해 `deepseek-4.1` 별칭을 유지합니다. 별칭은 `GET /v1/models`, `GET /v1/models/status`, IDE 설정에 노출되고 채팅 요청 시 내부 후보로 확장됩니다. 비슷한 이름이라도 버전·크기·모달리티가 다른 모델은 별도로 남습니다. 관리용 키×모델 매트릭스와 제공자별 키 테스트 모델 목록은 운영 점검을 위해 내부 모델 ID를 유지합니다.
+- 공개 모델 목록은 정규화한 모델 ID 코어·표시명·출력 모달리티가 같고 공통 입력 모달리티가 있는 제공자별 복제본만 하나의 공급자 중립 별칭으로 묶습니다(예: Muse Ember 1.1 → `muse-ember-1.1`). DeepSeek Flash 계열 변형(예: `deepseek-v4-flash-0731`, `deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`, `opencode/deepseek-v4.1-flash-free`)은 모두 `deepseek-4.1` 하나로 노출되며, 별칭 메타데이터는 후보들의 최신성·최대 컨텍스트·지원 기능을 집계해 만듭니다. 별칭 요청은 내부 후보 풀로 확장되어 가용한 후보(키/쿨다운/일일 소진 상태) 우선, 활성 요청 수가 적은 후보 우선, 별칭별 라운드로빈 커서 순서로 로드밸런싱·페일오버됩니다. 비슷한 이름이라도 버전·크기·모달리티가 다른 모델은 별도로 남습니다. 관리용 키×모델 매트릭스와 제공자별 키 테스트 모델 목록은 운영 점검을 위해 내부 모델 ID를 유지합니다.
 - `GET /health`: 헬스체크
 - `GET /v1/models/status`: 실시간 모델 정책/모달리티/성능 집계(JSON, `?scope=all`로 speech/audio/video 포함 전체 출력)
 - `GET /v1/models/key-matrix`: 키별 모델 사용 가능 여부 매트릭스(JSON, y/n)
@@ -193,6 +195,21 @@ curl -s 'https://<게이트웨이>/v1/models/vscode-config?apiKeyInput=chat.lm.s
 `apiKeyInput`을 생략하면 `apiKey`가 `REPLACE_WITH_GATEWAY_SECRET`로 나온다.
 VS Code UI에서 저장한 `${input:chat.lm.secret...}` 참조로 바꾸거나, 로컬 파일에
 실제 시크릿을 넣어 사용한다. 시크릿을 저장소에 커밋하지 않는다.
+
+### Claude Code
+
+Claude Code는 Anthropic Messages API를 직접 호출하므로 게이트웨이의 `/v1/messages`와 `/v1/messages/count_tokens`를 사용하도록 환경 변수를 설정한다.
+
+```bash
+ANTHROPIC_BASE_URL=https://<게이트웨이>
+ANTHROPIC_AUTH_TOKEN=<GATEWAY_SECRET>
+ANTHROPIC_MODEL=deepseek-4.1
+ANTHROPIC_SMALL_FAST_MODEL=deepseek-4.1
+```
+
+- `ANTHROPIC_AUTH_TOKEN`은 `Authorization: Bearer`로 전송되며, `x-api-key` 인증도 함께 지원한다.
+- `deepseek-4.1` 요청은 공개 별칭 후보 풀로 확장되어 가용한 제공사를 우선하고 활성 요청이 적은 후보로 분산된다.
+- `tools`/`tool_choice`/tool_result 멀티턴, `stream: true` SSE, `thinking` 요청과 reasoning 출력 변환, 토큰 수 추정(`count_tokens`)을 지원한다.
 
 ### Gemini 키 추가하기 (OpenCode에서 gemini/* 선택)
 

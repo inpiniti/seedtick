@@ -7,7 +7,8 @@ import {
   inferPublicModelAlias,
   modelService,
 } from '../src/domain/models/ModelService.ts';
-import type { FreeModelMeta } from '../src/domain/types.ts';
+import { ProxyService } from '../src/domain/proxy/ProxyService.ts';
+import type { FreeModelMeta, LLMProvider } from '../src/domain/types.ts';
 
 function meta(partial: Partial<FreeModelMeta>): FreeModelMeta {
   return {
@@ -52,11 +53,17 @@ describe('inferModelFamily', () => {
 });
 
 describe('공개 모델 별칭', () => {
-  test('DeepSeek V4.1 변형 ID를 하나의 공개 별칭으로 묶는다', () => {
+  test('모든 DeepSeek Flash 변형 ID를 하나의 공개 별칭으로 묶는다', () => {
     expect(inferPublicModelAlias('deepseek-v4.1-flash')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('opencode/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek-v4-flash-0731')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek-v4-flash:free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash-1214:free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('qwen/qwen3.8-flash:free')).toBeNull();
+    expect(inferPublicModelAlias('deepseek/deepseek-v3:free')).toBeNull();
   });
 
   test('공개 목록은 내부 변형 대신 별칭만 노출한다', async () => {
@@ -93,6 +100,82 @@ describe('공개 모델 별칭', () => {
         'deepseek/deepseek-v4.1-flash:free',
         'opencode/deepseek-v4.1-flash-free',
       ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('DeepSeek 별칭 메타데이터는 후보들의 최신성·최대 컨텍스트·기능을 집계한다', async () => {
+    const variants = [
+      meta({
+        id: 'deepseek-v4-flash-0731',
+        name: 'deepseek/deepseek-v4-flash-0731',
+        created: 100,
+        createdDate: '2026-01-01',
+        daysAgo: 10,
+        contextLength: 65_536,
+        contextLengthFormatted: '66K tokens',
+        supportedParameters: ['temperature'],
+        supportsTools: false,
+        supportsReasoning: false,
+      }),
+      meta({
+        id: 'deepseek/deepseek-v4.1-flash:free',
+        name: 'DeepSeek V4.1 Flash',
+        created: 200,
+        createdDate: '2026-06-01',
+        daysAgo: 2,
+        contextLength: 131_072,
+        contextLengthFormatted: '131K tokens',
+        supportedParameters: ['tools', 'reasoning'],
+        supportedEfforts: ['low', 'high'],
+        supportsTools: true,
+        supportsReasoning: true,
+      }),
+      meta({
+        id: 'opencode/deepseek-v4.1-flash-free',
+        name: 'OpenCode: DeepSeek V4.1 Flash Free',
+        created: 150,
+        createdDate: '2026-03-01',
+        daysAgo: 5,
+        contextLength: 262_144,
+        contextLengthFormatted: '262K tokens',
+        inputModalities: ['text', 'image'],
+        supportedParameters: ['tools', 'reasoning', 'response_format'],
+        supportsTools: true,
+        supportsReasoning: true,
+        supportsStructuredOutput: true,
+      }),
+    ];
+    const spy = spyOn(modelService, 'getFreeModels').mockResolvedValue(variants);
+
+    try {
+      const publicModels = await modelService.getPublicFreeModels();
+      const deepseekModels = publicModels.filter((model) => model.id === 'deepseek-4.1');
+      expect(deepseekModels).toHaveLength(1);
+      expect(publicModels.some((model) => model.id.includes('deepseek-v4'))).toBe(false);
+
+      const alias = deepseekModels[0];
+      expect(alias.name).toBe('DeepSeek V4.1 Flash');
+      expect(alias.providerName).toBe('Reportist Gateway');
+      expect(alias.created).toBe(200);
+      expect(alias.createdDate).toBe('2026-06-01');
+      expect(alias.daysAgo).toBe(2);
+      expect(alias.contextLength).toBe(262_144);
+      expect(alias.contextLengthFormatted).toBe('262K tokens');
+      expect(alias.inputModalities).toEqual(['text']);
+      expect(alias.outputModalities).toEqual(['text']);
+      expect(alias.supportsTools).toBe(true);
+      expect(alias.supportsReasoning).toBe(true);
+      expect(alias.supportsStructuredOutput).toBe(true);
+      expect(alias.supportedParameters).toEqual([
+        'temperature',
+        'tools',
+        'reasoning',
+        'response_format',
+      ]);
+      expect(alias.supportedEfforts).toEqual(['low', 'high']);
+      expect(alias.modelFamily).toBe('deepseek');
     } finally {
       spy.mockRestore();
     }
@@ -144,6 +227,100 @@ describe('공개 모델 별칭', () => {
         'meta/muse-ember-1.1:free',
         'opencode/muse-ember-1.1-free',
       ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('공개 별칭 후보 스케줄링', () => {
+  type ProxyInternals = {
+    resolveTargetModels: (model: string, inputs: string[], output: string) => Promise<string[]>;
+    rotator: {
+      acquireKey: (provider: LLMProvider, key: string) => void;
+      releaseKey: (provider: LLMProvider, key: string) => void;
+    };
+    cooldown: {
+      setCooldown: (
+        provider: string,
+        modelId: string,
+        key: string,
+        durationMs: number,
+        reason: string
+      ) => void;
+    };
+  };
+
+  const VAAYA_CANDIDATE = 'vaaya/alias-sched-test';
+  const MOONMATH_CANDIDATE = 'moonmath/alias-sched-test';
+  const SANDBASE_CANDIDATE = 'sandbase/alias-sched-test';
+  const CANDIDATES = [VAAYA_CANDIDATE, MOONMATH_CANDIDATE, SANDBASE_CANDIDATE];
+  const VAAYA_KEY = 'vaaya-test-key-1111';
+  const MOONMATH_KEY = 'moon-test-key-2222';
+  const SANDBASE_KEY = 'sand-test-key-3333';
+
+  const createService = () =>
+    new ProxyService(undefined, [
+      { provider: 'vaaya', keys: [VAAYA_KEY] },
+      { provider: 'moonmath', keys: [MOONMATH_KEY] },
+      { provider: 'sandbase', keys: [SANDBASE_KEY] },
+    ]) as unknown as ProxyInternals;
+
+  test('가용 후보를 라운드로빈으로 돌려 요청마다 시작 후보를 분산한다', async () => {
+    const spy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockResolvedValue(
+      CANDIDATES
+    );
+    try {
+      const service = createService();
+      await expect(service.resolveTargetModels('deepseek-4.1', ['text'], 'text')).resolves.toEqual([
+        VAAYA_CANDIDATE,
+        MOONMATH_CANDIDATE,
+        SANDBASE_CANDIDATE,
+      ]);
+      await expect(service.resolveTargetModels('deepseek-4.1', ['text'], 'text')).resolves.toEqual([
+        MOONMATH_CANDIDATE,
+        SANDBASE_CANDIDATE,
+        VAAYA_CANDIDATE,
+      ]);
+      await expect(service.resolveTargetModels('deepseek-4.1', ['text'], 'text')).resolves.toEqual([
+        SANDBASE_CANDIDATE,
+        VAAYA_CANDIDATE,
+        MOONMATH_CANDIDATE,
+      ]);
+      await expect(service.resolveTargetModels('deepseek-4.1', ['text'], 'text')).resolves.toEqual([
+        VAAYA_CANDIDATE,
+        MOONMATH_CANDIDATE,
+        SANDBASE_CANDIDATE,
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('활성 요청이 적은 후보를 우선하고 동률이면 커서 순서를 유지한다', async () => {
+    const spy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockResolvedValue(
+      CANDIDATES
+    );
+    try {
+      const service = createService();
+      service.rotator.acquireKey('vaaya', VAAYA_KEY);
+      const ordered = await service.resolveTargetModels('deepseek-4.1', ['text'], 'text');
+      expect(ordered).toEqual([MOONMATH_CANDIDATE, SANDBASE_CANDIDATE, VAAYA_CANDIDATE]);
+      service.rotator.releaseKey('vaaya', VAAYA_KEY);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('쿨다운/소진된 후보는 가용 후보 뒤로 밀어 페일오버 순서를 보장한다', async () => {
+    const spy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockResolvedValue(
+      CANDIDATES
+    );
+    try {
+      const service = createService();
+      service.cooldown.setCooldown('vaaya', VAAYA_CANDIDATE, VAAYA_KEY, 60_000, 'rpm_exceeded');
+      const ordered = await service.resolveTargetModels('deepseek-4.1', ['text'], 'text');
+      expect(ordered).toEqual([MOONMATH_CANDIDATE, SANDBASE_CANDIDATE, VAAYA_CANDIDATE]);
     } finally {
       spy.mockRestore();
     }

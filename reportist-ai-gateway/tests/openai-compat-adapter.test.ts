@@ -44,6 +44,54 @@ describe('OpenAICompatAdapter', () => {
     }
   });
 
+  it('top_p/stop을 그대로 전달하고 응답의 reasoning_content를 보존한다', async () => {
+    let sentBody: Record<string, unknown> = {};
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return jsonResponse({
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: '답변',
+              reasoning_content: '생각 과정',
+            },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 4, completion_tokens: 5, total_tokens: 9 },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        {
+          messages: [{ role: 'user', content: '안녕?' }],
+          top_p: 0.4,
+          stop: ['END'],
+        },
+        'deepseek-v4-flash-0731',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(sentBody.top_p).toBe(0.4);
+      expect(sentBody.stop).toEqual(['END']);
+      expect(result.response?.choices[0]?.message.reasoning_content).toBe('생각 과정');
+      expect(result.response?.choices[0]?.message.content).toBe('답변');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('content가 비어 있고 reasoning만 있으면 성공으로 위장하지 않는다', async () => {
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () =>
       jsonResponse({

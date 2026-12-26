@@ -111,6 +111,8 @@ export class ProxyService {
   private geminiIndex = 0;
   // 명시 선택 전용 직통 제공사들의 키 라운드로빈 커서 (제공자별).
   private readonly directCursors = new Map<LLMProvider, number>();
+  // 공개 별칭 후보 풀의 로드밸런싱/페일오버 순서용 커서 (별칭별).
+  private readonly aliasCursors = new Map<string, number>();
   private autoModelCursor = 0;
   // 콜드 스타트 재시도 추적 (provider:modelId)
   private readonly coldStartTried = new Set<string>();
@@ -230,6 +232,115 @@ export class ProxyService {
     );
     this.slotIndex = (selected.index + 1) % this.slots.length;
     return selected.slot;
+  }
+
+  /**
+   * 모델 ID가 실제로 어느 제공사/통합 슬롯 풀에서 실행되는지 판별한다.
+   * chat()/chatStream() 루프의 라우팅 분기 순서와 동일하게 유지해야 한다.
+   */
+  private resolveModelRoute(modelId: string): {
+    provider: LLMProvider;
+    keys: string[];
+    usesSlots: boolean;
+  } {
+    if (modelId.startsWith('opencode/')) {
+      return { provider: 'opencode', keys: this.getOpenCodeKeys(), usesSlots: false };
+    }
+    const directProvider: LLMProvider | null = this.isVaayaDirectModel(modelId)
+      ? 'vaaya'
+      : this.isSandbaseDirectModel(modelId)
+        ? 'sandbase'
+        : this.isTokenharborDirectModel(modelId)
+          ? 'tokenharbor'
+          : this.isMoonmathDirectModel(modelId)
+            ? 'moonmath'
+            : this.isNagaDirectModel(modelId)
+              ? 'naga'
+              : this.isXkiroDirectModel(modelId)
+                ? 'xkiro'
+                : modelId.startsWith('gemini')
+                  ? 'gemini'
+                  : null;
+    if (directProvider) {
+      return {
+        provider: directProvider,
+        keys: this.keyStore.getKeys(directProvider),
+        usesSlots: false,
+      };
+    }
+    return { provider: 'openrouter', keys: [], usesSlots: this.slots.length > 0 };
+  }
+
+  /**
+   * 후보 모델의 가용성과 현재 활성 요청 수를 계산한다.
+   * 사용 가능한 키가 없거나 모델이 차단/소진 상태면 available=false로 뒤로 밀린다.
+   */
+  private describeAliasCandidate(modelId: string): { available: boolean; active: number } {
+    if (modelService.isModelUnavailable(modelId)) {
+      return { available: false, active: Number.MAX_SAFE_INTEGER };
+    }
+    const route = this.resolveModelRoute(modelId);
+    if (!route) return { available: false, active: Number.MAX_SAFE_INTEGER };
+
+    if (route.usesSlots) {
+      const usable = this.slots.filter(
+        (slot) =>
+          !this.quota.isExhaustedLocal(slot.provider, modelId, slot.key) &&
+          !this.cooldown.isCoolingDown(slot.provider, modelId, slot.key) &&
+          !this.cooldown.isModelBlocked(slot.provider, modelId)
+      );
+      if (usable.length === 0) return { available: false, active: Number.MAX_SAFE_INTEGER };
+      return {
+        available: true,
+        active: Math.min(
+          ...usable.map((slot) => this.rotator.getActiveCount(slot.provider, slot.key))
+        ),
+      };
+    }
+
+    const circuitOpen = this.cooldown.isModelBlocked(route.provider, modelId);
+    if (circuitOpen && route.provider !== 'opencode') {
+      return { available: false, active: Number.MAX_SAFE_INTEGER };
+    }
+    const usable = route.keys.filter(
+      (key) =>
+        !this.quota.isExhaustedLocal(route.provider, modelId, key) &&
+        !this.cooldown.isCoolingDown(route.provider, modelId, key) &&
+        // OpenCode 회로가 열려도 무키(public)는 운명이 달라 마지막 검증 대상으로 남긴다.
+        !(circuitOpen && key !== OPENCODE_PUBLIC_KEY)
+    );
+    if (usable.length === 0) return { available: false, active: Number.MAX_SAFE_INTEGER };
+    return {
+      available: true,
+      active: Math.min(...usable.map((key) => this.rotator.getActiveCount(route.provider, key))),
+    };
+  }
+
+  /**
+   * 공개 별칭 후보를 (1) 가용한 후보 우선, (2) 활성 요청이 적은 후보 우선,
+   * (3) 별칭 커서 기준 라운드로빈 순서로 정렬한다. 첫 후보를 소비한 뒤 커서를 전진시켜
+   * 다음 요청은 다른 가용 후보부터 시도하게 한다(로드밸런싱 + 자연스러운 페일오버).
+   */
+  private orderAliasCandidates(alias: string, candidates: string[]): string[] {
+    if (candidates.length <= 1) return candidates;
+    const key = alias.trim().toLowerCase();
+    const cursor = (this.aliasCursors.get(key) ?? 0) % candidates.length;
+    const ranked = candidates.map((id, index) => ({
+      id,
+      index,
+      offset: (index - cursor + candidates.length) % candidates.length,
+      ...this.describeAliasCandidate(id),
+    }));
+    ranked.sort((a, b) => {
+      if (a.available !== b.available) return a.available ? -1 : 1;
+      if (a.active !== b.active) return a.active - b.active;
+      return a.offset - b.offset;
+    });
+    const selected = ranked[0];
+    if (selected) {
+      this.aliasCursors.set(key, (selected.index + 1) % candidates.length);
+    }
+    return ranked.map((item) => item.id);
   }
 
   /** 커서 위치를 기준으로 유휴 키를 먼저, 동률이면 가까운 키를 먼저 반환한다. */
@@ -526,7 +637,9 @@ export class ProxyService {
         !direct.includes('/') || isPublicModelAlias(direct)
           ? await modelService.resolvePublicModelAliasCandidates(direct)
           : [];
-      if (aliasCandidates.length > 0) return aliasCandidates;
+      if (aliasCandidates.length > 0) {
+        return this.orderAliasCandidates(direct, aliasCandidates);
+      }
       if (isPublicModelAlias(direct)) {
         console.warn(
           `[Gateway] 공개 모델 별칭 ${direct}에 사용할 수 있는 내부 후보가 없어 대체 없이 종료합니다.`

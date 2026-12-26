@@ -57,9 +57,9 @@ export function inferPublicModelAlias(modelId: string): string | null {
   const id = modelId.trim().toLowerCase();
   if (!id) return null;
   if (id === 'deepseek-4.1') return 'deepseek-4.1';
-  if (id.includes('deepseek') && /(?:v?4[.-]1|4\.1)/.test(id) && id.includes('flash')) {
-    return 'deepseek-4.1';
-  }
+  // 제공사마다 버전 표기가 다른 DeepSeek Flash 계열(예: v4-flash-0731, v4.1-flash,
+  // v4.1-flash-1214)을 하나의 공개 별칭으로 통합한다.
+  if (id.includes('deepseek') && id.includes('flash')) return 'deepseek-4.1';
   return null;
 }
 
@@ -154,35 +154,133 @@ function cleanPublicModelName(model: FreeModelMeta): string {
     .trim();
 }
 
+function formatContextLength(contextLength: number): string {
+  if (contextLength <= 0) return '';
+  return contextLength >= 1_000_000
+    ? `${Math.round(contextLength / 1_000_000)}M tokens`
+    : `${Math.round(contextLength / 1000)}K tokens`;
+}
+
+function pickPublicAliasName(alias: string, candidates: FreeModelMeta[]): string {
+  const names = [
+    ...new Set(
+      candidates.map(cleanPublicModelName).filter((name): name is string => Boolean(name))
+    ),
+  ];
+  if (names.length === 0) return candidates[0]?.name ?? alias;
+  const aliasTokens = alias
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const score = (name: string): number => {
+    const lower = name.toLowerCase();
+    let value = 0;
+    // 원본 ID(슬러그)보다 사람이 읽기 좋은 표시명을 우선한다.
+    if (/[A-Z]/.test(name) || /\s/.test(name)) value += 100;
+    if (aliasTokens.length > 0 && aliasTokens.every((token) => lower.includes(token))) value += 50;
+    if (!name.includes('/') && !name.includes(':') && /\s/.test(name)) value += 20;
+    return value - name.length * 0.1;
+  };
+  return names.sort((a, b) => score(b) - score(a) || a.length - b.length)[0] ?? alias;
+}
+
+function mergedAliasFlag(
+  candidates: FreeModelMeta[],
+  key: 'supportsTools' | 'supportsReasoning' | 'supportsStructuredOutput'
+): boolean | undefined {
+  const values = candidates
+    .map((candidate) => candidate[key])
+    .filter((value): value is boolean => typeof value === 'boolean');
+  if (values.length === 0) return undefined;
+  return values.some(Boolean);
+}
+
+function maxAliasNumber(
+  candidates: FreeModelMeta[],
+  key: 'intelligenceIndex' | 'codingIndex' | 'agenticIndex'
+): number | null {
+  const values = candidates
+    .map((candidate) => candidate[key])
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return values.length > 0 ? Math.max(...values) : null;
+}
+
+function mergeAliasDataPolicy(
+  candidates: FreeModelMeta[]
+): FreeModelMeta['dataPolicy'] | undefined {
+  const policies = candidates
+    .map((candidate) => candidate.dataPolicy)
+    .filter((policy): policy is NonNullable<FreeModelMeta['dataPolicy']> => Boolean(policy));
+  if (policies.length === 0) return undefined;
+  const merged = { ...policies[0] };
+  if (policies.some((policy) => policy.training === true)) merged.training = true;
+  else if (policies.some((policy) => policy.training === false)) merged.training = false;
+  if (policies.some((policy) => policy.trainingOpenRouter === true)) {
+    merged.trainingOpenRouter = true;
+  }
+  if (policies.some((policy) => policy.retainsPrompts === true)) merged.retainsPrompts = true;
+  if (policies.some((policy) => policy.safetyRetention === true)) merged.safetyRetention = true;
+  const retentionDays = policies
+    .map((policy) => policy.retentionDays)
+    .filter((days): days is number => typeof days === 'number');
+  if (retentionDays.length > 0) merged.retentionDays = Math.max(...retentionDays);
+  return merged;
+}
+
 function toPublicAliasModel(alias: string, candidates: FreeModelMeta[]): FreeModelMeta {
   const candidate = candidates[0];
   if (!candidate) throw new Error(`공개 별칭 후보가 없습니다: ${alias}`);
-  const inputModalities = modelModalities(candidate, 'input').filter((modality) =>
+  const newest = candidates.reduce(
+    (best, item) => (item.created > best.created ? item : best),
+    candidate
+  );
+  const contextLength = Math.max(
+    0,
+    ...candidates
+      .map((item) => item.contextLength)
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+  );
+  const commonInputModalities = modelModalities(candidate, 'input').filter((modality) =>
     candidates.every((item) => modelModalities(item, 'input').includes(modality))
   );
-  const cleanNames = candidates
-    .map(cleanPublicModelName)
-    .filter(Boolean)
-    .sort((a, b) => a.length - b.length);
-  const supports = (key: 'supportsTools' | 'supportsReasoning' | 'supportsStructuredOutput') =>
-    candidates.every((item) => item[key] === true)
-      ? true
-      : candidates.some((item) => item[key] === false)
-        ? false
-        : undefined;
+  const inputModalities =
+    commonInputModalities.length > 0 ? commonInputModalities : modelModalities(candidate, 'input');
+  const outputModalities = Array.from(
+    new Set(candidates.flatMap((item) => modelModalities(item, 'output')))
+  );
+  const supportedParameters = Array.from(
+    new Set(candidates.flatMap((item) => item.supportedParameters ?? []))
+  );
+  const supportedEfforts = Array.from(
+    new Set(candidates.flatMap((item) => item.supportedEfforts ?? []))
+  );
+  const dataPolicy = mergeAliasDataPolicy(candidates);
 
   return {
     ...candidate,
     id: alias,
-    name: cleanNames[0] ?? candidate.name,
+    name: pickPublicAliasName(alias, candidates),
     providerName: 'Reportist Gateway',
+    created: newest.created,
+    createdDate: newest.createdDate,
+    daysAgo: newest.daysAgo,
+    contextLength,
+    contextLengthFormatted:
+      contextLength > 0 ? formatContextLength(contextLength) : candidate.contextLengthFormatted,
     description: '게이트웨이가 호환되는 제공사 모델 후보로 라우팅하는 공개 별칭',
     modelFamily: inferModelFamily(alias, candidate.name),
     inputModalities,
-    outputModalities: modelModalities(candidate, 'output'),
-    supportsTools: supports('supportsTools'),
-    supportsReasoning: supports('supportsReasoning'),
-    supportsStructuredOutput: supports('supportsStructuredOutput'),
+    outputModalities,
+    modality: `${inputModalities.join('+')}->${outputModalities.join('+')}`,
+    dataPolicy,
+    intelligenceIndex: maxAliasNumber(candidates, 'intelligenceIndex'),
+    codingIndex: maxAliasNumber(candidates, 'codingIndex'),
+    agenticIndex: maxAliasNumber(candidates, 'agenticIndex'),
+    supportedParameters,
+    supportedEfforts: supportedEfforts.length > 0 ? supportedEfforts : candidate.supportedEfforts,
+    supportsTools: mergedAliasFlag(candidates, 'supportsTools'),
+    supportsReasoning: mergedAliasFlag(candidates, 'supportsReasoning'),
+    supportsStructuredOutput: mergedAliasFlag(candidates, 'supportsStructuredOutput'),
   };
 }
 

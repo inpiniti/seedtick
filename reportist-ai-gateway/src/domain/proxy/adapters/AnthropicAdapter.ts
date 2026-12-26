@@ -1,7 +1,37 @@
 // AnthropicAdapter.ts - Anthropic Claude Messages API 어댑터 (OpenAI 규격 양방향 변환)
 
-import type { ChatMessage, ChatRequest, ChatResponse, ProviderConfig } from '../../types.ts';
+import type { ChatRequest, ChatResponse, ProviderConfig } from '../../types.ts';
 import type { ILLMAdapter } from './ILLMAdapter.ts';
+
+interface AnthropicResponseBlock {
+  type?: string;
+  text?: string;
+  thinking?: string;
+}
+
+interface AnthropicResponsePayload {
+  id?: string;
+  content?: AnthropicResponseBlock[];
+  stop_reason?: string;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+type ChatFinishReason = ChatResponse['choices'][number]['finish_reason'];
+
+function mapAnthropicStopReason(reason?: string): ChatFinishReason {
+  switch (reason) {
+    case 'max_tokens':
+      return 'length';
+    case 'tool_use':
+      return 'tool_calls';
+    case 'refusal':
+      return 'content_filter';
+    case 'error':
+      return 'error';
+    default:
+      return 'stop';
+  }
+}
 
 export class AnthropicAdapter implements ILLMAdapter {
   private readonly baseUrl: string;
@@ -96,6 +126,19 @@ export class AnthropicAdapter implements ILLMAdapter {
     if (typeof request.temperature === 'number') {
       body.temperature = Math.max(0, Math.min(1, request.temperature));
     }
+    if (typeof request.top_p === 'number') {
+      body.top_p = Math.max(0, Math.min(1, request.top_p));
+    }
+    if (request.stop !== undefined) {
+      const stops = Array.isArray(request.stop)
+        ? request.stop.filter(
+            (value): value is string => typeof value === 'string' && value.length > 0
+          )
+        : request.stop.length > 0
+          ? [request.stop]
+          : [];
+      if (stops.length > 0) body.stop_sequences = stops;
+    }
 
     return body;
   }
@@ -138,10 +181,16 @@ export class AnthropicAdapter implements ILLMAdapter {
         };
       }
 
-      const rawData = JSON.parse(responseText);
-      const textBlocks = Array.isArray(rawData.content)
-        ? rawData.content.filter((c: any) => c?.type === 'text').map((c: any) => c.text).join('')
-        : '';
+      const rawData = JSON.parse(responseText) as AnthropicResponsePayload;
+      const contentBlocks = Array.isArray(rawData.content) ? rawData.content : [];
+      const textBlocks = contentBlocks
+        .filter((c) => c?.type === 'text')
+        .map((c) => c.text ?? '')
+        .join('');
+      const reasoningText = contentBlocks
+        .filter((c) => c?.type === 'thinking' && typeof c.thinking === 'string')
+        .map((c) => c.thinking ?? '')
+        .join('');
 
       const normalizedResponse: ChatResponse = {
         id: rawData.id || `chatcmpl-claude-${Date.now()}`,
@@ -153,8 +202,9 @@ export class AnthropicAdapter implements ILLMAdapter {
             message: {
               role: 'assistant',
               content: textBlocks,
+              ...(reasoningText ? { reasoning_content: reasoningText } : {}),
             },
-            finish_reason: rawData.stop_reason === 'end_turn' ? 'stop' : (rawData.stop_reason || 'stop'),
+            finish_reason: mapAnthropicStopReason(rawData.stop_reason),
           },
         ],
         usage: {

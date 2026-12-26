@@ -152,6 +152,16 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       stream: isStream,
     };
 
+    if (typeof request.top_p === 'number') {
+      body.top_p = request.top_p;
+    }
+    if (request.stop !== undefined) {
+      const hasStop = Array.isArray(request.stop)
+        ? request.stop.some((value) => typeof value === 'string' && value.length > 0)
+        : request.stop.length > 0;
+      if (hasStop) body.stop = request.stop;
+    }
+
     // 출력 제한 필드. 'both'는 종전 조합(센티널 max_tokens + 실제 요청값
     // max_completion_tokens)이고, 거부 시 단일 필드로 재시도한다.
     if (outputLimitMode === 'both') {
@@ -327,6 +337,12 @@ export class OpenAICompatAdapter implements ILLMAdapter {
           ? (msg.tool_calls as ChatToolCall[])
           : undefined;
         const refusal = typeof msg.refusal === 'string' ? msg.refusal : undefined;
+        const reasoningContent =
+          typeof msg.reasoning_content === 'string'
+            ? msg.reasoning_content
+            : typeof msg.reasoning === 'string'
+              ? msg.reasoning
+              : undefined;
         return {
           index: typeof c?.index === 'number' ? c.index : i,
           message: {
@@ -335,6 +351,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
             ...(toolCalls?.length ? { tool_calls: toolCalls } : {}),
             ...(typeof msg.tool_call_id === 'string' ? { tool_call_id: msg.tool_call_id } : {}),
             ...(refusal !== undefined ? { refusal } : {}),
+            ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
           },
           finish_reason: (typeof c?.finish_reason === 'string' && c.finish_reason
             ? c.finish_reason

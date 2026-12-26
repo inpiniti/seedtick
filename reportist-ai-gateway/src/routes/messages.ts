@@ -22,9 +22,16 @@ export interface AnthropicRequestLike {
   messages: Array<{ role: string; content?: string | AnthropicContentBlock[] }>;
   max_tokens?: number;
   temperature?: number;
+  top_p?: number;
+  top_k?: number;
+  stop_sequences?: string[] | string;
   stream?: boolean;
   tools?: Array<{ name: string; description?: string; input_schema?: unknown }>;
   tool_choice?: { type?: string; name?: string } | string;
+  thinking?: { type?: string; budget_tokens?: number } | string;
+  output_config?: { effort?: string } | string;
+  metadata?: unknown;
+  service_tier?: string;
   [key: string]: unknown;
 }
 
@@ -50,6 +57,66 @@ function flattenToolResultContent(content: unknown): string {
       .join('');
   }
   return content == null ? '' : String(content);
+}
+
+function mapReasoningEffort(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  switch (value.toLowerCase().trim()) {
+    case 'none':
+    case 'off':
+      return 'none';
+    case 'minimal':
+    case 'low':
+      return 'low';
+    case 'medium':
+      return 'medium';
+    case 'high':
+      return 'high';
+    case 'extra':
+      return 'extra';
+    case 'max':
+      return 'max';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Claude의 adaptive/extended thinking 설정을 OpenAI 호환 reasoning_effort로 보수적으로 변환한다.
+ * DeepSeek 등 비-Anthropic 모델이 thinking 전용 파라미터를 몰라 400을 내지 않도록 effort만 전달한다.
+ */
+function thinkingToReasoningEffort(input: AnthropicRequestLike): string | undefined {
+  const outputConfig = input.output_config;
+  const effortFromOutput = mapReasoningEffort(
+    typeof outputConfig === 'string'
+      ? outputConfig
+      : outputConfig && typeof outputConfig === 'object'
+        ? outputConfig.effort
+        : undefined
+  );
+  const thinking = input.thinking;
+  if (thinking === undefined) return effortFromOutput;
+  if (typeof thinking === 'string') {
+    const normalized = thinking.toLowerCase().trim();
+    if (normalized === 'disabled' || normalized === 'none' || normalized === 'off') return 'none';
+    const direct = mapReasoningEffort(normalized);
+    if (direct) return direct;
+    return effortFromOutput ?? 'medium';
+  }
+  if (thinking && typeof thinking === 'object') {
+    const type = typeof thinking.type === 'string' ? thinking.type.toLowerCase().trim() : '';
+    if (type === 'disabled' || type === 'none' || type === 'off') return 'none';
+    if (type === 'adaptive' || type === 'auto') return effortFromOutput ?? 'medium';
+    if (effortFromOutput) return effortFromOutput;
+    const budget = thinking.budget_tokens;
+    if (typeof budget === 'number' && Number.isFinite(budget)) {
+      if (budget <= 2048) return 'low';
+      if (budget <= 8192) return 'medium';
+      return 'high';
+    }
+    return 'medium';
+  }
+  return effortFromOutput;
 }
 
 function toToolChoice(choice: AnthropicRequestLike['tool_choice']): ChatRequest['tool_choice'] {
@@ -149,6 +216,21 @@ export function anthropicRequestToChat(input: AnthropicRequestLike): ChatRequest
     max_tokens: input.max_tokens ?? 1024,
   };
   if (typeof input.temperature === 'number') request.temperature = input.temperature;
+  if (typeof input.top_p === 'number' && Number.isFinite(input.top_p)) {
+    request.top_p = Math.max(0, Math.min(1, input.top_p));
+  }
+  if (input.stop_sequences !== undefined) {
+    const stops = Array.isArray(input.stop_sequences)
+      ? input.stop_sequences.filter(
+          (value): value is string => typeof value === 'string' && value.length > 0
+        )
+      : typeof input.stop_sequences === 'string' && input.stop_sequences.length > 0
+        ? [input.stop_sequences]
+        : [];
+    if (stops.length > 0) request.stop = stops;
+  }
+  const reasoningEffort = thinkingToReasoningEffort(input);
+  if (reasoningEffort) request.reasoning_effort = reasoningEffort;
   if (Array.isArray(input.tools) && input.tools.length > 0) {
     request.tools = input.tools.map((tool) => ({
       type: 'function',
@@ -178,10 +260,28 @@ function toAnthropicId(id?: string): string {
   return id.startsWith('msg_') ? id : `msg_${id.replace(/^chatcmpl-/, '')}`;
 }
 
+/** 비-Anthropic 모델의 추론 과정을 Claude thinking 블록으로 돌려줄 때 쓰는 결정적 서명. */
+function gatewayThinkingSignature(messageId: string, index: number): string {
+  return `sig_gateway_${messageId}_${index}`;
+}
+
 /** 내부 ChatResponse를 Anthropic Messages 응답으로 변환한다. */
 export function chatResponseToAnthropic(res: ChatResponse) {
   const message = res.choices[0]?.message;
   const content: Array<Record<string, unknown>> = [];
+  const reasoning =
+    typeof message?.reasoning_content === 'string' && message.reasoning_content
+      ? message.reasoning_content
+      : typeof message?.reasoning === 'string' && message.reasoning
+        ? message.reasoning
+        : '';
+  if (reasoning) {
+    content.push({
+      type: 'thinking',
+      thinking: reasoning,
+      signature: gatewayThinkingSignature(toAnthropicId(res.id), 0),
+    });
+  }
   const text = typeof message?.content === 'string' ? message.content : '';
   if (text) content.push({ type: 'text', text });
   for (const call of message?.tool_calls ?? []) {
@@ -223,6 +323,7 @@ interface OpenAiStreamChunk {
     delta?: {
       content?: string;
       reasoning?: string;
+      reasoning_content?: string;
       tool_calls?: Array<{
         index?: number;
         id?: string;
@@ -280,7 +381,17 @@ export function openAiStreamToAnthropic(
       };
 
       const closeTextBlocks = () => {
-        for (const [kind, index] of openTextBlocks) {
+        for (const [kind, index] of [...openTextBlocks]) {
+          if (kind === 'thinking') {
+            enqueue({
+              type: 'content_block_delta',
+              index,
+              delta: {
+                type: 'signature_delta',
+                signature: gatewayThinkingSignature(messageId, index),
+              },
+            });
+          }
           closeBlock(index);
           openTextBlocks.delete(kind);
         }
@@ -333,7 +444,12 @@ export function openAiStreamToAnthropic(
             stop_reason: STOP_REASON_MAP[finishReason ?? 'stop'] ?? 'end_turn',
             stop_sequence: null,
           },
-          usage: { output_tokens: lastUsage?.completion_tokens ?? 0 },
+          usage: {
+            ...(typeof lastUsage?.prompt_tokens === 'number'
+              ? { input_tokens: lastUsage.prompt_tokens }
+              : {}),
+            output_tokens: lastUsage?.completion_tokens ?? 0,
+          },
         });
         enqueue({ type: 'message_stop' });
       };
@@ -343,20 +459,26 @@ export function openAiStreamToAnthropic(
         if (chunk.usage) lastUsage = chunk.usage;
         const choice = chunk.choices?.[0];
         const delta = choice?.delta;
+        const reasoningDelta =
+          typeof delta?.reasoning_content === 'string' && delta.reasoning_content
+            ? delta.reasoning_content
+            : typeof delta?.reasoning === 'string' && delta.reasoning
+              ? delta.reasoning
+              : '';
+        if (reasoningDelta) {
+          const index = ensureTextBlock('thinking');
+          enqueue({
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'thinking_delta', thinking: reasoningDelta },
+          });
+        }
         if (typeof delta?.content === 'string' && delta.content) {
           const index = ensureTextBlock('text');
           enqueue({
             type: 'content_block_delta',
             index,
             delta: { type: 'text_delta', text: delta.content },
-          });
-        }
-        if (typeof delta?.reasoning === 'string' && delta.reasoning) {
-          const index = ensureTextBlock('thinking');
-          enqueue({
-            type: 'content_block_delta',
-            index,
-            delta: { type: 'thinking_delta', thinking: delta.reasoning },
           });
         }
         for (const call of delta?.tool_calls ?? []) {
@@ -412,31 +534,147 @@ export function openAiStreamToAnthropic(
   });
 }
 
-export const messagesRoute = new Elysia().post(
-  '/v1/messages',
-  async ({ body, headers, set, request }) => {
-    const chatReq = anthropicRequestToChat(body as unknown as AnthropicRequestLike);
-    const wantsStream = (body as { stream?: boolean }).stream === true;
+/**
+ * Claude Code가 호출하는 /v1/messages/count_tokens용 로컬 추정기.
+ * 정확한 토크나이저 대신 문자 수 기반 보수적 추정으로 외부 의존 없이 응답한다.
+ */
+export function estimateAnthropicInputTokens(input: AnthropicRequestLike): number {
+  const chunks: string[] = [];
+  const push = (value: string) => {
+    if (value) chunks.push(value);
+  };
 
-    const userApiKey = headers['x-user-api-key'];
-    if (userApiKey && typeof userApiKey === 'string' && userApiKey.trim()) {
-      const passConfig = {
-        apiKey: userApiKey.trim(),
-        provider:
-          typeof headers['x-user-provider'] === 'string' && headers['x-user-provider'].trim()
-            ? headers['x-user-provider'].trim()
-            : 'anthropic',
-        model:
-          typeof headers['x-user-model'] === 'string' && headers['x-user-model'].trim()
-            ? headers['x-user-model'].trim()
-            : chatReq.model,
-        baseUrl:
-          typeof headers['x-user-base-url'] === 'string' && headers['x-user-base-url'].trim()
-            ? headers['x-user-base-url'].trim()
-            : undefined,
-      };
+  if (typeof input.system === 'string') {
+    push(input.system);
+  } else if (Array.isArray(input.system)) {
+    for (const block of input.system) push(blockText(block));
+  }
+
+  let imageCount = 0;
+  for (const msg of input.messages ?? []) {
+    if (typeof msg.content === 'string') {
+      push(msg.content);
+      continue;
+    }
+    if (!Array.isArray(msg.content)) continue;
+    for (const block of msg.content) {
+      if (!block || typeof block !== 'object') continue;
+      if (block.type === 'text') {
+        push(blockText(block));
+      } else if (block.type === 'image') {
+        imageCount += 1;
+        push('image');
+      } else if (block.type === 'tool_use') {
+        push(typeof block.name === 'string' ? block.name : '');
+        push(JSON.stringify(block.input ?? {}));
+      } else if (block.type === 'tool_result') {
+        push(flattenToolResultContent(block.content));
+      } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
+        push(block.thinking);
+      }
+    }
+  }
+
+  if (Array.isArray(input.tools)) push(JSON.stringify(input.tools));
+  if (input.tool_choice !== undefined) push(JSON.stringify(input.tool_choice));
+  if (input.thinking !== undefined) push(JSON.stringify(input.thinking));
+
+  const text = chunks.join('\n');
+  let cjkChars = 0;
+  let otherChars = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x2e80) cjkChars += 1;
+    else otherChars += 1;
+  }
+  const messageOverhead = (input.messages?.length ?? 0) * 4;
+  const toolOverhead = Array.isArray(input.tools) ? input.tools.length * 8 : 0;
+  const imageTokens = imageCount * 1000;
+  return Math.max(
+    1,
+    Math.ceil(cjkChars + otherChars / 4) + messageOverhead + toolOverhead + imageTokens
+  );
+}
+
+export const messagesRoute = new Elysia()
+  .post(
+    '/v1/messages/count_tokens',
+    ({ body }) => ({
+      input_tokens: estimateAnthropicInputTokens(body as unknown as AnthropicRequestLike),
+    }),
+    {
+      body: t.Object({
+        model: t.Optional(t.String()),
+        system: t.Optional(t.Any()),
+        messages: t.Array(t.Object({ role: t.String(), content: t.Optional(t.Any()) })),
+        tools: t.Optional(t.Array(t.Any())),
+        tool_choice: t.Optional(t.Any()),
+        thinking: t.Optional(t.Any()),
+        output_config: t.Optional(t.Any()),
+        max_tokens: t.Optional(t.Integer({ minimum: 1 })),
+      }),
+      detail: {
+        summary: 'Count tokens (Anthropic)',
+        description:
+          'Claude Code 호환용 토큰 수 추정 엔드포인트. 요청 메시지/시스템/도구 정의를 로컬에서 추정합니다.',
+        tags: ['Messages'],
+      },
+    }
+  )
+  .post(
+    '/v1/messages',
+    async ({ body, headers, set, request }) => {
+      const chatReq = anthropicRequestToChat(body as unknown as AnthropicRequestLike);
+      const wantsStream = (body as { stream?: boolean }).stream === true;
+
+      const userApiKey = headers['x-user-api-key'];
+      if (userApiKey && typeof userApiKey === 'string' && userApiKey.trim()) {
+        const passConfig = {
+          apiKey: userApiKey.trim(),
+          provider:
+            typeof headers['x-user-provider'] === 'string' && headers['x-user-provider'].trim()
+              ? headers['x-user-provider'].trim()
+              : 'anthropic',
+          model:
+            typeof headers['x-user-model'] === 'string' && headers['x-user-model'].trim()
+              ? headers['x-user-model'].trim()
+              : chatReq.model,
+          baseUrl:
+            typeof headers['x-user-base-url'] === 'string' && headers['x-user-base-url'].trim()
+              ? headers['x-user-base-url'].trim()
+              : undefined,
+        };
+        if (wantsStream) {
+          const streamResult = await proxyService.chatStreamPassThrough(chatReq, passConfig);
+          if ('error' in streamResult) {
+            set.status = 503;
+            return toAnthropicError(streamResult.error);
+          }
+          return new Response(openAiStreamToAnthropic(streamResult.stream, chatReq.model ?? ''), {
+            headers: {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache, no-transform',
+              Connection: 'keep-alive',
+              'X-Accel-Buffering': 'no',
+            },
+          });
+        }
+        const result = await proxyService.chatPassThrough(chatReq, passConfig);
+        if ('error' in result) {
+          set.status = 503;
+          return toAnthropicError(result.error);
+        }
+        return chatResponseToAnthropic(result);
+      }
+
+      const opencodeOverride = headers['x-opencode-api-key'];
+      const opencodeKey =
+        typeof opencodeOverride === 'string' && opencodeOverride.trim()
+          ? opencodeOverride.trim()
+          : undefined;
+
       if (wantsStream) {
-        const streamResult = await proxyService.chatStreamPassThrough(chatReq, passConfig);
+        const streamResult = await proxyService.chatStream(chatReq, opencodeKey);
         if ('error' in streamResult) {
           set.status = 503;
           return toAnthropicError(streamResult.error);
@@ -450,64 +688,41 @@ export const messagesRoute = new Elysia().post(
           },
         });
       }
-      const result = await proxyService.chatPassThrough(chatReq, passConfig);
+
+      const result = await proxyService.chat(chatReq, opencodeKey, {
+        signal: request.signal,
+        deadlineMs: 18_000,
+      });
       if ('error' in result) {
         set.status = 503;
         return toAnthropicError(result.error);
       }
       return chatResponseToAnthropic(result);
-    }
-
-    const opencodeOverride = headers['x-opencode-api-key'];
-    const opencodeKey =
-      typeof opencodeOverride === 'string' && opencodeOverride.trim()
-        ? opencodeOverride.trim()
-        : undefined;
-
-    if (wantsStream) {
-      const streamResult = await proxyService.chatStream(chatReq, opencodeKey);
-      if ('error' in streamResult) {
-        set.status = 503;
-        return toAnthropicError(streamResult.error);
-      }
-      return new Response(openAiStreamToAnthropic(streamResult.stream, chatReq.model ?? ''), {
-        headers: {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          Connection: 'keep-alive',
-          'X-Accel-Buffering': 'no',
-        },
-      });
-    }
-
-    const result = await proxyService.chat(chatReq, opencodeKey, {
-      signal: request.signal,
-      deadlineMs: 18_000,
-    });
-    if ('error' in result) {
-      set.status = 503;
-      return toAnthropicError(result.error);
-    }
-    return chatResponseToAnthropic(result);
-  },
-  {
-    body: t.Object({
-      model: t.Optional(t.String()),
-      system: t.Optional(t.Any()),
-      messages: t.Array(t.Object({ role: t.String(), content: t.Optional(t.Any()) })),
-      max_tokens: t.Optional(t.Integer({ minimum: 1 })),
-      temperature: t.Optional(t.Number()),
-      top_p: t.Optional(t.Number()),
-      stream: t.Optional(t.Boolean()),
-      stop_sequences: t.Optional(t.Array(t.String())),
-      tools: t.Optional(t.Array(t.Any())),
-      tool_choice: t.Optional(t.Any()),
-    }),
-    detail: {
-      summary: 'Messages (Anthropic)',
-      description:
-        'Anthropic Claude Messages API 표준 엔드포인트. system/tools/tool_use를 내부 OpenAI 호환 호출로 번역합니다.',
-      tags: ['Messages'],
     },
-  }
-);
+    {
+      body: t.Object({
+        model: t.Optional(t.String()),
+        system: t.Optional(t.Any()),
+        messages: t.Array(t.Object({ role: t.String(), content: t.Optional(t.Any()) })),
+        max_tokens: t.Optional(t.Integer({ minimum: 1 })),
+        temperature: t.Optional(t.Number()),
+        top_p: t.Optional(t.Number()),
+        top_k: t.Optional(t.Number()),
+        stream: t.Optional(t.Boolean()),
+        stop_sequences: t.Optional(t.Array(t.String())),
+        tools: t.Optional(t.Array(t.Any())),
+        tool_choice: t.Optional(t.Any()),
+        metadata: t.Optional(t.Any()),
+        thinking: t.Optional(t.Any()),
+        output_config: t.Optional(t.Any()),
+        service_tier: t.Optional(t.String()),
+        context_management: t.Optional(t.Any()),
+      }),
+      detail: {
+        summary: 'Messages (Anthropic)',
+        description:
+          'Anthropic Claude Messages API 표준 엔드포인트. system/tools/tool_use를 내부 OpenAI 호환 호출로 번역합니다.',
+        tags: ['Messages'],
+      },
+    }
+  );
