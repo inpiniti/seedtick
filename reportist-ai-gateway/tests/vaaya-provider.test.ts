@@ -233,6 +233,68 @@ describe('Vaaya 직통 라우팅', () => {
     expect(bodies[0]?.model).toBe('vaaya/cheap');
   });
 
+  it('본문이 512KB를 넘으면 별칭 후보 중 Vaaya를 건너뛰고 다른 후보를 쓴다', async () => {
+    const vaayaCalls: string[] = [];
+    const sandbaseCalls: string[] = [];
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: Parameters<typeof fetch>[0]
+    ) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('vaaya.ai')) {
+        vaayaCalls.push(url);
+        return new Response(JSON.stringify({ error: 'Request body exceeds 512KB' }), {
+          status: 413,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      sandbaseCalls.push(url);
+      return jsonResponse({
+        id: 'chatcmpl-sandbase-1',
+        object: 'chat.completion',
+        model: 'deepseek/deepseek-v4.1-flash:free',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: 'SandBase 응답' },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+      });
+    }) as unknown as typeof fetch);
+
+    const aliasSpy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockResolvedValue([
+      'vaaya/free',
+      'deepseek/deepseek-v4.1-flash:free',
+    ]);
+    const sandbaseSpy = spyOn(modelService, 'isSandbaseModel').mockImplementation(
+      (id: string) => id === 'deepseek/deepseek-v4.1-flash:free'
+    );
+    // 다른 테스트가 남긴 Vaaya 무료 출처 집합에 같은 id가 들어 있을 수 있어 명시적으로 고정한다.
+    const vaayaFreeSpy = spyOn(modelService, 'isVaayaFreeModel').mockImplementation(
+      (id: string) => id === 'vaaya/free'
+    );
+    try {
+      const service = new ProxyService(undefined, [
+        { provider: 'vaaya', keys: ['vaaya_sk_testkey123'] },
+        { provider: 'sandbase', keys: ['sb_testkey12345678'] },
+      ]);
+      const bigPrompt = '가'.repeat(200_000);
+      const result = await service.chat({
+        model: 'deepseek-4.1',
+        messages: [{ role: 'user', content: bigPrompt }],
+      });
+
+      expect('error' in result ? result.error.code : null).toBeNull();
+      expect(vaayaCalls).toHaveLength(0);
+      expect(sandbaseCalls).toHaveLength(1);
+    } finally {
+      aliasSpy.mockRestore();
+      sandbaseSpy.mockRestore();
+      vaayaFreeSpy.mockRestore();
+    }
+  });
+
   it('BYOK 패스스루(UI 테스트)도 Vaaya 엔드포인트와 vaaya/free 기본 모델을 쓴다', async () => {
     const calls: Array<{ url: string }> = [];
     fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (

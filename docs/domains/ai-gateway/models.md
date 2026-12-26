@@ -22,6 +22,7 @@ X-Title: Reportist
 - DeepSeek V4.1 Flash 계열 변형(`deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`, `opencode/deepseek-v4.1-flash-free` 등)만 `deepseek-4.1` 하나로 노출하며, V4 등 다른 버전 변형(`deepseek-v4-flash-0731`, `deepseek-v4-flash:free`)은 별도로 유지
 - 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)은 제공사 카탈로그 멤버십을 확인해 해당 모델을 제공하지 않는 슬롯은 건너뜀 (예: Kilo 전용 모델은 OpenRouter 슬롯 없이 Kilo로 직행)
 - 명시 모델 요청은 카탈로그의 입력 모달리티도 사전 검증한다. 텍스트 전용 모델에 이미지 입력이 오면 업스트림 400(`does not accept image input`)을 받기 전에 대체 없이 종료한다
+- 공개 별칭 후보 중 Vaaya 후보는 요청 본문이 512KB를 넘으면 건너뛴다 (Vaaya 업스트림 413 `Request body exceeds 512KB` 사전 회피). 다른 후보가 없으면 그대로 시도한다
 - 별칭 메타데이터는 후보들의 최신 생성일, 최대 컨텍스트, 지원 도구/추론/구조화 출력 플래그와 파라미터·effort를 합집합/OR로 집계
 - 버전, 크기, 출력 모달리티가 다르거나 정체성이 모호한 모델은 합치지 않음
 - `/v1/models/key-matrix` 및 `/gateway/models`는 운영 진단을 위해 제공자별 원본 ID 유지

@@ -83,6 +83,9 @@ function isClaudeModelName(modelId: string): boolean {
   return /^claude[-/]/i.test(modelId.trim());
 }
 
+// Vaaya 업스트림 요청 본문 상한 (413 "Request body exceeds 512KB").
+const VAAYA_MAX_REQUEST_BYTES = 512 * 1024;
+
 // 서로 다른 키가 연달아 가드레일에 거부되면 모델 자체가 이 키 풀에서 막힌 것이므로
 // 모델 단위로 짧게 차단하고 다음 후보로 넘어간다. (단일 키 거부는 키만 건너뛴다.)
 const GUARDRAIL_ESCALATION_KEY_COUNT = 2;
@@ -1281,6 +1284,19 @@ export class ProxyService {
   }
 
   /**
+   * Vaaya 업스트림은 요청 본문이 512KB를 넘으면 413 "Request body exceeds 512KB"를
+   * 돌려준다. 키를 바꿔도 결과가 같으므로 별칭 후보 순회에서 Vaaya 후보를 건너뛴다.
+   * 다른 후보가 없으면 그대로 시도해 업스트림 오류를 기록한다.
+   */
+  private exceedsVaayaBodyLimit(request: ChatRequest): boolean {
+    try {
+      return Buffer.byteLength(JSON.stringify(request), 'utf8') > VAAYA_MAX_REQUEST_BYTES;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * 명시 선택 전용 직통 공용 경로(Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro).
    * 등록된 해당 제공사 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다.
    * 통합 슬롯 풀에는 넣지 않는다: 임의의 모델 슬러그를 유료로 라우팅할 수 있어
@@ -1818,7 +1834,14 @@ export class ProxyService {
 
       // Vaaya 티어 별칭(vaaya/*)과 Vaaya 무료 전용 모델은 Vaaya 직통으로만 호출한다.
       // 통합 슬롯 풀을 거치면 타 제공사 슬롯의 404/유료 라우팅이 섞일 수 있다.
+      // 본문이 512KB를 넘으면 Vaaya는 413을 돌려주므로, 다른 후보가 남아 있으면 건너뛴다.
       if (this.isVaayaDirectModel(targetModel)) {
+        if (targetModels.length > 1 && this.exceedsVaayaBodyLimit(modelRequest)) {
+          console.info(
+            `[Gateway] 요청 본문이 Vaaya 512KB 한도를 넘어 ${targetModel} 후보를 건너뜁니다.`
+          );
+          continue;
+        }
         const vaayaResult = await this.chatVaayaDirect(
           modelRequest,
           targetModel,
@@ -2293,7 +2316,14 @@ export class ProxyService {
         continue;
       }
       // Vaaya 티어 별칭/전용 무료 모델은 Vaaya 직통 스트리밍으로만 호출한다.
+      // 본문이 512KB를 넘으면 Vaaya는 413을 돌려주므로, 다른 후보가 남아 있으면 건너뛴다.
       if (this.isVaayaDirectModel(targetModel)) {
+        if (targetModels.length > 1 && this.exceedsVaayaBodyLimit(modelRequest)) {
+          console.info(
+            `[Gateway] 요청 본문이 Vaaya 512KB 한도를 넘어 ${targetModel} 후보를 건너뜁니다.`
+          );
+          continue;
+        }
         const vaayaResult = await this.chatStreamVaayaDirect(
           modelRequest,
           targetModel,
