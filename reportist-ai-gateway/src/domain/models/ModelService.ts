@@ -57,9 +57,16 @@ export function inferPublicModelAlias(modelId: string): string | null {
   const id = modelId.trim().toLowerCase();
   if (!id) return null;
   if (id === 'deepseek-4.1') return 'deepseek-4.1';
-  // 제공사마다 버전 표기가 다른 DeepSeek Flash 계열(예: v4-flash-0731, v4.1-flash,
-  // v4.1-flash-1214)을 하나의 공개 별칭으로 통합한다.
-  if (id.includes('deepseek') && id.includes('flash')) return 'deepseek-4.1';
+  // 제공사마다 버전 표기가 다른 DeepSeek V4.1 Flash 계열(예: deepseek-v4.1-flash,
+  // deepseek/deepseek-v4.1-flash:free, opencode/deepseek-v4.1-flash-free)만
+  // 하나의 공개 별칭으로 통합한다. V4 이하 변형(deepseek-v4-flash 등)은 별도 모델이다.
+  if (
+    id.includes('deepseek') &&
+    /(?:^|[^a-z0-9])v?4[.-]1(?![0-9])/.test(id) &&
+    id.includes('flash')
+  ) {
+    return 'deepseek-4.1';
+  }
   return null;
 }
 
@@ -1890,6 +1897,21 @@ export class ModelService {
   /** OpenRouter가 내린 모델 — 404 확인 시 캐시/폴백 목록에서 즉시 제거한다. */
   private readonly unavailableModelIds = new Set<string>();
   /**
+   * OpenRouter 카탈로그(전체 모델, 무료/유료·전용 출력 포함)에서 관측한 id 집합.
+   * 통합 슬롯 풀에서 Kilo/OrcaRouter 전용 모델이 아닌 OpenRouter 모델인지 판정하는 데 쓴다.
+   */
+  private readonly openrouterModelIds = new Set<string>();
+  /**
+   * OrcaRouter 무료 카탈로그 전체 id 집합 (OpenRouter와 공유하는 id 포함).
+   * OrcaRouter 슬롯으로 보내도 되는 모델인지 판정하는 데 쓴다.
+   */
+  private readonly orcarouterCatalogIds = new Set<string>();
+  /**
+   * Kilo 무료 카탈로그 전체 id 집합 (OpenRouter와 공유하는 id 포함).
+   * Kilo 슬롯으로 보내도 되는 모델인지 판정하는 데 쓴다.
+   */
+  private readonly kiloCatalogIds = new Set<string>();
+  /**
    * OrcaRouter 무료 카탈로그에서 온 모델 id 집합. id 표기가 OpenRouter와 겹쳐
    * 접두만으로 구분할 수 없어 출처를 따로 기록한다. 자동 선택 제외, 404 전역 제외
    * 가드, 키 매트릭스 열 구분에 쓴다.
@@ -1946,11 +1968,33 @@ export class ModelService {
    */
   private intelligenceBenchmarks: Map<string, IntelligenceBenchmark> = new Map();
 
+  /** OpenRouter 카탈로그에서 관측한 id를 기록한다 (통합 슬롯 라우팅 판정용). */
+  noteOpenRouterModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.openrouterModelIds.add(trimmed);
+    }
+  }
+
+  isOpenRouterModel(modelId: string): boolean {
+    return this.openrouterModelIds.has(modelId.trim());
+  }
+
+  /** OrcaRouter 무료 카탈로그에서 관측한 id를 카탈로그 멤버십으로 기록한다. */
+  noteOrcaRouterCatalogModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.orcarouterCatalogIds.add(trimmed);
+    }
+  }
+
   /** OrcaRouter 무료 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
   noteOrcaRouterFreeModels(ids: Iterable<string>): void {
     for (const id of ids) {
       const trimmed = id.trim();
-      if (trimmed) this.orcarouterFreeIds.add(trimmed);
+      if (!trimmed) continue;
+      this.orcarouterCatalogIds.add(trimmed);
+      this.orcarouterFreeIds.add(trimmed);
     }
   }
 
@@ -1958,8 +2002,26 @@ export class ModelService {
     return this.orcarouterFreeIds.has(modelId.trim());
   }
 
+  isOrcaRouterCatalogModel(modelId: string): boolean {
+    const id = modelId.trim();
+    return this.orcarouterCatalogIds.has(id) || this.isOrcaRouterFreeModel(id);
+  }
+
+  /** Kilo 무료 카탈로그에서 관측한 id를 카탈로그 멤버십으로 기록한다. */
+  noteKiloFreeModels(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const trimmed = id.trim();
+      if (trimmed) this.kiloCatalogIds.add(trimmed);
+    }
+  }
+
   isKiloFreeModel(modelId: string): boolean {
     return this.kiloFreeIds.has(modelId.trim());
+  }
+
+  isKiloCatalogModel(modelId: string): boolean {
+    const id = modelId.trim();
+    return this.kiloCatalogIds.has(id) || this.isKiloFreeModel(id);
   }
 
   /** Vaaya 무료 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
@@ -2244,6 +2306,7 @@ export class ModelService {
 
       if (!response.ok) {
         console.warn(`[ModelService] Failed to fetch OpenRouter models: HTTP ${response.status}`);
+        this.noteOpenRouterFallbackCatalog(liveCatalog.extraFreeModels);
         const fallback = this.withIntelligenceBenchmarks(
           this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
@@ -2267,6 +2330,7 @@ export class ModelService {
 
       const json = (await response.json()) as { data?: unknown[] };
       if (!Array.isArray(json?.data)) {
+        this.noteOpenRouterFallbackCatalog(liveCatalog.extraFreeModels);
         const fallback = this.withIntelligenceBenchmarks(
           this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
@@ -2296,6 +2360,10 @@ export class ModelService {
       ];
       // AA 지표는 유료 행을 포함해 전체 카탈로그에서 인덱싱한다. :free 행에 지표가
       // 비어 있어도 유료 쌍둥이 행의 지표를 순수 모델명으로 찾아 채울 수 있게 한다.
+      this.noteOpenRouterModels(
+        rawModels.map((m) => (typeof m.id === 'string' ? m.id : '')).filter((id) => id.length > 0)
+      );
+      this.noteOpenRouterModels(liveCatalog.extraFreeModels.map((model) => model.id));
       this.intelligenceBenchmarks = buildIntelligenceIndex(
         rawModels.map((m) => {
           const benchmark = benchmarkFromPayload(m.benchmarks);
@@ -2451,6 +2519,7 @@ export class ModelService {
         return this.filterForConsumer(this.cache, options?.includeAllOutputs === true);
       }
 
+      this.noteOpenRouterFallbackCatalog(liveCatalog.extraFreeModels);
       const fallback = this.withIntelligenceBenchmarks(
         this.mergeAllProviderFreeModels(
           this.mergeOrcaRouterModels(
@@ -2472,6 +2541,7 @@ export class ModelService {
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
     } catch (err) {
       console.error('[ModelService] Error fetching openrouter models:', err);
+      this.noteOpenRouterFallbackCatalog();
       const fallback = this.withIntelligenceBenchmarks(
         this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS)
       );
@@ -2920,6 +2990,15 @@ export class ModelService {
       if (!res.ok) return [];
       const json = (await res.json()) as { data?: unknown[] };
       const rows = Array.isArray(json.data) ? json.data : [];
+      // 카탈로그 멤버십은 텍스트 출력 필터 이전의 무료 행 전체를 기준으로 기록한다
+      // (ProviderModelCatalog.listKilo와 동일 기준).
+      const freeIds: string[] = [];
+      for (const raw of rows) {
+        const record = zenRecord(raw);
+        const id = typeof record.id === 'string' ? record.id.trim() : '';
+        if (id && isFreeKiloModel(record)) freeIds.push(id);
+      }
+      if (freeIds.length > 0) this.noteKiloFreeModels(freeIds);
       return buildKiloFreeModels(Date.now(), rows);
     } catch {
       return [];
@@ -3197,12 +3276,19 @@ export class ModelService {
     return this.mergeXkiroFreeModels(withNaga, xkiroModels);
   }
 
+  /** OpenRouter 조회 실패/폴백 시 카탈로그 멤버십에 폴백 id를 보강한다. */
+  private noteOpenRouterFallbackCatalog(extraModels: FreeModelMeta[] = []): void {
+    this.noteOpenRouterModels(FALLBACK_FREE_MODELS.map((model) => model.id));
+    this.noteOpenRouterModels(extraModels.map((model) => model.id));
+  }
+
   /** Kilo 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
   private mergeKiloFreeModels(
     models: FreeModelMeta[],
     kiloModels: FreeModelMeta[]
   ): FreeModelMeta[] {
     if (kiloModels.length === 0) return models;
+    this.noteKiloFreeModels(kiloModels.map((model) => model.id));
     const byId = new Map<string, FreeModelMeta>();
     for (const model of models) byId.set(model.id, model);
     for (const model of kiloModels) {
@@ -3239,6 +3325,7 @@ export class ModelService {
     orcaModels: FreeModelMeta[]
   ): FreeModelMeta[] {
     if (orcaModels.length === 0) return models;
+    this.noteOrcaRouterCatalogModels(orcaModels.map((model) => model.id));
     const byId = new Map<string, FreeModelMeta>();
     for (const model of models) byId.set(model.id, model);
     for (const model of orcaModels) {

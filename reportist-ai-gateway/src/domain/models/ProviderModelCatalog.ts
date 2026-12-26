@@ -316,6 +316,7 @@ export class ProviderModelCatalog {
       const json = (await res.json()) as { data?: unknown[] };
       const rows = Array.isArray(json.data) ? json.data : [];
       const models: CatalogModel[] = [];
+      const catalogIds: string[] = [];
       for (const raw of rows) {
         const m = asRecord(raw);
         const id = typeof m.id === 'string' ? m.id : '';
@@ -324,6 +325,7 @@ export class ProviderModelCatalog {
         // isFree=false인 변형은 호출 시 크레딧 잔액을 요구해 402를 반환한다.
         // 판정은 ModelService.isFreeKiloModel과 공유한다 (/v1/models 병합과 동일 기준).
         if (!isFreeKiloModel(m)) continue;
+        catalogIds.push(id);
         const arch = asRecord(m.architecture);
         const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
         if (!outputs.includes('text')) continue;
@@ -353,6 +355,10 @@ export class ProviderModelCatalog {
           defaultEffort:
             typeof reasoning.default_effort === 'string' ? reasoning.default_effort : undefined,
         });
+      }
+      // 공개 카탈로그(/v1/models) 쪽 출처 구분·가드와 id 집합을 공유한다.
+      if (catalogIds.length > 0) {
+        modelService.noteKiloFreeModels(catalogIds);
       }
       return models;
     } catch {

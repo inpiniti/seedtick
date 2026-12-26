@@ -256,6 +256,9 @@ const resetModelCache = () => {
 // 남겨 두면, 실행 순서에 따라 이 파일의 TokenHarbor 모델이 SandBase로 오인된다.
 const clearNewProviderIds = () => {
   const state = modelService as unknown as {
+    openrouterModelIds: Set<string>;
+    orcarouterCatalogIds: Set<string>;
+    kiloCatalogIds: Set<string>;
     orcarouterFreeIds: Set<string>;
     kiloFreeIds: Set<string>;
     vaayaFreeIds: Set<string>;
@@ -266,6 +269,9 @@ const clearNewProviderIds = () => {
     xkiroIds: Set<string>;
     unavailableModelIds: Set<string>;
   };
+  state.openrouterModelIds.clear();
+  state.orcarouterCatalogIds.clear();
+  state.kiloCatalogIds.clear();
   state.orcarouterFreeIds.clear();
   state.kiloFreeIds.clear();
   state.vaayaFreeIds.clear();

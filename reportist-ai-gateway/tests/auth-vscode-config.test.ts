@@ -47,6 +47,64 @@ const resetModelCache = () => {
   state.lastFetchTime = 0;
 };
 
+const clearCatalogState = () => {
+  const state = modelService as unknown as {
+    openrouterModelIds: Set<string>;
+    orcarouterCatalogIds: Set<string>;
+    kiloCatalogIds: Set<string>;
+    orcarouterFreeIds: Set<string>;
+    kiloFreeIds: Set<string>;
+    vaayaFreeIds: Set<string>;
+    sandbaseIds: Set<string>;
+    tokenharborIds: Set<string>;
+    moonmathIds: Set<string>;
+    nagaIds: Set<string>;
+    xkiroIds: Set<string>;
+    unavailableModelIds: Set<string>;
+  };
+  state.openrouterModelIds.clear();
+  state.orcarouterCatalogIds.clear();
+  state.kiloCatalogIds.clear();
+  state.orcarouterFreeIds.clear();
+  state.kiloFreeIds.clear();
+  state.vaayaFreeIds.clear();
+  state.sandbaseIds.clear();
+  state.tokenharborIds.clear();
+  state.moonmathIds.clear();
+  state.nagaIds.clear();
+  state.xkiroIds.clear();
+  state.unavailableModelIds.clear();
+};
+
+beforeEach(() => {
+  // 모든 테스트가 실제 네트워크를 타지 않도록 파일 전체에서 fetch를 고정 픽스처로 대체한다.
+  fetchSpy?.mockRestore();
+  resetModelCache();
+  clearCatalogState();
+  const mockFetch = (async (input: Parameters<typeof fetch>[0]) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/frontend/v1/models/find')) {
+      return new Response(JSON.stringify({ data: { endpoint_perf: {}, models: [] } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ data: FIXTURE }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+  fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(mockFetch);
+});
+
+afterAll(() => {
+  fetchSpy?.mockRestore();
+  fetchSpy = null;
+  // 이 파일의 픽스처 캐시·카탈로그 상태가 다른 테스트 파일에 새지 않도록 초기화한다.
+  resetModelCache();
+  clearCatalogState();
+});
+
 describe('전역 인증 미들웨어', () => {
   it('게이트웨이 성격이 아닌 라우트(주식·트렌드·토론·의사결정)는 제거돼 404를 반환한다', async () => {
     for (const path of [
@@ -119,32 +177,8 @@ describe('전역 인증 미들웨어', () => {
 });
 
 describe('GET /v1/models/vscode-config', () => {
-  beforeEach(() => {
-    // OpenCode 시드는 키 유무와 무관하게 항상 노출된다.
-    resetModelCache();
-    const mockFetch = (async (input: Parameters<typeof fetch>[0]) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes('/api/frontend/v1/models/find')) {
-        return new Response(JSON.stringify({ data: { endpoint_perf: {}, models: [] } }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      return new Response(JSON.stringify({ data: FIXTURE }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }) as unknown as typeof fetch;
-    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(mockFetch);
-  });
-
-  afterAll(() => {
-    fetchSpy?.mockRestore();
-    // 이 파일의 픽스처 캐시가 다른 테스트 파일에 새지 않도록 초기화한다.
-    resetModelCache();
-  });
-
   it('VS Code Custom Endpoint 배열을 올바른 모델 ID로 생성한다', async () => {
+    // OpenCode 시드는 키 유무와 무관하게 항상 노출된다.
     const response = await app.handle(
       new Request('http://gateway.test/v1/models/vscode-config?refresh=1')
     );

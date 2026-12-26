@@ -19,7 +19,8 @@ X-Title: Reportist
 `GET /v1/models`, `GET /v1/models/status`, OpenCode/VS Code 설정은 제공자별 원본 ID를 그대로 나열하지 않고, 정규화된 모델 ID 코어와 표시명·출력 모달리티가 일치하며 공통 입력 모달리티가 있는 후보만 공개 별칭으로 합칩니다. 별칭 요청은 해당 내부 모델 ID 후보들로 확장되어 가용성·활성 요청 수·라운드로빈 커서에 따라 분산되고, 기존 키 로테이션과 쿨다운/폴백 정책을 따릅니다.
 
 - 예: `meta/muse-ember-1.1:free`, `opencode/muse-ember-1.1-free` → `muse-ember-1.1`
-- DeepSeek Flash 계열 변형(`deepseek-v4-flash-0731`, `deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`, `opencode/deepseek-v4.1-flash-free` 등)은 모두 `deepseek-4.1` 하나로 노출
+- DeepSeek V4.1 Flash 계열 변형(`deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`, `opencode/deepseek-v4.1-flash-free` 등)만 `deepseek-4.1` 하나로 노출하며, V4 등 다른 버전 변형(`deepseek-v4-flash-0731`, `deepseek-v4-flash:free`)은 별도로 유지
+- 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)은 제공사 카탈로그 멤버십을 확인해 해당 모델을 제공하지 않는 슬롯은 건너뜀 (예: Kilo 전용 모델은 OpenRouter 슬롯 없이 Kilo로 직행)
 - 별칭 메타데이터는 후보들의 최신 생성일, 최대 컨텍스트, 지원 도구/추론/구조화 출력 플래그와 파라미터·effort를 합집합/OR로 집계
 - 버전, 크기, 출력 모달리티가 다르거나 정체성이 모호한 모델은 합치지 않음
 - `/v1/models/key-matrix` 및 `/gateway/models`는 운영 진단을 위해 제공자별 원본 ID 유지

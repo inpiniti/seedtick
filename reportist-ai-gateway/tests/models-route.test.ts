@@ -453,11 +453,12 @@ describe('ModelService & Models Route', () => {
     expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
     expect(json.data.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
 
-    // DeepSeek Flash 변형은 모두 하나의 공개 별칭으로 합쳐진다.
+    // DeepSeek V4.1 Flash 변형만 하나의 공개 별칭으로 합쳐지고 V4 변형은 별도로 남는다.
     const deepseekIds = json.data
       .filter((model) => model.id.toLowerCase().includes('deepseek'))
-      .map((model) => model.id);
-    expect(deepseekIds).toEqual(['deepseek-4.1']);
+      .map((model) => model.id)
+      .sort();
+    expect(deepseekIds).toEqual(['deepseek-4.1', 'deepseek-v4-flash:free']);
   });
 
   it('ModelService.selectBestModel() should prefer non-training policy model', async () => {
@@ -542,8 +543,12 @@ describe('ModelService & Models Route', () => {
       providers: Record<string, number>;
     };
     const deepseekModels = json.data.filter((model) => model.id.toLowerCase().includes('deepseek'));
-    expect(deepseekModels.map((model) => model.id)).toEqual(['deepseek-4.1']);
-    expect(deepseekModels[0]?.providerName).toBe('Reportist Gateway');
+    expect(deepseekModels.map((model) => model.id).sort()).toEqual([
+      'deepseek-4.1',
+      'deepseek-v4-flash:free',
+    ]);
+    const deepseekAlias = deepseekModels.find((model) => model.id === 'deepseek-4.1');
+    expect(deepseekAlias?.providerName).toBe('Reportist Gateway');
     expect(json.providers.reportist).toBe(1);
     const ember = json.data.find((model) => model.id === 'muse-ember-1.1');
     expect(ember?.name).toBe('Muse Ember 1.1');

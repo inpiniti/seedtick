@@ -199,7 +199,28 @@ export class ProxyService {
   }
 
   /**
+   * 해당 제공사 슬롯이 이 모델을 실제로 제공하는지 판단한다.
+   * - Kilo/OrcaRouter: 각 카탈로그에 실제로 있는 모델만 보낸다 (타 제공사 전용 모델 404 방지).
+   * - OpenRouter: 카탈로그에 있거나 Kilo/Orca 카탈로그에도 없는 모델(임의 지정 모델 포함)이면 허용하되,
+   *   Kilo/Orca 전용으로 확인된 모델은 보내지 않는다.
+   */
+  private isSlotProviderSupported(provider: LLMProvider, modelId: string): boolean {
+    const id = modelId.trim();
+    if (!id) return true;
+    if (provider === 'kilo') return modelService.isKiloCatalogModel(id);
+    if (provider === 'orcarouter') return modelService.isOrcaRouterCatalogModel(id);
+    if (provider === 'openrouter') {
+      return (
+        modelService.isOpenRouterModel(id) ||
+        (!modelService.isKiloCatalogModel(id) && !modelService.isOrcaRouterCatalogModel(id))
+      );
+    }
+    return true;
+  }
+
+  /**
    * 다음에 사용할 슬롯을 고른다.
+   * - 해당 제공사가 모델을 제공하지 않으면 후보에서 제외한다.
    * - 일일 소진/쿨다운 키는 후보에서 아예 제외한다.
    * - 처리 중(active > 0) 키는 유휴 키가 남아 있는 한 다시 고르지 않는다.
    * - 전부 사용 중이면 active가 가장 적은 키로 폴백해 요청을 끊지 않는다.
@@ -212,6 +233,7 @@ export class ProxyService {
     for (let offset = 0; offset < this.slots.length; offset++) {
       const index = (this.slotIndex + offset) % this.slots.length;
       const slot = this.slots[index];
+      if (modelId && !this.isSlotProviderSupported(slot.provider, modelId)) continue;
       if (modelId && this.quota.isExhaustedLocal(slot.provider, modelId, slot.key)) continue;
       if (modelId && this.cooldown.isCoolingDown(slot.provider, modelId, slot.key)) continue;
       if (modelId && this.cooldown.isModelBlocked(slot.provider, modelId)) continue;
@@ -285,6 +307,7 @@ export class ProxyService {
     if (route.usesSlots) {
       const usable = this.slots.filter(
         (slot) =>
+          this.isSlotProviderSupported(slot.provider, modelId) &&
           !this.quota.isExhaustedLocal(slot.provider, modelId, slot.key) &&
           !this.cooldown.isCoolingDown(slot.provider, modelId, slot.key) &&
           !this.cooldown.isModelBlocked(slot.provider, modelId)
@@ -384,7 +407,11 @@ export class ProxyService {
     }
 
     if (this.slots.length === 0) return false;
-    return this.slots.every(
+    const supportedSlots = this.slots.filter((slot) =>
+      this.isSlotProviderSupported(slot.provider, modelId)
+    );
+    if (supportedSlots.length === 0) return true;
+    return supportedSlots.every(
       (slot) =>
         this.quota.isExhaustedLocal(slot.provider, modelId, slot.key) ||
         this.cooldown.isCoolingDown(slot.provider, modelId, slot.key) ||

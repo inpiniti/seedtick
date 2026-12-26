@@ -119,8 +119,33 @@ const resetModelCache = () => {
   state.lastFetchTime = 0;
 };
 
-const clearSandbaseIds = () => {
-  (modelService as unknown as { sandbaseIds: Set<string> }).sandbaseIds.clear();
+const clearProviderState = () => {
+  const state = modelService as unknown as {
+    openrouterModelIds: Set<string>;
+    orcarouterCatalogIds: Set<string>;
+    kiloCatalogIds: Set<string>;
+    orcarouterFreeIds: Set<string>;
+    kiloFreeIds: Set<string>;
+    vaayaFreeIds: Set<string>;
+    sandbaseIds: Set<string>;
+    tokenharborIds: Set<string>;
+    moonmathIds: Set<string>;
+    nagaIds: Set<string>;
+    xkiroIds: Set<string>;
+    unavailableModelIds: Set<string>;
+  };
+  state.openrouterModelIds.clear();
+  state.orcarouterCatalogIds.clear();
+  state.kiloCatalogIds.clear();
+  state.orcarouterFreeIds.clear();
+  state.kiloFreeIds.clear();
+  state.vaayaFreeIds.clear();
+  state.sandbaseIds.clear();
+  state.tokenharborIds.clear();
+  state.moonmathIds.clear();
+  state.nagaIds.clear();
+  state.xkiroIds.clear();
+  state.unavailableModelIds.clear();
 };
 
 let fetchSpy: ReturnType<typeof spyOn> | null = null;
@@ -135,6 +160,7 @@ const installCatalogFetch = () => {
 describe('SandBase 카탈로그 병합', () => {
   beforeEach(() => {
     resetModelCache();
+    clearProviderState();
     seenSandbaseAuth = undefined;
     sandbaseCatalogCalls = 0;
     modelService.setSandbaseKeyResolver(() => SANDBASE_KEY);
@@ -144,7 +170,7 @@ describe('SandBase 카탈로그 병합', () => {
   afterAll(() => {
     fetchSpy?.mockRestore();
     modelService.setSandbaseKeyResolver(null);
-    clearSandbaseIds();
+    clearProviderState();
   });
 
   it('등록 키로 무료 언어 모델만 /v1/models 카탈로그에 합치고 출처를 기록한다', async () => {
@@ -216,13 +242,14 @@ describe('SandBase 카탈로그 병합', () => {
 describe('SandBase 직통 라우팅', () => {
   beforeEach(() => {
     resetModelCache();
+    clearProviderState();
     modelService.setSandbaseKeyResolver(() => SANDBASE_KEY);
   });
 
   afterAll(() => {
     fetchSpy?.mockRestore();
     modelService.setSandbaseKeyResolver(null);
-    clearSandbaseIds();
+    clearProviderState();
   });
 
   const chatCompletionResponse = (model: string) =>

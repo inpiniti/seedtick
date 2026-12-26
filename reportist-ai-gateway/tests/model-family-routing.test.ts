@@ -53,15 +53,17 @@ describe('inferModelFamily', () => {
 });
 
 describe('공개 모델 별칭', () => {
-  test('모든 DeepSeek Flash 변형 ID를 하나의 공개 별칭으로 묶는다', () => {
+  test('DeepSeek V4.1 Flash 변형만 하나의 공개 별칭으로 묶고 V4 변형은 제외한다', () => {
     expect(inferPublicModelAlias('deepseek-v4.1-flash')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('opencode/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
-    expect(inferPublicModelAlias('deepseek-v4-flash-0731')).toBe('deepseek-4.1');
-    expect(inferPublicModelAlias('deepseek-v4-flash:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash-1214:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('deepseek-v4-flash-0731')).toBeNull();
+    expect(inferPublicModelAlias('deepseek-v4-flash:free')).toBeNull();
+    expect(inferPublicModelAlias('deepseek/deepseek-v4-flash:free')).toBeNull();
+    expect(inferPublicModelAlias('deepseek-v4.10-flash')).toBeNull();
     expect(inferPublicModelAlias('qwen/qwen3.8-flash:free')).toBeNull();
     expect(inferPublicModelAlias('deepseek/deepseek-v3:free')).toBeNull();
   });
@@ -105,7 +107,7 @@ describe('공개 모델 별칭', () => {
     }
   });
 
-  test('DeepSeek 별칭 메타데이터는 후보들의 최신성·최대 컨텍스트·기능을 집계한다', async () => {
+  test('DeepSeek 별칭 메타데이터는 V4.1 후보들만 집계하고 V4 변형은 별도로 유지한다', async () => {
     const variants = [
       meta({
         id: 'deepseek-v4-flash-0731',
@@ -153,7 +155,7 @@ describe('공개 모델 별칭', () => {
       const publicModels = await modelService.getPublicFreeModels();
       const deepseekModels = publicModels.filter((model) => model.id === 'deepseek-4.1');
       expect(deepseekModels).toHaveLength(1);
-      expect(publicModels.some((model) => model.id.includes('deepseek-v4'))).toBe(false);
+      expect(publicModels.some((model) => model.id === 'deepseek-v4-flash-0731')).toBe(true);
 
       const alias = deepseekModels[0];
       expect(alias.name).toBe('DeepSeek V4.1 Flash');
@@ -168,12 +170,7 @@ describe('공개 모델 별칭', () => {
       expect(alias.supportsTools).toBe(true);
       expect(alias.supportsReasoning).toBe(true);
       expect(alias.supportsStructuredOutput).toBe(true);
-      expect(alias.supportedParameters).toEqual([
-        'temperature',
-        'tools',
-        'reasoning',
-        'response_format',
-      ]);
+      expect(alias.supportedParameters).toEqual(['tools', 'reasoning', 'response_format']);
       expect(alias.supportedEfforts).toEqual(['low', 'high']);
       expect(alias.modelFamily).toBe('deepseek');
     } finally {
@@ -324,6 +321,13 @@ describe('공개 별칭 후보 스케줄링', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  afterAll(() => {
+    // ProxyService 생성자가 전역 ModelService에 등록한 키 해석기를 원복한다.
+    modelService.setSandbaseKeyResolver(null);
+    modelService.setTokenharborKeyResolver(null);
+    modelService.setMoonmathKeyResolver(null);
   });
 });
 

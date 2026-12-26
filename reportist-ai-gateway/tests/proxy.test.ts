@@ -286,7 +286,7 @@ describe('ProxyService', () => {
     }
   });
 
-  test('Kilo 전용 모델은 OpenRouter 슬롯 404에서 중단하지 않고 Kilo 슬롯까지 진행한다', async () => {
+  test('Kilo 전용 모델은 OpenRouter 슬롯을 건너뛰고 Kilo로 직행한다', async () => {
     const { ProxyService } = await import('../src/domain/proxy/ProxyService.ts');
     const { modelService } = await import('../src/domain/models/ModelService.ts');
     const { spyOn } = await import('bun:test');
@@ -334,10 +334,67 @@ describe('ProxyService', () => {
         model: 'upstage/solar-mini-4-5-free',
       });
       expect('choices' in result).toBe(true);
-      expect(calledProviders).toEqual(['openrouter', 'kilo']);
+      expect(calledProviders).toEqual(['kilo']);
     } finally {
       findSpy.mockRestore();
       kiloSpy.mockRestore();
+    }
+  });
+
+  test('OpenRouter 전용 DeepSeek 모델은 Kilo 슬롯으로 보내지 않는다', async () => {
+    const { ProxyService } = await import('../src/domain/proxy/ProxyService.ts');
+    const { modelService } = await import('../src/domain/models/ModelService.ts');
+    const { spyOn } = await import('bun:test');
+
+    const stubLogger = {
+      critical: async () => {},
+      warning: async () => {},
+      info: () => {},
+    } as unknown as NonNullable<ConstructorParameters<typeof ProxyService>[0]>;
+    const service = new ProxyService(stubLogger, [
+      { provider: 'openrouter', keys: ['or-1'] },
+      { provider: 'kilo', keys: ['kilo-1'] },
+    ]);
+    const internals = service as unknown as {
+      adapters: Map<string, Record<string, unknown>>;
+      slots: Array<{ provider: string; key: string }>;
+    };
+    internals.slots = [
+      { provider: 'openrouter', key: 'or-1' },
+      { provider: 'kilo', key: 'kilo-1' },
+    ];
+
+    const modelId = 'deepseek/deepseek-v4.1-flash:openrouter-only';
+    const membership = modelService as unknown as {
+      openrouterModelIds: Set<string>;
+      kiloCatalogIds: Set<string>;
+    };
+    membership.openrouterModelIds.delete(modelId);
+    membership.kiloCatalogIds.delete(modelId);
+    modelService.noteOpenRouterModels([modelId]);
+
+    const findSpy = spyOn(modelService, 'findModelById').mockResolvedValue(null);
+    const calledProviders: string[] = [];
+    internals.adapters.set('openrouter', {
+      call: async () => {
+        calledProviders.push('openrouter');
+        return { ok: false, status: 503, errorBody: 'Service Unavailable' };
+      },
+    });
+    internals.adapters.set('kilo', {
+      call: async () => {
+        calledProviders.push('kilo');
+        return { ok: true, status: 200, response: mockChatResponse, errorBody: '' };
+      },
+    });
+
+    try {
+      const result = await service.chat({ ...mockRequest, model: modelId });
+      expect('error' in result && result.error.code).toBe('GATEWAY_ALL_EXHAUSTED');
+      expect(calledProviders).toEqual(['openrouter']);
+    } finally {
+      findSpy.mockRestore();
+      membership.openrouterModelIds.delete(modelId);
     }
   });
 });
