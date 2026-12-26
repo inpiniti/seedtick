@@ -106,6 +106,25 @@ describe('QuotaManager 리셋 시각 기록', () => {
     expect(resetAt ?? 0).toBeLessThanOrEqual(Date.now() + 2 * 3_600_000 + 2000);
   });
 
+  it("무료 일일 사용량 소진(402: You've used today's Free usage. It resets in ...)에서 리셋 시각을 읽고 계정 전체로 막는다", async () => {
+    const manager = new QuotaManager();
+    const body =
+      "You've used today's Free usage. It resets in 15h 55m. Add a usage pack or choose a plan to keep going: https://zro.moonmath.ai";
+    const before = Date.now();
+    await manager.markExhausted('moonmath', 'deepseek-v4.1-flash', 'mm_key_abcdefgh', {
+      errorBody: body,
+    });
+    const map = manager.getExhaustedMap();
+    const resetAt = map.get('moonmath:deepseek-v4.1-flash:abcdefgh');
+
+    expect(resetAt ?? 0).toBeGreaterThanOrEqual(before + 15 * 3_600_000 + 55 * 60_000);
+    expect(resetAt ?? 0).toBeLessThanOrEqual(Date.now() + 15 * 3_600_000 + 55 * 60_000 + 2000);
+    // 제공사 계정 단위 무료 한도이므로 같은 키의 다른 모델도 소진으로 본다.
+    expect(manager.isExhaustedLocal('moonmath', 'deepseek-v4-flash-0731', 'mm_key_abcdefgh')).toBe(
+      true
+    );
+  });
+
   it('계정 전체 일일 한도(free-models-per-day)면 같은 제공사의 다른 모델도 소진으로 본다', async () => {
     const manager = new QuotaManager();
     await manager.markExhausted('openrouter', 'model-a:free', 'sk-or-v1-abcdefgh', {

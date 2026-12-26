@@ -747,4 +747,145 @@ describe('OpenAICompatAdapter', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('call은 reasoning 파라미터가 거부되면 추론 필드를 제거하고 재시도한다', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Validation: Unsupported parameter(s): `reasoning`' },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return jsonResponse({
+        choices: [
+          { index: 0, message: { role: 'assistant', content: '안녕!' }, finish_reason: 'stop' },
+        ],
+        usage: {},
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://api.sandbase.ai/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        {
+          messages: [{ role: 'user', content: '안녕?' }],
+          reasoning_effort: 'high',
+        },
+        'deepseek/deepseek-v4.1-flash-1214:free',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]?.reasoning).toEqual({ effort: 'high' });
+      expect(bodies[0]?.reasoning_effort).toBe('high');
+      expect(bodies[1]?.reasoning).toBeUndefined();
+      expect(bodies[1]?.reasoning_effort).toBeUndefined();
+      // reasoning 제거 재시도도 출력 제한 필드는 첫 모드부터 다시 보낸다.
+      expect(bodies[1]?.max_completion_tokens).toBe(32768);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('callStream도 reasoning 파라미터 거부 시 추론 필드를 제거하고 재시도한다', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+    const encoder = new TextEncoder();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Validation: Unsupported parameter(s): `reasoning`' },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const sse = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant","content":"재시도"}}]}\n\n'
+            )
+          );
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://api.sandbase.ai/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.callStream(
+        { messages: [{ role: 'user', content: '안녕?' }], stream: true, reasoning_effort: 'high' },
+        'deepseek/deepseek-v4.1-flash-1214:free',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]?.reasoning).toEqual({ effort: 'high' });
+      expect(bodies[1]?.reasoning).toBeUndefined();
+      expect(bodies[1]?.reasoning_effort).toBeUndefined();
+      const text = await new Response(result.stream).text();
+      expect(text).toContain('"content":"재시도"');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('reasoning_effort가 없는 요청은 reasoning 거부 재시도를 하지 않는다', async () => {
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      callCount += 1;
+      return new Response(
+        JSON.stringify({
+          error: { message: 'Validation: Unsupported parameter(s): `reasoning`' },
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://api.sandbase.ai/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕?' }] },
+        'deepseek/deepseek-v4.1-flash-1214:free',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(400);
+      expect(callCount).toBe(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

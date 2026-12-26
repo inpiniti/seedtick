@@ -323,6 +323,46 @@ describe('공개 별칭 후보 스케줄링', () => {
     }
   });
 
+  test('카탈로그에 없는 Claude 모델명(Claude Code 기본값)은 기본 공개 별칭 후보로 호환 라우팅한다', async () => {
+    const findSpy = spyOn(modelService, 'findModelById').mockResolvedValue(null);
+    const aliasSpy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockImplementation(
+      (async (alias: string) =>
+        alias === 'deepseek-4.1'
+          ? CANDIDATES
+          : []) as unknown as typeof modelService.resolvePublicModelAliasCandidates
+    );
+    try {
+      const service = createService();
+      const ordered = await service.resolveTargetModels('claude-haiku-5-5', ['text'], 'text');
+      expect(aliasSpy).toHaveBeenCalledWith('deepseek-4.1');
+      expect(ordered).toEqual([VAAYA_CANDIDATE, MOONMATH_CANDIDATE, SANDBASE_CANDIDATE]);
+    } finally {
+      findSpy.mockRestore();
+      aliasSpy.mockRestore();
+    }
+  });
+
+  test('카탈로그에 있는 Claude 모델명은 호환 라우팅하지 않고 그대로 보낸다', async () => {
+    const findSpy = spyOn(modelService, 'findModelById').mockResolvedValue(
+      meta({ id: 'claude-haiku-5-5', providerName: 'test' })
+    );
+    const aliasSpy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockImplementation(
+      (async (alias: string) =>
+        alias === 'deepseek-4.1'
+          ? CANDIDATES
+          : []) as unknown as typeof modelService.resolvePublicModelAliasCandidates
+    );
+    try {
+      const service = createService();
+      const ordered = await service.resolveTargetModels('claude-haiku-5-5', ['text'], 'text');
+      expect(aliasSpy).not.toHaveBeenCalledWith('deepseek-4.1');
+      expect(ordered).toEqual(['claude-haiku-5-5']);
+    } finally {
+      findSpy.mockRestore();
+      aliasSpy.mockRestore();
+    }
+  });
+
   afterAll(() => {
     // ProxyService 생성자가 전역 ModelService에 등록한 키 해석기를 원복한다.
     modelService.setSandbaseKeyResolver(null);

@@ -32,6 +32,11 @@ describe('ErrorClassifier', () => {
     [400, 'Upstream request failed: Model is unavailable.', 'model_not_found'],
     [402, 'Add credits to continue, or switch to a free model', 'insufficient_credits'],
     [402, '{"error":{"message":"Insufficient credits","code":402}}', 'insufficient_credits'],
+    [
+      402,
+      "You've used today's Free usage. It resets in 15h 55m. Add a usage pack or choose a plan to keep going",
+      'daily_exhausted',
+    ],
     [401, 'Unauthorized', 'unauthorized'],
     [401, 'Invalid API key', 'unauthorized'],
     [403, 'Forbidden', 'forbidden'],

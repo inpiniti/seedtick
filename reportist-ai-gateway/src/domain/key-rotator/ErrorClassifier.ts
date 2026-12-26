@@ -5,7 +5,7 @@ import type { ErrorCategory } from '../types.ts';
 // OpenRouter free 티어는 PerDay 대신 자체 문구로 일일 한도를 알린다.
 // 논스트림 응답에서도 스트림 어댑터와 같은 문구를 인식해야 키를 리셋 시각까지 쉬게 할 수 있다.
 const DAILY_EXHAUSTED_PATTERN =
-  /PerDay|per day|daily (?:limit|quota)|quota_limit_value|insufficient_quota|FreeUsageLimitError|Free usage limit reached|free.?usage.?limit|provider\.free-limit|BudgetLimitError|GoUsageLimitError/i;
+  /PerDay|per day|daily (?:limit|quota)|quota_limit_value|insufficient_quota|FreeUsageLimitError|Free usage limit reached|free.?usage.?limit|provider\.free-limit|BudgetLimitError|GoUsageLimitError|used today'?s free usage/i;
 
 // 404라도 모델이 삭제된 게 아니라 키/계정의 가드레일 정책으로 거부된 경우가 있다.
 const GUARDRAIL_REJECTED_PATTERN =
@@ -47,9 +47,13 @@ export class ErrorClassifier {
       return 'unknown';
     }
     if (httpStatus === 401) return 'unauthorized';
-    // 402는 계정 크레딧/잔액 부족이라 키 단위 문제다. unknown으로 뭉개면 로그에서
+    // 402는 보통 계정 크레딧/잔액 부족이라 키 단위 문제다. unknown으로 뭉개면 로그에서
     // 충전이 필요한 키를 구분할 수 없어 별도 카테고리로 분리한다.
-    if (httpStatus === 402) return 'insufficient_credits';
+    // 단 무료 일일 한도 소진(MoonMath: "You've used today's Free usage. It resets in 15h 55m.")은
+    // 크레딧 부족이 아니라 리셋 시각까지 기다려야 하는 일일 한도이므로 daily_exhausted로 분리한다.
+    if (httpStatus === 402) {
+      return DAILY_EXHAUSTED_PATTERN.test(errorBody) ? 'daily_exhausted' : 'insufficient_credits';
+    }
     if (httpStatus === 403) return 'forbidden';
     if (httpStatus === 404) {
       if (GUARDRAIL_REJECTED_PATTERN.test(errorBody)) return 'provider_rejected';

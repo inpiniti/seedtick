@@ -76,6 +76,13 @@ function isReasoningDisabledEffort(effort: string | undefined): boolean {
   return lower === 'none' || lower === 'off' || lower === '기본' || lower === '끄기';
 }
 
+// Claude Code 등 Anthropic 호환 클라이언트가 기본 모델명을 지정하지 않을 때 보내는
+// Claude 모델 계열 접두. 게이트웨이 무료 풀에는 Claude 모델이 없으므로 기본 공개 별칭으로 호환 라우팅한다.
+const DEFAULT_COMPAT_PUBLIC_ALIAS = 'deepseek-4.1';
+function isClaudeModelName(modelId: string): boolean {
+  return /^claude[-/]/i.test(modelId.trim());
+}
+
 // 서로 다른 키가 연달아 가드레일에 거부되면 모델 자체가 이 키 풀에서 막힌 것이므로
 // 모델 단위로 짧게 차단하고 다음 후보로 넘어간다. (단일 키 거부는 키만 건너뛴다.)
 const GUARDRAIL_ESCALATION_KEY_COUNT = 2;
@@ -429,8 +436,11 @@ export class ProxyService {
 
   private resolveStickyAliasName(model: string | undefined): string | undefined {
     const direct = model?.trim();
-    if (!direct || !isPublicModelAlias(direct)) return undefined;
-    return direct.toLowerCase();
+    if (!direct) return undefined;
+    if (isPublicModelAlias(direct)) return direct.toLowerCase();
+    // Claude Code 기본 모델명은 기본 공개 별칭으로 호환 라우팅되므로 같은 스티키 스코프를 공유한다.
+    if (isClaudeModelName(direct)) return DEFAULT_COMPAT_PUBLIC_ALIAS;
+    return undefined;
   }
 
   private buildStickyRouteKey(alias: string, sessionKey: string): string {
@@ -828,6 +838,22 @@ export class ProxyService {
         : directMeta
           ? ['text']
           : null;
+      // Claude Code 등 Anthropic 호환 클라이언트는 ANTHROPIC_MODEL/ANTHROPIC_SMALL_FAST_MODEL을
+      // 지정하지 않으면 기본 Claude 모델명(claude-haiku-5-5 등)을 그대로 보낸다.
+      // 게이트웨이 무료 풀에는 Claude 모델이 없어 모든 슬롯에서 400/404가 나므로,
+      // 카탈로그에 없으면 기본 공개 별칭(deepseek-4.1) 후보 풀로 호환 라우팅한다.
+      if (!directMeta && isClaudeModelName(direct)) {
+        const compatCandidates = await modelService.resolvePublicModelAliasCandidates(
+          DEFAULT_COMPAT_PUBLIC_ALIAS
+        );
+        if (compatCandidates.length > 0) {
+          return this.orderAliasCandidates(
+            DEFAULT_COMPAT_PUBLIC_ALIAS,
+            compatCandidates,
+            routing?.sticky
+          );
+        }
+      }
       const modalityMismatch =
         Boolean(directMeta?.isImageGenerationModel) ||
         Boolean(directOutputs && !directOutputs.includes(outputModality));

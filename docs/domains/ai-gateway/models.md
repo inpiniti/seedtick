@@ -31,6 +31,7 @@ X-Title: Reportist
 - `POST /v1/messages/count_tokens`: 인증된 Claude Code 토큰 수 추정 엔드포인트(`{ input_tokens }` 반환)
 - 인증은 `Authorization: Bearer <GATEWAY_SECRET>` 또는 `x-api-key: <GATEWAY_SECRET>` 모두 지원
 - 사용 예: `ANTHROPIC_BASE_URL=https://<게이트웨이>`, `ANTHROPIC_AUTH_TOKEN=<GATEWAY_SECRET>`, `ANTHROPIC_MODEL=deepseek-4.1`
+- `ANTHROPIC_MODEL`/`ANTHROPIC_SMALL_FAST_MODEL`을 지정하지 않아 Claude Code 기본 Claude 모델명(`claude-haiku-5-5` 등)이 그대로 들어와도, 카탈로그에 없으면 기본 공개 별칭 `deepseek-4.1` 후보 풀로 호환 라우팅한다 (무료 풀에 Claude 모델이 없기 때문). 이 호환 라우팅은 세션 스티키 라우팅의 `deepseek-4.1` 스코프를 공유한다.
 
 ---
 

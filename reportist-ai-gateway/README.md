@@ -209,6 +209,7 @@ ANTHROPIC_SMALL_FAST_MODEL=deepseek-4.1
 
 - `ANTHROPIC_AUTH_TOKEN`은 `Authorization: Bearer`로 전송되며, `x-api-key` 인증도 함께 지원한다.
 - `deepseek-4.1` 요청은 공개 별칭 후보 풀로 확장되어 가용한 제공사를 우선하고 활성 요청이 적은 후보로 분산된다.
+- `ANTHROPIC_MODEL`/`ANTHROPIC_SMALL_FAST_MODEL`을 지정하지 않아 Claude Code 기본 Claude 모델명(`claude-haiku-5-5` 등)이 그대로 들어와도, 카탈로그에 없으면 기본 공개 별칭 `deepseek-4.1` 후보 풀로 호환 라우팅한다.
 - `tools`/`tool_choice`/tool_result 멀티턴, `stream: true` SSE, `thinking` 요청과 reasoning 출력 변환, 토큰 수 추정(`count_tokens`)을 지원한다.
 
 ### Gemini 키 추가하기 (OpenCode에서 gemini/* 선택)

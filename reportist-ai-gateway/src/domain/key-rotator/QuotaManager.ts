@@ -3,7 +3,7 @@ import type { LLMProvider } from '../types.ts';
 import { fallbackResetAt, parseResetAt } from './ResetAtParser.ts';
 
 const ACCOUNT_WIDE_RPD_PATTERN =
-  /free-models-per-day|FreeUsageLimitError|Free usage limit reached|provider\.free-limit/i;
+  /free-models-per-day|FreeUsageLimitError|Free usage limit reached|provider\.free-limit|used today'?s free usage/i;
 
 /** 원격 DB 없이 인스턴스 메모리에서만 소진 상태를 추적한다. */
 export class QuotaManager {

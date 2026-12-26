@@ -139,6 +139,21 @@ function isStreamOptionsRejected(errorBody: string): boolean {
   return /stream_options|include_usage/i.test(errorBody);
 }
 
+/**
+ * 업스트림이 reasoning 파라미터를 거부했는지 판정한다.
+ * SandBase 등 일부 제공사는 `reasoning`/`reasoning_effort`를 모르는 필드로 보고
+ * "Validation: Unsupported parameter(s): `reasoning`" 400을 돌려준다.
+ * 키를 바꿔도 결과가 같으므로 추론 필드를 제거하고 한 번만 재시도한다.
+ */
+function isReasoningParamRejected(errorBody: string): boolean {
+  if (!errorBody) return false;
+  const rejectedBeforeParam =
+    /(unsupported|unknown|unrecognized|invalid|not supported)[^.\n]{0,60}reasoning/i;
+  const rejectedAfterParam =
+    /reasoning[^.\n]{0,40}(unsupported|not supported|unknown field|unrecognized)/i;
+  return rejectedBeforeParam.test(errorBody) || rejectedAfterParam.test(errorBody);
+}
+
 function readRoundedTokenCount(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return Math.max(0, Math.round(value));
@@ -212,7 +227,8 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     modelId: string,
     isStream: boolean,
     outputLimitMode: OutputLimitMode = 'both',
-    includeStreamUsage = true
+    includeStreamUsage = true,
+    includeReasoning = true
   ) {
     const requestedOutputTokens = request.max_tokens ?? 32768;
     const normalizedEffort = normalizeReasoningEffort(request.reasoning_effort);
@@ -249,7 +265,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       body.max_completion_tokens = requestedOutputTokens;
     }
 
-    if (normalizedEffort) {
+    if (normalizedEffort && includeReasoning) {
       body.reasoning = { effort: normalizedEffort };
       body.reasoning_effort = normalizedEffort;
     }
@@ -315,10 +331,14 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       let responseText = '';
       let rawData: Record<string, unknown> = {};
       let accepted = false;
+      // reasoning 파라미터를 모르는 제공사(SandBase 등)는 400을 돌려주므로
+      // 추론 필드를 제거하고 한 번만 처음부터 재시도한다.
+      const hasReasoningParam = Boolean(normalizeReasoningEffort(request.reasoning_effort));
+      let includeReasoning = true;
 
       for (let modeIndex = 0; modeIndex < OUTPUT_LIMIT_MODES.length; modeIndex++) {
         const mode = OUTPUT_LIMIT_MODES[modeIndex];
-        const body = this.buildRequestBody(request, modelId, false, mode);
+        const body = this.buildRequestBody(request, modelId, false, mode, true, includeReasoning);
         const attemptResponse = await fetch(this.config.baseUrl, {
           method: 'POST',
           headers,
@@ -331,6 +351,17 @@ export class OpenAICompatAdapter implements ILLMAdapter {
         if (!attemptResponse.ok) {
           // Cline처럼 업스트림 429를 500으로 감싸는 제공사는 중첩 에러를 풀어 상태를 복원한다.
           const summarized = summarizeProviderError(responseText, attemptResponse.status);
+          if (
+            includeReasoning &&
+            hasReasoningParam &&
+            isReasoningParamRejected(summarized.message)
+          ) {
+            console.info('[OpenAICompatAdapter] reasoning 파라미터 거부 → 추론 필드 없이 재시도');
+            includeReasoning = false;
+            // for-loop 증감식이 0이 되도록 되돌려 출력 제한 'both' 모드부터 다시 시도한다.
+            modeIndex = -1;
+            continue;
+          }
           const hasNextMode = modeIndex < OUTPUT_LIMIT_MODES.length - 1;
           if (hasNextMode && shouldRetryWithNextOutputLimit(summarized.message)) {
             console.info(
@@ -510,12 +541,21 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       // call()와 동일하게 출력 제한 필드 조합 거부 시 단일 필드로 재시도한다.
       // stream_options를 모르는 엄격한 업스트림은 같은 모드에서 옵션 없이 1회 재시도한다.
       let response: Response | null = null;
+      const hasReasoningParam = Boolean(normalizeReasoningEffort(request.reasoning_effort));
+      let includeReasoning = true;
 
       outer: for (let modeIndex = 0; modeIndex < OUTPUT_LIMIT_MODES.length; modeIndex++) {
         const mode = OUTPUT_LIMIT_MODES[modeIndex];
         let includeStreamUsage = true;
         while (true) {
-          const body = this.buildRequestBody(request, modelId, true, mode, includeStreamUsage);
+          const body = this.buildRequestBody(
+            request,
+            modelId,
+            true,
+            mode,
+            includeStreamUsage,
+            includeReasoning
+          );
           const attemptResponse = await fetch(this.config.baseUrl, {
             method: 'POST',
             headers,
@@ -526,6 +566,17 @@ export class OpenAICompatAdapter implements ILLMAdapter {
           if (!attemptResponse.ok) {
             const errorBody = await attemptResponse.text();
             const summarized = summarizeProviderError(errorBody, attemptResponse.status);
+            if (
+              includeReasoning &&
+              hasReasoningParam &&
+              isReasoningParamRejected(summarized.message)
+            ) {
+              console.info('[OpenAICompatAdapter] reasoning 파라미터 거부 → 추론 필드 없이 재시도');
+              includeReasoning = false;
+              // outer for-loop 증감식이 0이 되도록 되돌려 'both' 모드부터 다시 시도한다.
+              modeIndex = -1;
+              continue outer;
+            }
             if (includeStreamUsage && isStreamOptionsRejected(summarized.message)) {
               console.info(
                 '[OpenAICompatAdapter] 스트리밍 usage 옵션 거부 → stream_options 없이 재시도'
