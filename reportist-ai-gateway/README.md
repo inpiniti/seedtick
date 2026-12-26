@@ -94,6 +94,7 @@ bun run typecheck
 - `GET /debug/keys`: 각 OpenRouter 키의 실시간 인플라이트(active) 요청 현황 조회
 - `GET /debug/cooldown`: 현재 쿨다운 중인 키 목록 조회
 - `GET /debug/quota`: 일일 소진된 키 목록 조회
+- `GET /gateway/logs`: 관리 UI 요청 로그 조회(JSON). 인증 실패(`gateway-auth` 401)는 기본으로 숨기고, `?includeAuth=1` 또는 `?provider=gateway-auth`를 명시한 경우에만 포함한다
 - `GET /v1/models/opencode-config`: 현재 무료 모델로 만든 OpenCode V2 설정 조각(JSON)
   - `?baseUrl=https://게이트웨이/v1`로 게이트웨이 주소를 지정할 수 있다(생략하면 요청 origin 사용)
   - `?refresh=1`로 모델 카탈로그 캐시를 강제 갱신한다

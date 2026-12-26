@@ -1096,4 +1096,87 @@ describe('Gateway UI route', () => {
     expect(json.source).toBe('memory');
     expect(Array.isArray(json.logs)).toBe(true);
   });
+
+  test('GET /gateway/logs 는 인증 실패(401)를 기본으로 숨기고 includeAuth=1 또는 provider=gateway-auth로만 보여준다', async () => {
+    const { requestLogService } = await import('../src/domain/request-log/RequestLogService.ts');
+    const marker = `logs-auth-filter-${Date.now()}`;
+    requestLogService.record({
+      ts: new Date().toISOString(),
+      provider: 'gateway-auth',
+      modelId: '/v1/chat/completions',
+      keyHash: null,
+      keyAlias: null,
+      status: 'failure',
+      httpStatus: 401,
+      category: 'unauthorized',
+      latencyMs: null,
+      source: 'auth',
+      detail: 'Authorization header missing or invalid',
+    });
+    requestLogService.record({
+      ts: new Date().toISOString(),
+      provider: 'openrouter',
+      modelId: marker,
+      keyHash: 'abcd1234',
+      keyAlias: null,
+      status: 'failure',
+      httpStatus: 400,
+      category: 'unknown',
+      latencyMs: 12,
+      source: 'chat-stream',
+      detail: 'not a valid model ID',
+    });
+
+    type LogsJson = { logs: Array<{ provider: string; model_id: string }> };
+    const list = async (query: string) => {
+      const res = await req(`/gateway/logs?limit=500${query}`, { headers: authHeader() });
+      expect(res.status).toBe(200);
+      return (await res.json()) as LogsJson;
+    };
+
+    // 기본 목록: 실제 업스트림 실패는 보이지만 gateway-auth 401은 섞이지 않는다.
+    const defaultLogs = (await list('')).logs;
+    expect(defaultLogs.some((log) => log.model_id === marker)).toBe(true);
+    expect(defaultLogs.some((log) => log.provider === 'gateway-auth')).toBe(false);
+
+    // includeAuth=1이면 인증 실패도 함께 보여준다.
+    const withAuth = (await list('&includeAuth=1')).logs;
+    expect(withAuth.some((log) => log.provider === 'gateway-auth')).toBe(true);
+    expect(withAuth.some((log) => log.model_id === marker)).toBe(true);
+
+    // provider=gateway-auth를 명시하면 인증 실패만 조회한다.
+    const onlyAuth = (await list('&provider=gateway-auth')).logs;
+    expect(onlyAuth.length).toBeGreaterThan(0);
+    expect(onlyAuth.every((log) => log.provider === 'gateway-auth')).toBe(true);
+  });
+
+  test('GET /gateway/logs Supabase 조회는 기본적으로 gateway-auth를 제외한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes('/rest/v1/gateway_request_logs')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await req('/gateway/logs?limit=5', { headers: authHeader() });
+    expect(urls[0]).toContain('gateway_request_logs');
+    expect(urls[0]).toContain('provider=neq.gateway-auth');
+
+    urls.length = 0;
+    await req('/gateway/logs?limit=5&includeAuth=1', { headers: authHeader() });
+    expect(urls[0]).toContain('gateway_request_logs');
+    expect(urls[0]).not.toContain('neq.gateway-auth');
+
+    urls.length = 0;
+    await req('/gateway/logs?limit=5&provider=gateway-auth', { headers: authHeader() });
+    expect(urls[0]).toContain('provider=eq.gateway-auth');
+  });
 });

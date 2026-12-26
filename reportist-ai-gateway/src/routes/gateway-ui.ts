@@ -321,6 +321,13 @@ export const gatewayUiRoute = new Elysia()
       typeof query.provider === 'string' && query.provider !== 'all' ? query.provider : null;
     const status = typeof query.status === 'string' && query.status !== 'all' ? query.status : null;
     const q = typeof query.q === 'string' && query.q.trim() ? query.q.trim().toLowerCase() : null;
+    // 인증 실패(401)는 모델/제공사 호출 오류가 아니라 게이트웨이 시크릿 누락/오류 호출이라
+    // 기본 목록에서 제외해 실제 업스트림 실패가 묻히지 않게 한다. includeAuth=1 또는
+    // provider=gateway-auth를 명시한 경우에만 보여준다.
+    const includeAuth =
+      typeof query.includeAuth === 'string' &&
+      (query.includeAuth === '1' || query.includeAuth === 'true');
+    const excludeAuth = !includeAuth && provider !== 'gateway-auth';
 
     if (supabaseConfigured()) {
       try {
@@ -330,6 +337,7 @@ export const gatewayUiRoute = new Elysia()
           limit: String(limit),
         });
         if (provider) params.set('provider', `eq.${provider}`);
+        else if (excludeAuth) params.set('provider', 'neq.gateway-auth');
         if (status) params.set('status', `eq.${status}`);
         if (q)
           params.set('or', `(model_id.ilike.%${q}%,key_alias.ilike.%${q}%,key_hash.ilike.%${q}%)`);
@@ -344,8 +352,10 @@ export const gatewayUiRoute = new Elysia()
       }
     }
     const logs = requestLogService
-      .listRecent(limit)
+      // 인증 실패를 제외하면 최근 limit건이 전부 걸러질 수 있으므로 버퍼 전체에서 걸러낸 뒤 자른다.
+      .listRecent(500)
       .filter((entry) => !provider || entry.provider === provider)
+      .filter((entry) => !excludeAuth || entry.provider !== 'gateway-auth')
       .filter((entry) => !status || entry.status === status)
       .filter(
         (entry) =>
@@ -354,6 +364,7 @@ export const gatewayUiRoute = new Elysia()
           (entry.keyAlias ?? '').toLowerCase().includes(q) ||
           (entry.keyHash ?? '').toLowerCase().includes(q)
       )
+      .slice(0, limit)
       .map((entry) => ({
         ts: entry.ts,
         provider: entry.provider,
@@ -1339,6 +1350,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <div class="filters">
       <select id="logProvider" class="input">
         <option value="all">제공자 전체</option>
+        <option value="gateway-auth">인증 실패(401)</option>
         <option value="openrouter">OpenRouter</option>
         <option value="kilo">Kilo</option>
         <option value="opencode">OpenCode</option>
@@ -1360,6 +1372,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
       <input id="logQuery" class="input" type="search" placeholder="모델·키 별칭·해시로 검색해요" />
       <button id="logRefresh" class="btn secondary icon-responsive" type="button" aria-label="새로고침" title="새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">새로고침</span></button>
       <label class="check"><input id="logAuto" type="checkbox" /> 10초마다 자동 새로고침</label>
+      <label class="check"><input id="logIncludeAuth" type="checkbox" /> 인증 실패(401) 포함</label>
       <span id="logSourceHint" style="color:var(--faint);font-size:12.5px"></span>
     </div>
     <div class="log-scroll">
@@ -2756,10 +2769,11 @@ function loadLogs() {
   var provider = el('logProvider').value;
   var status = el('logStatus').value;
   var q = el('logQuery').value.trim();
-  var params = '?limit=150&provider=' + encodeURIComponent(provider) + '&status=' + encodeURIComponent(status) + (q ? '&q=' + encodeURIComponent(q) : '');
+  var params = '?limit=150&provider=' + encodeURIComponent(provider) + '&status=' + encodeURIComponent(status) + (el('logIncludeAuth').checked ? '&includeAuth=1' : '') + (q ? '&q=' + encodeURIComponent(q) : '');
   api('/gateway/logs' + params).then(function (res) {
     var logs = res.logs || [];
-    el('logSourceHint').textContent = res.source === 'supabase' ? 'Supabase에 저장된 로그예요' : '최근 요청만 메모리에서 보여드려요 (이 서버 인스턴스 기준)';
+    var baseHint = res.source === 'supabase' ? 'Supabase에 저장된 로그예요' : '최근 요청만 메모리에서 보여드려요 (이 서버 인스턴스 기준)';
+    el('logSourceHint').textContent = el('logIncludeAuth').checked ? baseHint : baseHint + ' · 인증 실패(401)는 숨겨요';
     el('logEmpty').style.display = logs.length ? 'none' : 'block';
     var html = '';
     logs.forEach(function (log, idx) {
@@ -2812,7 +2826,7 @@ var API_ENDPOINTS = [
   { id: 'debug-quota', group: '게이트웨이 관리', method: 'GET', path: '/debug/quota', title: '일일 소진 현황', desc: '일일 한도가 소진된 키를 보여줘요.', auth: true, params: [] },
   { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 목록을 반환해요. 전체 키는 시크릿 인증 시에만 포함돼요.', auth: true, params: [] },
   { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|naga|xkiro', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
-  { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
+  { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요. 인증 실패(401)는 기본으로 숨겨요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'includeAuth', kind: 'query', label: 'includeAuth', placeholder: '1이면 인증 실패(401) 포함', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
   { id: 'gw-test', group: '게이트웨이 관리', method: 'POST', path: '/gateway/test', title: '키·모델 테스트', desc: '키 테스트 탭이 내부적으로 쓰는 API예요. keyId나 keyHash를 본문에 채워 주세요.', auth: true, params: [], body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', keyId: '', keyHash: '', messages: [{ role: 'user', content: '안녕' }] } },
 ];
 
@@ -3407,6 +3421,7 @@ function init() {
   el('logProvider').addEventListener('change', loadLogs);
   el('logStatus').addEventListener('change', loadLogs);
   el('logQuery').addEventListener('input', loadLogs);
+  el('logIncludeAuth').addEventListener('change', loadLogs);
   el('logAuto').addEventListener('change', function () { setTab(el('paneLogs').style.display === 'none' ? 'test' : 'logs'); });
 
   renderProviders();
