@@ -160,18 +160,18 @@ export async function fetchPostDetails(postId: string): Promise<{
   if (runsRes.error) throw new Error(runsRes.error.message);
 
   const runs = (runsRes.data as AgentRun[]) ?? [];
-  const latestRunIds = runs.slice(0, 3).map((r) => r.id);
+  const latestRun = runs.find((r) => r.status === 'running') ?? runs[0];
 
   let events: RunEvent[] = [];
-  if (latestRunIds.length > 0) {
+  if (latestRun) {
     const evRes = await client
       .from('ab_run_events')
       .select('*')
-      .in('run_id', latestRunIds)
-      .order('seq', { ascending: true })
+      .eq('run_id', latestRun.id)
+      .order('id', { ascending: false })
       .limit(120);
     if (evRes.error) throw new Error(evRes.error.message);
-    events = (evRes.data as RunEvent[]) ?? [];
+    events = ((evRes.data as RunEvent[]) ?? []).reverse();
   }
 
   return {

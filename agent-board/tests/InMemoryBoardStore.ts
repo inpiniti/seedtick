@@ -223,6 +223,26 @@ export class InMemoryBoardStore implements IBoardStore {
     return updated;
   }
 
+  async claimPostForDispatch(
+    postId: string,
+    expectedLastDispatchedAt: string | null,
+    patch: {
+      status: PostStatus;
+      assigned_agent_id: string;
+      last_dispatched_at: string;
+      auto_turn_count: number;
+    }
+  ): Promise<BoardPost | null> {
+    const hasRunning = [...this.runs.values()].some(
+      (r) => r.post_id === postId && r.status === 'running'
+    );
+    if (hasRunning) return null;
+    const existing = this.posts.get(postId);
+    if (!existing) return null;
+    if (existing.last_dispatched_at !== expectedLastDispatchedAt) return null;
+    return this.updatePost(postId, patch);
+  }
+
   async addComment(input: CreateCommentInput): Promise<BoardComment> {
     const now = new Date().toISOString();
     const comment: BoardComment = {
@@ -484,6 +504,23 @@ export class InMemoryBoardStore implements IBoardStore {
 
   async listQueuedRuns(limit = 10): Promise<AgentRun[]> {
     return [...this.runs.values()].filter((r) => r.status === 'queued').slice(0, limit);
+  }
+
+  async cancelStaleRunningRuns(runnerKey: string, reason: string): Promise<number> {
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const run of this.runs.values()) {
+      if (run.runner_key === runnerKey && run.status === 'running') {
+        this.runs.set(run.id, {
+          ...run,
+          status: 'cancelled',
+          error_message: reason,
+          finished_at: now,
+        });
+        count += 1;
+      }
+    }
+    return count;
   }
 
   async appendRunEvent(input: {

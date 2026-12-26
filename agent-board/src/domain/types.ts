@@ -482,6 +482,17 @@ export interface IBoardStore {
       >
     >
   ): Promise<BoardPost>;
+  /** 여러 러너가 동시에 같은 글을 중복 실행하지 않도록 원자적으로 디스패치 권한을 선점한다. */
+  claimPostForDispatch(
+    postId: string,
+    expectedLastDispatchedAt: string | null,
+    patch: {
+      status: PostStatus;
+      assigned_agent_id: string;
+      last_dispatched_at: string;
+      auto_turn_count: number;
+    }
+  ): Promise<BoardPost | null>;
   addComment(input: CreateCommentInput): Promise<BoardComment>;
   createTasks(inputs: CreateTaskInput[]): Promise<BoardTask[]>;
   updateTask(
@@ -557,6 +568,8 @@ export interface IBoardStore {
   ): Promise<AgentRun>;
   listRecentRuns(sinceIso: string, limit?: number): Promise<AgentRun[]>;
   listQueuedRuns(limit?: number): Promise<AgentRun[]>;
+  /** 이전 비정상 종료로 남아 있는 running 상태 런을 정리한다. */
+  cancelStaleRunningRuns(runnerKey: string, reason: string): Promise<number>;
   appendRunEvent(input: {
     run_id: string;
     seq: number;

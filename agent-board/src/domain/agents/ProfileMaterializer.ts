@@ -10,6 +10,7 @@ export interface MaterializedRunBundle {
   mcpConfigPath: string;
   appendSystemPrompt: string;
   agentSlug: string;
+  effectiveAllowedTools: string[];
   cleanup: () => void;
 }
 
@@ -137,18 +138,25 @@ export function materializeAgentRunBundle(options: MaterializeOptions): Material
   });
 
   const { agent, mcps } = options.bundle;
+  const activeMcps = mcps.filter((mcp) => mcp.enabled && mcp.trust_level !== 'blocked');
+  const mcpWildcardTools = activeMcps.map((mcp) => `mcp__${mcp.slug}__*`);
+  const effectiveAllowedTools =
+    agent.allowed_tools.length > 0
+      ? [...new Set([...agent.allowed_tools, ...mcpWildcardTools])]
+      : mcpWildcardTools;
+
+  // --agents JSON에 tools를 고정하면 동적 MCP 도구가 가려질 수 있으므로
+  // 도구 허용/차단은 CLI --allowedTools / --disallowedTools로 제어하고 여기서는 disallowedTools만 유지한다.
   const agentsPayload: Record<string, unknown> = {
     [agent.slug]: {
       description: agent.description || `${agent.display_name} (${agent.specialty_role})`,
       prompt: appendSystemPrompt,
-      ...(agent.allowed_tools.length > 0 ? { tools: agent.allowed_tools } : {}),
       ...(agent.disallowed_tools.length > 0 ? { disallowedTools: agent.disallowed_tools } : {}),
     },
   };
 
   const mcpServers: Record<string, unknown> = {};
-  for (const mcp of mcps) {
-    if (!mcp.enabled || mcp.trust_level === 'blocked') continue;
+  for (const mcp of activeMcps) {
     mcpServers[mcp.slug] = buildMcpEntry(mcp, {
       runId: options.runId,
       agentId: agent.id,
@@ -170,6 +178,7 @@ export function materializeAgentRunBundle(options: MaterializeOptions): Material
     mcpConfigPath,
     appendSystemPrompt,
     agentSlug: agent.slug,
+    effectiveAllowedTools,
     cleanup: () => {
       try {
         rmSync(runtimeDir, { recursive: true, force: true });

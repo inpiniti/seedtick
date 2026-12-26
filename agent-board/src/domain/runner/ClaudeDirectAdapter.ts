@@ -3,6 +3,7 @@
 import type { DaemonEnv } from '../../config/env.ts';
 import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
+import type { PermissionMode } from '../types.ts';
 import type {
   ExecutionAdapter,
   RunExecutionRequest,
@@ -39,16 +40,53 @@ export function parseClaudeStreamLine(line: string): StreamEventParsed | null {
   const type = typeof obj.type === 'string' ? obj.type : '';
   const sessionId = typeof obj.session_id === 'string' ? obj.session_id : undefined;
 
+  if (type === 'stream_event') {
+    // 부분 스트림 델타는 로그 과밀 및 DB 지연을 막기 위해 기록하지 않는다.
+    return null;
+  }
+
   if (type === 'system') {
     const model = typeof obj.model === 'string' ? obj.model : undefined;
-    const subtype = typeof obj.subtype === 'string' ? obj.subtype : 'init';
-    return {
-      eventType: 'system',
-      message: `Claude 세션 초기화 (${subtype}${model ? ` · ${model}` : ''})`,
-      sessionId,
-      model,
-      raw: obj,
-    };
+    const subtype = typeof obj.subtype === 'string' ? obj.subtype : '';
+
+    if (subtype === 'init') {
+      const mcpServers = Array.isArray(obj.mcp_servers)
+        ? (obj.mcp_servers as Array<{ name?: string; status?: string }>).map((m) => ({
+            name: m.name,
+            status: m.status,
+          }))
+        : undefined;
+      return {
+        eventType: 'system',
+        message: `Claude 세션 시작${model ? ` (${model})` : ''}`,
+        sessionId,
+        model,
+        raw: { subtype, model, mcp_servers: mcpServers },
+      };
+    }
+
+    if (subtype === 'status') {
+      const status = typeof obj.status === 'string' ? obj.status : '';
+      if (status === 'compacting') {
+        return {
+          eventType: 'status',
+          message: '대화 컨텍스트를 압축하고 있어요...',
+          sessionId,
+        };
+      }
+      return null;
+    }
+
+    if (subtype === 'api_retry') {
+      return {
+        eventType: 'status',
+        message: '모델 응답이 지연되어 자동 재시도하고 있어요...',
+        sessionId,
+      };
+    }
+
+    // thinking_tokens 등 초당 수회 발생하는 내부 텔레메트리는 필터링한다.
+    return null;
   }
 
   if (type === 'assistant') {
@@ -131,6 +169,12 @@ export function parseClaudeStreamLine(line: string): StreamEventParsed | null {
   return null;
 }
 
+function mapClaudePermissionMode(mode?: PermissionMode): string {
+  if (mode === 'read_only') return 'dontAsk';
+  if (mode === 'full_tools') return 'bypassPermissions';
+  return 'acceptEdits';
+}
+
 /** 에이전트 프로필에 맞는 Claude Code CLI 인자 배열을 조립한다. */
 export function buildClaudeArgs(params: {
   prompt: string;
@@ -141,6 +185,7 @@ export function buildClaudeArgs(params: {
   fallbackModelId: string | null;
   reasoningEffort: string;
   maxBudgetUsd: number;
+  permissionMode?: PermissionMode;
   allowedTools: string[];
   disallowedTools: string[];
   resumeSessionId?: string | null;
@@ -152,7 +197,8 @@ export function buildClaudeArgs(params: {
     '--output-format',
     'stream-json',
     '--verbose',
-    '--include-partial-messages',
+    '--permission-mode',
+    mapClaudePermissionMode(params.permissionMode),
     '--forward-subagent-text',
     '--agents',
     params.agentsJsonPath,
@@ -251,7 +297,8 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       fallbackModelId: agent.fallback_model_id,
       reasoningEffort: agent.reasoning_effort,
       maxBudgetUsd: agent.max_budget_usd,
-      allowedTools: agent.allowed_tools,
+      permissionMode: agent.permission_mode,
+      allowedTools: materialized.effectiveAllowedTools,
       disallowedTools: agent.disallowed_tools,
       resumeSessionId: request.resumeSessionId,
       worktreeName: shouldWorktree ? request.worktreeName : null,
@@ -304,6 +351,19 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       const reader = proc.stdout.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      // DB 로그 저장 지연이 Claude stdout 파이프를 막지 않도록 비동기 직렬 큐로 기록한다.
+      let eventQueue: Promise<void> = Promise.resolve();
+      const enqueueEvent = (ev: {
+        eventType: StreamEventParsed['eventType'];
+        message: string;
+        payload?: Record<string, unknown>;
+      }): void => {
+        eventQueue = eventQueue
+          .then(() => request.onEvent(ev))
+          .catch(() => {
+            // 일시적 로그 전송 오류는 본 실행을 중단시키지 않는다.
+          });
+      };
 
       while (true) {
         const { value, done } = await reader.read();
@@ -322,7 +382,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
             if (parsed.costUsd !== undefined) costUsd = parsed.costUsd;
             if (parsed.finalText) finalText = parsed.finalText;
 
-            await request.onEvent({
+            enqueueEvent({
               eventType: parsed.eventType,
               message: maskSecrets(parsed.message, extraSecrets),
               payload: parsed.raw,
@@ -336,14 +396,14 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
         const parsed = parseClaudeStreamLine(buffer);
         if (parsed) {
           if (parsed.finalText) finalText = parsed.finalText;
-          await request.onEvent({
+          enqueueEvent({
             eventType: parsed.eventType,
             message: maskSecrets(parsed.message, extraSecrets),
           });
         }
       }
 
-      const [exitCode, stderrText] = await Promise.all([proc.exited, stderrPromise]);
+      const [exitCode, stderrText] = await Promise.all([proc.exited, stderrPromise, eventQueue]);
       clearTimeout(timeoutHandle);
       request.signal?.removeEventListener('abort', onAbort);
 

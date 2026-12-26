@@ -17,7 +17,7 @@ import {
   Terminal,
   User,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentProfile,
   AgentRun,
@@ -102,6 +102,7 @@ export function BoardView({
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
+  const logContainerRef = useRef<HTMLDivElement | null>(null);
 
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
@@ -121,6 +122,14 @@ export function BoardView({
   useEffect(() => {
     setCommentText('');
   }, [selectedPostId]);
+
+  const latestEventId = postDetail?.events[postDetail.events.length - 1]?.id ?? null;
+  useEffect(() => {
+    if (!showLiveLogs || latestEventId === null) return;
+    const el = logContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [latestEventId, showLiveLogs]);
 
   const handleSubmitPost = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,6 +182,7 @@ export function BoardView({
   // 게시글 상세 화면
   if (selectedPost) {
     const runningRun = postDetail?.runs.find((r) => r.status === 'running');
+    const latestRun = runningRun ?? postDetail?.runs[0] ?? null;
     const tasks = postDetail?.tasks ?? [];
     const comments = postDetail?.comments ?? [];
     const events = postDetail?.events ?? [];
@@ -448,6 +458,14 @@ export function BoardView({
                     {formatRelativeTime(selectedPost.last_dispatched_at)}
                   </dd>
                 </div>
+                {latestRun?.model_used ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#8b95a1]">최근 모델</dt>
+                    <dd className="truncate font-mono text-xs font-semibold text-[#333d4b]">
+                      {latestRun.model_used}
+                    </dd>
+                  </div>
+                ) : null}
                 {selectedPost.t3_thread_id ? (
                   <div className="flex items-center justify-between gap-2">
                     <dt className="text-[#8b95a1]">T3 스레드</dt>
@@ -506,7 +524,10 @@ export function BoardView({
                     아직 수집된 실행 로그가 없어요. 로컬 러너가 작업을 시작하면 여기에 실시간으로 표시돼요.
                   </p>
                 ) : (
-                  <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1 font-mono text-xs">
+                  <div
+                    ref={logContainerRef}
+                    className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1 font-mono text-xs"
+                  >
                     {events.map((ev) => (
                       <div
                         key={ev.id}

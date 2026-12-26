@@ -73,6 +73,7 @@ export function App() {
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
 
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const selectedPostIdRef = useRef<string | null>(null);
   const [postDetail, setPostDetail] = useState<{
     comments: BoardComment[];
     tasks: BoardTask[];
@@ -80,6 +81,10 @@ export function App() {
     events: RunEvent[];
   } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  useEffect(() => {
+    selectedPostIdRef.current = selectedPostId;
+  }, [selectedPostId]);
 
   // 데모 모드용 인메모리 상세 저장소
   const demoCommentsRef = useRef<Record<string, BoardComment[]>>(DEMO_COMMENTS);
@@ -124,7 +129,7 @@ export function App() {
   }, [showToast]);
 
   const refreshPostDetail = useCallback(
-    async (postId: string | null) => {
+    async (postId: string | null, options?: { silent?: boolean }) => {
       if (!postId) {
         setPostDetail(null);
         return;
@@ -140,20 +145,24 @@ export function App() {
         });
         return;
       }
-      setDetailLoading(true);
+      if (!options?.silent) {
+        setDetailLoading(true);
+      }
       try {
         const detail = await fetchPostDetails(postId);
         setPostDetail(detail);
       } catch (err) {
         showToast(err instanceof Error ? err.message : '상세 정보를 불러오지 못했어요.', 'error');
       } finally {
-        setDetailLoading(false);
+        if (!options?.silent) {
+          setDetailLoading(false);
+        }
       }
     },
     [showToast]
   );
 
-  // 로그인 후 데이터 로드 + Realtime 구독
+  // 로그인 후 데이터 로드 + Realtime 구독 (게시글 전환 시 구독을 끊지 않고 무음 백그라운드 갱신)
   useEffect(() => {
     if (!isSupabaseConfigured || !session) return;
     setLoading(true);
@@ -164,15 +173,16 @@ export function App() {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         void refreshSnapshot();
-        if (selectedPostId) void refreshPostDetail(selectedPostId);
-      }, 250);
+        const activePostId = selectedPostIdRef.current;
+        if (activePostId) void refreshPostDetail(activePostId, { silent: true });
+      }, 350);
     });
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       unsubscribe();
     };
-  }, [session, refreshSnapshot, refreshPostDetail, selectedPostId]);
+  }, [session, refreshSnapshot, refreshPostDetail]);
 
   useEffect(() => {
     void refreshPostDetail(selectedPostId);

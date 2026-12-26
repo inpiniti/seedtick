@@ -216,6 +216,12 @@ describe('AgentFactory 동적 생성, 재사용 및 ProfileMaterializer', () => 
 
     expect(existsSync(materialized.agentsJsonPath)).toBe(true);
     expect(existsSync(materialized.mcpConfigPath)).toBe(true);
+    expect(materialized.effectiveAllowedTools).toContain('mcp__agent-board__*');
+    const agentsJson = JSON.parse(readFileSync(materialized.agentsJsonPath, 'utf8')) as Record<
+      string,
+      { tools?: string[] }
+    >;
+    expect(agentsJson['test-css-worker']?.tools).toBeUndefined();
     const mcpJson = JSON.parse(readFileSync(materialized.mcpConfigPath, 'utf8')) as {
       mcpServers: Record<string, { env?: Record<string, string> }>;
     };
@@ -227,12 +233,33 @@ describe('AgentFactory 동적 생성, 재사용 및 ProfileMaterializer', () => 
 });
 
 describe('ClaudeDirectAdapter 스트림 파서 및 CLI 인자 조립', () => {
-  test('stream-json 이벤트를 정확히 파싱하고 CLI 인자를 생성한다', () => {
+  test('stream-json 이벤트를 정확히 파싱하고 노이즈 텔레메트리를 필터링하며 CLI 인자를 생성한다', () => {
     const init = parseClaudeStreamLine(
       JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-99', model: 'sonnet' })
     );
     expect(init?.sessionId).toBe('sess-99');
     expect(init?.model).toBe('sonnet');
+    expect(init?.message).toContain('Claude 세션 시작');
+
+    // thinking_tokens, status:requesting, stream_event는 로그 도배 방지를 위해 무시한다.
+    expect(
+      parseClaudeStreamLine(
+        JSON.stringify({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 42 })
+      )
+    ).toBeNull();
+    expect(
+      parseClaudeStreamLine(
+        JSON.stringify({ type: 'system', subtype: 'status', status: 'requesting' })
+      )
+    ).toBeNull();
+    expect(
+      parseClaudeStreamLine(JSON.stringify({ type: 'stream_event', event: { type: 'delta' } }))
+    ).toBeNull();
+    expect(
+      parseClaudeStreamLine(
+        JSON.stringify({ type: 'system', subtype: 'status', status: 'compacting' })
+      )?.eventType
+    ).toBe('status');
 
     const result = parseClaudeStreamLine(
       JSON.stringify({
@@ -256,10 +283,14 @@ describe('ClaudeDirectAdapter 스트림 파서 및 CLI 인자 조립', () => {
       fallbackModelId: 'opus',
       reasoningEffort: 'high',
       maxBudgetUsd: 3,
-      allowedTools: ['Read', 'Edit'],
+      permissionMode: 'workspace_write',
+      allowedTools: ['Read', 'Edit', 'mcp__agent-board__*'],
       disallowedTools: [],
       worktreeName: 'ab-worktree-1',
     });
+    expect(args).not.toContain('--include-partial-messages');
+    expect(args).toContain('--permission-mode');
+    expect(args).toContain('acceptEdits');
     expect(args).toContain('--fallback-model');
     expect(args).toContain('--worktree');
     expect(args).toContain('ab-worktree-1');
@@ -501,5 +532,50 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     await daemon.processPendingCommands();
     const updatedCmd = store.commands.get(cmd.id);
     expect(updatedCmd?.status).toBe('completed');
+  });
+
+  test('두 러너가 동시에 같은 글을 선점해도 1회만 실행하고, 이전 잔류 running 런을 정리한다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    await store.createRun({
+      agent_id: pmId,
+      runner_key: 'local-desktop-main',
+      trigger_source: 'post_created',
+      execution_mode: 'claude_direct',
+      status: 'running',
+    });
+
+    const cleaned = await store.cancelStaleRunningRuns('local-desktop-main', '정리됨');
+    expect(cleaned).toBe(1);
+
+    let executions = 0;
+    const slowAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        executions += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          modelUsed: req.bundle.agent.model_id,
+          finalText: '완료',
+          inputTokens: 10,
+          outputTokens: 10,
+          costUsd: 0,
+        };
+      },
+    };
+
+    const env = loadDaemonEnv({ RUNNER_KEY: 'local-desktop-main' }, AGENT_BOARD_ROOT);
+    const daemonA = new RunnerDaemon(env, store, { claudeAdapter: slowAdapter });
+    const daemonB = new RunnerDaemon(env, store, { claudeAdapter: slowAdapter });
+
+    const post = await store.createPost({ title: '동시 선점 테스트', body_md: '1회만 실행' });
+    await Promise.all([
+      daemonA.dispatchPostToPm(post, 'post_created'),
+      daemonB.dispatchPostToPm(post, 'post_created'),
+    ]);
+
+    expect(executions).toBe(1);
   });
 });

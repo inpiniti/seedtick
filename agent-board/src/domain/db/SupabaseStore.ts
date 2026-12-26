@@ -319,6 +319,37 @@ export class SupabaseStore implements IBoardStore {
     return data as BoardPost;
   }
 
+  async claimPostForDispatch(
+    postId: string,
+    expectedLastDispatchedAt: string | null,
+    patch: {
+      status: PostStatus;
+      assigned_agent_id: string;
+      last_dispatched_at: string;
+      auto_turn_count: number;
+    }
+  ): Promise<BoardPost | null> {
+    const activeRes = await this.client
+      .from('ab_runs')
+      .select('id')
+      .eq('post_id', postId)
+      .eq('status', 'running')
+      .limit(1);
+    throwIfError(activeRes.error, 'claimPostForDispatch.activeRuns');
+    if (Array.isArray(activeRes.data) && activeRes.data.length > 0) {
+      return null;
+    }
+
+    let query = this.client.from('ab_posts').update(patch).eq('id', postId);
+    query =
+      expectedLastDispatchedAt === null
+        ? query.is('last_dispatched_at', null)
+        : query.eq('last_dispatched_at', expectedLastDispatchedAt);
+    const { data, error } = await query.select('*').maybeSingle();
+    throwIfError(error, 'claimPostForDispatch');
+    return (data as BoardPost | null) ?? null;
+  }
+
   async addComment(input: CreateCommentInput): Promise<BoardComment> {
     const { data, error } = await this.client
       .from('ab_comments')
@@ -651,6 +682,21 @@ export class SupabaseStore implements IBoardStore {
       .limit(limit);
     throwIfError(error, 'listQueuedRuns');
     return (data as AgentRun[]) ?? [];
+  }
+
+  async cancelStaleRunningRuns(runnerKey: string, reason: string): Promise<number> {
+    const { data, error } = await this.client
+      .from('ab_runs')
+      .update({
+        status: 'cancelled',
+        error_message: reason,
+        finished_at: new Date().toISOString(),
+      })
+      .eq('runner_key', runnerKey)
+      .eq('status', 'running')
+      .select('id');
+    throwIfError(error, 'cancelStaleRunningRuns');
+    return Array.isArray(data) ? data.length : 0;
   }
 
   async appendRunEvent(input: {

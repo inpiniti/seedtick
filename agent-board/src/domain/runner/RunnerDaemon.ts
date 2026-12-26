@@ -266,6 +266,14 @@ export class RunnerDaemon {
       workspaceRoot: this.env.workspaceRoot,
     });
 
+    const cleanedStale = await this.store.cancelStaleRunningRuns(
+      this.env.runnerKey,
+      '이전 러너가 종료되어 남아 있던 실행을 자동 정리했어요.'
+    );
+    if (cleanedStale > 0) {
+      this.logger.warn('이전 비정상 종료로 남은 실행 상태 정리 완료', { count: cleanedStale });
+    }
+
     await this.syncCapabilitiesAndModels();
     await this.sendHeartbeat('online');
 
@@ -430,30 +438,55 @@ export class RunnerDaemon {
     if (!bundle) return null;
 
     this.activePostIds.add(post.id);
-    const adapter = await this.pickAdapter(pm.execution_mode);
-    const nowIso = new Date().toISOString();
-
-    await this.store.updatePost(post.id, {
-      status: post.status === 'inbox' || post.status === 'blocked' ? 'triaging' : post.status,
-      assigned_agent_id: pm.id,
-      last_dispatched_at: nowIso,
-      auto_turn_count: post.auto_turn_count + 1,
-    });
-
-    const run = await this.store.createRun({
-      post_id: post.id,
-      agent_id: pm.id,
-      runner_key: this.env.runnerKey,
-      trigger_source: triggerSource,
-      execution_mode: adapter.mode,
-      model_used: pm.model_id,
-      status: 'running',
-    });
-
-    const controller = new AbortController();
-    this.activeControllers.set(run.id, controller);
-
+    let run: AgentRun | null = null;
     try {
+      const adapter = await this.pickAdapter(pm.execution_mode);
+      const nowIso = new Date().toISOString();
+      const nextStatus =
+        post.status === 'inbox' || post.status === 'blocked' ? 'triaging' : post.status;
+
+      if (triggerSource === 'command') {
+        const preDetail = await this.store.getPostDetail(post.id);
+        if (preDetail?.runs.some((r) => r.status === 'running')) {
+          this.logger.info('이미 진행 중인 실행이 있어 수동 디스패치를 건너뜁니다', {
+            postId: post.id,
+          });
+          return null;
+        }
+        await this.store.updatePost(post.id, {
+          status: nextStatus,
+          assigned_agent_id: pm.id,
+          last_dispatched_at: nowIso,
+          auto_turn_count: post.auto_turn_count + 1,
+        });
+      } else {
+        const claimed = await this.store.claimPostForDispatch(post.id, post.last_dispatched_at, {
+          status: nextStatus,
+          assigned_agent_id: pm.id,
+          last_dispatched_at: nowIso,
+          auto_turn_count: post.auto_turn_count + 1,
+        });
+        if (!claimed) {
+          this.logger.info('다른 러너가 이미 게시글을 선점했거나 실행 중이어서 건너뜁니다', {
+            postId: post.id,
+          });
+          return null;
+        }
+      }
+
+      run = await this.store.createRun({
+        post_id: post.id,
+        agent_id: pm.id,
+        runner_key: this.env.runnerKey,
+        trigger_source: triggerSource,
+        execution_mode: adapter.mode,
+        model_used: pm.model_id,
+        status: 'running',
+      });
+
+      const controller = new AbortController();
+      this.activeControllers.set(run.id, controller);
+
       const detail = await this.store.getPostDetail(post.id);
       if (!detail) return run;
 
@@ -462,8 +495,9 @@ export class RunnerDaemon {
       const workingDir = workspace?.root_path || this.env.workspaceRoot;
 
       let seq = 0;
+      const activeRunId = run.id;
       const execResult = await adapter.execute({
-        runId: run.id,
+        runId: activeRunId,
         bundle,
         prompt: buildPmPrompt(detail),
         workingDir,
@@ -474,7 +508,7 @@ export class RunnerDaemon {
         onEvent: async (ev) => {
           seq += 1;
           await this.store.appendRunEvent({
-            run_id: run.id,
+            run_id: activeRunId,
             seq,
             event_type: ev.eventType,
             message: ev.message,
@@ -483,7 +517,7 @@ export class RunnerDaemon {
         },
       });
 
-      await this.store.updateRun(run.id, {
+      await this.store.updateRun(activeRunId, {
         status: execResult.success
           ? 'completed'
           : controller.signal.aborted
@@ -522,7 +556,7 @@ export class RunnerDaemon {
           author_agent_id: pm.id,
           comment_kind: execResult.success ? 'result' : 'status_update',
           body_md: maskSecrets(fallbackBody),
-          run_id: run.id,
+          run_id: activeRunId,
         });
       }
 
@@ -535,7 +569,7 @@ export class RunnerDaemon {
 
       return run;
     } finally {
-      this.activeControllers.delete(run.id);
+      if (run) this.activeControllers.delete(run.id);
       this.activePostIds.delete(post.id);
     }
   }
