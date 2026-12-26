@@ -44,12 +44,31 @@ import {
   extractMessageText,
   isExpectedLanguageOutput,
 } from './OutputLanguageGuard.ts';
+import { deriveSessionKeyFromChatRequest } from './SessionKey.ts';
 import { AnthropicAdapter } from './adapters/AnthropicAdapter.ts';
 import { GeminiAdapter } from './adapters/GeminiAdapter.ts';
 import type { ILLMAdapter } from './adapters/ILLMAdapter.ts';
 import { OpenAICompatAdapter } from './adapters/OpenAICompatAdapter.ts';
 
 const OPENCODE_PUBLIC_KEY = 'public';
+// 공개 별칭 스티키 라우팅 상태 상한과 유휴 만료(프롬프트 캐시 재사용 창).
+const STICKY_ROUTE_MAX_ENTRIES = 5000;
+const STICKY_ROUTE_TTL_MS = 60 * 60_000;
+
+interface StickyRoute {
+  targetModel: string;
+  provider: LLMProvider;
+  key: string;
+  lastUsedAt: number;
+}
+
+interface StickyRoutingInfo {
+  stickyKey: string;
+  /** 공개 별칭 후보 원본 ID (업스트림 변환 전 모델 ID). */
+  stickyTargetModel: string;
+  preferredProvider?: LLMProvider;
+  preferredKey?: string;
+}
 
 function isReasoningDisabledEffort(effort: string | undefined): boolean {
   if (!effort) return false;
@@ -113,6 +132,8 @@ export class ProxyService {
   private readonly directCursors = new Map<LLMProvider, number>();
   // 공개 별칭 후보 풀의 로드밸런싱/페일오버 순서용 커서 (별칭별).
   private readonly aliasCursors = new Map<string, number>();
+  // 세션/대화별로 최근 성공한 공개 별칭 라우트(모델·제공사·키)를 기억해 프롬프트 캐시를 재사용한다.
+  private readonly stickyRoutes = new Map<string, StickyRoute>();
   private autoModelCursor = 0;
   // 콜드 스타트 재시도 추적 (provider:modelId)
   private readonly coldStartTried = new Set<string>();
@@ -226,17 +247,35 @@ export class ProxyService {
    * - 전부 사용 중이면 active가 가장 적은 키로 폴백해 요청을 끊지 않는다.
    * - 동률에는 현재 커서에서 가까운 순서를 유지해 라운드로빈을 보장한다.
    */
-  private getNextSlot(modelId?: string): KeySlot | null {
+  private getNextSlot(
+    modelId?: string,
+    preferred?: { provider: LLMProvider; key: string },
+    excluded?: Set<string>
+  ): KeySlot | null {
     if (this.slots.length === 0) return null;
+
+    const isUsable = (slot: KeySlot): boolean => {
+      if (excluded?.has(`${slot.provider}:${slot.key}`)) return false;
+      if (modelId && !this.isSlotProviderSupported(slot.provider, modelId)) return false;
+      if (modelId && this.quota.isExhaustedLocal(slot.provider, modelId, slot.key)) return false;
+      if (modelId && this.cooldown.isCoolingDown(slot.provider, modelId, slot.key)) return false;
+      if (modelId && this.cooldown.isModelBlocked(slot.provider, modelId)) return false;
+      return true;
+    };
+
+    if (preferred) {
+      const preferredSlot = this.slots.find(
+        (slot) => slot.provider === preferred.provider && slot.key === preferred.key
+      );
+      // 선호 슬롯은 첫 시도에서만 쓰고 커서를 전진시키지 않아 새 세션 로드밸런싱을 보존한다.
+      if (preferredSlot && isUsable(preferredSlot)) return preferredSlot;
+    }
 
     const candidates: Array<{ slot: KeySlot; index: number; offset: number; active: number }> = [];
     for (let offset = 0; offset < this.slots.length; offset++) {
       const index = (this.slotIndex + offset) % this.slots.length;
       const slot = this.slots[index];
-      if (modelId && !this.isSlotProviderSupported(slot.provider, modelId)) continue;
-      if (modelId && this.quota.isExhaustedLocal(slot.provider, modelId, slot.key)) continue;
-      if (modelId && this.cooldown.isCoolingDown(slot.provider, modelId, slot.key)) continue;
-      if (modelId && this.cooldown.isModelBlocked(slot.provider, modelId)) continue;
+      if (!isUsable(slot)) continue;
       candidates.push({
         slot,
         index,
@@ -343,22 +382,44 @@ export class ProxyService {
    * 공개 별칭 후보를 (1) 가용한 후보 우선, (2) 활성 요청이 적은 후보 우선,
    * (3) 별칭 커서 기준 라운드로빈 순서로 정렬한다. 첫 후보를 소비한 뒤 커서를 전진시켜
    * 다음 요청은 다른 가용 후보부터 시도하게 한다(로드밸런싱 + 자연스러운 페일오버).
+   * 스티키 라우트가 가용하면 그 후보를 맨 앞에 두되(프롬프트 캐시 재사용) 커서는 유지한다.
    */
-  private orderAliasCandidates(alias: string, candidates: string[]): string[] {
-    if (candidates.length <= 1) return candidates;
+  private orderAliasCandidates(
+    alias: string,
+    candidates: string[],
+    sticky?: { stickyKey: string; route: StickyRoute }
+  ): string[] {
+    if (candidates.length <= 1) {
+      if (sticky && !candidates.includes(sticky.route.targetModel)) {
+        this.forgetStickyRoute(sticky.stickyKey);
+      }
+      return candidates;
+    }
     const key = alias.trim().toLowerCase();
     const cursor = (this.aliasCursors.get(key) ?? 0) % candidates.length;
-    const ranked = candidates.map((id, index) => ({
-      id,
-      index,
-      offset: (index - cursor + candidates.length) % candidates.length,
-      ...this.describeAliasCandidate(id),
-    }));
-    ranked.sort((a, b) => {
-      if (a.available !== b.available) return a.available ? -1 : 1;
-      if (a.active !== b.active) return a.active - b.active;
-      return a.offset - b.offset;
-    });
+    const ranked = candidates
+      .map((id, index) => ({
+        id,
+        index,
+        offset: (index - cursor + candidates.length) % candidates.length,
+        ...this.describeAliasCandidate(id),
+      }))
+      .sort((a, b) => {
+        if (a.available !== b.available) return a.available ? -1 : 1;
+        if (a.active !== b.active) return a.active - b.active;
+        return a.offset - b.offset;
+      });
+    if (sticky) {
+      const stickyTarget = sticky.route.targetModel;
+      const stickyEntry = ranked.find((item) => item.id === stickyTarget);
+      if (stickyEntry?.available) {
+        return [
+          stickyTarget,
+          ...ranked.filter((item) => item.id !== stickyTarget).map((item) => item.id),
+        ];
+      }
+      this.forgetStickyRoute(sticky.stickyKey);
+    }
     const selected = ranked[0];
     if (selected) {
       this.aliasCursors.set(key, (selected.index + 1) % candidates.length);
@@ -366,21 +427,94 @@ export class ProxyService {
     return ranked.map((item) => item.id);
   }
 
+  private resolveStickyAliasName(model: string | undefined): string | undefined {
+    const direct = model?.trim();
+    if (!direct || !isPublicModelAlias(direct)) return undefined;
+    return direct.toLowerCase();
+  }
+
+  private buildStickyRouteKey(alias: string, sessionKey: string): string {
+    return `${alias.trim().toLowerCase()}:${sessionKey}`;
+  }
+
+  private getStickyRoute(stickyKey: string): StickyRoute | undefined {
+    const route = this.stickyRoutes.get(stickyKey);
+    if (!route) return undefined;
+    if (Date.now() - route.lastUsedAt > STICKY_ROUTE_TTL_MS) {
+      this.stickyRoutes.delete(stickyKey);
+      return undefined;
+    }
+    // LRU 순서 갱신.
+    this.stickyRoutes.delete(stickyKey);
+    this.stickyRoutes.set(stickyKey, route);
+    return route;
+  }
+
+  private rememberStickyRoute(
+    stickyKey: string | undefined,
+    targetModel: string,
+    provider: LLMProvider,
+    key: string
+  ): void {
+    if (!stickyKey) return;
+    this.stickyRoutes.delete(stickyKey);
+    this.stickyRoutes.set(stickyKey, {
+      targetModel,
+      provider,
+      key,
+      lastUsedAt: Date.now(),
+    });
+    while (this.stickyRoutes.size > STICKY_ROUTE_MAX_ENTRIES) {
+      const oldestKey = this.stickyRoutes.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.stickyRoutes.delete(oldestKey);
+    }
+  }
+
+  private forgetStickyRoute(stickyKey: string | undefined): void {
+    if (stickyKey) this.stickyRoutes.delete(stickyKey);
+  }
+
+  private stickyRoutingFor(
+    stickyKey: string | undefined,
+    targetModel: string
+  ): StickyRoutingInfo | undefined {
+    if (!stickyKey) return undefined;
+    const route = this.getStickyRoute(stickyKey);
+    if (route && route.targetModel === targetModel) {
+      return {
+        stickyKey,
+        stickyTargetModel: targetModel,
+        preferredProvider: route.provider,
+        preferredKey: route.key,
+      };
+    }
+    return { stickyKey, stickyTargetModel: targetModel };
+  }
+
   /** 커서 위치를 기준으로 유휴 키를 먼저, 동률이면 가까운 키를 먼저 반환한다. */
   private orderKeysForUse(
     provider: LLMProvider,
     keys: string[],
-    cursor: number
+    cursor: number,
+    preferredKey?: string
   ): Array<{ key: string; index: number }> {
-    return keys
+    const ordered = keys
       .map((key, index) => ({
         key,
         index,
         offset: (index - cursor + keys.length) % keys.length,
         active: this.rotator.getActiveCount(provider, key),
       }))
-      .sort((a, b) => a.active - b.active || a.offset - b.offset)
-      .map(({ key, index }) => ({ key, index }));
+      .sort((a, b) => a.active - b.active || a.offset - b.offset);
+    if (preferredKey) {
+      const preferredIndex = ordered.findIndex((item) => item.key === preferredKey);
+      if (preferredIndex > 0) {
+        const [preferred] = ordered.splice(preferredIndex, 1);
+        ordered.unshift(preferred);
+      }
+    }
+    return ordered.map(({ key, index }) => ({ key, index }));
   }
 
   /**
@@ -618,12 +752,19 @@ export class ProxyService {
   }
 
   /** 등록된 sk- 키를 먼저 라운드로빈하고, 무키('public') 폴백은 항상 마지막 슬롯으로 둔다. */
-  private orderOpenCodeKeys(keys: string[]): Array<{ key: string; index: number }> {
+  private orderOpenCodeKeys(
+    keys: string[],
+    preferredKey?: string
+  ): Array<{ key: string; index: number }> {
     const hasPublic = keys.includes(OPENCODE_PUBLIC_KEY);
     const configured = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY);
-    const ordered = this.orderKeysForUse('opencode', configured, this.opencodeIndex);
+    const ordered = this.orderKeysForUse('opencode', configured, this.opencodeIndex, preferredKey);
     if (hasPublic) {
-      ordered.push({ key: OPENCODE_PUBLIC_KEY, index: -1 });
+      if (preferredKey === OPENCODE_PUBLIC_KEY) {
+        ordered.unshift({ key: OPENCODE_PUBLIC_KEY, index: -1 });
+      } else {
+        ordered.push({ key: OPENCODE_PUBLIC_KEY, index: -1 });
+      }
     }
     return ordered;
   }
@@ -654,6 +795,7 @@ export class ProxyService {
       routingRole?: 'fast-extract' | 'deep-judge';
       modelFamily?: string;
       excludeFamilies?: string[];
+      sticky?: { stickyKey: string; route: StickyRoute };
     }
   ): Promise<string[]> {
     const direct = requestedModel?.trim();
@@ -665,7 +807,10 @@ export class ProxyService {
           ? await modelService.resolvePublicModelAliasCandidates(direct)
           : [];
       if (aliasCandidates.length > 0) {
-        return this.orderAliasCandidates(direct, aliasCandidates);
+        return this.orderAliasCandidates(direct, aliasCandidates, routing?.sticky);
+      }
+      if (routing?.sticky) {
+        this.forgetStickyRoute(routing.sticky.stickyKey);
       }
       if (isPublicModelAlias(direct)) {
         console.warn(
@@ -902,17 +1047,19 @@ export class ProxyService {
     targetModel: string,
     keyOverride?: string,
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | GatewayError> {
     const attempts: GatewayAttempt[] = [];
     const adapter = this.adapters.get('opencode');
     const keys = this.getOpenCodeKeys(keyOverride);
     const configuredCount = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY).length;
+    const preferredKey = sticky?.preferredProvider === 'opencode' ? sticky.preferredKey : undefined;
     const startedAt = Date.now();
     if (adapter && keys.length > 0) {
       let skipRemainingSkKeys = false;
       let attemptedKeys = 0;
-      for (const { key, index } of this.orderOpenCodeKeys(keys)) {
+      for (const { key, index } of this.orderOpenCodeKeys(keys, preferredKey)) {
         if (attemptedKeys >= OPENCODE_MAX_KEYS_PER_REQUEST) break;
         if (signal?.aborted) break;
         const isPublic = key === OPENCODE_PUBLIC_KEY;
@@ -951,6 +1098,12 @@ export class ProxyService {
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
               this.opencodeIndex = (index + 1) % configuredCount;
             }
+            this.rememberStickyRoute(
+              sticky?.stickyKey,
+              sticky?.stickyTargetModel ?? targetModel,
+              'opencode',
+              key
+            );
             return result.response;
           }
           const category = this.classifier.classify(result.status, result.errorBody);
@@ -993,16 +1146,18 @@ export class ProxyService {
   private async chatStreamOpenCode(
     request: ChatRequest,
     targetModel: string,
-    keyOverride?: string
+    keyOverride?: string,
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
     const attempts: GatewayAttempt[] = [];
     const adapter = this.adapters.get('opencode');
     const keys = this.getOpenCodeKeys(keyOverride);
     const configuredCount = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY).length;
+    const preferredKey = sticky?.preferredProvider === 'opencode' ? sticky.preferredKey : undefined;
     if (adapter?.callStream && keys.length > 0) {
       let skipRemainingSkKeys = false;
       let attemptedKeys = 0;
-      for (const { key, index } of this.orderOpenCodeKeys(keys)) {
+      for (const { key, index } of this.orderOpenCodeKeys(keys, preferredKey)) {
         if (attemptedKeys >= OPENCODE_MAX_KEYS_PER_REQUEST) break;
         const isPublic = key === OPENCODE_PUBLIC_KEY;
         if (skipRemainingSkKeys && !isPublic) continue;
@@ -1029,6 +1184,12 @@ export class ProxyService {
             if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
               this.opencodeIndex = (index + 1) % configuredCount;
             }
+            this.rememberStickyRoute(
+              sticky?.stickyKey,
+              sticky?.stickyTargetModel ?? targetModel,
+              'opencode',
+              key
+            );
             return { ok: true, stream: result.stream };
           }
           const category = this.classifier.classify(result.status, result.errorBody);
@@ -1090,14 +1251,16 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
     const adapter = this.adapters.get(provider);
     const keys = this.keyStore.getKeys(provider);
     if (!adapter || keys.length === 0) return null;
+    const preferredKey = sticky?.preferredProvider === provider ? sticky.preferredKey : undefined;
     const startedAt = Date.now();
     const cursor = this.directCursors.get(provider) ?? 0;
-    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor)) {
+    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor, preferredKey)) {
       if (signal?.aborted) break;
       if (deadlineMs !== undefined && Date.now() - startedAt >= deadlineMs) break;
       if (this.cooldown.isModelBlocked(provider, targetModel)) break;
@@ -1122,6 +1285,12 @@ export class ProxyService {
           this.logSuccess('chat', provider, targetModel, key, Date.now() - attemptStartedAt);
           this.rehabilitate(provider, targetModel, key);
           this.directCursors.set(provider, (index + 1) % keys.length);
+          this.rememberStickyRoute(
+            sticky?.stickyKey,
+            sticky?.stickyTargetModel ?? targetModel,
+            provider,
+            key
+          );
           console.info(
             `[Gateway] ${provider} direct success: ${targetModel} (키: ${key.slice(-8)})`
           );
@@ -1164,13 +1333,15 @@ export class ProxyService {
     provider: LLMProvider,
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
     const adapter = this.adapters.get(provider);
     const keys = this.keyStore.getKeys(provider);
     if (!adapter?.callStream || keys.length === 0) return null;
+    const preferredKey = sticky?.preferredProvider === provider ? sticky.preferredKey : undefined;
     const cursor = this.directCursors.get(provider) ?? 0;
-    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor)) {
+    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor, preferredKey)) {
       if (this.cooldown.isModelBlocked(provider, targetModel)) break;
       if (this.quota.isExhaustedLocal(provider, targetModel, key)) continue;
       if (this.cooldown.isCoolingDown(provider, targetModel, key)) continue;
@@ -1182,6 +1353,12 @@ export class ProxyService {
           this.logSuccess('chat-stream', provider, targetModel, key, Date.now() - attemptStartedAt);
           this.rehabilitate(provider, targetModel, key);
           this.directCursors.set(provider, (index + 1) % keys.length);
+          this.rememberStickyRoute(
+            sticky?.stickyKey,
+            sticky?.stickyTargetModel ?? targetModel,
+            provider,
+            key
+          );
           console.info(
             `[Gateway] ${provider} stream success: ${targetModel} (키: ${key.slice(-8)})`
           );
@@ -1224,17 +1401,19 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('vaaya', request, targetModel, attempts, signal, deadlineMs);
+    return this.chatDirect('vaaya', request, targetModel, attempts, signal, deadlineMs, sticky);
   }
 
   private async chatStreamVaayaDirect(
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('vaaya', request, targetModel, attempts);
+    return this.chatStreamDirect('vaaya', request, targetModel, attempts, sticky);
   }
 
   /**
@@ -1253,17 +1432,19 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('sandbase', request, targetModel, attempts, signal, deadlineMs);
+    return this.chatDirect('sandbase', request, targetModel, attempts, signal, deadlineMs, sticky);
   }
 
   private async chatStreamSandbaseDirect(
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('sandbase', request, targetModel, attempts);
+    return this.chatStreamDirect('sandbase', request, targetModel, attempts, sticky);
   }
 
   /**
@@ -1280,17 +1461,27 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('tokenharbor', request, targetModel, attempts, signal, deadlineMs);
+    return this.chatDirect(
+      'tokenharbor',
+      request,
+      targetModel,
+      attempts,
+      signal,
+      deadlineMs,
+      sticky
+    );
   }
 
   private async chatStreamTokenharborDirect(
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('tokenharbor', request, targetModel, attempts);
+    return this.chatStreamDirect('tokenharbor', request, targetModel, attempts, sticky);
   }
 
   /**
@@ -1307,17 +1498,19 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('moonmath', request, targetModel, attempts, signal, deadlineMs);
+    return this.chatDirect('moonmath', request, targetModel, attempts, signal, deadlineMs, sticky);
   }
 
   private async chatStreamMoonmathDirect(
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('moonmath', request, targetModel, attempts);
+    return this.chatStreamDirect('moonmath', request, targetModel, attempts, sticky);
   }
 
   /**
@@ -1334,17 +1527,19 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('naga', request, targetModel, attempts, signal, deadlineMs);
+    return this.chatDirect('naga', request, targetModel, attempts, signal, deadlineMs, sticky);
   }
 
   private async chatStreamNagaDirect(
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('naga', request, targetModel, attempts);
+    return this.chatStreamDirect('naga', request, targetModel, attempts, sticky);
   }
 
   /**
@@ -1361,17 +1556,19 @@ export class ProxyService {
     targetModel: string,
     attempts: GatewayAttempt[],
     signal?: AbortSignal,
-    deadlineMs?: number
+    deadlineMs?: number,
+    sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('xkiro', request, targetModel, attempts, signal, deadlineMs);
+    return this.chatDirect('xkiro', request, targetModel, attempts, signal, deadlineMs, sticky);
   }
 
   private async chatStreamXkiroDirect(
     request: ChatRequest,
     targetModel: string,
-    attempts: GatewayAttempt[]
+    attempts: GatewayAttempt[],
+    sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('xkiro', request, targetModel, attempts);
+    return this.chatStreamDirect('xkiro', request, targetModel, attempts, sticky);
   }
 
   private appendKoreanRule(content: ChatMessage['content']): string | MessageContentPart[] {
@@ -1451,6 +1648,7 @@ export class ProxyService {
       routingRole?: 'fast-extract' | 'deep-judge';
       modelFamily?: string;
       excludeFamilies?: string[];
+      sessionKey?: string;
     }
   ): Promise<ChatResponse | GatewayError> {
     this.refreshKeyPoolsInBackground();
@@ -1508,6 +1706,13 @@ export class ProxyService {
       } as GatewayError;
     }
     if (isAborted()) return abortedError();
+    const stickySessionKey = options?.sessionKey ?? deriveSessionKeyFromChatRequest(request);
+    const stickyAlias = this.resolveStickyAliasName(request.model);
+    const stickyKey =
+      stickyAlias && stickySessionKey
+        ? this.buildStickyRouteKey(stickyAlias, stickySessionKey)
+        : undefined;
+    const stickyRoute = stickyKey ? this.getStickyRoute(stickyKey) : undefined;
     const requiredInputs = this.inferRequiredInputs(effectiveRequest);
     const preferFastNonReasoning =
       options?.preferFastNonReasoning === true ||
@@ -1524,6 +1729,7 @@ export class ProxyService {
         routingRole: options?.routingRole,
         modelFamily: options?.modelFamily,
         excludeFamilies: options?.excludeFamilies,
+        sticky: stickyKey && stickyRoute ? { stickyKey, route: stickyRoute } : undefined,
       }
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
@@ -1541,6 +1747,7 @@ export class ProxyService {
 
     for (const targetModel of targetModels) {
       if (isAborted()) return abortedError();
+      const sticky = this.stickyRoutingFor(stickyKey, targetModel);
       const modelRequest = await this.adaptRequestForModel(effectiveRequest, targetModel);
       if (targetModel.startsWith('opencode/')) {
         const opencodeResult = await this.chatOpenCode(
@@ -1548,7 +1755,8 @@ export class ProxyService {
           targetModel,
           opencodeKeyOverride,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (!('error' in opencodeResult)) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(opencodeResult, outputLanguage)) {
@@ -1575,7 +1783,8 @@ export class ProxyService {
           targetModel,
           attempts,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (vaayaResult) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(vaayaResult, outputLanguage)) {
@@ -1594,7 +1803,8 @@ export class ProxyService {
           toSandbaseUpstreamModelId(targetModel),
           attempts,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (sandbaseResult) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(sandbaseResult, outputLanguage)) {
@@ -1612,7 +1822,8 @@ export class ProxyService {
           toTokenharborUpstreamModelId(targetModel),
           attempts,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (tokenharborResult) {
           if (
@@ -1633,7 +1844,8 @@ export class ProxyService {
           toMoonmathUpstreamModelId(targetModel),
           attempts,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (moonmathResult) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(moonmathResult, outputLanguage)) {
@@ -1651,7 +1863,8 @@ export class ProxyService {
           toNagaUpstreamModelId(targetModel),
           attempts,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (nagaResult) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(nagaResult, outputLanguage)) {
@@ -1669,7 +1882,8 @@ export class ProxyService {
           toXkiroUpstreamModelId(targetModel),
           attempts,
           signal,
-          deadlineMs
+          deadlineMs,
+          sticky
         );
         if (xkiroResult) {
           if (!enforceLanguageGuard || isExpectedLanguageOutput(xkiroResult, outputLanguage)) {
@@ -1689,16 +1903,26 @@ export class ProxyService {
           ? Math.min(this.slots.length, 4)
           : this.slots.length;
         let consecutiveServerErrors = 0;
+        const preferredSlot =
+          sticky?.preferredProvider && sticky.preferredKey
+            ? { provider: sticky.preferredProvider, key: sticky.preferredKey }
+            : undefined;
+        const triedSlots = new Set<string>();
         console.info(
           `[Gateway] 🚀 통합 풀 호출 시작 (총 ${this.slots.length}개 슬롯 교차 로테이션, 최대 ${maxAttempts}회 시도, 모델=${targetModel})`
         );
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           if (isAborted()) break;
-          const slot = this.getNextSlot(targetModel);
+          const slot = this.getNextSlot(
+            targetModel,
+            attempt === 1 ? preferredSlot : undefined,
+            triedSlots
+          );
           if (!slot) break;
 
           const { provider, key } = slot;
+          triedSlots.add(`${provider}:${key}`);
           const keyMasked = key.length > 12 ? `${key.slice(0, 8)}...${key.slice(-4)}` : '***';
 
           if (this.cooldown.isCoolingDown(provider, targetModel, key)) {
@@ -1730,6 +1954,12 @@ export class ProxyService {
               ) {
                 this.logSuccess('chat', provider, targetModel, key, Date.now() - attemptStartedAt);
                 this.rehabilitate(provider, targetModel, key);
+                this.rememberStickyRoute(
+                  sticky?.stickyKey,
+                  sticky?.stickyTargetModel ?? targetModel,
+                  provider,
+                  key
+                );
                 console.info(`[Gateway] Success: [${provider}] ${targetModel} (키: ${keyMasked})`);
                 return result.response;
               }
@@ -1963,6 +2193,7 @@ export class ProxyService {
       routingRole?: 'fast-extract' | 'deep-judge';
       modelFamily?: string;
       excludeFamilies?: string[];
+      sessionKey?: string;
     }
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
     this.refreshKeyPoolsInBackground();
@@ -1971,6 +2202,13 @@ export class ProxyService {
     if (directModel?.startsWith('opencode/')) {
       return this.chatStreamOpenCode(request, directModel, opencodeKeyOverride);
     }
+    const stickySessionKey = options?.sessionKey ?? deriveSessionKeyFromChatRequest(request);
+    const stickyAlias = this.resolveStickyAliasName(request.model);
+    const stickyKey =
+      stickyAlias && stickySessionKey
+        ? this.buildStickyRouteKey(stickyAlias, stickySessionKey)
+        : undefined;
+    const stickyRoute = stickyKey ? this.getStickyRoute(stickyKey) : undefined;
     const requiredInputs = this.inferRequiredInputs(request);
     const targetModels = await this.resolveTargetModels(
       request.model,
@@ -1979,7 +2217,12 @@ export class ProxyService {
       false,
       options?.routingRole === 'fast-extract',
       Boolean(request.tools?.length),
-      options
+      {
+        routingRole: options?.routingRole,
+        modelFamily: options?.modelFamily,
+        excludeFamilies: options?.excludeFamilies,
+        sticky: stickyKey && stickyRoute ? { stickyKey, route: stickyRoute } : undefined,
+      }
     );
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
     // 명시 모델이 대상에서 제외됐으면(모달리티 불일치/제공사에서 내려짐) 대체하지 않고 에러로 끝낸다.
@@ -1995,12 +2238,14 @@ export class ProxyService {
     }
 
     for (const targetModel of targetModels) {
+      const sticky = this.stickyRoutingFor(stickyKey, targetModel);
       const modelRequest = await this.adaptRequestForModel(request, targetModel);
       if (targetModel.startsWith('opencode/')) {
         const opencodeResult = await this.chatStreamOpenCode(
           request,
           targetModel,
-          opencodeKeyOverride
+          opencodeKeyOverride,
+          sticky
         );
         if (!('error' in opencodeResult)) return opencodeResult;
         attempts.push(...(opencodeResult.error.attempts ?? []));
@@ -2008,7 +2253,12 @@ export class ProxyService {
       }
       // Vaaya 티어 별칭/전용 무료 모델은 Vaaya 직통 스트리밍으로만 호출한다.
       if (this.isVaayaDirectModel(targetModel)) {
-        const vaayaResult = await this.chatStreamVaayaDirect(modelRequest, targetModel, attempts);
+        const vaayaResult = await this.chatStreamVaayaDirect(
+          modelRequest,
+          targetModel,
+          attempts,
+          sticky
+        );
         if (vaayaResult) return vaayaResult;
         continue;
       }
@@ -2017,7 +2267,8 @@ export class ProxyService {
         const sandbaseResult = await this.chatStreamSandbaseDirect(
           modelRequest,
           toSandbaseUpstreamModelId(targetModel),
-          attempts
+          attempts,
+          sticky
         );
         if (sandbaseResult) return sandbaseResult;
         continue;
@@ -2027,7 +2278,8 @@ export class ProxyService {
         const tokenharborResult = await this.chatStreamTokenharborDirect(
           modelRequest,
           toTokenharborUpstreamModelId(targetModel),
-          attempts
+          attempts,
+          sticky
         );
         if (tokenharborResult) return tokenharborResult;
         continue;
@@ -2036,7 +2288,8 @@ export class ProxyService {
         const moonmathResult = await this.chatStreamMoonmathDirect(
           modelRequest,
           toMoonmathUpstreamModelId(targetModel),
-          attempts
+          attempts,
+          sticky
         );
         if (moonmathResult) return moonmathResult;
         continue;
@@ -2045,7 +2298,8 @@ export class ProxyService {
         const nagaResult = await this.chatStreamNagaDirect(
           modelRequest,
           toNagaUpstreamModelId(targetModel),
-          attempts
+          attempts,
+          sticky
         );
         if (nagaResult) return nagaResult;
         continue;
@@ -2054,7 +2308,8 @@ export class ProxyService {
         const xkiroResult = await this.chatStreamXkiroDirect(
           modelRequest,
           toXkiroUpstreamModelId(targetModel),
-          attempts
+          attempts,
+          sticky
         );
         if (xkiroResult) return xkiroResult;
         continue;
@@ -2065,15 +2320,25 @@ export class ProxyService {
       if (!isGeminiDirect && this.slots.length > 0) {
         // 실패한 키는 즉시 쿨다운되므로 같은 키를 두 번 시도할 이유가 없다.
         const maxAttempts = this.slots.length;
+        const preferredSlot =
+          sticky?.preferredProvider && sticky.preferredKey
+            ? { provider: sticky.preferredProvider, key: sticky.preferredKey }
+            : undefined;
+        const triedSlots = new Set<string>();
         console.info(
           `[Gateway] 🚀 통합 풀 호출 시작 (총 ${this.slots.length}개 슬롯 교차 로테이션, 최대 ${maxAttempts}회 시도, 모델=${targetModel})`
         );
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-          const slot = this.getNextSlot(targetModel);
+          const slot = this.getNextSlot(
+            targetModel,
+            attempt === 1 ? preferredSlot : undefined,
+            triedSlots
+          );
           if (!slot) break;
 
           const { provider, key } = slot;
+          triedSlots.add(`${provider}:${key}`);
           const keyMasked = key.length > 12 ? `${key.slice(0, 8)}...${key.slice(-4)}` : '***';
 
           if (this.cooldown.isCoolingDown(provider, targetModel, key)) {
@@ -2098,6 +2363,12 @@ export class ProxyService {
                 Date.now() - attemptStartedAt
               );
               this.rehabilitate(provider, targetModel, key);
+              this.rememberStickyRoute(
+                sticky?.stickyKey,
+                sticky?.stickyTargetModel ?? targetModel,
+                provider,
+                key
+              );
               console.info(
                 `[Gateway] Stream success: [${provider}] ${targetModel} (키: ${keyMasked})`
               );

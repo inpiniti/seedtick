@@ -225,6 +225,64 @@ describe('Anthropic response translation', () => {
     expect(typeof res.content[0]?.signature).toBe('string');
     expect(res.content[1]).toEqual({ type: 'text', text: '최종 답변' });
   });
+
+  it('maps cached prompt tokens into Anthropic cache usage and subtracts them from input_tokens', () => {
+    const res = chatResponseToAnthropic({
+      id: 'chatcmpl-cache',
+      object: 'chat.completion',
+      model: 'deepseek-4.1',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: '캐시 답변' },
+          finish_reason: 'stop',
+        },
+      ],
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 20,
+        total_tokens: 120,
+        prompt_cache_hit_tokens: 60,
+        prompt_cache_miss_tokens: 40,
+      },
+    });
+
+    expect(res.usage).toEqual({
+      input_tokens: 40,
+      output_tokens: 20,
+      cache_read_input_tokens: 60,
+      cache_creation_input_tokens: 0,
+    });
+  });
+
+  it('maps cache creation tokens and OpenAI nested cached tokens into Anthropic usage', () => {
+    const res = chatResponseToAnthropic({
+      id: 'chatcmpl-cache-creation',
+      object: 'chat.completion',
+      model: 'deepseek-4.1',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: '캐시 생성 답변' },
+          finish_reason: 'stop',
+        },
+      ],
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 5,
+        total_tokens: 105,
+        prompt_tokens_details: { cached_tokens: 55 },
+        cache_creation_input_tokens: 10,
+      },
+    });
+
+    expect(res.usage).toEqual({
+      input_tokens: 35,
+      output_tokens: 5,
+      cache_read_input_tokens: 55,
+      cache_creation_input_tokens: 10,
+    });
+  });
 });
 
 describe('OpenAI SSE -> Anthropic SSE translation', () => {
@@ -265,6 +323,35 @@ describe('OpenAI SSE -> Anthropic SSE translation', () => {
     expect(text).toContain('"type":"text_delta","text":"완료"');
     expect(text).toContain('"input_tokens":12');
     expect(text).toContain('"output_tokens":6');
+  });
+
+  it('uses a separate final usage chunk and maps cache tokens into message_delta usage', async () => {
+    const sse = [
+      'data: {"id":"chatcmpl-3","model":"deepseek-4.1","choices":[{"delta":{"role":"assistant","content":"안녕"},"finish_reason":null}]}',
+      'data: {"id":"chatcmpl-3","model":"deepseek-4.1","choices":[{"delta":{},"finish_reason":"stop"}]}',
+      'data: {"id":"chatcmpl-3","model":"deepseek-4.1","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":7,"total_tokens":107,"prompt_cache_hit_tokens":64}}',
+      'data: [DONE]',
+    ].join('\n\n');
+    const source = new Response(sse).body as ReadableStream<Uint8Array>;
+
+    const text = await new Response(openAiStreamToAnthropic(source, 'deepseek-4.1')).text();
+    const events = text
+      .split('\n\n')
+      .map((chunk) => {
+        const line = chunk.split('\n').find((candidate) => candidate.startsWith('data: '));
+        return line ? (JSON.parse(line.slice(6)) as Record<string, unknown>) : null;
+      })
+      .filter((event): event is Record<string, unknown> => event !== null);
+    const messageDelta = events.find((event) => event.type === 'message_delta');
+
+    expect(text).toContain('"type":"text_delta","text":"안녕"');
+    expect(messageDelta?.usage).toEqual({
+      input_tokens: 36,
+      cache_read_input_tokens: 64,
+      cache_creation_input_tokens: 0,
+      output_tokens: 7,
+    });
+    expect(events.some((event) => event.type === 'message_stop')).toBe(true);
   });
 });
 
@@ -330,6 +417,138 @@ describe('POST /v1/messages route', () => {
       expect(json.usage).toEqual({ input_tokens: 5, output_tokens: 3 });
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+
+  it('preserves Anthropic cache usage fields through the BYOK passthrough translation', async () => {
+    env.gatewaySecret = 'test-gateway-secret';
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () =>
+      jsonResponse({
+        id: 'msg_cache_upstream',
+        content: [{ type: 'text', text: '캐시 응답' }],
+        stop_reason: 'end_turn',
+        usage: {
+          input_tokens: 5,
+          output_tokens: 3,
+          cache_read_input_tokens: 20,
+          cache_creation_input_tokens: 4,
+        },
+      })) as unknown as typeof fetch);
+
+    try {
+      const response = await app.handle(
+        new Request('http://localhost/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': 'test-gateway-secret',
+            'anthropic-version': '2023-06-01',
+            'x-user-api-key': 'user-anthropic-key',
+            'x-user-provider': 'anthropic',
+          },
+          body: JSON.stringify({
+            model: 'claude-test',
+            max_tokens: 100,
+            messages: [{ role: 'user', content: '안녕' }],
+          }),
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as {
+        usage: {
+          input_tokens: number;
+          output_tokens: number;
+          cache_read_input_tokens?: number;
+          cache_creation_input_tokens?: number;
+        };
+      };
+      expect(json.usage).toEqual({
+        input_tokens: 5,
+        output_tokens: 3,
+        cache_read_input_tokens: 20,
+        cache_creation_input_tokens: 4,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('passes an explicit session header or derived conversation key to the proxy', async () => {
+    env.gatewaySecret = 'test-gateway-secret';
+    const chatSpy = spyOn(proxyService, 'chat').mockResolvedValue({
+      id: 'chatcmpl-session',
+      object: 'chat.completion',
+      model: 'deepseek-4.1',
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: '응답' },
+          finish_reason: 'stop',
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+    });
+    const post = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      app.handle(
+        new Request('http://localhost/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': 'test-gateway-secret',
+            'anthropic-version': '2023-06-01',
+            ...headers,
+          },
+          body: JSON.stringify(body),
+        })
+      );
+
+    try {
+      const explicit = await post(
+        {
+          model: 'deepseek-4.1',
+          max_tokens: 100,
+          messages: [{ role: 'user', content: '첫 질문' }],
+        },
+        { 'x-session-id': '  explicit-session  ' }
+      );
+      expect(explicit.status).toBe(200);
+      expect((chatSpy.mock.calls[0]?.[2] as { sessionKey?: string } | undefined)?.sessionKey).toBe(
+        'explicit-session'
+      );
+
+      await post({
+        model: 'deepseek-4.1',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: '첫 질문' }],
+      });
+      await post({
+        model: 'deepseek-4.1',
+        max_tokens: 100,
+        messages: [
+          { role: 'user', content: '첫 질문' },
+          { role: 'assistant', content: '답변' },
+          { role: 'user', content: '후속 질문' },
+        ],
+      });
+      await post({
+        model: 'deepseek-4.1',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: '다른 질문' }],
+      });
+
+      const derivedKey = (chatSpy.mock.calls[1]?.[2] as { sessionKey?: string } | undefined)
+        ?.sessionKey;
+      const appendedKey = (chatSpy.mock.calls[2]?.[2] as { sessionKey?: string } | undefined)
+        ?.sessionKey;
+      const otherKey = (chatSpy.mock.calls[3]?.[2] as { sessionKey?: string } | undefined)
+        ?.sessionKey;
+
+      expect(derivedKey).toMatch(/^[0-9a-f]{32}$/);
+      expect(appendedKey).toBe(derivedKey);
+      expect(otherKey).not.toBe(derivedKey);
+    } finally {
+      chatSpy.mockRestore();
     }
   });
 

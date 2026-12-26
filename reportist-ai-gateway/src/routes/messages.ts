@@ -2,11 +2,16 @@
 
 import { Elysia, t } from 'elysia';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
+import {
+  deriveSessionKeyFromAnthropicRequest,
+  normalizeExplicitSessionKey,
+} from '../domain/proxy/SessionKey.ts';
 import type {
   ChatMessage,
   ChatRequest,
   ChatResponse,
   ChatToolCall,
+  ChatUsage,
   GatewayError,
   MessageContentPart,
 } from '../domain/types.ts';
@@ -265,6 +270,67 @@ function gatewayThinkingSignature(messageId: string, index: number): string {
   return `sig_gateway_${messageId}_${index}`;
 }
 
+/** Anthropic Messages 응답에서 쓰는 usage 형태로 캐시 토큰을 매핑한다. */
+function toNonNegativeInt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.round(value));
+}
+
+function readCacheTokenCounts(usage?: Partial<ChatUsage> | null): {
+  cached: number;
+  creation: number;
+} {
+  const record = (usage ?? {}) as Record<string, unknown>;
+  const details = record.prompt_tokens_details;
+  const detailsCached =
+    details && typeof details === 'object' && !Array.isArray(details)
+      ? toNonNegativeInt((details as Record<string, unknown>).cached_tokens)
+      : undefined;
+  const cachedValues = [
+    detailsCached,
+    toNonNegativeInt(record.prompt_cache_hit_tokens),
+    toNonNegativeInt(record.cached_tokens),
+    toNonNegativeInt(record.cache_read_input_tokens),
+  ].filter((value): value is number => value !== undefined);
+  const creationValues = [
+    toNonNegativeInt(record.cache_creation_input_tokens),
+    toNonNegativeInt(record.cache_creation_tokens),
+  ].filter((value): value is number => value !== undefined);
+  return {
+    cached: cachedValues.length > 0 ? Math.max(...cachedValues) : 0,
+    creation: creationValues.length > 0 ? Math.max(...creationValues) : 0,
+  };
+}
+
+interface AnthropicUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+/**
+ * OpenAI/DeepSeek usage를 Anthropic usage로 매핑한다.
+ * prompt_tokens는 캐시 히트/생성 토큰을 포함하므로 input_tokens에서 제외한다.
+ */
+function mapUsageToAnthropic(
+  usage?: Partial<ChatUsage> | null,
+  includeOutput = true
+): AnthropicUsage {
+  const promptTokens = toNonNegativeInt(usage?.prompt_tokens) ?? 0;
+  const completionTokens = toNonNegativeInt(usage?.completion_tokens) ?? 0;
+  const { cached, creation } = readCacheTokenCounts(usage);
+  const mapped: AnthropicUsage = {
+    input_tokens: Math.max(0, promptTokens - cached - creation),
+    output_tokens: includeOutput ? completionTokens : 0,
+  };
+  if (cached > 0 || creation > 0) {
+    mapped.cache_read_input_tokens = cached;
+    mapped.cache_creation_input_tokens = creation;
+  }
+  return mapped;
+}
+
 /** 내부 ChatResponse를 Anthropic Messages 응답으로 변환한다. */
 export function chatResponseToAnthropic(res: ChatResponse) {
   const message = res.choices[0]?.message;
@@ -302,10 +368,7 @@ export function chatResponseToAnthropic(res: ChatResponse) {
     model: res.model,
     stop_reason: STOP_REASON_MAP[res.choices[0]?.finish_reason ?? 'stop'] ?? 'end_turn',
     stop_sequence: null,
-    usage: {
-      input_tokens: res.usage?.prompt_tokens ?? 0,
-      output_tokens: res.usage?.completion_tokens ?? 0,
-    },
+    usage: mapUsageToAnthropic(res.usage),
   };
 }
 
@@ -332,7 +395,7 @@ interface OpenAiStreamChunk {
     };
     finish_reason?: string | null;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: Partial<ChatUsage>;
 }
 
 /** OpenAI 호환 SSE 스트림을 Anthropic SSE 이벤트 스트림으로 변환한다. */
@@ -349,7 +412,8 @@ export function openAiStreamToAnthropic(
   let nextBlockIndex = 0;
   const openTextBlocks = new Map<'text' | 'thinking', number>();
   const openToolBlocks = new Map<number, number>();
-  let lastUsage: OpenAiStreamChunk['usage'];
+  let lastUsage: Partial<ChatUsage> | undefined;
+  let pendingFinishReason: string | null | undefined;
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -375,7 +439,7 @@ export function openAiStreamToAnthropic(
             content: [],
             stop_reason: null,
             stop_sequence: null,
-            usage: { input_tokens: chunk.usage?.prompt_tokens ?? 0, output_tokens: 0 },
+            usage: mapUsageToAnthropic(chunk.usage, false),
           },
         });
       };
@@ -438,18 +502,25 @@ export function openAiStreamToAnthropic(
         closeTextBlocks();
         for (const index of [...openToolBlocks.values()].sort((a, b) => a - b)) closeBlock(index);
         openToolBlocks.clear();
+        const finalUsage = mapUsageToAnthropic(lastUsage, false);
+        const usage: Record<string, number> = {};
+        if (typeof lastUsage?.prompt_tokens === 'number') {
+          usage.input_tokens = finalUsage.input_tokens;
+        }
+        if (finalUsage.cache_read_input_tokens !== undefined) {
+          usage.cache_read_input_tokens = finalUsage.cache_read_input_tokens;
+        }
+        if (finalUsage.cache_creation_input_tokens !== undefined) {
+          usage.cache_creation_input_tokens = finalUsage.cache_creation_input_tokens;
+        }
+        usage.output_tokens = toNonNegativeInt(lastUsage?.completion_tokens) ?? 0;
         enqueue({
           type: 'message_delta',
           delta: {
             stop_reason: STOP_REASON_MAP[finishReason ?? 'stop'] ?? 'end_turn',
             stop_sequence: null,
           },
-          usage: {
-            ...(typeof lastUsage?.prompt_tokens === 'number'
-              ? { input_tokens: lastUsage.prompt_tokens }
-              : {}),
-            output_tokens: lastUsage?.completion_tokens ?? 0,
-          },
+          usage,
         });
         enqueue({ type: 'message_stop' });
       };
@@ -493,7 +564,7 @@ export function openAiStreamToAnthropic(
             });
           }
         }
-        if (choice?.finish_reason) finish(choice.finish_reason);
+        if (choice?.finish_reason) pendingFinishReason = choice.finish_reason;
       };
 
       const reader = stream.getReader();
@@ -525,7 +596,7 @@ export function openAiStreamToAnthropic(
           } catch {}
         }
         if (!started) ensureStarted({});
-        finish(null);
+        finish(pendingFinishReason ?? null);
         controller.close();
       } catch (err) {
         controller.error(err);
@@ -626,6 +697,13 @@ export const messagesRoute = new Elysia()
     async ({ body, headers, set, request }) => {
       const chatReq = anthropicRequestToChat(body as unknown as AnthropicRequestLike);
       const wantsStream = (body as { stream?: boolean }).stream === true;
+      const explicitSessionKey =
+        normalizeExplicitSessionKey(headers['x-session-id']) ??
+        normalizeExplicitSessionKey(headers['x-conversation-id']) ??
+        normalizeExplicitSessionKey(headers['x-claude-code-session-id']);
+      const sessionKey =
+        explicitSessionKey ??
+        deriveSessionKeyFromAnthropicRequest(body as unknown as AnthropicRequestLike);
 
       const userApiKey = headers['x-user-api-key'];
       if (userApiKey && typeof userApiKey === 'string' && userApiKey.trim()) {
@@ -674,7 +752,7 @@ export const messagesRoute = new Elysia()
           : undefined;
 
       if (wantsStream) {
-        const streamResult = await proxyService.chatStream(chatReq, opencodeKey);
+        const streamResult = await proxyService.chatStream(chatReq, opencodeKey, { sessionKey });
         if ('error' in streamResult) {
           set.status = 503;
           return toAnthropicError(streamResult.error);
@@ -690,6 +768,7 @@ export const messagesRoute = new Elysia()
       }
 
       const result = await proxyService.chat(chatReq, opencodeKey, {
+        sessionKey,
         signal: request.signal,
         deadlineMs: 18_000,
       });

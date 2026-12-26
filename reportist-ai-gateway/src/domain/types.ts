@@ -342,16 +342,27 @@ export interface ChatChoice {
   finish_reason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'function_call' | 'error';
 }
 
+export interface ChatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  /** 프롬프트 토큰 중 캐시에서 읽은 토큰 수 (OpenAI/DeepSeek 공통 정규화) */
+  cached_tokens?: number;
+  /** 캐시 생성에 사용한 입력 토큰 수 (Anthropic 계열) */
+  cache_creation_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_cache_hit_tokens?: number;
+  prompt_cache_miss_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
 export interface ChatResponse {
   id: string;
   object: 'chat.completion';
   model: string;
   choices: ChatChoice[];
-  usage: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
+  usage: ChatUsage;
 }
 
 // ─────────────────────────────────────────────

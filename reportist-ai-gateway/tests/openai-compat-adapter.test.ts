@@ -1,6 +1,9 @@
 // openai-compat-adapter.test.ts - 추론 토큰 오염 방지 테스트
 import { describe, expect, it, spyOn } from 'bun:test';
-import { OpenAICompatAdapter } from '../src/domain/proxy/adapters/OpenAICompatAdapter.ts';
+import {
+  OpenAICompatAdapter,
+  normalizeOpenAiCompatUsage,
+} from '../src/domain/proxy/adapters/OpenAICompatAdapter.ts';
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -546,6 +549,200 @@ describe('OpenAICompatAdapter', () => {
       expect('max_completion_tokens' in (bodies[1] ?? {})).toBe(false);
       const text = await new Response(result.stream).text();
       expect(text).toContain('"content":"안녕"');
+      expect(bodies[1]?.stream_options).toEqual({ include_usage: true });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('normalizeOpenAiCompatUsage는 OpenAI·DeepSeek·Anthropic 캐시 토큰 필드를 정규화한다', () => {
+    const openai = normalizeOpenAiCompatUsage({
+      prompt_tokens: 100,
+      completion_tokens: 20,
+      total_tokens: 120,
+      prompt_tokens_details: { cached_tokens: 64 },
+    });
+    expect(openai.cached_tokens).toBe(64);
+    expect(openai.cache_read_input_tokens).toBe(64);
+    expect(openai.prompt_tokens_details).toEqual({ cached_tokens: 64 });
+
+    const deepseek = normalizeOpenAiCompatUsage({
+      prompt_tokens: 100,
+      completion_tokens: 10,
+      total_tokens: 110,
+      prompt_cache_hit_tokens: 80,
+      prompt_cache_miss_tokens: 20,
+    });
+    expect(deepseek.cached_tokens).toBe(80);
+    expect(deepseek.prompt_cache_hit_tokens).toBe(80);
+    expect(deepseek.prompt_cache_miss_tokens).toBe(20);
+    expect(deepseek.cache_read_input_tokens).toBe(80);
+
+    const anthropicStyle = normalizeOpenAiCompatUsage({
+      prompt_tokens: 100,
+      completion_tokens: 5,
+      total_tokens: 105,
+      cache_read_input_tokens: 60,
+      cache_creation_input_tokens: 10,
+    });
+    expect(anthropicStyle.cached_tokens).toBe(60);
+    expect(anthropicStyle.cache_creation_tokens).toBe(10);
+    expect(anthropicStyle.cache_creation_input_tokens).toBe(10);
+
+    const noCache = normalizeOpenAiCompatUsage({
+      prompt_tokens: 5,
+      completion_tokens: 2,
+      total_tokens: 7,
+      prompt_cache_hit_tokens: 0,
+      prompt_cache_miss_tokens: 0,
+    });
+    expect(noCache.cached_tokens).toBeUndefined();
+    expect(noCache.cache_read_input_tokens).toBeUndefined();
+    expect(noCache.cache_creation_tokens).toBeUndefined();
+    expect(noCache.cache_creation_input_tokens).toBeUndefined();
+    expect(noCache.prompt_cache_hit_tokens).toBeUndefined();
+    expect(noCache.prompt_cache_miss_tokens).toBe(0);
+  });
+
+  it('call은 DeepSeek 캐시 usage를 응답에 보존한다', async () => {
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () =>
+      jsonResponse({
+        choices: [
+          { index: 0, message: { role: 'assistant', content: '답변' }, finish_reason: 'stop' },
+        ],
+        usage: {
+          prompt_tokens: 120,
+          completion_tokens: 30,
+          total_tokens: 150,
+          prompt_cache_hit_tokens: 96,
+          prompt_cache_miss_tokens: 24,
+        },
+      })) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.call(
+        { messages: [{ role: 'user', content: '안녕' }] },
+        'deepseek-4.1',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      const usage = result.response?.usage;
+      expect(usage?.prompt_tokens).toBe(120);
+      expect(usage?.cached_tokens).toBe(96);
+      expect(usage?.prompt_cache_hit_tokens).toBe(96);
+      expect(usage?.prompt_cache_miss_tokens).toBe(24);
+      expect(usage?.cache_read_input_tokens).toBe(96);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('callStream은 stream_options.include_usage를 보내 최종 usage 청크를 요청한다', async () => {
+    let sentBody: Record<string, unknown> = {};
+    const encoder = new TextEncoder();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      const sse = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant","content":"안녕"}}]}\n\n'
+            )
+          );
+          controller.enqueue(
+            encoder.encode(
+              'data: {"id":"1","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15,"prompt_cache_hit_tokens":8}}\n\n'
+            )
+          );
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.callStream(
+        { messages: [{ role: 'user', content: '안녕?' }], stream: true },
+        'deepseek-4.1',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(sentBody.stream).toBe(true);
+      expect(sentBody.stream_options).toEqual({ include_usage: true });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('callStream은 업스트림이 stream_options를 거부하면 옵션 없이 1회 재시도한다', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const encoder = new TextEncoder();
+    let callCount = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _input: unknown,
+      init?: RequestInit
+    ) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Unknown parameter: stream_options.include_usage' },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const sse = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"id":"2","choices":[{"index":0,"delta":{"role":"assistant","content":"재시도"}}]}\n\n'
+            )
+          );
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as unknown as typeof fetch);
+
+    try {
+      const adapter = new OpenAICompatAdapter({
+        baseUrl: 'https://example.com/v1/chat/completions',
+        apiKeys: ['test-key'],
+      });
+      const result = await adapter.callStream(
+        { messages: [{ role: 'user', content: '안녕?' }], stream: true },
+        'test-model',
+        'test-key'
+      );
+
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]?.stream_options).toEqual({ include_usage: true });
+      expect(bodies[1]?.stream_options).toBeUndefined();
+      const text = await new Response(result.stream).text();
+      expect(text).toContain('"content":"재시도"');
     } finally {
       fetchSpy.mockRestore();
     }

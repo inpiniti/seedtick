@@ -5,6 +5,7 @@ import { type RoutingRole, inferModelFamily } from '../domain/models/ModelServic
 import { modelService } from '../domain/models/ModelService.ts';
 import { parseOutputLanguage } from '../domain/proxy/OutputLanguageGuard.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
+import { normalizeExplicitSessionKey } from '../domain/proxy/SessionKey.ts';
 import type { ChatRequest } from '../domain/types.ts';
 
 export const chatRoute = new Elysia().post(
@@ -18,6 +19,10 @@ export const chatRoute = new Elysia().post(
     const userModel = headers['x-user-model'];
     const userBaseUrl = headers['x-user-base-url'];
     const opencodeKeyOverride = headers['x-opencode-api-key'];
+    const explicitSessionKey =
+      normalizeExplicitSessionKey(headers['x-session-id']) ??
+      normalizeExplicitSessionKey(headers['x-conversation-id']) ??
+      normalizeExplicitSessionKey(headers['x-claude-code-session-id']);
     // 동물 대화처럼 텍스트만 주고받는 요청은 멀티모달 모델/폴백을 쓰지 않는다.
     const textOnlyHeader = headers['x-text-only-models'];
     const textOnlyModels = textOnlyHeader === '1' || textOnlyHeader === 'true';
@@ -107,7 +112,7 @@ export const chatRoute = new Elysia().post(
         typeof opencodeKeyOverride === 'string' && opencodeKeyOverride.trim()
           ? opencodeKeyOverride.trim()
           : undefined,
-        { routingRole, modelFamily, excludeFamilies }
+        { routingRole, modelFamily, excludeFamilies, sessionKey: explicitSessionKey }
       );
       if ('error' in streamResult) {
         set.status = 503;
@@ -139,6 +144,7 @@ export const chatRoute = new Elysia().post(
         routingRole,
         modelFamily,
         excludeFamilies,
+        sessionKey: explicitSessionKey,
       }
     );
 

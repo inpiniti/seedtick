@@ -1,6 +1,6 @@
 // AnthropicAdapter.ts - Anthropic Claude Messages API 어댑터 (OpenAI 규격 양방향 변환)
 
-import type { ChatRequest, ChatResponse, ProviderConfig } from '../../types.ts';
+import type { ChatRequest, ChatResponse, ChatUsage, ProviderConfig } from '../../types.ts';
 import type { ILLMAdapter } from './ILLMAdapter.ts';
 
 interface AnthropicResponseBlock {
@@ -9,11 +9,40 @@ interface AnthropicResponseBlock {
   thinking?: string;
 }
 
+interface AnthropicUsagePayload {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
 interface AnthropicResponsePayload {
   id?: string;
   content?: AnthropicResponseBlock[];
   stop_reason?: string;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: AnthropicUsagePayload;
+}
+
+function mapAnthropicUsageToChatUsage(usage?: AnthropicUsagePayload): ChatUsage {
+  const inputTokens = usage?.input_tokens ?? 0;
+  const outputTokens = usage?.output_tokens ?? 0;
+  const cacheRead = usage?.cache_read_input_tokens ?? 0;
+  const cacheCreation = usage?.cache_creation_input_tokens ?? 0;
+  const promptTokens = inputTokens + cacheRead + cacheCreation;
+  const result: ChatUsage = {
+    prompt_tokens: promptTokens,
+    completion_tokens: outputTokens,
+    total_tokens: promptTokens + outputTokens,
+  };
+  if (cacheRead > 0) {
+    result.cached_tokens = cacheRead;
+    result.cache_read_input_tokens = cacheRead;
+  }
+  if (cacheCreation > 0) {
+    result.cache_creation_tokens = cacheCreation;
+    result.cache_creation_input_tokens = cacheCreation;
+  }
+  return result;
 }
 
 type ChatFinishReason = ChatResponse['choices'][number]['finish_reason'];
@@ -207,11 +236,7 @@ export class AnthropicAdapter implements ILLMAdapter {
             finish_reason: mapAnthropicStopReason(rawData.stop_reason),
           },
         ],
-        usage: {
-          prompt_tokens: rawData.usage?.input_tokens ?? 0,
-          completion_tokens: rawData.usage?.output_tokens ?? 0,
-          total_tokens: (rawData.usage?.input_tokens ?? 0) + (rawData.usage?.output_tokens ?? 0),
-        },
+        usage: mapAnthropicUsageToChatUsage(rawData.usage),
       };
 
       return {

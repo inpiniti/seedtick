@@ -1,7 +1,13 @@
 // OpenAICompatAdapter.ts - OpenAI 호환 제공사 어댑터 (Cline, Kilo, OpenRouter)
 
 import { readResetAtHeader } from '../../key-rotator/ResetAtParser.ts';
-import type { ChatRequest, ChatResponse, ChatToolCall, ProviderConfig } from '../../types.ts';
+import type {
+  ChatRequest,
+  ChatResponse,
+  ChatToolCall,
+  ChatUsage,
+  ProviderConfig,
+} from '../../types.ts';
 import type { ILLMAdapter } from './ILLMAdapter.ts';
 
 /** 문자열(JSON이거나 문장 속에 묻힌 JSON 포함)을 객체로 풀어 본다. */
@@ -129,6 +135,71 @@ function shouldRetryWithNextOutputLimit(errorBody: string): boolean {
   );
 }
 
+function isStreamOptionsRejected(errorBody: string): boolean {
+  return /stream_options|include_usage/i.test(errorBody);
+}
+
+function readRoundedTokenCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.round(value));
+}
+
+function maxTokenCount(values: Array<number | undefined>): number | undefined {
+  const present = values.filter((value): value is number => value !== undefined);
+  return present.length > 0 ? Math.max(...present) : undefined;
+}
+
+/**
+ * OpenAI 호환 usage의 캐시 토큰 필드를 정규화한다.
+ * - OpenAI: prompt_tokens_details.cached_tokens
+ * - DeepSeek: prompt_cache_hit_tokens / prompt_cache_miss_tokens
+ * - Anthropic 호환 응답: cache_read_input_tokens / cache_creation_input_tokens
+ */
+export function normalizeOpenAiCompatUsage(usageRaw: Record<string, unknown>): ChatUsage {
+  const promptTokens = readRoundedTokenCount(usageRaw.prompt_tokens) ?? 0;
+  const completionTokens = readRoundedTokenCount(usageRaw.completion_tokens) ?? 0;
+  const totalTokens = readRoundedTokenCount(usageRaw.total_tokens) ?? 0;
+  const details = usageRaw.prompt_tokens_details;
+  const detailsCached =
+    details && typeof details === 'object' && !Array.isArray(details)
+      ? readRoundedTokenCount((details as Record<string, unknown>).cached_tokens)
+      : undefined;
+  const deepseekHit = readRoundedTokenCount(usageRaw.prompt_cache_hit_tokens);
+  const cachedTokens = maxTokenCount([
+    detailsCached,
+    deepseekHit,
+    readRoundedTokenCount(usageRaw.cached_tokens),
+    readRoundedTokenCount(usageRaw.cache_read_input_tokens),
+  ]);
+  const cacheCreationTokens = maxTokenCount([
+    readRoundedTokenCount(usageRaw.cache_creation_input_tokens),
+    readRoundedTokenCount(usageRaw.cache_creation_tokens),
+  ]);
+  const cacheMissTokens = readRoundedTokenCount(usageRaw.prompt_cache_miss_tokens);
+
+  const usage: ChatUsage = {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    total_tokens: totalTokens,
+  };
+  if (cachedTokens !== undefined && cachedTokens > 0) {
+    usage.cached_tokens = cachedTokens;
+    usage.prompt_tokens_details = { cached_tokens: cachedTokens };
+    usage.cache_read_input_tokens = cachedTokens;
+  }
+  if (deepseekHit !== undefined && deepseekHit > 0) {
+    usage.prompt_cache_hit_tokens = deepseekHit;
+  }
+  if (cacheMissTokens !== undefined) {
+    usage.prompt_cache_miss_tokens = cacheMissTokens;
+  }
+  if (cacheCreationTokens !== undefined && cacheCreationTokens > 0) {
+    usage.cache_creation_tokens = cacheCreationTokens;
+    usage.cache_creation_input_tokens = cacheCreationTokens;
+  }
+  return usage;
+}
+
 export class OpenAICompatAdapter implements ILLMAdapter {
   private readonly config: ProviderConfig;
 
@@ -140,7 +211,8 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     request: ChatRequest,
     modelId: string,
     isStream: boolean,
-    outputLimitMode: OutputLimitMode = 'both'
+    outputLimitMode: OutputLimitMode = 'both',
+    includeStreamUsage = true
   ) {
     const requestedOutputTokens = request.max_tokens ?? 32768;
     const normalizedEffort = normalizeReasoningEffort(request.reasoning_effort);
@@ -151,6 +223,10 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       temperature: request.temperature ?? 0.7,
       stream: isStream,
     };
+    if (isStream && includeStreamUsage) {
+      // 스트리밍 응답에서도 최종 usage(캐시 히트 토큰 포함)를 받기 위한 표준 옵션.
+      body.stream_options = { include_usage: true };
+    }
 
     if (typeof request.top_p === 'number') {
       body.top_p = request.top_p;
@@ -362,16 +438,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       });
 
       const usageRaw = (rawData.usage as Record<string, unknown>) ?? {};
-      const usage = {
-        prompt_tokens:
-          typeof usageRaw.prompt_tokens === 'number' ? Math.round(usageRaw.prompt_tokens) : 0,
-        completion_tokens:
-          typeof usageRaw.completion_tokens === 'number'
-            ? Math.round(usageRaw.completion_tokens)
-            : 0,
-        total_tokens:
-          typeof usageRaw.total_tokens === 'number' ? Math.round(usageRaw.total_tokens) : 0,
-      };
+      const usage = normalizeOpenAiCompatUsage(usageRaw);
 
       // choices가 비어있거나 content도 tool_calls도 없으면 모델 오류로 처리 → 다음 키/모델로 폴백
       const hasValidContent = choices.some(
@@ -441,38 +508,49 @@ export class OpenAICompatAdapter implements ILLMAdapter {
 
     try {
       // call()와 동일하게 출력 제한 필드 조합 거부 시 단일 필드로 재시도한다.
+      // stream_options를 모르는 엄격한 업스트림은 같은 모드에서 옵션 없이 1회 재시도한다.
       let response: Response | null = null;
 
-      for (let modeIndex = 0; modeIndex < OUTPUT_LIMIT_MODES.length; modeIndex++) {
+      outer: for (let modeIndex = 0; modeIndex < OUTPUT_LIMIT_MODES.length; modeIndex++) {
         const mode = OUTPUT_LIMIT_MODES[modeIndex];
-        const body = this.buildRequestBody(request, modelId, true, mode);
-        const attemptResponse = await fetch(this.config.baseUrl, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
+        let includeStreamUsage = true;
+        while (true) {
+          const body = this.buildRequestBody(request, modelId, true, mode, includeStreamUsage);
+          const attemptResponse = await fetch(this.config.baseUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
 
-        if (!attemptResponse.ok) {
-          const errorBody = await attemptResponse.text();
-          const summarized = summarizeProviderError(errorBody, attemptResponse.status);
-          const hasNextMode = modeIndex < OUTPUT_LIMIT_MODES.length - 1;
-          if (hasNextMode && shouldRetryWithNextOutputLimit(summarized.message)) {
-            console.info(
-              `[OpenAICompatAdapter] 출력 제한 필드 조합 거부 → ${OUTPUT_LIMIT_MODES[modeIndex + 1]} 단일 필드로 재시도`
-            );
-            continue;
+          if (!attemptResponse.ok) {
+            const errorBody = await attemptResponse.text();
+            const summarized = summarizeProviderError(errorBody, attemptResponse.status);
+            if (includeStreamUsage && isStreamOptionsRejected(summarized.message)) {
+              console.info(
+                '[OpenAICompatAdapter] 스트리밍 usage 옵션 거부 → stream_options 없이 재시도'
+              );
+              includeStreamUsage = false;
+              continue;
+            }
+            const hasNextMode = modeIndex < OUTPUT_LIMIT_MODES.length - 1;
+            if (hasNextMode && shouldRetryWithNextOutputLimit(summarized.message)) {
+              console.info(
+                `[OpenAICompatAdapter] 출력 제한 필드 조합 거부 → ${OUTPUT_LIMIT_MODES[modeIndex + 1]} 단일 필드로 재시도`
+              );
+              continue outer;
+            }
+            return {
+              ok: false,
+              status: summarized.status,
+              errorBody: summarized.message,
+              resetAt: readResetAtHeader(attemptResponse.headers),
+            };
           }
-          return {
-            ok: false,
-            status: summarized.status,
-            errorBody: summarized.message,
-            resetAt: readResetAtHeader(attemptResponse.headers),
-          };
-        }
 
-        response = attemptResponse;
-        break;
+          response = attemptResponse;
+          break outer;
+        }
       }
 
       clearTimeout(timeoutId);
