@@ -1,0 +1,594 @@
+// types.ts - Agent Board 전체 도메인 타입 및 저장소 인터페이스
+
+export type ExecutionMode = 'claude_direct' | 't3_code' | 'auto';
+export type ConcreteExecutionMode = 'claude_direct' | 't3_code';
+export type ProviderRoute = 'ai_gateway' | 'claude_native';
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type PermissionMode = 'read_only' | 'workspace_write' | 'full_tools';
+export type WorktreePolicy = 'inherit' | 'isolate_on_write' | 'always_worktree';
+export type AgentLifecycle = 'permanent' | 'reusable' | 'ephemeral';
+export type AgentStatus = 'active' | 'idle' | 'archived';
+export type AgentRoleType = 'pm' | 'subagent';
+export type TrustLevel = 'verified' | 'community' | 'draft' | 'blocked';
+export type SkillSourceType =
+  | 'repo_local'
+  | 'board_core'
+  | 'global_claude'
+  | 'registry'
+  | 'pm_authored';
+export type McpTransport = 'stdio' | 'http' | 'sse';
+export type McpHealthStatus = 'healthy' | 'degraded' | 'missing_env' | 'offline' | 'unknown';
+export type PostType = 'request' | 'discussion' | 'incident' | 'upgrade_report' | 'report';
+export type PostStatus =
+  | 'inbox'
+  | 'triaging'
+  | 'in_progress'
+  | 'review'
+  | 'done'
+  | 'blocked'
+  | 'cancelled';
+export type Priority = 'low' | 'normal' | 'high' | 'urgent';
+export type AuthorType = 'human' | 'agent' | 'system';
+export type CommentKind =
+  | 'normal'
+  | 'plan'
+  | 'status_update'
+  | 'result'
+  | 'question'
+  | 'upgrade_summary'
+  | 'system';
+export type TaskStatus = 'todo' | 'running' | 'review' | 'done' | 'failed' | 'blocked';
+export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type RunTriggerSource =
+  | 'post_created'
+  | 'human_comment'
+  | 'pm_dispatch'
+  | 'manual_test'
+  | 'biweekly_upgrade'
+  | 'command';
+export type RunEventType = 'system' | 'assistant' | 'tool_use' | 'tool_result' | 'status' | 'error';
+export type CommandType =
+  | 'dispatch_post'
+  | 'run_upgrade_check'
+  | 'rollback_snapshot'
+  | 'sync_capabilities'
+  | 'test_agent'
+  | 'cancel_run';
+export type CommandStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type UpgradeStatus = 'no_changes' | 'applied' | 'failed' | 'rolled_back';
+export type ModelTier = 'reasoning' | 'coding' | 'standard' | 'fast';
+
+export interface SystemSettings {
+  id: 'default';
+  full_auto_mode: boolean;
+  paused: boolean;
+  max_concurrency: number;
+  max_auto_turns_per_post: number;
+  upgrade_interval_days: number;
+  auto_apply_upgrades: boolean;
+  default_execution_mode: ExecutionMode;
+  default_provider_route: ProviderRoute;
+  ai_gateway_url: string;
+  updated_at: string;
+}
+
+export interface Workspace {
+  id: string;
+  slug: string;
+  name: string;
+  root_path: string;
+  default_branch: string;
+  t3_project_id: string | null;
+  worktree_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RunnerRecord {
+  id: string;
+  runner_key: string;
+  hostname: string;
+  platform: string;
+  claude_version: string | null;
+  t3_connected: boolean;
+  status: 'online' | 'paused' | 'offline';
+  active_runs: number;
+  max_concurrency: number;
+  last_heartbeat_at: string;
+  metadata_json: Record<string, unknown>;
+}
+
+export interface GatewayModel {
+  model_id: string;
+  provider: string;
+  display_name: string;
+  context_length: number | null;
+  available: boolean;
+  tier: ModelTier;
+  raw_json: Record<string, unknown>;
+  synced_at: string;
+}
+
+export interface AgentProfile {
+  id: string;
+  slug: string;
+  display_name: string;
+  role_type: AgentRoleType;
+  specialty_role: string;
+  languages: string[];
+  description: string;
+  system_prompt: string;
+  execution_mode: ExecutionMode;
+  provider_route: ProviderRoute;
+  model_id: string;
+  fallback_model_id: string | null;
+  reasoning_effort: ReasoningEffort;
+  max_budget_usd: number;
+  max_turns: number;
+  permission_mode: PermissionMode;
+  allowed_tools: string[];
+  disallowed_tools: string[];
+  worktree_policy: WorktreePolicy;
+  lifecycle: AgentLifecycle;
+  status: AgentStatus;
+  created_by: 'human' | 'pm' | 'system';
+  version: number;
+  usage_count: number;
+  last_used_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  role_tags: string[];
+  language_tags: string[];
+  source_type: SkillSourceType;
+  source_uri: string | null;
+  local_path: string | null;
+  version: string;
+  content_hash: string | null;
+  content_preview: string;
+  trust_level: TrustLevel;
+  security_notes: string | null;
+  enabled: boolean;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpServerRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command_or_url: string;
+  args_json: string[];
+  required_env_keys: string[];
+  scope_tags: string[];
+  version: string;
+  trust_level: TrustLevel;
+  health_status: McpHealthStatus;
+  health_detail: string | null;
+  enabled: boolean;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentWithCapabilities {
+  agent: AgentProfile;
+  skills: SkillRecord[];
+  mcps: McpServerRecord[];
+}
+
+export interface BoardPost {
+  id: string;
+  workspace_id: string | null;
+  post_number: number;
+  title: string;
+  body_md: string;
+  post_type: PostType;
+  status: PostStatus;
+  priority: Priority;
+  author_type: AuthorType;
+  author_name: string;
+  author_agent_id: string | null;
+  assigned_agent_id: string | null;
+  tags: string[];
+  auto_dispatch_pm: boolean;
+  pm_session_id: string | null;
+  t3_thread_id: string | null;
+  pr_url: string | null;
+  auto_turn_count: number;
+  last_human_activity_at: string;
+  last_dispatched_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BoardComment {
+  id: string;
+  post_id: string;
+  parent_comment_id: string | null;
+  author_type: AuthorType;
+  author_name: string;
+  author_agent_id: string | null;
+  comment_kind: CommentKind;
+  body_md: string;
+  mentions: string[];
+  run_id: string | null;
+  created_at: string;
+}
+
+export interface BoardTask {
+  id: string;
+  post_id: string;
+  parent_task_id: string | null;
+  title: string;
+  description_md: string;
+  status: TaskStatus;
+  assigned_agent_id: string | null;
+  depends_on: string[];
+  execution_mode: ExecutionMode;
+  worktree_branch: string | null;
+  t3_thread_id: string | null;
+  result_summary: string | null;
+  order_index: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentRun {
+  id: string;
+  post_id: string | null;
+  task_id: string | null;
+  agent_id: string;
+  runner_key: string | null;
+  trigger_source: RunTriggerSource;
+  execution_mode: ConcreteExecutionMode;
+  claude_session_id: string | null;
+  t3_thread_id: string | null;
+  model_used: string | null;
+  status: RunStatus;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  summary: string | null;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface RunEvent {
+  id: number;
+  run_id: string;
+  seq: number;
+  event_type: RunEventType;
+  message: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface BoardCommand {
+  id: string;
+  command_type: CommandType;
+  payload_json: Record<string, unknown>;
+  status: CommandStatus;
+  result_json: Record<string, unknown> | null;
+  error_message: string | null;
+  requested_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ConfigSnapshotPayload {
+  systemSettings: SystemSettings;
+  agents: Array<{
+    agent: AgentProfile;
+    skillSlugs: string[];
+    mcpSlugs: string[];
+  }>;
+  skills: SkillRecord[];
+  mcps: McpServerRecord[];
+}
+
+export interface ConfigSnapshot {
+  id: string;
+  reason: string;
+  created_by: string;
+  snapshot_json: ConfigSnapshotPayload;
+  created_at: string;
+}
+
+export interface UpgradeFinding {
+  category: 'skill_drift' | 'skill_new' | 'claude_cli' | 'mcp_health' | 'pm_retrospective';
+  target: string;
+  severity: 'info' | 'recommended' | 'important';
+  summary: string;
+  action: 'sync_skill' | 'attach_skill_to_pm' | 'update_pm_prompt' | 'report_only';
+  detail?: Record<string, unknown>;
+}
+
+export interface UpgradeCheckRecord {
+  id: string;
+  trigger_type: 'scheduled' | 'manual';
+  checked_at: string;
+  next_check_at: string;
+  status: UpgradeStatus;
+  summary: string;
+  findings_json: UpgradeFinding[];
+  applied_changes_json: string[];
+  snapshot_id: string | null;
+  report_post_id: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface PostDetailBundle {
+  post: BoardPost;
+  comments: BoardComment[];
+  tasks: BoardTask[];
+  runs: AgentRun[];
+}
+
+export interface CreatePostInput {
+  workspace_id?: string | null;
+  title: string;
+  body_md: string;
+  post_type?: PostType;
+  status?: PostStatus;
+  priority?: Priority;
+  author_type?: AuthorType;
+  author_name?: string;
+  author_agent_id?: string | null;
+  assigned_agent_id?: string | null;
+  tags?: string[];
+  auto_dispatch_pm?: boolean;
+}
+
+export interface CreateCommentInput {
+  post_id: string;
+  parent_comment_id?: string | null;
+  author_type: AuthorType;
+  author_name: string;
+  author_agent_id?: string | null;
+  comment_kind?: CommentKind;
+  body_md: string;
+  mentions?: string[];
+  run_id?: string | null;
+}
+
+export interface CreateTaskInput {
+  post_id: string;
+  parent_task_id?: string | null;
+  title: string;
+  description_md?: string;
+  assigned_agent_id?: string | null;
+  depends_on?: string[];
+  execution_mode?: ExecutionMode;
+  order_index?: number;
+}
+
+export interface UpsertAgentInput {
+  slug: string;
+  display_name: string;
+  role_type: AgentRoleType;
+  specialty_role: string;
+  languages: string[];
+  description: string;
+  system_prompt: string;
+  execution_mode: ExecutionMode;
+  provider_route: ProviderRoute;
+  model_id: string;
+  fallback_model_id?: string | null;
+  reasoning_effort: ReasoningEffort;
+  max_budget_usd: number;
+  max_turns: number;
+  permission_mode: PermissionMode;
+  allowed_tools: string[];
+  disallowed_tools: string[];
+  worktree_policy: WorktreePolicy;
+  lifecycle: AgentLifecycle;
+  status: AgentStatus;
+  created_by: 'human' | 'pm' | 'system';
+}
+
+export interface UpsertSkillInput {
+  slug: string;
+  name: string;
+  description: string;
+  role_tags: string[];
+  language_tags: string[];
+  source_type: SkillSourceType;
+  source_uri?: string | null;
+  local_path?: string | null;
+  version: string;
+  content_hash: string | null;
+  content_preview: string;
+  trust_level: TrustLevel;
+  security_notes?: string | null;
+  enabled: boolean;
+  last_checked_at?: string | null;
+}
+
+export interface UpsertMcpServerInput {
+  slug: string;
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command_or_url: string;
+  args_json: string[];
+  required_env_keys: string[];
+  scope_tags: string[];
+  version: string;
+  trust_level: TrustLevel;
+  health_status: McpHealthStatus;
+  health_detail?: string | null;
+  enabled: boolean;
+  last_checked_at?: string | null;
+}
+
+export interface IBoardStore {
+  // System & workspace
+  getSystemSettings(): Promise<SystemSettings>;
+  updateSystemSettings(
+    patch: Partial<Omit<SystemSettings, 'id' | 'updated_at'>>
+  ): Promise<SystemSettings>;
+  getDefaultWorkspace(): Promise<Workspace | null>;
+  upsertWorkspace(input: {
+    slug: string;
+    name: string;
+    root_path: string;
+    default_branch?: string;
+    t3_project_id?: string | null;
+    worktree_enabled?: boolean;
+  }): Promise<Workspace>;
+
+  // Runners & Gateway models
+  upsertRunnerHeartbeat(input: Omit<RunnerRecord, 'id'>): Promise<RunnerRecord>;
+  replaceGatewayModels(models: Omit<GatewayModel, 'synced_at'>[]): Promise<void>;
+  listGatewayModels(): Promise<GatewayModel[]>;
+
+  // Posts, comments, tasks
+  listPosts(filter?: { status?: PostStatus; postType?: PostType; limit?: number }): Promise<
+    BoardPost[]
+  >;
+  listPendingDispatchPosts(): Promise<BoardPost[]>;
+  getPostDetail(postId: string): Promise<PostDetailBundle | null>;
+  createPost(input: CreatePostInput): Promise<BoardPost>;
+  updatePost(
+    postId: string,
+    patch: Partial<
+      Pick<
+        BoardPost,
+        | 'status'
+        | 'priority'
+        | 'assigned_agent_id'
+        | 'pm_session_id'
+        | 't3_thread_id'
+        | 'pr_url'
+        | 'auto_turn_count'
+        | 'last_dispatched_at'
+        | 'last_human_activity_at'
+        | 'auto_dispatch_pm'
+        | 'tags'
+      >
+    >
+  ): Promise<BoardPost>;
+  addComment(input: CreateCommentInput): Promise<BoardComment>;
+  createTasks(inputs: CreateTaskInput[]): Promise<BoardTask[]>;
+  updateTask(
+    taskId: string,
+    patch: Partial<
+      Pick<
+        BoardTask,
+        | 'status'
+        | 'assigned_agent_id'
+        | 'execution_mode'
+        | 'worktree_branch'
+        | 't3_thread_id'
+        | 'result_summary'
+      >
+    >
+  ): Promise<BoardTask>;
+  getTask(taskId: string): Promise<BoardTask | null>;
+
+  // Agents, skills, MCPs
+  listAgents(filter?: { roleType?: AgentRoleType; includeArchived?: boolean }): Promise<
+    AgentProfile[]
+  >;
+  getAgentById(agentId: string): Promise<AgentProfile | null>;
+  getAgentBySlug(slug: string): Promise<AgentProfile | null>;
+  getAgentWithCapabilities(agentId: string): Promise<AgentWithCapabilities | null>;
+  upsertAgent(input: UpsertAgentInput): Promise<AgentProfile>;
+  updateAgent(
+    agentId: string,
+    patch: Partial<UpsertAgentInput> & {
+      usage_count?: number;
+      last_used_at?: string | null;
+      version?: number;
+    }
+  ): Promise<AgentProfile>;
+  setAgentSkills(agentId: string, skillIds: string[], autoAttached?: boolean): Promise<void>;
+  setAgentMcps(agentId: string, mcpIds: string[]): Promise<void>;
+
+  listSkills(filter?: { enabledOnly?: boolean }): Promise<SkillRecord[]>;
+  upsertSkill(input: UpsertSkillInput): Promise<SkillRecord>;
+  listMcpServers(filter?: { enabledOnly?: boolean }): Promise<McpServerRecord[]>;
+  upsertMcpServer(input: UpsertMcpServerInput): Promise<McpServerRecord>;
+
+  // Runs & events
+  createRun(input: {
+    post_id?: string | null;
+    task_id?: string | null;
+    agent_id: string;
+    runner_key?: string | null;
+    trigger_source: RunTriggerSource;
+    execution_mode: ConcreteExecutionMode;
+    model_used?: string | null;
+    status?: RunStatus;
+  }): Promise<AgentRun>;
+  updateRun(
+    runId: string,
+    patch: Partial<
+      Pick<
+        AgentRun,
+        | 'runner_key'
+        | 'status'
+        | 'claude_session_id'
+        | 't3_thread_id'
+        | 'model_used'
+        | 'input_tokens'
+        | 'output_tokens'
+        | 'cost_usd'
+        | 'summary'
+        | 'error_message'
+        | 'started_at'
+        | 'finished_at'
+      >
+    >
+  ): Promise<AgentRun>;
+  listRecentRuns(sinceIso: string, limit?: number): Promise<AgentRun[]>;
+  listQueuedRuns(limit?: number): Promise<AgentRun[]>;
+  appendRunEvent(input: {
+    run_id: string;
+    seq: number;
+    event_type: RunEventType;
+    message: string;
+    payload_json?: Record<string, unknown>;
+  }): Promise<void>;
+
+  // Commands
+  listPendingCommands(limit?: number): Promise<BoardCommand[]>;
+  updateCommand(
+    commandId: string,
+    patch: Partial<
+      Pick<BoardCommand, 'status' | 'result_json' | 'error_message' | 'started_at' | 'finished_at'>
+    >
+  ): Promise<BoardCommand>;
+
+  // Snapshots & upgrades
+  createConfigSnapshot(
+    reason: string,
+    createdBy: string,
+    payload: ConfigSnapshotPayload
+  ): Promise<ConfigSnapshot>;
+  getConfigSnapshot(snapshotId: string): Promise<ConfigSnapshot | null>;
+  getLatestUpgradeCheck(): Promise<UpgradeCheckRecord | null>;
+  createUpgradeCheck(
+    input: Omit<UpgradeCheckRecord, 'id' | 'created_at'>
+  ): Promise<UpgradeCheckRecord>;
+  updateUpgradeCheck(
+    checkId: string,
+    patch: Partial<
+      Pick<UpgradeCheckRecord, 'status' | 'summary' | 'report_post_id' | 'error_message'>
+    >
+  ): Promise<UpgradeCheckRecord>;
+}

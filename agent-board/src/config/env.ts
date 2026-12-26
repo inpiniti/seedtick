@@ -1,0 +1,77 @@
+// env.ts - Agent Board 로컬 러너 데몬 환경변수 로더
+
+import { resolve } from 'node:path';
+
+export interface DaemonEnv {
+  supabaseUrl: string;
+  supabaseServiceRoleKey: string;
+  aiGatewayUrl: string;
+  aiGatewaySecret: string;
+  port: number;
+  host: string;
+  apiToken: string;
+  runnerKey: string;
+  workspaceRoot: string;
+  agentBoardRoot: string;
+  pollIntervalMs: number;
+  heartbeatIntervalMs: number;
+  capabilitySyncIntervalMs: number;
+  maxConcurrency: number;
+  defaultRunTimeoutMs: number;
+  upgradeIntervalDays: number;
+  claudeBin: string;
+  t3AcpMcpCall: string;
+  t3ProjectId: string;
+}
+
+function parseIntOrDefault(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const parsed = Number.parseInt(raw ?? '', 10);
+  if (Number.isNaN(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+export function loadDaemonEnv(
+  source: Record<string, string | undefined> = process.env,
+  agentBoardRoot = resolve(import.meta.dir, '../..')
+): DaemonEnv {
+  const defaultWorkspaceRoot = resolve(agentBoardRoot, '..');
+  return {
+    supabaseUrl: (source.SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
+    supabaseServiceRoleKey: (source.SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
+    aiGatewayUrl: (source.AI_GATEWAY_URL ?? '').trim().replace(/\/+$/, ''),
+    aiGatewaySecret: (source.AI_GATEWAY_SECRET ?? '').trim(),
+    port: parseIntOrDefault(source.AGENT_BOARD_PORT, 4100, 1024, 65535),
+    host: (source.AGENT_BOARD_HOST ?? '127.0.0.1').trim() || '127.0.0.1',
+    apiToken: (source.AGENT_BOARD_API_TOKEN ?? '').trim(),
+    runnerKey: (source.RUNNER_KEY ?? 'local-desktop-main').trim() || 'local-desktop-main',
+    workspaceRoot: (source.WORKSPACE_ROOT ?? defaultWorkspaceRoot).trim(),
+    agentBoardRoot,
+    pollIntervalMs: parseIntOrDefault(source.POLL_INTERVAL_MS, 6000, 1000, 120000),
+    heartbeatIntervalMs: parseIntOrDefault(source.HEARTBEAT_INTERVAL_MS, 15000, 3000, 300000),
+    capabilitySyncIntervalMs: parseIntOrDefault(
+      source.CAPABILITY_SYNC_INTERVAL_MS,
+      300000,
+      15000,
+      3600000
+    ),
+    maxConcurrency: parseIntOrDefault(source.MAX_CONCURRENCY, 3, 1, 10),
+    defaultRunTimeoutMs: parseIntOrDefault(source.DEFAULT_RUN_TIMEOUT_MS, 900000, 10000, 3600000),
+    upgradeIntervalDays: parseIntOrDefault(source.UPGRADE_INTERVAL_DAYS, 14, 1, 90),
+    claudeBin: (source.CLAUDE_BIN ?? 'claude').trim() || 'claude',
+    t3AcpMcpCall: (source.T3_ACP_MCP_CALL ?? '').trim(),
+    t3ProjectId: (source.T3_PROJECT_ID ?? '').trim(),
+  };
+}
+
+export function assertSupabaseConfigured(env: DaemonEnv): void {
+  if (!env.supabaseUrl || !env.supabaseServiceRoleKey) {
+    throw new Error(
+      'SUPABASE_URL 및 SUPABASE_SERVICE_ROLE_KEY가 필요합니다. agent-board/.env.example을 참고해 설정해 주세요.'
+    );
+  }
+}

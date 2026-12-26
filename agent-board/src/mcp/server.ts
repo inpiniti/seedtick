@@ -1,0 +1,618 @@
+// server.ts - Agent Board MCP 서버 (JSON-RPC 2.0 over stdio + 재사용 가능한 핸들러)
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { assertSupabaseConfigured, loadDaemonEnv } from '../config/env.ts';
+import { AgentFactory, normalizeSlug } from '../domain/agents/AgentFactory.ts';
+import { matchSkillsForRoleAndLanguages } from '../domain/capabilities/SkillScanner.ts';
+import { SupabaseStore } from '../domain/db/SupabaseStore.ts';
+import { createLogger } from '../domain/logger.ts';
+import { maskSecrets, scanSkillSecurity } from '../domain/security/secretMasker.ts';
+import type {
+  AgentRoleType,
+  CommentKind,
+  ExecutionMode,
+  IBoardStore,
+  PermissionMode,
+  PostStatus,
+  TaskStatus,
+} from '../domain/types.ts';
+
+export interface McpCallerContext {
+  agentId: string | null;
+  agentSlug: string;
+  role: AgentRoleType;
+  runId: string | null;
+  agentBoardRoot: string;
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  pmOnly?: boolean;
+  inputSchema: Record<string, unknown>;
+}
+
+const TOOL_DEFINITIONS: McpToolDefinition[] = [
+  {
+    name: 'board_list_posts',
+    description: '협업 게시판의 최근 게시글 목록을 조회합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string' },
+        post_type: { type: 'string' },
+        limit: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'board_read_post',
+    description: '특정 게시글의 본문, 댓글 스레드, 서브태스크, 실행 이력을 모두 조회합니다.',
+    inputSchema: {
+      type: 'object',
+      required: ['post_id'],
+      properties: {
+        post_id: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'board_add_comment',
+    description: '게시글에 진행 보고, 계획, 질문, 최종 결과 댓글을 작성합니다.',
+    inputSchema: {
+      type: 'object',
+      required: ['post_id', 'body_md'],
+      properties: {
+        post_id: { type: 'string' },
+        body_md: { type: 'string' },
+        comment_kind: {
+          type: 'string',
+          enum: ['normal', 'plan', 'status_update', 'result', 'question', 'upgrade_summary'],
+        },
+        mentions: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'board_update_task',
+    description:
+      '서브태스크의 상태(todo/running/review/done/failed/blocked)와 결과 요약을 업데이트합니다.',
+    inputSchema: {
+      type: 'object',
+      required: ['task_id', 'status'],
+      properties: {
+        task_id: { type: 'string' },
+        status: {
+          type: 'string',
+          enum: ['todo', 'running', 'review', 'done', 'failed', 'blocked'],
+        },
+        result_summary: { type: 'string' },
+        worktree_branch: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'board_update_post_status',
+    description: '[PM 전용] 게시글 상태를 전환하고 필요 시 PR URL을 기록합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['post_id', 'status'],
+      properties: {
+        post_id: { type: 'string' },
+        status: {
+          type: 'string',
+          enum: ['inbox', 'triaging', 'in_progress', 'review', 'done', 'blocked', 'cancelled'],
+        },
+        pr_url: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'board_create_tasks',
+    description: '[PM 전용] 게시글의 작업을 실행 가능한 서브태스크 목록으로 분해해 등록합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['post_id', 'tasks'],
+      properties: {
+        post_id: { type: 'string' },
+        tasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['title'],
+            properties: {
+              title: { type: 'string' },
+              description_md: { type: 'string' },
+              assigned_agent_slug: { type: 'string' },
+              execution_mode: { type: 'string', enum: ['claude_direct', 't3_code', 'auto'] },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'agent_list_roster',
+    description:
+      '[PM 전용] 현재 등록된 PM 및 서브에이전트 로스터와 역할/언어/사용 횟수를 조회합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        include_archived: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'skill_search_catalog',
+    description:
+      '[PM 전용] 역할(design/security/testing/debugging 등)과 언어(ts/js/css/python 등)에 맞는 검증된 스킬을 검색합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['specialty_role'],
+      properties: {
+        specialty_role: { type: 'string' },
+        languages: { type: 'array', items: { type: 'string' } },
+        limit: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'mcp_list_catalog',
+    description: '[PM 전용] 등록된 MCP 서버 목록과 로컬 헬스 상태를 조회합니다.',
+    pmOnly: true,
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'agent_create_subagent',
+    description:
+      '[PM 전용] 역할·언어에 맞는 서브에이전트를 재사용 또는 신규 동적 생성하고 스킬·MCP를 자동 장착합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['display_name', 'specialty_role', 'languages', 'description', 'system_prompt'],
+      properties: {
+        slug: { type: 'string' },
+        display_name: { type: 'string' },
+        specialty_role: { type: 'string' },
+        languages: { type: 'array', items: { type: 'string' } },
+        description: { type: 'string' },
+        system_prompt: { type: 'string' },
+        execution_mode: { type: 'string', enum: ['claude_direct', 't3_code', 'auto'] },
+        model_id: { type: 'string' },
+        permission_mode: { type: 'string', enum: ['read_only', 'workspace_write', 'full_tools'] },
+        lifecycle: { type: 'string', enum: ['reusable', 'ephemeral'] },
+        skill_slugs: { type: 'array', items: { type: 'string' } },
+        mcp_slugs: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'skill_author_draft',
+    description:
+      '[PM 전용] 카탈로그에 없는 전문 스킬이 필요할 때 SKILL.md를 작성하고 보안 검증 후 등록합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['slug', 'name', 'description', 'role_tags', 'language_tags', 'markdown_body'],
+      properties: {
+        slug: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        role_tags: { type: 'array', items: { type: 'string' } },
+        language_tags: { type: 'array', items: { type: 'string' } },
+        markdown_body: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'agent_dispatch_task',
+    description: '[PM 전용] 특정 서브태스크를 지정된 서브에이전트에게 실행 큐로 즉시 배정합니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['task_id', 'agent_slug'],
+      properties: {
+        task_id: { type: 'string' },
+        agent_slug: { type: 'string' },
+        execution_mode: { type: 'string', enum: ['claude_direct', 't3_code', 'auto'] },
+        instructions: { type: 'string' },
+      },
+    },
+  },
+];
+
+export class BoardMcpHandler {
+  private readonly factory: AgentFactory;
+
+  constructor(
+    private readonly store: IBoardStore,
+    private readonly caller: McpCallerContext,
+    private readonly onDispatchSubtask?: (params: {
+      taskId: string;
+      agentId: string;
+      executionMode?: ExecutionMode;
+      instructions?: string;
+    }) => Promise<{ queued: boolean; runId?: string }>
+  ) {
+    this.factory = new AgentFactory(store);
+  }
+
+  listTools(): McpToolDefinition[] {
+    if (this.caller.role === 'pm') return TOOL_DEFINITIONS;
+    return TOOL_DEFINITIONS.filter((tool) => !tool.pmOnly);
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const def = TOOL_DEFINITIONS.find((t) => t.name === name);
+    if (!def) {
+      throw new Error(`알 수 없는 MCP 도구입니다: ${name}`);
+    }
+    if (def.pmOnly && this.caller.role !== 'pm') {
+      throw new Error(
+        `권한 거부: '${name}' 도구는 PM 전용입니다 (현재 호출자: ${this.caller.role}).`
+      );
+    }
+
+    switch (name) {
+      case 'board_list_posts': {
+        return this.store.listPosts({
+          status: typeof args.status === 'string' ? (args.status as PostStatus) : undefined,
+          limit: typeof args.limit === 'number' ? args.limit : 25,
+        });
+      }
+
+      case 'board_read_post': {
+        const postId = String(args.post_id ?? '');
+        const detail = await this.store.getPostDetail(postId);
+        if (!detail) throw new Error(`게시글을 찾을 수 없습니다: ${postId}`);
+        return detail;
+      }
+
+      case 'board_add_comment': {
+        const postId = String(args.post_id ?? '');
+        const bodyMd = maskSecrets(String(args.body_md ?? ''));
+        if (!postId || !bodyMd.trim()) throw new Error('post_id와 body_md가 필요합니다.');
+        return this.store.addComment({
+          post_id: postId,
+          author_type: 'agent',
+          author_name: this.caller.agentSlug,
+          author_agent_id: this.caller.agentId,
+          comment_kind: (typeof args.comment_kind === 'string'
+            ? args.comment_kind
+            : 'normal') as CommentKind,
+          body_md: bodyMd,
+          mentions: Array.isArray(args.mentions) ? args.mentions.map(String) : [],
+          run_id: this.caller.runId,
+        });
+      }
+
+      case 'board_update_task': {
+        const taskId = String(args.task_id ?? '');
+        const status = String(args.status ?? 'running') as TaskStatus;
+        return this.store.updateTask(taskId, {
+          status,
+          ...(typeof args.result_summary === 'string'
+            ? { result_summary: maskSecrets(args.result_summary) }
+            : {}),
+          ...(typeof args.worktree_branch === 'string'
+            ? { worktree_branch: args.worktree_branch }
+            : {}),
+        });
+      }
+
+      case 'board_update_post_status': {
+        const postId = String(args.post_id ?? '');
+        const status = String(args.status ?? 'in_progress') as PostStatus;
+        return this.store.updatePost(postId, {
+          status,
+          ...(typeof args.pr_url === 'string' ? { pr_url: args.pr_url } : {}),
+        });
+      }
+
+      case 'board_create_tasks': {
+        const postId = String(args.post_id ?? '');
+        const rawTasks = Array.isArray(args.tasks)
+          ? (args.tasks as Array<Record<string, unknown>>)
+          : [];
+        const agents = await this.store.listAgents({ includeArchived: false });
+        const bySlug = new Map(agents.map((a) => [a.slug, a.id]));
+
+        const inputs = rawTasks.map((item, idx) => ({
+          post_id: postId,
+          title: String(item.title ?? `작업 ${idx + 1}`),
+          description_md: typeof item.description_md === 'string' ? item.description_md : '',
+          assigned_agent_id:
+            typeof item.assigned_agent_slug === 'string'
+              ? (bySlug.get(item.assigned_agent_slug) ?? null)
+              : null,
+          execution_mode: (typeof item.execution_mode === 'string'
+            ? item.execution_mode
+            : 'claude_direct') as ExecutionMode,
+          order_index: idx,
+        }));
+        return this.store.createTasks(inputs);
+      }
+
+      case 'agent_list_roster': {
+        return this.store.listAgents({ includeArchived: Boolean(args.include_archived) });
+      }
+
+      case 'skill_search_catalog': {
+        const role = String(args.specialty_role ?? 'general');
+        const langs = Array.isArray(args.languages) ? args.languages.map(String) : [];
+        const limit = typeof args.limit === 'number' ? args.limit : 8;
+        const all = await this.store.listSkills({ enabledOnly: true });
+        return matchSkillsForRoleAndLanguages(all, role, langs, limit);
+      }
+
+      case 'mcp_list_catalog': {
+        return this.store.listMcpServers({ enabledOnly: false });
+      }
+
+      case 'agent_create_subagent': {
+        const { result, reused } = await this.factory.synthesizeSubagent(
+          {
+            slug: typeof args.slug === 'string' ? args.slug : undefined,
+            display_name: String(args.display_name ?? ''),
+            specialty_role: String(args.specialty_role ?? 'general'),
+            languages: Array.isArray(args.languages) ? args.languages.map(String) : [],
+            description: String(args.description ?? ''),
+            system_prompt: String(args.system_prompt ?? ''),
+            execution_mode:
+              typeof args.execution_mode === 'string'
+                ? (args.execution_mode as ExecutionMode)
+                : undefined,
+            model_id: typeof args.model_id === 'string' ? args.model_id : undefined,
+            permission_mode:
+              typeof args.permission_mode === 'string'
+                ? (args.permission_mode as PermissionMode)
+                : undefined,
+            lifecycle:
+              args.lifecycle === 'ephemeral' || args.lifecycle === 'reusable'
+                ? args.lifecycle
+                : 'reusable',
+            skill_slugs: Array.isArray(args.skill_slugs) ? args.skill_slugs.map(String) : undefined,
+            mcp_slugs: Array.isArray(args.mcp_slugs) ? args.mcp_slugs.map(String) : undefined,
+          },
+          'pm'
+        );
+        return {
+          reused,
+          agent: result.agent,
+          attached_skills: result.skills.map((s) => s.slug),
+          attached_mcps: result.mcps.map((m) => m.slug),
+        };
+      }
+
+      case 'skill_author_draft': {
+        const slug = normalizeSlug(String(args.slug ?? ''));
+        const name = String(args.name ?? slug);
+        const description = String(args.description ?? '');
+        const roleTags = Array.isArray(args.role_tags) ? args.role_tags.map(String) : ['general'];
+        const langTags = Array.isArray(args.language_tags) ? args.language_tags.map(String) : [];
+        const body = String(args.markdown_body ?? '');
+
+        const markdown = [
+          '---',
+          `name: ${slug}`,
+          `description: ${description.replace(/\r?\n/g, ' ')}`,
+          `roles: [${roleTags.join(', ')}]`,
+          `languages: [${langTags.join(', ')}]`,
+          '---',
+          '',
+          body,
+        ].join('\n');
+
+        const security = scanSkillSecurity(markdown);
+        if (!security.safe) {
+          throw new Error(`보안 정적 검사에서 차단되었어요: ${security.findings.join('; ')}`);
+        }
+
+        const targetDir = join(this.caller.agentBoardRoot, 'skills', 'generated', slug);
+        mkdirSync(targetDir, { recursive: true });
+        const filePath = resolve(targetDir, 'SKILL.md');
+        writeFileSync(filePath, markdown, 'utf8');
+
+        return this.store.upsertSkill({
+          slug,
+          name,
+          description: description.slice(0, 500),
+          role_tags: roleTags,
+          language_tags: langTags,
+          source_type: 'pm_authored',
+          source_uri: null,
+          local_path: filePath,
+          version: '1.0.0',
+          content_hash: null,
+          content_preview: markdown.slice(0, 2000),
+          trust_level: 'draft',
+          security_notes: security.findings.length > 0 ? security.findings.join('\n') : null,
+          enabled: true,
+          last_checked_at: new Date().toISOString(),
+        });
+      }
+
+      case 'agent_dispatch_task': {
+        const taskId = String(args.task_id ?? '');
+        const agentSlug = String(args.agent_slug ?? '');
+        const task = await this.store.getTask(taskId);
+        if (!task) throw new Error(`서브태스크를 찾을 수 없습니다: ${taskId}`);
+        const agent = await this.store.getAgentBySlug(agentSlug);
+        if (!agent) throw new Error(`에이전트를 찾을 수 없습니다: ${agentSlug}`);
+
+        const execMode =
+          typeof args.execution_mode === 'string'
+            ? (args.execution_mode as ExecutionMode)
+            : agent.execution_mode;
+
+        await this.store.updateTask(taskId, {
+          assigned_agent_id: agent.id,
+          execution_mode: execMode,
+          status: 'todo',
+        });
+
+        if (this.onDispatchSubtask) {
+          return this.onDispatchSubtask({
+            taskId,
+            agentId: agent.id,
+            executionMode: execMode,
+            instructions: typeof args.instructions === 'string' ? args.instructions : undefined,
+          });
+        }
+
+        // 별도 stdio MCP 프로세스로 실행된 경우 ab_runs에 queued 런을 생성해 데몬이 픽업하도록 한다.
+        const concreteMode = execMode === 't3_code' ? 't3_code' : 'claude_direct';
+        const run = await this.store.createRun({
+          post_id: task.post_id,
+          task_id: task.id,
+          agent_id: agent.id,
+          trigger_source: 'pm_dispatch',
+          execution_mode: concreteMode,
+          model_used: agent.model_id,
+          status: 'queued',
+        });
+        return { queued: true, runId: run.id, agentSlug: agent.slug, taskId: task.id };
+      }
+
+      default:
+        throw new Error(`지원하지 않는 도구입니다: ${name}`);
+    }
+  }
+
+  /** JSON-RPC 2.0 MCP 요청 1건을 처리한다. */
+  async handleRpc(request: {
+    jsonrpc?: string;
+    id?: string | number | null;
+    method: string;
+    params?: Record<string, unknown>;
+  }): Promise<Record<string, unknown> | null> {
+    const id = request.id ?? null;
+    try {
+      if (request.method === 'notifications/initialized') {
+        return null;
+      }
+      if (request.method === 'initialize') {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'agent-board-mcp', version: '0.1.0' },
+          },
+        };
+      }
+      if (request.method === 'tools/list') {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            tools: this.listTools().map(({ name, description, inputSchema }) => ({
+              name,
+              description,
+              inputSchema,
+            })),
+          },
+        };
+      }
+      if (request.method === 'tools/call') {
+        const params = request.params ?? {};
+        const toolName = String(params.name ?? '');
+        const toolArgs = (params.arguments ?? {}) as Record<string, unknown>;
+        const output = await this.callTool(toolName, toolArgs);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
+          },
+        };
+      }
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Method not found: ${request.method}` },
+      };
+    } catch (error) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32000,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+  }
+}
+
+/** `bun src/mcp/server.ts`로 직접 기동된 경우 stdio JSON-RPC 루프를 실행한다. */
+async function runStdioServer(): Promise<void> {
+  const logger = createLogger('mcp-server');
+  const env = loadDaemonEnv();
+  assertSupabaseConfigured(env);
+
+  const store = new SupabaseStore(env.supabaseUrl, env.supabaseServiceRoleKey);
+  const callerRole: AgentRoleType =
+    process.env.AGENT_BOARD_CALLER_ROLE === 'subagent' ? 'subagent' : 'pm';
+  const callerSlug =
+    process.env.AGENT_BOARD_CALLER_SLUG ?? (callerRole === 'pm' ? 'pm-chief' : 'subagent');
+  let callerAgentId = process.env.AGENT_BOARD_CALLER_AGENT_ID ?? null;
+  if (!callerAgentId) {
+    const found = await store.getAgentBySlug(callerSlug);
+    callerAgentId = found?.id ?? null;
+  }
+
+  const handler = new BoardMcpHandler(store, {
+    agentId: callerAgentId,
+    agentSlug: callerSlug,
+    role: callerRole,
+    runId: process.env.AGENT_BOARD_RUN_ID ?? null,
+    agentBoardRoot: env.agentBoardRoot,
+  });
+
+  logger.info('Agent Board MCP stdio 서버 시작', { callerSlug, callerRole });
+
+  let buffer = '';
+  for await (const chunk of Bun.stdin.stream()) {
+    buffer += new TextDecoder().decode(chunk);
+    let idx = buffer.indexOf('\n');
+    while (idx !== -1) {
+      const line = buffer.slice(0, idx).trim();
+      buffer = buffer.slice(idx + 1);
+      if (line) {
+        try {
+          const req = JSON.parse(line) as {
+            jsonrpc?: string;
+            id?: string | number | null;
+            method: string;
+            params?: Record<string, unknown>;
+          };
+          const res = await handler.handleRpc(req);
+          if (res !== null) {
+            process.stdout.write(`${JSON.stringify(res)}\n`);
+          }
+        } catch (err) {
+          logger.error('MCP JSON 파싱 실패', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      idx = buffer.indexOf('\n');
+    }
+  }
+}
+
+if (import.meta.main) {
+  runStdioServer().catch((err) => {
+    process.stderr.write(
+      `MCP 서버 종료 오류: ${err instanceof Error ? err.message : String(err)}\n`
+    );
+    process.exit(1);
+  });
+}

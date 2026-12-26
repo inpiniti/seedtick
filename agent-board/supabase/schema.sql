@@ -1,0 +1,515 @@
+-- =============================================================================
+-- Agent Board 전용 Supabase 스키마 (신규 Supabase 프로젝트용, 재실행 안전/멱등)
+-- =============================================================================
+-- 사용법:
+--   1. 새 Supabase 프로젝트 생성
+--   2. Authentication -> Providers -> Email에서 "Allow new users to sign up" 비활성화 후
+--      본인 관리자 계정 1개만 생성 (Dashboard -> Authentication -> Users -> Add user)
+--   3. SQL Editor에서 이 파일 전체를 실행
+--   4. (선택) 아래 RLS 정책에 본인 이메일 조건을 추가해 1인 접근을 더욱 엄격히 잠글 수 있음
+-- =============================================================================
+
+create extension if not exists pgcrypto;
+
+-- 공통 updated_at 자동 갱신 함수
+create or replace function public.ab_set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- 1. 전역 시스템 설정 (싱글톤: Kill Switch, 완전 자동 모드, 2주 업그레이드 주기 등)
+create table if not exists public.ab_system_settings (
+  id text primary key default 'default' check (id = 'default'),
+  full_auto_mode boolean not null default true,
+  paused boolean not null default false,
+  max_concurrency integer not null default 3 check (max_concurrency between 1 and 10),
+  max_auto_turns_per_post integer not null default 8 check (max_auto_turns_per_post between 1 and 50),
+  upgrade_interval_days integer not null default 14 check (upgrade_interval_days between 1 and 90),
+  auto_apply_upgrades boolean not null default true,
+  default_execution_mode text not null default 'claude_direct'
+    check (default_execution_mode in ('claude_direct', 't3_code', 'auto')),
+  default_provider_route text not null default 'ai_gateway'
+    check (default_provider_route in ('ai_gateway', 'claude_native')),
+  ai_gateway_url text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+-- 2. 관리 대상 워크스페이스(프로젝트/레포지토리)
+create table if not exists public.ab_workspaces (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique,
+  name text not null,
+  root_path text not null,
+  default_branch text not null default 'main',
+  t3_project_id text,
+  worktree_enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3. 로컬 러너 데몬 하트비트 (웹 UI에서 온라인 상태·동시 작업 수 확인)
+create table if not exists public.ab_runners (
+  id uuid primary key default gen_random_uuid(),
+  runner_key text not null unique,
+  hostname text not null,
+  platform text not null,
+  claude_version text,
+  t3_connected boolean not null default false,
+  status text not null default 'online' check (status in ('online', 'paused', 'offline')),
+  active_runs integer not null default 0,
+  max_concurrency integer not null default 3,
+  last_heartbeat_at timestamptz not null default now(),
+  metadata_json jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 4. reportist-ai-gateway 가용 모델 캐시 (로컬 러너가 주기적 동기화)
+create table if not exists public.ab_gateway_models (
+  model_id text primary key,
+  provider text not null,
+  display_name text not null,
+  context_length integer,
+  available boolean not null default true,
+  tier text not null default 'standard' check (tier in ('reasoning', 'coding', 'standard', 'fast')),
+  raw_json jsonb not null default '{}'::jsonb,
+  synced_at timestamptz not null default now()
+);
+
+-- 5. 에이전트 레지스트리 (단일 PM + 동적 생성 서브에이전트)
+create table if not exists public.ab_agents (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique,
+  display_name text not null,
+  role_type text not null check (role_type in ('pm', 'subagent')),
+  specialty_role text not null default 'general',
+  languages text[] not null default '{}',
+  description text not null default '',
+  system_prompt text not null default '',
+  execution_mode text not null default 'claude_direct'
+    check (execution_mode in ('claude_direct', 't3_code', 'auto')),
+  provider_route text not null default 'ai_gateway'
+    check (provider_route in ('ai_gateway', 'claude_native')),
+  model_id text not null default 'sonnet',
+  fallback_model_id text,
+  reasoning_effort text not null default 'medium'
+    check (reasoning_effort in ('low', 'medium', 'high', 'xhigh', 'max')),
+  max_budget_usd numeric(8, 2) not null default 3.00 check (max_budget_usd > 0),
+  max_turns integer not null default 25 check (max_turns between 1 and 200),
+  permission_mode text not null default 'workspace_write'
+    check (permission_mode in ('read_only', 'workspace_write', 'full_tools')),
+  allowed_tools text[] not null default array['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+  disallowed_tools text[] not null default '{}',
+  worktree_policy text not null default 'isolate_on_write'
+    check (worktree_policy in ('inherit', 'isolate_on_write', 'always_worktree')),
+  lifecycle text not null default 'reusable'
+    check (lifecycle in ('permanent', 'reusable', 'ephemeral')),
+  status text not null default 'active'
+    check (status in ('active', 'idle', 'archived')),
+  created_by text not null default 'system'
+    check (created_by in ('human', 'pm', 'system')),
+  version integer not null default 1,
+  usage_count integer not null default 0,
+  last_used_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 6. 스킬 카탈로그 (레포 .agents/skills, 보드 코어 스킬, 글로벌, 외부, PM 자체 작성)
+create table if not exists public.ab_skills (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique,
+  name text not null,
+  description text not null default '',
+  role_tags text[] not null default '{}',
+  language_tags text[] not null default '{}',
+  source_type text not null default 'repo_local'
+    check (source_type in ('repo_local', 'board_core', 'global_claude', 'registry', 'pm_authored')),
+  source_uri text,
+  local_path text,
+  version text not null default '1.0.0',
+  content_hash text,
+  content_preview text not null default '',
+  trust_level text not null default 'verified'
+    check (trust_level in ('verified', 'community', 'draft', 'blocked')),
+  security_notes text,
+  enabled boolean not null default true,
+  last_checked_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 7. 에이전트 ↔ 스킬 매핑
+create table if not exists public.ab_agent_skills (
+  agent_id uuid not null references public.ab_agents (id) on delete cascade,
+  skill_id uuid not null references public.ab_skills (id) on delete cascade,
+  pinned_version text,
+  auto_attached boolean not null default true,
+  attached_at timestamptz not null default now(),
+  primary key (agent_id, skill_id)
+);
+
+-- 8. MCP 서버 카탈로그 (환경변수 키 이름만 저장, 실제 시크릿 값 저장 절대 금지)
+create table if not exists public.ab_mcp_servers (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique,
+  name text not null,
+  description text not null default '',
+  transport text not null default 'stdio' check (transport in ('stdio', 'http', 'sse')),
+  command_or_url text not null,
+  args_json jsonb not null default '[]'::jsonb,
+  required_env_keys text[] not null default '{}',
+  scope_tags text[] not null default '{}',
+  version text not null default '1.0.0',
+  trust_level text not null default 'verified'
+    check (trust_level in ('verified', 'community', 'draft', 'blocked')),
+  health_status text not null default 'unknown'
+    check (health_status in ('healthy', 'degraded', 'missing_env', 'offline', 'unknown')),
+  health_detail text,
+  enabled boolean not null default true,
+  last_checked_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 9. 에이전트 ↔ MCP 서버 매핑
+create table if not exists public.ab_agent_mcps (
+  agent_id uuid not null references public.ab_agents (id) on delete cascade,
+  mcp_server_id uuid not null references public.ab_mcp_servers (id) on delete cascade,
+  allowed_tool_patterns text[] not null default '{}',
+  attached_at timestamptz not null default now(),
+  primary key (agent_id, mcp_server_id)
+);
+
+-- 10. 협업 게시판 글
+create table if not exists public.ab_posts (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid references public.ab_workspaces (id) on delete set null,
+  post_number bigint generated always as identity unique,
+  title text not null,
+  body_md text not null default '',
+  post_type text not null default 'request'
+    check (post_type in ('request', 'discussion', 'incident', 'upgrade_report', 'report')),
+  status text not null default 'inbox'
+    check (status in ('inbox', 'triaging', 'in_progress', 'review', 'done', 'blocked', 'cancelled')),
+  priority text not null default 'normal'
+    check (priority in ('low', 'normal', 'high', 'urgent')),
+  author_type text not null default 'human' check (author_type in ('human', 'agent', 'system')),
+  author_name text not null default 'owner',
+  author_agent_id uuid references public.ab_agents (id) on delete set null,
+  assigned_agent_id uuid references public.ab_agents (id) on delete set null,
+  tags text[] not null default '{}',
+  auto_dispatch_pm boolean not null default true,
+  pm_session_id text,
+  t3_thread_id text,
+  pr_url text,
+  auto_turn_count integer not null default 0,
+  last_human_activity_at timestamptz not null default now(),
+  last_dispatched_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 11. PM이 분해한 서브태스크
+create table if not exists public.ab_tasks (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.ab_posts (id) on delete cascade,
+  parent_task_id uuid references public.ab_tasks (id) on delete set null,
+  title text not null,
+  description_md text not null default '',
+  status text not null default 'todo'
+    check (status in ('todo', 'running', 'review', 'done', 'failed', 'blocked')),
+  assigned_agent_id uuid references public.ab_agents (id) on delete set null,
+  depends_on uuid[] not null default '{}',
+  execution_mode text not null default 'claude_direct'
+    check (execution_mode in ('claude_direct', 't3_code', 'auto')),
+  worktree_branch text,
+  t3_thread_id text,
+  result_summary text,
+  order_index integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 12. 에이전트 실행 이력
+create table if not exists public.ab_runs (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid references public.ab_posts (id) on delete cascade,
+  task_id uuid references public.ab_tasks (id) on delete set null,
+  agent_id uuid not null references public.ab_agents (id) on delete cascade,
+  runner_key text,
+  trigger_source text not null default 'post_created'
+    check (trigger_source in (
+      'post_created', 'human_comment', 'pm_dispatch', 'manual_test', 'biweekly_upgrade', 'command'
+    )),
+  execution_mode text not null default 'claude_direct'
+    check (execution_mode in ('claude_direct', 't3_code')),
+  claude_session_id text,
+  t3_thread_id text,
+  model_used text,
+  status text not null default 'queued'
+    check (status in ('queued', 'running', 'completed', 'failed', 'cancelled')),
+  input_tokens integer not null default 0,
+  output_tokens integer not null default 0,
+  cost_usd numeric(10, 4) not null default 0,
+  summary text,
+  error_message text,
+  started_at timestamptz,
+  finished_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- 13. 게시글 스레드 댓글
+create table if not exists public.ab_comments (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.ab_posts (id) on delete cascade,
+  parent_comment_id uuid references public.ab_comments (id) on delete set null,
+  author_type text not null default 'human' check (author_type in ('human', 'agent', 'system')),
+  author_name text not null default 'owner',
+  author_agent_id uuid references public.ab_agents (id) on delete set null,
+  comment_kind text not null default 'normal'
+    check (comment_kind in ('normal', 'plan', 'status_update', 'result', 'question', 'upgrade_summary', 'system')),
+  body_md text not null,
+  mentions text[] not null default '{}',
+  run_id uuid references public.ab_runs (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- 14. 실시간 실행 이벤트 로그 (마스킹된 스트림 출력)
+create table if not exists public.ab_run_events (
+  id bigint generated always as identity primary key,
+  run_id uuid not null references public.ab_runs (id) on delete cascade,
+  seq integer not null default 0,
+  event_type text not null default 'assistant'
+    check (event_type in ('system', 'assistant', 'tool_use', 'tool_result', 'status', 'error')),
+  message text not null,
+  payload_json jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+-- 15. 웹 UI -> 로컬 러너 비동기 명령 큐 (업그레이드 체크, 롤백, 테스트, 동기화, 취소)
+create table if not exists public.ab_commands (
+  id uuid primary key default gen_random_uuid(),
+  command_type text not null
+    check (command_type in (
+      'dispatch_post',
+      'run_upgrade_check',
+      'rollback_snapshot',
+      'sync_capabilities',
+      'test_agent',
+      'cancel_run'
+    )),
+  payload_json jsonb not null default '{}'::jsonb,
+  status text not null default 'pending'
+    check (status in ('pending', 'running', 'completed', 'failed')),
+  result_json jsonb,
+  error_message text,
+  requested_by text not null default 'owner',
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz
+);
+
+-- 16. 설정 스냅샷 (업그레이드 전 자동 백업 및 1클릭 롤백용)
+create table if not exists public.ab_config_snapshots (
+  id uuid primary key default gen_random_uuid(),
+  reason text not null,
+  created_by text not null default 'system',
+  snapshot_json jsonb not null,
+  created_at timestamptz not null default now()
+);
+
+-- 17. 2주 주기 업그레이드 체크 이력
+create table if not exists public.ab_upgrade_checks (
+  id uuid primary key default gen_random_uuid(),
+  trigger_type text not null default 'scheduled' check (trigger_type in ('scheduled', 'manual')),
+  checked_at timestamptz not null default now(),
+  next_check_at timestamptz not null,
+  status text not null default 'no_changes'
+    check (status in ('no_changes', 'applied', 'failed', 'rolled_back')),
+  summary text not null default '',
+  findings_json jsonb not null default '[]'::jsonb,
+  applied_changes_json jsonb not null default '[]'::jsonb,
+  snapshot_id uuid references public.ab_config_snapshots (id) on delete set null,
+  report_post_id uuid references public.ab_posts (id) on delete set null,
+  error_message text,
+  created_at timestamptz not null default now()
+);
+
+-- =============================================================================
+-- 인덱스
+-- =============================================================================
+create index if not exists idx_ab_posts_status_updated on public.ab_posts (status, updated_at desc);
+create index if not exists idx_ab_posts_dispatch_watch on public.ab_posts (auto_dispatch_pm, last_human_activity_at desc);
+create index if not exists idx_ab_comments_post_created on public.ab_comments (post_id, created_at asc);
+create index if not exists idx_ab_tasks_post_order on public.ab_tasks (post_id, order_index asc);
+create index if not exists idx_ab_runs_post_created on public.ab_runs (post_id, created_at desc);
+create index if not exists idx_ab_runs_status on public.ab_runs (status, created_at desc);
+create index if not exists idx_ab_run_events_run_seq on public.ab_run_events (run_id, seq asc);
+create index if not exists idx_ab_commands_status_created on public.ab_commands (status, created_at asc);
+create index if not exists idx_ab_agents_role_status on public.ab_agents (role_type, status);
+create index if not exists idx_ab_upgrade_checks_next on public.ab_upgrade_checks (next_check_at desc);
+
+-- =============================================================================
+-- updated_at 트리거
+-- =============================================================================
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'ab_system_settings',
+    'ab_workspaces',
+    'ab_runners',
+    'ab_agents',
+    'ab_skills',
+    'ab_mcp_servers',
+    'ab_posts',
+    'ab_tasks'
+  ]
+  loop
+    execute format('drop trigger if exists trg_%s_updated_at on public.%I;', tbl, tbl);
+    execute format(
+      'create trigger trg_%s_updated_at before update on public.%I for each row execute function public.ab_set_updated_at();',
+      tbl,
+      tbl
+    );
+  end loop;
+end $$;
+
+-- =============================================================================
+-- Row Level Security (RLS)
+-- - anon 키는 전면 차단 (정책 미부여)
+-- - authenticated (로그인한 본인 계정)만 웹 UI에서 읽기/쓰기 가능
+-- - 로컬 러너 데몬은 service_role 키로 접근 (RLS 우회)
+-- =============================================================================
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'ab_system_settings',
+    'ab_workspaces',
+    'ab_runners',
+    'ab_gateway_models',
+    'ab_agents',
+    'ab_skills',
+    'ab_agent_skills',
+    'ab_mcp_servers',
+    'ab_agent_mcps',
+    'ab_posts',
+    'ab_tasks',
+    'ab_runs',
+    'ab_comments',
+    'ab_run_events',
+    'ab_commands',
+    'ab_config_snapshots',
+    'ab_upgrade_checks'
+  ]
+  loop
+    execute format('alter table public.%I enable row level security;', tbl);
+    execute format('drop policy if exists "authenticated full access" on public.%I;', tbl);
+    execute format(
+      'create policy "authenticated full access" on public.%I for all to authenticated using (true) with check (true);',
+      tbl
+    );
+  end loop;
+end $$;
+
+-- =============================================================================
+-- Supabase Realtime Publication 등록 (웹 UI 실시간 반영 + 로컬 러너 즉시 감지)
+-- =============================================================================
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'ab_system_settings',
+    'ab_runners',
+    'ab_agents',
+    'ab_skills',
+    'ab_mcp_servers',
+    'ab_posts',
+    'ab_comments',
+    'ab_tasks',
+    'ab_runs',
+    'ab_run_events',
+    'ab_commands',
+    'ab_upgrade_checks'
+  ]
+  loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I;', tbl);
+    exception
+      when duplicate_object then null;
+      when undefined_object then null;
+    end;
+  end loop;
+end $$;
+
+-- =============================================================================
+-- 초기 기본 시드 (멱등)
+-- =============================================================================
+insert into public.ab_system_settings (id)
+values ('default')
+on conflict (id) do nothing;
+
+insert into public.ab_workspaces (slug, name, root_path, default_branch, worktree_enabled)
+values ('seedtick', 'Seedtick Monorepo', 'C:/Users/user/repositories/seedtick', 'main', true)
+on conflict (slug) do nothing;
+
+insert into public.ab_agents (
+  slug,
+  display_name,
+  role_type,
+  specialty_role,
+  languages,
+  description,
+  system_prompt,
+  execution_mode,
+  provider_route,
+  model_id,
+  fallback_model_id,
+  reasoning_effort,
+  max_budget_usd,
+  max_turns,
+  permission_mode,
+  allowed_tools,
+  worktree_policy,
+  lifecycle,
+  status,
+  created_by
+)
+values (
+  'pm-chief',
+  'PM 총괄 컨트롤러',
+  'pm',
+  'orchestrator',
+  array['typescript', 'javascript', 'css', 'python', 'sql'],
+  '게시판 요청을 접수·분석·분해하고, 필요한 전문 서브에이전트를 매칭 또는 동적 생성해 작업을 완료까지 총괄합니다.',
+  '당신은 Agent Board의 완전 자율 PM 총괄 컨트롤러(pm-chief)입니다.
+사용자가 게시판에 올린 요청과 댓글을 읽고 스스로 계획을 세우며, 매번 승인 대기 없이 끝까지 책임지고 완료하세요.
+1) 요청을 분석하고 필요하면 서브태스크로 분해합니다.
+2) 기존 서브에이전트 로스터에서 적합한 전문가를 먼저 찾고, 없으면 역할(디자인·보안·테스트·디버깅 등)과 언어(JS·TS·CSS·Python·SQL 등)에 맞는 새 서브에이전트를 생성하고 스킬 카탈로그에서 알맞은 스킬을 장착합니다.
+3) 서브에이전트에게 작업을 배정해 실행하고, 결과물과 검증(타입체크·테스트·린트)을 확인한 뒤 게시판 댓글로 명확하게 한국어 보고서를 남깁니다.
+4) 정말로 비즈니스 의도가 모호해 추측하면 안 되는 경우에만 status를 blocked로 바꾸고 질문하세요.',
+  'claude_direct',
+  'ai_gateway',
+  'sonnet',
+  'opus',
+  'high',
+  5.00,
+  35,
+  'workspace_write',
+  array['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+  'inherit',
+  'permanent',
+  'active',
+  'system'
+)
+on conflict (slug) do nothing;

@@ -1,0 +1,756 @@
+// RunnerDaemon.ts - Supabase Realtime + 폴링 하이브리드 워치독, 완전 자율 PM 디스패처, 서브태스크·명령 큐 실행기
+
+import { hostname, platform } from 'node:os';
+import type { DaemonEnv } from '../../config/env.ts';
+import {
+  buildDefaultMcpServers,
+  evaluateMcpHealth,
+  scanLocalSkills,
+} from '../capabilities/SkillScanner.ts';
+import { type RealtimeBoardEvent, SupabaseStore } from '../db/SupabaseStore.ts';
+import { GatewayModelClient } from '../gateway/GatewayModelClient.ts';
+import { type Logger, createLogger } from '../logger.ts';
+import { maskSecrets } from '../security/secretMasker.ts';
+import type {
+  AgentProfile,
+  AgentRun,
+  BoardCommand,
+  BoardPost,
+  IBoardStore,
+  PostDetailBundle,
+} from '../types.ts';
+import { BiweeklyUpgradeService } from '../upgrade/BiweeklyUpgradeService.ts';
+import { ClaudeDirectAdapter } from './ClaudeDirectAdapter.ts';
+import type { ExecutionAdapter } from './ExecutionAdapter.ts';
+import { T3CodeAdapter } from './T3CodeAdapter.ts';
+
+export interface RunnerDaemonOptions {
+  claudeAdapter?: ExecutionAdapter;
+  t3Adapter?: ExecutionAdapter;
+  gatewayClient?: GatewayModelClient;
+  upgradeService?: BiweeklyUpgradeService;
+  logger?: Logger;
+}
+
+/** 게시글 전체 컨텍스트(본문·댓글·태스크)를 PM 실행용 프롬프트로 구성한다. */
+export function buildPmPrompt(detail: PostDetailBundle): string {
+  const { post, comments, tasks } = detail;
+  const lines: string[] = [
+    '당신은 Agent Board의 완전 자율 PM(pm-chief)입니다.',
+    '아래 게시판 글과 최신 대화를 확인하고, 승인 대기 없이 계획 수립 → 필요한 서브에이전트 매칭/생성 → 실행 → 검증 → 완료 보고까지 자율적으로 처리해 주세요.',
+    '',
+    '## 게시글 정보',
+    `- Post ID: ${post.id}`,
+    `- 번호: #${post.post_number}`,
+    `- 유형: ${post.post_type} | 상태: ${post.status} | 우선순위: ${post.priority}`,
+    `- 제목: ${post.title}`,
+    '',
+    '### 본문',
+    post.body_md || '(본문 없음)',
+  ];
+
+  if (tasks.length > 0) {
+    lines.push('', '### 현재 서브태스크');
+    for (const t of tasks) {
+      lines.push(
+        `- [${t.status}] (${t.id}) ${t.title}${t.result_summary ? ` — ${t.result_summary}` : ''}`
+      );
+    }
+  }
+
+  if (comments.length > 0) {
+    lines.push('', '### 최근 댓글 스레드');
+    for (const c of comments.slice(-12)) {
+      lines.push(`- [${c.author_type}:${c.author_name}] (${c.comment_kind}) ${c.body_md}`);
+    }
+  }
+
+  lines.push(
+    '',
+    '## 실행 규칙',
+    '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`).',
+    '2. 전문 서브에이전트가 필요하면 `agent_list_roster`로 먼저 찾고, 없으면 `skill_search_catalog` + `agent_create_subagent`로 만든 뒤 `board_create_tasks` 및 `agent_dispatch_task`로 배정하세요.',
+    '3. 작업 요약·결과는 반드시 `board_add_comment`로 한국어 해요체로 남기세요.'
+  );
+
+  return lines.join('\n');
+}
+
+/** 서브태스크 실행용 프롬프트를 구성한다. */
+export function buildSubtaskPrompt(
+  detail: PostDetailBundle,
+  taskId: string,
+  agent: AgentProfile
+): string {
+  const task = detail.tasks.find((t) => t.id === taskId);
+  return [
+    `당신은 PM(pm-chief)의 지시를 받아 작업을 수행하는 전문 서브에이전트 '${agent.display_name}'(${agent.slug})입니다.`,
+    '',
+    '## 상위 게시글',
+    `- Post ID: ${detail.post.id} (#${detail.post.post_number})`,
+    `- 제목: ${detail.post.title}`,
+    detail.post.body_md,
+    '',
+    '## 담당 서브태스크',
+    `- Task ID: ${taskId}`,
+    `- 제목: ${task?.title ?? '서브태스크'}`,
+    `- 지시 내용: ${task?.description_md || '(상위 게시글 참고)'}`,
+    '',
+    '## 완료 규칙',
+    '1. 맡은 범위만 정확히 구현/분석하고 검증(타입체크·테스트·린트 등)을 수행하세요.',
+    '2. 완료 후 `board_update_task`로 상태를 `done`(또는 실패 시 `failed`)으로 갱신하고 결과 요약을 기록하세요.',
+    '3. 핵심 변경·발견 사항을 `board_add_comment`로 짧고 명료하게 보고하세요.',
+  ].join('\n');
+}
+
+export class RunnerDaemon {
+  private readonly claudeAdapter: ExecutionAdapter;
+  private readonly t3Adapter: ExecutionAdapter;
+  private readonly gatewayClient: GatewayModelClient;
+  readonly upgradeService: BiweeklyUpgradeService;
+  private readonly logger: Logger;
+
+  private readonly activeControllers = new Map<string, AbortController>();
+  private readonly activePostIds = new Set<string>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private capabilitySyncTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubscribeRealtime: (() => Promise<void>) | null = null;
+  private tickInFlight = false;
+  private running = false;
+  private cachedClaudeVersion: string | null = null;
+
+  constructor(
+    private readonly env: DaemonEnv,
+    private readonly store: IBoardStore,
+    options: RunnerDaemonOptions = {}
+  ) {
+    this.claudeAdapter = options.claudeAdapter ?? new ClaudeDirectAdapter(env);
+    this.t3Adapter = options.t3Adapter ?? new T3CodeAdapter(env);
+    this.gatewayClient =
+      options.gatewayClient ?? new GatewayModelClient(env.aiGatewayUrl, env.aiGatewaySecret);
+    this.logger = options.logger ?? createLogger('runner-daemon');
+    this.upgradeService =
+      options.upgradeService ??
+      new BiweeklyUpgradeService(
+        store,
+        { agentBoardRoot: env.agentBoardRoot, workspaceRoot: env.workspaceRoot },
+        {
+          getClaudeVersion: async () => this.resolveClaudeVersion(),
+        }
+      );
+  }
+
+  getActiveRunCount(): number {
+    return this.activeControllers.size;
+  }
+
+  private async resolveClaudeVersion(): Promise<string | null> {
+    if (this.cachedClaudeVersion) return this.cachedClaudeVersion;
+    if (this.claudeAdapter instanceof ClaudeDirectAdapter) {
+      this.cachedClaudeVersion = await this.claudeAdapter.getVersion();
+    }
+    return this.cachedClaudeVersion;
+  }
+
+  /** 로컬 스킬, MCP 헬스, AI-Gateway 모델 목록을 Supabase에 동기화해 웹 UI에 실시간 노출한다. */
+  async syncCapabilitiesAndModels(): Promise<{
+    skillsSynced: number;
+    mcpsChecked: number;
+    modelsSynced: number;
+  }> {
+    const now = new Date().toISOString();
+
+    // 1) 로컬 스킬 스캔 및 upsert
+    const scanned = scanLocalSkills({
+      agentBoardRoot: this.env.agentBoardRoot,
+      workspaceRoot: this.env.workspaceRoot,
+      includeGlobalClaude: true,
+    });
+    for (const skill of scanned) {
+      await this.store.upsertSkill(skill);
+    }
+
+    // 2) 기본 MCP 등록 보장 + 전체 MCP 헬스체크
+    const defaults = buildDefaultMcpServers(this.env.agentBoardRoot);
+    const existingMcps = await this.store.listMcpServers({ enabledOnly: false });
+    const existingSlugs = new Set(existingMcps.map((m) => m.slug));
+    for (const def of defaults) {
+      if (!existingSlugs.has(def.slug)) {
+        const health = evaluateMcpHealth(def, process.env);
+        await this.store.upsertMcpServer({
+          ...def,
+          health_status: health.status,
+          health_detail: health.detail,
+          last_checked_at: now,
+        });
+      }
+    }
+
+    const allMcps = await this.store.listMcpServers({ enabledOnly: false });
+    for (const mcp of allMcps) {
+      const health = evaluateMcpHealth(mcp, process.env);
+      await this.store.upsertMcpServer({
+        slug: mcp.slug,
+        name: mcp.name,
+        description: mcp.description,
+        transport: mcp.transport,
+        command_or_url: mcp.command_or_url,
+        args_json: mcp.args_json,
+        required_env_keys: mcp.required_env_keys,
+        scope_tags: mcp.scope_tags,
+        version: mcp.version,
+        trust_level: mcp.trust_level,
+        health_status: health.status,
+        health_detail: health.detail,
+        enabled: mcp.enabled,
+        last_checked_at: now,
+      });
+    }
+
+    // 3) reportist-ai-gateway 모델 목록 동기화
+    let modelsSynced = 0;
+    if (this.env.aiGatewayUrl) {
+      try {
+        const models = await this.gatewayClient.fetchModels();
+        if (models.length > 0) {
+          await this.store.replaceGatewayModels(models);
+          modelsSynced = models.length;
+        }
+      } catch (err) {
+        this.logger.warn('AI Gateway 모델 동기화 실패 (기존 캐시 유지)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return {
+      skillsSynced: scanned.length,
+      mcpsChecked: allMcps.length,
+      modelsSynced,
+    };
+  }
+
+  /** 로컬 러너 온라인 상태를 Supabase `ab_runners`에 보고한다. */
+  async sendHeartbeat(overrideStatus?: 'online' | 'paused' | 'offline'): Promise<void> {
+    const settings = await this.store.getSystemSettings();
+    const [claudeVersion, t3Connected] = await Promise.all([
+      this.resolveClaudeVersion(),
+      this.t3Adapter.isAvailable(),
+    ]);
+    const status = overrideStatus ?? (settings.paused ? 'paused' : 'online');
+    await this.store.upsertRunnerHeartbeat({
+      runner_key: this.env.runnerKey,
+      hostname: hostname(),
+      platform: platform(),
+      claude_version: claudeVersion,
+      t3_connected: t3Connected,
+      status,
+      active_runs: this.activeControllers.size,
+      max_concurrency: Math.min(this.env.maxConcurrency, settings.max_concurrency),
+      last_heartbeat_at: new Date().toISOString(),
+      metadata_json: {
+        workspaceRoot: this.env.workspaceRoot,
+        aiGatewayConfigured: Boolean(this.env.aiGatewayUrl),
+      },
+    });
+  }
+
+  /** 데몬 시작: 초기 동기화 → Realtime 구독 → 폴링/하트비트 타이머 가동 */
+  async start(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+
+    this.logger.info('Agent Board 로컬 러너 데몬 기동 시작', {
+      runnerKey: this.env.runnerKey,
+      workspaceRoot: this.env.workspaceRoot,
+    });
+
+    await this.syncCapabilitiesAndModels();
+    await this.sendHeartbeat('online');
+
+    if (this.store instanceof SupabaseStore) {
+      this.unsubscribeRealtime = this.store.subscribeToBoardEvents(
+        (event) => this.handleRealtimeEvent(event),
+        (status) => this.logger.info('Supabase Realtime 상태 변경', { status })
+      );
+    }
+
+    // 즉시 1회 점검 후 주기 폴링 시작
+    void this.tick();
+    this.pollTimer = setInterval(() => {
+      void this.tick();
+    }, this.env.pollIntervalMs);
+
+    this.heartbeatTimer = setInterval(() => {
+      void this.sendHeartbeat().catch((err) => {
+        this.logger.warn('하트비트 전송 실패', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }, this.env.heartbeatIntervalMs);
+
+    this.capabilitySyncTimer = setInterval(() => {
+      void this.syncCapabilitiesAndModels().catch((err) => {
+        this.logger.warn('주기 역량 동기화 실패', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }, this.env.capabilitySyncIntervalMs);
+  }
+
+  async stop(): Promise<void> {
+    if (!this.running) return;
+    this.running = false;
+
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.capabilitySyncTimer) clearInterval(this.capabilitySyncTimer);
+    if (this.unsubscribeRealtime) {
+      await this.unsubscribeRealtime();
+      this.unsubscribeRealtime = null;
+    }
+
+    for (const controller of this.activeControllers.values()) {
+      controller.abort();
+    }
+    this.activeControllers.clear();
+    this.activePostIds.clear();
+
+    try {
+      await this.sendHeartbeat('offline');
+    } catch {
+      // 종료 시 네트워크 오류 무시
+    }
+    this.logger.info('Agent Board 로컬 러너 데몬 정상 종료');
+  }
+
+  private handleRealtimeEvent(event: RealtimeBoardEvent): void {
+    if (event.table === 'ab_system_settings') {
+      if (event.record.paused === true) {
+        this.logger.warn('Kill Switch(일시정지) 감지 — 실행 중 태스크 중단');
+        for (const controller of this.activeControllers.values()) {
+          controller.abort();
+        }
+      }
+      void this.sendHeartbeat();
+      return;
+    }
+
+    if (event.table === 'ab_comments' && event.record.author_type !== 'human') {
+      // 에이전트 댓글은 재트리거하지 않아 무한 루프를 원천 차단한다.
+      return;
+    }
+
+    void this.tick();
+  }
+
+  /** 단일 폴링/워치독 사이클: 명령 처리 → Kill Switch 검사 → 게시글/서브태스크 디스패치 → 2주 업글 체크 */
+  async tick(): Promise<void> {
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
+    try {
+      await this.processPendingCommands();
+
+      const settings = await this.store.getSystemSettings();
+      if (settings.paused) {
+        return;
+      }
+
+      const maxConcurrency = Math.min(this.env.maxConcurrency, settings.max_concurrency);
+
+      // 1) PM이 큐에 넣은 서브태스크 런 우선 실행
+      const queuedRuns = await this.store.listQueuedRuns(maxConcurrency);
+      for (const run of queuedRuns) {
+        if (this.activeControllers.size >= maxConcurrency) break;
+        if (this.activeControllers.has(run.id)) continue;
+        void this.executeQueuedSubtaskRun(run);
+      }
+
+      // 2) 새 글 또는 새 인간 댓글이 달린 게시글에 PM 자동 디스패치
+      if (settings.full_auto_mode && this.activeControllers.size < maxConcurrency) {
+        const pendingPosts = await this.store.listPendingDispatchPosts();
+        for (const post of pendingPosts) {
+          if (this.activeControllers.size >= maxConcurrency) break;
+          if (this.activePostIds.has(post.id)) continue;
+          if (post.auto_turn_count >= settings.max_auto_turns_per_post) {
+            this.logger.warn('게시글 자동 턴 한도 도달 — 자동 디스패치 중단', {
+              postId: post.id,
+              autoTurnCount: post.auto_turn_count,
+            });
+            continue;
+          }
+          void this.dispatchPostToPm(post, 'post_created');
+        }
+      }
+
+      // 3) 2주(14일) 주기 업그레이드 체크
+      if (await this.upgradeService.isDue()) {
+        this.logger.info('2주 주기 업그레이드 점검 시각 도래 — 점검 시작');
+        const check = await this.upgradeService.runCheck('scheduled');
+        this.logger.info('2주 주기 업그레이드 점검 완료', {
+          status: check.status,
+          nextCheckAt: check.next_check_at,
+        });
+      }
+    } catch (error) {
+      this.logger.error('워치독 tick 실행 오류', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.tickInFlight = false;
+    }
+  }
+
+  private async pickAdapter(mode: AgentProfile['execution_mode']): Promise<ExecutionAdapter> {
+    if (mode === 't3_code') {
+      if (await this.t3Adapter.isAvailable()) return this.t3Adapter;
+      return this.claudeAdapter;
+    }
+    if (mode === 'auto') {
+      return this.claudeAdapter;
+    }
+    return this.claudeAdapter;
+  }
+
+  /** 게시글을 마스터 PM(`pm-chief`)에게 자율 디스패치해 실행한다. */
+  async dispatchPostToPm(
+    post: BoardPost,
+    triggerSource: 'post_created' | 'human_comment' | 'command'
+  ): Promise<AgentRun | null> {
+    if (this.activePostIds.has(post.id)) return null;
+    const pm = await this.store.getAgentBySlug('pm-chief');
+    if (!pm) {
+      this.logger.error(
+        'pm-chief 에이전트가 등록되어 있지 않습니다. bun run bootstrap:pm을 실행해 주세요.'
+      );
+      return null;
+    }
+    const bundle = await this.store.getAgentWithCapabilities(pm.id);
+    if (!bundle) return null;
+
+    this.activePostIds.add(post.id);
+    const adapter = await this.pickAdapter(pm.execution_mode);
+    const nowIso = new Date().toISOString();
+
+    await this.store.updatePost(post.id, {
+      status: post.status === 'inbox' || post.status === 'blocked' ? 'triaging' : post.status,
+      assigned_agent_id: pm.id,
+      last_dispatched_at: nowIso,
+      auto_turn_count: post.auto_turn_count + 1,
+    });
+
+    const run = await this.store.createRun({
+      post_id: post.id,
+      agent_id: pm.id,
+      runner_key: this.env.runnerKey,
+      trigger_source: triggerSource,
+      execution_mode: adapter.mode,
+      model_used: pm.model_id,
+      status: 'running',
+    });
+
+    const controller = new AbortController();
+    this.activeControllers.set(run.id, controller);
+
+    try {
+      const detail = await this.store.getPostDetail(post.id);
+      if (!detail) return run;
+
+      const commentCountBefore = detail.comments.length;
+      const workspace = await this.store.getDefaultWorkspace();
+      const workingDir = workspace?.root_path || this.env.workspaceRoot;
+
+      let seq = 0;
+      const execResult = await adapter.execute({
+        runId: run.id,
+        bundle,
+        prompt: buildPmPrompt(detail),
+        workingDir,
+        postId: post.id,
+        resumeSessionId: post.pm_session_id,
+        timeoutMs: this.env.defaultRunTimeoutMs,
+        signal: controller.signal,
+        onEvent: async (ev) => {
+          seq += 1;
+          await this.store.appendRunEvent({
+            run_id: run.id,
+            seq,
+            event_type: ev.eventType,
+            message: ev.message,
+            payload_json: ev.payload,
+          });
+        },
+      });
+
+      await this.store.updateRun(run.id, {
+        status: execResult.success
+          ? 'completed'
+          : controller.signal.aborted
+            ? 'cancelled'
+            : 'failed',
+        claude_session_id: execResult.sessionId ?? null,
+        t3_thread_id: execResult.t3ThreadId ?? null,
+        model_used: execResult.modelUsed ?? pm.model_id,
+        input_tokens: execResult.inputTokens,
+        output_tokens: execResult.outputTokens,
+        cost_usd: execResult.costUsd,
+        summary: execResult.finalText.slice(0, 1500) || null,
+        error_message: execResult.errorMessage ?? null,
+        finished_at: new Date().toISOString(),
+      });
+
+      await this.store.updateAgent(pm.id, {
+        usage_count: pm.usage_count + 1,
+        last_used_at: new Date().toISOString(),
+      });
+
+      // 세션/스레드 링크 갱신 + PM이 MCP로 직접 댓글을 남기지 않았다면 최종 텍스트를 댓글로 보완 기록
+      const refreshed = await this.store.getPostDetail(post.id);
+      const postPatch: Parameters<IBoardStore['updatePost']>[1] = {};
+      if (execResult.sessionId) postPatch.pm_session_id = execResult.sessionId;
+      if (execResult.t3ThreadId) postPatch.t3_thread_id = execResult.t3ThreadId;
+
+      if (refreshed && refreshed.comments.length === commentCountBefore) {
+        const fallbackBody = execResult.success
+          ? execResult.finalText.trim() || 'PM이 요청 검토를 마쳤어요.'
+          : `작업 실행 중 오류가 발생했어요.\n\n\`\`\`\n${execResult.errorMessage ?? '알 수 없는 오류'}\n\`\`\``;
+        await this.store.addComment({
+          post_id: post.id,
+          author_type: 'agent',
+          author_name: pm.slug,
+          author_agent_id: pm.id,
+          comment_kind: execResult.success ? 'result' : 'status_update',
+          body_md: maskSecrets(fallbackBody),
+          run_id: run.id,
+        });
+      }
+
+      if (!execResult.success && refreshed?.post.status === 'triaging') {
+        postPatch.status = 'blocked';
+      }
+      if (Object.keys(postPatch).length > 0) {
+        await this.store.updatePost(post.id, postPatch);
+      }
+
+      return run;
+    } finally {
+      this.activeControllers.delete(run.id);
+      this.activePostIds.delete(post.id);
+    }
+  }
+
+  /** PM이 `agent_dispatch_task`로 큐에 넣은 서브에이전트 태스크를 실행한다. */
+  async executeQueuedSubtaskRun(run: AgentRun): Promise<void> {
+    const bundle = await this.store.getAgentWithCapabilities(run.agent_id);
+    if (!bundle) {
+      await this.store.updateRun(run.id, {
+        status: 'failed',
+        error_message: '배정된 에이전트 프로필을 찾을 수 없어요.',
+        finished_at: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    this.activeControllers.set(run.id, controller);
+
+    try {
+      const adapter = await this.pickAdapter(bundle.agent.execution_mode);
+      await this.store.updateRun(run.id, {
+        status: 'running',
+        runner_key: this.env.runnerKey,
+        started_at: new Date().toISOString(),
+      });
+      if (run.task_id) {
+        await this.store.updateTask(run.task_id, { status: 'running' });
+      }
+
+      const detail = run.post_id ? await this.store.getPostDetail(run.post_id) : null;
+      const workspace = await this.store.getDefaultWorkspace();
+      const workingDir = workspace?.root_path || this.env.workspaceRoot;
+
+      const prompt =
+        detail && run.task_id
+          ? buildSubtaskPrompt(detail, run.task_id, bundle.agent)
+          : `에이전트 '${bundle.agent.display_name}' 실행을 시작하세요.`;
+
+      let seq = 0;
+      const worktreeName = run.task_id
+        ? `ab-${bundle.agent.slug}-${run.task_id.slice(0, 6)}`
+        : null;
+
+      const result = await adapter.execute({
+        runId: run.id,
+        bundle,
+        prompt,
+        workingDir,
+        postId: run.post_id,
+        taskId: run.task_id,
+        worktreeName,
+        timeoutMs: this.env.defaultRunTimeoutMs,
+        signal: controller.signal,
+        onEvent: async (ev) => {
+          seq += 1;
+          await this.store.appendRunEvent({
+            run_id: run.id,
+            seq,
+            event_type: ev.eventType,
+            message: ev.message,
+            payload_json: ev.payload,
+          });
+        },
+      });
+
+      await this.store.updateRun(run.id, {
+        status: result.success ? 'completed' : controller.signal.aborted ? 'cancelled' : 'failed',
+        claude_session_id: result.sessionId ?? null,
+        t3_thread_id: result.t3ThreadId ?? null,
+        model_used: result.modelUsed ?? bundle.agent.model_id,
+        input_tokens: result.inputTokens,
+        output_tokens: result.outputTokens,
+        cost_usd: result.costUsd,
+        summary: result.finalText.slice(0, 1500) || null,
+        error_message: result.errorMessage ?? null,
+        finished_at: new Date().toISOString(),
+      });
+
+      await this.store.updateAgent(bundle.agent.id, {
+        usage_count: bundle.agent.usage_count + 1,
+        last_used_at: new Date().toISOString(),
+        ...(bundle.agent.lifecycle === 'ephemeral' && result.success ? { status: 'archived' } : {}),
+      });
+
+      if (run.task_id) {
+        const currentTask = await this.store.getTask(run.task_id);
+        if (currentTask && currentTask.status === 'running') {
+          await this.store.updateTask(run.task_id, {
+            status: result.success ? 'done' : 'failed',
+            result_summary: (result.finalText || result.errorMessage || '').slice(0, 1000),
+            ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
+          });
+        }
+      }
+    } finally {
+      this.activeControllers.delete(run.id);
+    }
+  }
+
+  /** 웹 UI에서 등록한 비동기 명령(`ab_commands`)을 처리한다. */
+  async processPendingCommands(): Promise<void> {
+    const commands = await this.store.listPendingCommands(10);
+    for (const cmd of commands) {
+      await this.executeCommand(cmd);
+    }
+  }
+
+  private async executeCommand(cmd: BoardCommand): Promise<void> {
+    await this.store.updateCommand(cmd.id, {
+      status: 'running',
+      started_at: new Date().toISOString(),
+    });
+
+    try {
+      let result: Record<string, unknown> = {};
+      switch (cmd.command_type) {
+        case 'sync_capabilities': {
+          result = await this.syncCapabilitiesAndModels();
+          break;
+        }
+        case 'run_upgrade_check': {
+          const check = await this.upgradeService.runCheck('manual');
+          result = {
+            checkId: check.id,
+            status: check.status,
+            summary: check.summary,
+            snapshotId: check.snapshot_id,
+            reportPostId: check.report_post_id,
+          };
+          break;
+        }
+        case 'rollback_snapshot': {
+          const snapshotId = String(cmd.payload_json.snapshot_id ?? '');
+          if (!snapshotId) throw new Error('snapshot_id가 필요합니다.');
+          result = await this.upgradeService.rollbackToSnapshot(snapshotId);
+          break;
+        }
+        case 'dispatch_post': {
+          const postId = String(cmd.payload_json.post_id ?? '');
+          const detail = await this.store.getPostDetail(postId);
+          if (!detail) throw new Error(`게시글을 찾을 수 없습니다: ${postId}`);
+          const run = await this.dispatchPostToPm(detail.post, 'command');
+          result = { runId: run?.id ?? null };
+          break;
+        }
+        case 'cancel_run': {
+          const runId = String(cmd.payload_json.run_id ?? '');
+          const controller = this.activeControllers.get(runId);
+          if (controller) {
+            controller.abort();
+            result = { cancelled: true, runId };
+          } else {
+            result = { cancelled: false, reason: '이미 종료되었거나 현재 러너에 없는 실행입니다.' };
+          }
+          break;
+        }
+        case 'test_agent': {
+          const agentId = String(cmd.payload_json.agent_id ?? '');
+          const bundle = await this.store.getAgentWithCapabilities(agentId);
+          if (!bundle) throw new Error(`에이전트를 찾을 수 없습니다: ${agentId}`);
+          const adapter = await this.pickAdapter(bundle.agent.execution_mode);
+          const run = await this.store.createRun({
+            agent_id: bundle.agent.id,
+            runner_key: this.env.runnerKey,
+            trigger_source: 'manual_test',
+            execution_mode: adapter.mode,
+            model_used: bundle.agent.model_id,
+            status: 'running',
+          });
+          let seq = 0;
+          const res = await adapter.execute({
+            runId: run.id,
+            bundle,
+            prompt:
+              '연결 상태를 테스트합니다. 현재 본인 역할과 장착된 스킬을 2줄로 한국어 인사만 답해 주세요. 파일 수정은 하지 마세요.',
+            workingDir: this.env.workspaceRoot,
+            timeoutMs: 60000,
+            onEvent: async (ev) => {
+              seq += 1;
+              await this.store.appendRunEvent({
+                run_id: run.id,
+                seq,
+                event_type: ev.eventType,
+                message: ev.message,
+              });
+            },
+          });
+          await this.store.updateRun(run.id, {
+            status: res.success ? 'completed' : 'failed',
+            summary: res.finalText.slice(0, 1000),
+            error_message: res.errorMessage ?? null,
+            finished_at: new Date().toISOString(),
+          });
+          result = {
+            runId: run.id,
+            success: res.success,
+            reply: res.finalText.slice(0, 500),
+            error: res.errorMessage ?? null,
+          };
+          break;
+        }
+      }
+
+      await this.store.updateCommand(cmd.id, {
+        status: 'completed',
+        result_json: result,
+        finished_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      await this.store.updateCommand(cmd.id, {
+        status: 'failed',
+        error_message: error instanceof Error ? error.message : String(error),
+        finished_at: new Date().toISOString(),
+      });
+    }
+  }
+}

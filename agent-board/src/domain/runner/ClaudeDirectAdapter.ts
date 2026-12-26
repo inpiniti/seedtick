@@ -1,0 +1,407 @@
+// ClaudeDirectAdapter.ts - Claude Code CLI 직접 실행 어댑터 (reportist-ai-gateway 라우팅 + stream-json 파싱)
+
+import type { DaemonEnv } from '../../config/env.ts';
+import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
+import { maskSecrets } from '../security/secretMasker.ts';
+import type {
+  ExecutionAdapter,
+  RunExecutionRequest,
+  RunExecutionResult,
+} from './ExecutionAdapter.ts';
+
+interface StreamEventParsed {
+  eventType: 'system' | 'assistant' | 'tool_use' | 'tool_result' | 'status' | 'error';
+  message: string;
+  sessionId?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  finalText?: string;
+  raw?: Record<string, unknown>;
+}
+
+/** Claude Code `--output-format stream-json` NDJSON 1줄을 구조화 이벤트로 해석한다. */
+export function parseClaudeStreamLine(line: string): StreamEventParsed | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return {
+      eventType: 'assistant',
+      message: trimmed.slice(0, 1000),
+    };
+  }
+
+  const type = typeof obj.type === 'string' ? obj.type : '';
+  const sessionId = typeof obj.session_id === 'string' ? obj.session_id : undefined;
+
+  if (type === 'system') {
+    const model = typeof obj.model === 'string' ? obj.model : undefined;
+    const subtype = typeof obj.subtype === 'string' ? obj.subtype : 'init';
+    return {
+      eventType: 'system',
+      message: `Claude 세션 초기화 (${subtype}${model ? ` · ${model}` : ''})`,
+      sessionId,
+      model,
+      raw: obj,
+    };
+  }
+
+  if (type === 'assistant') {
+    const message = obj.message as
+      | {
+          content?: Array<{ type?: string; text?: string; name?: string; input?: unknown }>;
+          model?: string;
+        }
+      | undefined;
+    const blocks = Array.isArray(message?.content) ? message.content : [];
+    const texts: string[] = [];
+    const toolNames: string[] = [];
+
+    for (const block of blocks) {
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        texts.push(block.text.trim());
+      } else if (block.type === 'tool_use' && typeof block.name === 'string') {
+        toolNames.push(block.name);
+      }
+    }
+
+    if (toolNames.length > 0) {
+      return {
+        eventType: 'tool_use',
+        message: `도구 호출: ${toolNames.join(', ')}`,
+        sessionId,
+        model: message?.model,
+        raw: { tools: toolNames },
+      };
+    }
+
+    if (texts.length > 0) {
+      const joined = texts.join('\n');
+      return {
+        eventType: 'assistant',
+        message: joined.slice(0, 2000),
+        sessionId,
+        model: message?.model,
+        finalText: joined,
+      };
+    }
+    return null;
+  }
+
+  if (type === 'user') {
+    const message = obj.message as
+      | { content?: Array<{ type?: string; is_error?: boolean }> }
+      | undefined;
+    const blocks = Array.isArray(message?.content) ? message.content : [];
+    const hasToolResult = blocks.some((b) => b.type === 'tool_result');
+    if (hasToolResult) {
+      const hasError = blocks.some((b) => b.is_error);
+      return {
+        eventType: hasError ? 'error' : 'tool_result',
+        message: hasError ? '도구 실행 중 오류가 보고되었어요.' : '도구 실행 결과를 수신했어요.',
+        sessionId,
+      };
+    }
+    return null;
+  }
+
+  if (type === 'result') {
+    const usage = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+    const costUsd = typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : undefined;
+    const resultText = typeof obj.result === 'string' ? obj.result : undefined;
+    const isError = obj.is_error === true;
+    return {
+      eventType: isError ? 'error' : 'status',
+      message: isError
+        ? `실행 실패: ${resultText ?? '알 수 없는 오류'}`
+        : '실행이 정상적으로 완료되었어요.',
+      sessionId,
+      inputTokens: usage?.input_tokens ?? 0,
+      outputTokens: usage?.output_tokens ?? 0,
+      costUsd: costUsd ?? 0,
+      finalText: resultText,
+    };
+  }
+
+  return null;
+}
+
+/** 에이전트 프로필에 맞는 Claude Code CLI 인자 배열을 조립한다. */
+export function buildClaudeArgs(params: {
+  prompt: string;
+  agentsJsonPath: string;
+  mcpConfigPath: string;
+  agentSlug: string;
+  modelId: string;
+  fallbackModelId: string | null;
+  reasoningEffort: string;
+  maxBudgetUsd: number;
+  allowedTools: string[];
+  disallowedTools: string[];
+  resumeSessionId?: string | null;
+  worktreeName?: string | null;
+}): string[] {
+  const args: string[] = [
+    '-p',
+    params.prompt,
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--forward-subagent-text',
+    '--agents',
+    params.agentsJsonPath,
+    '--agent',
+    params.agentSlug,
+    '--mcp-config',
+    params.mcpConfigPath,
+    '--model',
+    params.modelId,
+    '--effort',
+    params.reasoningEffort,
+    '--max-budget-usd',
+    String(params.maxBudgetUsd),
+  ];
+
+  if (params.fallbackModelId?.trim()) {
+    args.push('--fallback-model', params.fallbackModelId.trim());
+  }
+  if (params.allowedTools.length > 0) {
+    args.push('--allowedTools', params.allowedTools.join(','));
+  }
+  if (params.disallowedTools.length > 0) {
+    args.push('--disallowedTools', params.disallowedTools.join(','));
+  }
+  if (params.resumeSessionId?.trim()) {
+    args.push('--resume', params.resumeSessionId.trim());
+  }
+  if (params.worktreeName?.trim()) {
+    args.push('--worktree', params.worktreeName.trim());
+  }
+
+  return args;
+}
+
+export class ClaudeDirectAdapter implements ExecutionAdapter {
+  readonly mode = 'claude_direct' as const;
+
+  constructor(private readonly env: DaemonEnv) {}
+
+  async isAvailable(): Promise<boolean> {
+    try {
+      const proc = Bun.spawn([this.env.claudeBin, '--version'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const exitCode = await proc.exited;
+      return exitCode === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async getVersion(): Promise<string | null> {
+    try {
+      const proc = Bun.spawn([this.env.claudeBin, '--version'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const out = await new Response(proc.stdout).text();
+      const exitCode = await proc.exited;
+      return exitCode === 0 ? out.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async execute(request: RunExecutionRequest): Promise<RunExecutionResult> {
+    const { agent } = request.bundle;
+    const materialized = materializeAgentRunBundle({
+      agentBoardRoot: this.env.agentBoardRoot,
+      runId: request.runId,
+      bundle: request.bundle,
+      callerRole: agent.role_type,
+      postId: request.postId,
+      taskId: request.taskId,
+      env: process.env,
+    });
+
+    const extraSecrets = [
+      this.env.supabaseServiceRoleKey,
+      this.env.aiGatewaySecret,
+      this.env.apiToken,
+    ].filter(Boolean);
+
+    const shouldWorktree =
+      Boolean(request.worktreeName) &&
+      (agent.worktree_policy === 'always_worktree' ||
+        (agent.worktree_policy === 'isolate_on_write' && agent.permission_mode !== 'read_only'));
+
+    const args = buildClaudeArgs({
+      prompt: request.prompt,
+      agentsJsonPath: materialized.agentsJsonPath,
+      mcpConfigPath: materialized.mcpConfigPath,
+      agentSlug: materialized.agentSlug,
+      modelId: agent.model_id,
+      fallbackModelId: agent.fallback_model_id,
+      reasoningEffort: agent.reasoning_effort,
+      maxBudgetUsd: agent.max_budget_usd,
+      allowedTools: agent.allowed_tools,
+      disallowedTools: agent.disallowed_tools,
+      resumeSessionId: request.resumeSessionId,
+      worktreeName: shouldWorktree ? request.worktreeName : null,
+    });
+
+    const childEnv: Record<string, string | undefined> = { ...process.env };
+    if (agent.provider_route === 'ai_gateway' && this.env.aiGatewayUrl) {
+      childEnv.ANTHROPIC_BASE_URL = this.env.aiGatewayUrl;
+      if (this.env.aiGatewaySecret) {
+        childEnv.ANTHROPIC_AUTH_TOKEN = this.env.aiGatewaySecret;
+      }
+    }
+
+    let sessionId: string | null = request.resumeSessionId ?? null;
+    let modelUsed: string | null = agent.model_id;
+    let finalText = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let costUsd = 0;
+    let timedOut = false;
+
+    try {
+      const proc = Bun.spawn([this.env.claudeBin, ...args], {
+        cwd: request.workingDir,
+        env: childEnv,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+      const killProc = (): void => {
+        try {
+          proc.kill();
+        } catch {
+          // 이미 종료된 프로세스 무시
+        }
+      };
+
+      const timeoutHandle = setTimeout(() => {
+        timedOut = true;
+        killProc();
+      }, request.timeoutMs);
+
+      const onAbort = (): void => {
+        killProc();
+      };
+      request.signal?.addEventListener('abort', onAbort, { once: true });
+
+      const stderrPromise = new Response(proc.stderr).text();
+
+      const reader = proc.stdout.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIdx = buffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          const line = buffer.slice(0, newlineIdx);
+          buffer = buffer.slice(newlineIdx + 1);
+          const parsed = parseClaudeStreamLine(line);
+          if (parsed) {
+            if (parsed.sessionId) sessionId = parsed.sessionId;
+            if (parsed.model) modelUsed = parsed.model;
+            if (parsed.inputTokens !== undefined) inputTokens = parsed.inputTokens;
+            if (parsed.outputTokens !== undefined) outputTokens = parsed.outputTokens;
+            if (parsed.costUsd !== undefined) costUsd = parsed.costUsd;
+            if (parsed.finalText) finalText = parsed.finalText;
+
+            await request.onEvent({
+              eventType: parsed.eventType,
+              message: maskSecrets(parsed.message, extraSecrets),
+              payload: parsed.raw,
+            });
+          }
+          newlineIdx = buffer.indexOf('\n');
+        }
+      }
+
+      if (buffer.trim()) {
+        const parsed = parseClaudeStreamLine(buffer);
+        if (parsed) {
+          if (parsed.finalText) finalText = parsed.finalText;
+          await request.onEvent({
+            eventType: parsed.eventType,
+            message: maskSecrets(parsed.message, extraSecrets),
+          });
+        }
+      }
+
+      const [exitCode, stderrText] = await Promise.all([proc.exited, stderrPromise]);
+      clearTimeout(timeoutHandle);
+      request.signal?.removeEventListener('abort', onAbort);
+
+      if (timedOut) {
+        return {
+          success: false,
+          executionMode: 'claude_direct',
+          sessionId,
+          modelUsed,
+          finalText: maskSecrets(finalText, extraSecrets),
+          inputTokens,
+          outputTokens,
+          costUsd,
+          errorMessage: `실행 제한 시간(${Math.round(request.timeoutMs / 1000)}초)을 초과해 중단했어요.`,
+        };
+      }
+
+      if (request.signal?.aborted) {
+        return {
+          success: false,
+          executionMode: 'claude_direct',
+          sessionId,
+          modelUsed,
+          finalText: maskSecrets(finalText, extraSecrets),
+          inputTokens,
+          outputTokens,
+          costUsd,
+          errorMessage: '사용자 요청 또는 일시정지로 실행을 취소했어요.',
+        };
+      }
+
+      if (exitCode !== 0) {
+        const cleanedErr = maskSecrets(stderrText.trim() || `exit code ${exitCode}`, extraSecrets);
+        return {
+          success: false,
+          executionMode: 'claude_direct',
+          sessionId,
+          modelUsed,
+          finalText: maskSecrets(finalText, extraSecrets),
+          inputTokens,
+          outputTokens,
+          costUsd,
+          errorMessage: cleanedErr.slice(0, 1500),
+        };
+      }
+
+      return {
+        success: true,
+        executionMode: 'claude_direct',
+        sessionId,
+        modelUsed,
+        finalText: maskSecrets(finalText, extraSecrets),
+        inputTokens,
+        outputTokens,
+        costUsd,
+      };
+    } finally {
+      materialized.cleanup();
+    }
+  }
+}

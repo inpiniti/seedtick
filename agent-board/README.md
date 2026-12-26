@@ -1,0 +1,88 @@
+# Agent Board
+
+사용자(웹 게시판)와 **완전 자율 마스터 PM(`pm-chief`)**, 그리고 PM이 필요할 때 동적으로 생성·관리하는 **전문 서브에이전트들(디자인·보안·테스트·디버깅·언어별)** 이 협업하는 컨트롤 플레인입니다.
+
+- **웹 UI (`web/`)**: Vercel 배포용 Vite + React 19 + Tailwind CSS v4 (Toss Design System)
+- **로컬 러너 데몬 (`src/`)**: Bun + Elysia + TypeScript + Biome — Outbound로 Supabase Realtime 구독 + 주기적 폴링으로 새 글/댓글/명령을 감지해 `Claude Code` 직접 하네스 또는 `T3 Code` 스레드로 실행
+- **모델 라우팅**: `reportist-ai-gateway`(`/v1/messages`, `/v1/models`) 연동 (에이전트별 `AI Gateway` / `Claude 기본 인증` 전환 가능)
+- **Board MCP 서버 (`src/mcp/server.ts`)**: `claude_direct`와 `t3_code` 양쪽 에이전트가 공통으로 사용하는 게시판·서브에이전트 팩토리 MCP
+- **2주 주기 자가 업그레이드**: 14일마다 로컬 스킬/MCP/최근 실행 회고를 점검해 변경 없으면 조용히 종료(`no_changes`), 개선점이 있으면 스냅샷 자동 백업 후 반영하고 웹에서 1클릭 롤백 지원
+
+---
+
+## 1단계: 신규 Supabase 프로젝트 설정
+
+1. Supabase 대시보드에서 **새 프로젝트**를 만듭니다.
+2. **Authentication → Providers → Email**에서 **Allow new users to sign up**을 끕니다.
+3. **Authentication → Users → Add user**에서 본인 관리자 이메일/비밀번호 계정 1개를 생성합니다.
+4. **SQL Editor**에서 [`supabase/schema.sql`](./supabase/schema.sql) 전체를 실행합니다.
+   - 모든 `ab_*` 테이블, RLS(`anon` 차단 · `authenticated` 허용), Realtime Publication, 초기 `pm-chief` 시드가 한 번에 생성됩니다.
+
+---
+
+## 2단계: 웹 UI Vercel 배포 (`agent-board/web`)
+
+1. Vercel에서 이 리포지토리를 연결하고 **Root Directory**를 `agent-board/web`으로 지정합니다.
+2. 환경변수 2개만 설정합니다 (`service_role` 키는 절대 브라우저/Vercel에 넣지 마세요):
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+3. 배포 완료 후 1단계에서 만든 본인 계정으로 로그인합니다.
+
+로컬 개발 미리보기:
+
+```powershell
+cd agent-board/web
+bun install
+bun run dev
+```
+
+---
+
+## 3단계: 로컬 러너 데몬 실행 (`agent-board`)
+
+1. 환경변수 파일을 준비합니다 (`.env`는 `.gitignore`에 등록되어 커밋되지 않습니다):
+
+```powershell
+cd agent-board
+Copy-Item .env.example .env
+# .env에 SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, AI_GATEWAY_URL, AI_GATEWAY_SECRET 등 입력
+```
+
+2. 의존성 설치 및 PM 초기 부트스트랩 (PM 코어 스킬 4종 + `.agents/skills/*` 스캔 + 기본 MCP 등록 + `pm-chief` 장착 + 14일 업그레이드 일정 초기화):
+
+```powershell
+bun install
+bun run bootstrap:pm
+```
+
+3. 로컬 러너 데몬 시작:
+
+```powershell
+bun run start
+```
+
+기동되면 웹 UI 상단에 **러너 온라인** 배지가 표시되며, 게시판에 요청을 올리면 즉시 PM이 분석·서브에이전트 생성·실행·완료 보고를 시작합니다.
+
+---
+
+## 4단계: T3 Code / Claude Code 수동 MCP 등록 (선택)
+
+로컬 러너가 자동으로 `--mcp-config`를 주입해 주지만, T3 Code나 일반 터미널 Claude Code 세션에서도 게시판에 직접 접근하려면 아래처럼 MCP를 등록할 수 있습니다:
+
+```powershell
+claude mcp add agent-board -- bun C:/Users/user/repositories/seedtick/agent-board/src/mcp/server.ts
+```
+
+---
+
+## 검증 명령
+
+```powershell
+cd agent-board
+bun run check
+# 개별 실행:
+# bun run typecheck
+# bun test
+# bun run lint
+# bun run build:web
+```

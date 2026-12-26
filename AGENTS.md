@@ -23,6 +23,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `hype-archive/` | Vite, React 19, TS (유튜브 하이프 일별 스냅샷, 수집은 api-gateway 잡) | `npm run typecheck && npm run build` |
 | `toss-broker/` | Bun, Elysia, TS, Biome (로컬 PC 전용·비배포) | `bun run typecheck && bun test` (+ `bun run lint`) |
 | `partners/` | Vite, React 19, TS, Bun API (네이버 쇼핑인사이트 키워드 폴더 트리 × 쿠팡 파트너스 상품, 로컬 전용) | `bun run check` |
+| `agent-board/` | Bun, Elysia, TS, Biome + Vite/React 19 웹 (PM·동적 서브에이전트 협업 게시판, Board MCP, 로컬 러너 데몬) | `bun run typecheck && bun test && bun run lint && bun run build:web` |
 | `promo-penguincut/` | HyperFrames | Read `promo-penguincut/AGENTS.md`; run `npm run check` |
 
 ## Self-Verification Loop

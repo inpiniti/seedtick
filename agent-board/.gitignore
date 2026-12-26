@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.agent-board/
+web/node_modules/
+web/dist/
+web/.env
+web/.env.*
+!web/.env.example
+*.log

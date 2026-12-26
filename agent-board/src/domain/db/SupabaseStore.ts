@@ -1,0 +1,766 @@
+// SupabaseStore.ts - Supabase PostgREST + Realtime 기반 IBoardStore 구현
+
+import { type RealtimeChannel, type SupabaseClient, createClient } from '@supabase/supabase-js';
+import type {
+  AgentProfile,
+  AgentRoleType,
+  AgentRun,
+  AgentWithCapabilities,
+  BoardCommand,
+  BoardComment,
+  BoardPost,
+  BoardTask,
+  ConcreteExecutionMode,
+  ConfigSnapshot,
+  ConfigSnapshotPayload,
+  CreateCommentInput,
+  CreatePostInput,
+  CreateTaskInput,
+  GatewayModel,
+  IBoardStore,
+  McpServerRecord,
+  PostDetailBundle,
+  PostStatus,
+  PostType,
+  RunEventType,
+  RunStatus,
+  RunTriggerSource,
+  RunnerRecord,
+  SkillRecord,
+  SystemSettings,
+  UpgradeCheckRecord,
+  UpsertAgentInput,
+  UpsertMcpServerInput,
+  UpsertSkillInput,
+  Workspace,
+} from '../types.ts';
+
+export interface RealtimeBoardEvent {
+  table: 'ab_posts' | 'ab_comments' | 'ab_commands' | 'ab_system_settings';
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  record: Record<string, unknown>;
+}
+
+function throwIfError(error: { message: string } | null, context: string): void {
+  if (error) {
+    throw new Error(`[SupabaseStore:${context}] ${error.message}`);
+  }
+}
+
+export class SupabaseStore implements IBoardStore {
+  private readonly client: SupabaseClient;
+
+  constructor(supabaseUrl: string, serviceRoleKey: string) {
+    this.client = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+      realtime: {
+        params: {
+          eventsPerSecond: 10,
+        },
+      },
+    });
+  }
+
+  /** Supabase Realtime 구독을 연결해 새 글·댓글·명령·Kill Switch 변경을 즉시 수신한다. */
+  subscribeToBoardEvents(
+    onEvent: (event: RealtimeBoardEvent) => void,
+    onStatus?: (status: string) => void
+  ): () => Promise<void> {
+    const tables: RealtimeBoardEvent['table'][] = [
+      'ab_posts',
+      'ab_comments',
+      'ab_commands',
+      'ab_system_settings',
+    ];
+    let channel: RealtimeChannel = this.client.channel('agent-board-daemon-watch');
+    for (const table of tables) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload) => {
+          const eventType = payload.eventType as RealtimeBoardEvent['eventType'];
+          const record =
+            (payload.new && Object.keys(payload.new).length > 0
+              ? (payload.new as Record<string, unknown>)
+              : (payload.old as Record<string, unknown>)) ?? {};
+          onEvent({ table, eventType, record });
+        }
+      );
+    }
+
+    channel.subscribe((status) => {
+      onStatus?.(status);
+    });
+
+    return async () => {
+      await this.client.removeChannel(channel);
+    };
+  }
+
+  async getSystemSettings(): Promise<SystemSettings> {
+    const { data, error } = await this.client
+      .from('ab_system_settings')
+      .select('*')
+      .eq('id', 'default')
+      .maybeSingle();
+    throwIfError(error, 'getSystemSettings');
+    if (data) return data as SystemSettings;
+
+    const inserted = await this.client
+      .from('ab_system_settings')
+      .insert({ id: 'default' })
+      .select('*')
+      .single();
+    throwIfError(inserted.error, 'getSystemSettings.insert');
+    return inserted.data as SystemSettings;
+  }
+
+  async updateSystemSettings(
+    patch: Partial<Omit<SystemSettings, 'id' | 'updated_at'>>
+  ): Promise<SystemSettings> {
+    const { data, error } = await this.client
+      .from('ab_system_settings')
+      .update(patch)
+      .eq('id', 'default')
+      .select('*')
+      .single();
+    throwIfError(error, 'updateSystemSettings');
+    return data as SystemSettings;
+  }
+
+  async getDefaultWorkspace(): Promise<Workspace | null> {
+    const { data, error } = await this.client
+      .from('ab_workspaces')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    throwIfError(error, 'getDefaultWorkspace');
+    return (data as Workspace | null) ?? null;
+  }
+
+  async upsertWorkspace(input: {
+    slug: string;
+    name: string;
+    root_path: string;
+    default_branch?: string;
+    t3_project_id?: string | null;
+    worktree_enabled?: boolean;
+  }): Promise<Workspace> {
+    const { data, error } = await this.client
+      .from('ab_workspaces')
+      .upsert(input, { onConflict: 'slug' })
+      .select('*')
+      .single();
+    throwIfError(error, 'upsertWorkspace');
+    return data as Workspace;
+  }
+
+  async upsertRunnerHeartbeat(input: Omit<RunnerRecord, 'id'>): Promise<RunnerRecord> {
+    const { data, error } = await this.client
+      .from('ab_runners')
+      .upsert(input, { onConflict: 'runner_key' })
+      .select('*')
+      .single();
+    throwIfError(error, 'upsertRunnerHeartbeat');
+    return data as RunnerRecord;
+  }
+
+  async replaceGatewayModels(models: Omit<GatewayModel, 'synced_at'>[]): Promise<void> {
+    if (models.length === 0) return;
+    const now = new Date().toISOString();
+    const rows = models.map((m) => ({ ...m, synced_at: now }));
+    const { error } = await this.client
+      .from('ab_gateway_models')
+      .upsert(rows, { onConflict: 'model_id' });
+    throwIfError(error, 'replaceGatewayModels');
+  }
+
+  async listGatewayModels(): Promise<GatewayModel[]> {
+    const { data, error } = await this.client
+      .from('ab_gateway_models')
+      .select('*')
+      .order('available', { ascending: false })
+      .order('provider', { ascending: true })
+      .order('model_id', { ascending: true });
+    throwIfError(error, 'listGatewayModels');
+    return (data as GatewayModel[]) ?? [];
+  }
+
+  async listPosts(filter?: {
+    status?: PostStatus;
+    postType?: PostType;
+    limit?: number;
+  }): Promise<BoardPost[]> {
+    let query = this.client
+      .from('ab_posts')
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .limit(filter?.limit ?? 50);
+    if (filter?.status) query = query.eq('status', filter.status);
+    if (filter?.postType) query = query.eq('post_type', filter.postType);
+    const { data, error } = await query;
+    throwIfError(error, 'listPosts');
+    return (data as BoardPost[]) ?? [];
+  }
+
+  async listPendingDispatchPosts(): Promise<BoardPost[]> {
+    const { data, error } = await this.client
+      .from('ab_posts')
+      .select('*')
+      .eq('auto_dispatch_pm', true)
+      .not('status', 'in', '(cancelled)')
+      .order('last_human_activity_at', { ascending: true })
+      .limit(30);
+    throwIfError(error, 'listPendingDispatchPosts');
+    const posts = (data as BoardPost[]) ?? [];
+    // 마지막 인간 활동 시각이 마지막 디스패치 시각보다 최신인 글만 추린다.
+    return posts.filter((post) => {
+      if (post.author_type !== 'human' && !post.last_dispatched_at) {
+        // 에이전트가 작성한 upgrade_report/report는 자동 디스패치하지 않는다.
+        return false;
+      }
+      if (!post.last_dispatched_at) return true;
+      return (
+        new Date(post.last_human_activity_at).getTime() >
+        new Date(post.last_dispatched_at).getTime()
+      );
+    });
+  }
+
+  async getPostDetail(postId: string): Promise<PostDetailBundle | null> {
+    const postRes = await this.client.from('ab_posts').select('*').eq('id', postId).maybeSingle();
+    throwIfError(postRes.error, 'getPostDetail.post');
+    if (!postRes.data) return null;
+
+    const [commentsRes, tasksRes, runsRes] = await Promise.all([
+      this.client
+        .from('ab_comments')
+        .select('*')
+        .eq('post_id', postId)
+        .order('created_at', { ascending: true }),
+      this.client
+        .from('ab_tasks')
+        .select('*')
+        .eq('post_id', postId)
+        .order('order_index', { ascending: true })
+        .order('created_at', { ascending: true }),
+      this.client
+        .from('ab_runs')
+        .select('*')
+        .eq('post_id', postId)
+        .order('created_at', { ascending: false })
+        .limit(30),
+    ]);
+    throwIfError(commentsRes.error, 'getPostDetail.comments');
+    throwIfError(tasksRes.error, 'getPostDetail.tasks');
+    throwIfError(runsRes.error, 'getPostDetail.runs');
+
+    return {
+      post: postRes.data as BoardPost,
+      comments: (commentsRes.data as BoardComment[]) ?? [],
+      tasks: (tasksRes.data as BoardTask[]) ?? [],
+      runs: (runsRes.data as AgentRun[]) ?? [],
+    };
+  }
+
+  async createPost(input: CreatePostInput): Promise<BoardPost> {
+    const now = new Date().toISOString();
+    const row = {
+      workspace_id: input.workspace_id ?? null,
+      title: input.title,
+      body_md: input.body_md,
+      post_type: input.post_type ?? 'request',
+      status: input.status ?? 'inbox',
+      priority: input.priority ?? 'normal',
+      author_type: input.author_type ?? 'human',
+      author_name: input.author_name ?? 'owner',
+      author_agent_id: input.author_agent_id ?? null,
+      assigned_agent_id: input.assigned_agent_id ?? null,
+      tags: input.tags ?? [],
+      auto_dispatch_pm: input.auto_dispatch_pm ?? (input.author_type ?? 'human') === 'human',
+      last_human_activity_at: now,
+      last_dispatched_at: (input.author_type ?? 'human') === 'human' ? null : now,
+    };
+    const { data, error } = await this.client.from('ab_posts').insert(row).select('*').single();
+    throwIfError(error, 'createPost');
+    return data as BoardPost;
+  }
+
+  async updatePost(
+    postId: string,
+    patch: Partial<
+      Pick<
+        BoardPost,
+        | 'status'
+        | 'priority'
+        | 'assigned_agent_id'
+        | 'pm_session_id'
+        | 't3_thread_id'
+        | 'pr_url'
+        | 'auto_turn_count'
+        | 'last_dispatched_at'
+        | 'last_human_activity_at'
+        | 'auto_dispatch_pm'
+        | 'tags'
+      >
+    >
+  ): Promise<BoardPost> {
+    const { data, error } = await this.client
+      .from('ab_posts')
+      .update(patch)
+      .eq('id', postId)
+      .select('*')
+      .single();
+    throwIfError(error, 'updatePost');
+    return data as BoardPost;
+  }
+
+  async addComment(input: CreateCommentInput): Promise<BoardComment> {
+    const { data, error } = await this.client
+      .from('ab_comments')
+      .insert({
+        post_id: input.post_id,
+        parent_comment_id: input.parent_comment_id ?? null,
+        author_type: input.author_type,
+        author_name: input.author_name,
+        author_agent_id: input.author_agent_id ?? null,
+        comment_kind: input.comment_kind ?? 'normal',
+        body_md: input.body_md,
+        mentions: input.mentions ?? [],
+        run_id: input.run_id ?? null,
+      })
+      .select('*')
+      .single();
+    throwIfError(error, 'addComment');
+
+    // 인간 댓글일 때만 last_human_activity_at을 갱신해 PM이 후속 지시를 자동 처리하도록 한다.
+    // 에이전트 댓글은 갱신하지 않아 에이전트 간 무한 루프를 원천 차단한다.
+    if (input.author_type === 'human') {
+      await this.updatePost(input.post_id, {
+        last_human_activity_at: new Date().toISOString(),
+      });
+    }
+    return data as BoardComment;
+  }
+
+  async createTasks(inputs: CreateTaskInput[]): Promise<BoardTask[]> {
+    if (inputs.length === 0) return [];
+    const rows = inputs.map((item, idx) => ({
+      post_id: item.post_id,
+      parent_task_id: item.parent_task_id ?? null,
+      title: item.title,
+      description_md: item.description_md ?? '',
+      assigned_agent_id: item.assigned_agent_id ?? null,
+      depends_on: item.depends_on ?? [],
+      execution_mode: item.execution_mode ?? 'claude_direct',
+      order_index: item.order_index ?? idx,
+    }));
+    const { data, error } = await this.client.from('ab_tasks').insert(rows).select('*');
+    throwIfError(error, 'createTasks');
+    return (data as BoardTask[]) ?? [];
+  }
+
+  async updateTask(
+    taskId: string,
+    patch: Partial<
+      Pick<
+        BoardTask,
+        | 'status'
+        | 'assigned_agent_id'
+        | 'execution_mode'
+        | 'worktree_branch'
+        | 't3_thread_id'
+        | 'result_summary'
+      >
+    >
+  ): Promise<BoardTask> {
+    const { data, error } = await this.client
+      .from('ab_tasks')
+      .update(patch)
+      .eq('id', taskId)
+      .select('*')
+      .single();
+    throwIfError(error, 'updateTask');
+    return data as BoardTask;
+  }
+
+  async getTask(taskId: string): Promise<BoardTask | null> {
+    const { data, error } = await this.client
+      .from('ab_tasks')
+      .select('*')
+      .eq('id', taskId)
+      .maybeSingle();
+    throwIfError(error, 'getTask');
+    return (data as BoardTask | null) ?? null;
+  }
+
+  async listAgents(filter?: {
+    roleType?: AgentRoleType;
+    includeArchived?: boolean;
+  }): Promise<AgentProfile[]> {
+    let query = this.client
+      .from('ab_agents')
+      .select('*')
+      .order('role_type', { ascending: true })
+      .order('usage_count', { ascending: false })
+      .order('created_at', { ascending: true });
+    if (filter?.roleType) query = query.eq('role_type', filter.roleType);
+    if (!filter?.includeArchived) query = query.neq('status', 'archived');
+    const { data, error } = await query;
+    throwIfError(error, 'listAgents');
+    return (data as AgentProfile[]) ?? [];
+  }
+
+  async getAgentById(agentId: string): Promise<AgentProfile | null> {
+    const { data, error } = await this.client
+      .from('ab_agents')
+      .select('*')
+      .eq('id', agentId)
+      .maybeSingle();
+    throwIfError(error, 'getAgentById');
+    return (data as AgentProfile | null) ?? null;
+  }
+
+  async getAgentBySlug(slug: string): Promise<AgentProfile | null> {
+    const { data, error } = await this.client
+      .from('ab_agents')
+      .select('*')
+      .eq('slug', slug)
+      .maybeSingle();
+    throwIfError(error, 'getAgentBySlug');
+    return (data as AgentProfile | null) ?? null;
+  }
+
+  async getAgentWithCapabilities(agentId: string): Promise<AgentWithCapabilities | null> {
+    const agent = await this.getAgentById(agentId);
+    if (!agent) return null;
+
+    const [skillLinksRes, mcpLinksRes] = await Promise.all([
+      this.client.from('ab_agent_skills').select('skill_id').eq('agent_id', agentId),
+      this.client.from('ab_agent_mcps').select('mcp_server_id').eq('agent_id', agentId),
+    ]);
+    throwIfError(skillLinksRes.error, 'getAgentWithCapabilities.skillLinks');
+    throwIfError(mcpLinksRes.error, 'getAgentWithCapabilities.mcpLinks');
+
+    const skillIds = ((skillLinksRes.data as Array<{ skill_id: string }>) ?? []).map(
+      (row) => row.skill_id
+    );
+    const mcpIds = ((mcpLinksRes.data as Array<{ mcp_server_id: string }>) ?? []).map(
+      (row) => row.mcp_server_id
+    );
+
+    const [skills, mcps] = await Promise.all([
+      skillIds.length > 0
+        ? this.client
+            .from('ab_skills')
+            .select('*')
+            .in('id', skillIds)
+            .eq('enabled', true)
+            .then((r) => {
+              throwIfError(r.error, 'getAgentWithCapabilities.skills');
+              return (r.data as SkillRecord[]) ?? [];
+            })
+        : Promise.resolve<SkillRecord[]>([]),
+      mcpIds.length > 0
+        ? this.client
+            .from('ab_mcp_servers')
+            .select('*')
+            .in('id', mcpIds)
+            .eq('enabled', true)
+            .then((r) => {
+              throwIfError(r.error, 'getAgentWithCapabilities.mcps');
+              return (r.data as McpServerRecord[]) ?? [];
+            })
+        : Promise.resolve<McpServerRecord[]>([]),
+    ]);
+
+    return { agent, skills, mcps };
+  }
+
+  async upsertAgent(input: UpsertAgentInput): Promise<AgentProfile> {
+    const { data, error } = await this.client
+      .from('ab_agents')
+      .upsert(input, { onConflict: 'slug' })
+      .select('*')
+      .single();
+    throwIfError(error, 'upsertAgent');
+    return data as AgentProfile;
+  }
+
+  async updateAgent(
+    agentId: string,
+    patch: Partial<UpsertAgentInput> & {
+      usage_count?: number;
+      last_used_at?: string | null;
+      version?: number;
+    }
+  ): Promise<AgentProfile> {
+    const { data, error } = await this.client
+      .from('ab_agents')
+      .update(patch)
+      .eq('id', agentId)
+      .select('*')
+      .single();
+    throwIfError(error, 'updateAgent');
+    return data as AgentProfile;
+  }
+
+  async setAgentSkills(agentId: string, skillIds: string[], autoAttached = true): Promise<void> {
+    const delRes = await this.client.from('ab_agent_skills').delete().eq('agent_id', agentId);
+    throwIfError(delRes.error, 'setAgentSkills.delete');
+    const unique = [...new Set(skillIds)];
+    if (unique.length === 0) return;
+    const rows = unique.map((skillId) => ({
+      agent_id: agentId,
+      skill_id: skillId,
+      auto_attached: autoAttached,
+    }));
+    const insRes = await this.client.from('ab_agent_skills').insert(rows);
+    throwIfError(insRes.error, 'setAgentSkills.insert');
+  }
+
+  async setAgentMcps(agentId: string, mcpIds: string[]): Promise<void> {
+    const delRes = await this.client.from('ab_agent_mcps').delete().eq('agent_id', agentId);
+    throwIfError(delRes.error, 'setAgentMcps.delete');
+    const unique = [...new Set(mcpIds)];
+    if (unique.length === 0) return;
+    const rows = unique.map((mcpId) => ({
+      agent_id: agentId,
+      mcp_server_id: mcpId,
+    }));
+    const insRes = await this.client.from('ab_agent_mcps').insert(rows);
+    throwIfError(insRes.error, 'setAgentMcps.insert');
+  }
+
+  async listSkills(filter?: { enabledOnly?: boolean }): Promise<SkillRecord[]> {
+    let query = this.client.from('ab_skills').select('*').order('slug', { ascending: true });
+    if (filter?.enabledOnly) query = query.eq('enabled', true);
+    const { data, error } = await query;
+    throwIfError(error, 'listSkills');
+    return (data as SkillRecord[]) ?? [];
+  }
+
+  async upsertSkill(input: UpsertSkillInput): Promise<SkillRecord> {
+    const { data, error } = await this.client
+      .from('ab_skills')
+      .upsert(input, { onConflict: 'slug' })
+      .select('*')
+      .single();
+    throwIfError(error, 'upsertSkill');
+    return data as SkillRecord;
+  }
+
+  async listMcpServers(filter?: { enabledOnly?: boolean }): Promise<McpServerRecord[]> {
+    let query = this.client.from('ab_mcp_servers').select('*').order('slug', { ascending: true });
+    if (filter?.enabledOnly) query = query.eq('enabled', true);
+    const { data, error } = await query;
+    throwIfError(error, 'listMcpServers');
+    return (data as McpServerRecord[]) ?? [];
+  }
+
+  async upsertMcpServer(input: UpsertMcpServerInput): Promise<McpServerRecord> {
+    const { data, error } = await this.client
+      .from('ab_mcp_servers')
+      .upsert(input, { onConflict: 'slug' })
+      .select('*')
+      .single();
+    throwIfError(error, 'upsertMcpServer');
+    return data as McpServerRecord;
+  }
+
+  async createRun(input: {
+    post_id?: string | null;
+    task_id?: string | null;
+    agent_id: string;
+    runner_key?: string | null;
+    trigger_source: RunTriggerSource;
+    execution_mode: ConcreteExecutionMode;
+    model_used?: string | null;
+    status?: RunStatus;
+  }): Promise<AgentRun> {
+    const { data, error } = await this.client
+      .from('ab_runs')
+      .insert({
+        post_id: input.post_id ?? null,
+        task_id: input.task_id ?? null,
+        agent_id: input.agent_id,
+        runner_key: input.runner_key ?? null,
+        trigger_source: input.trigger_source,
+        execution_mode: input.execution_mode,
+        model_used: input.model_used ?? null,
+        status: input.status ?? 'queued',
+        started_at: input.status === 'running' ? new Date().toISOString() : null,
+      })
+      .select('*')
+      .single();
+    throwIfError(error, 'createRun');
+    return data as AgentRun;
+  }
+
+  async updateRun(
+    runId: string,
+    patch: Partial<
+      Pick<
+        AgentRun,
+        | 'runner_key'
+        | 'status'
+        | 'claude_session_id'
+        | 't3_thread_id'
+        | 'model_used'
+        | 'input_tokens'
+        | 'output_tokens'
+        | 'cost_usd'
+        | 'summary'
+        | 'error_message'
+        | 'started_at'
+        | 'finished_at'
+      >
+    >
+  ): Promise<AgentRun> {
+    const { data, error } = await this.client
+      .from('ab_runs')
+      .update(patch)
+      .eq('id', runId)
+      .select('*')
+      .single();
+    throwIfError(error, 'updateRun');
+    return data as AgentRun;
+  }
+
+  async listRecentRuns(sinceIso: string, limit = 200): Promise<AgentRun[]> {
+    const { data, error } = await this.client
+      .from('ab_runs')
+      .select('*')
+      .gte('created_at', sinceIso)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    throwIfError(error, 'listRecentRuns');
+    return (data as AgentRun[]) ?? [];
+  }
+
+  async listQueuedRuns(limit = 10): Promise<AgentRun[]> {
+    const { data, error } = await this.client
+      .from('ab_runs')
+      .select('*')
+      .eq('status', 'queued')
+      .order('created_at', { ascending: true })
+      .limit(limit);
+    throwIfError(error, 'listQueuedRuns');
+    return (data as AgentRun[]) ?? [];
+  }
+
+  async appendRunEvent(input: {
+    run_id: string;
+    seq: number;
+    event_type: RunEventType;
+    message: string;
+    payload_json?: Record<string, unknown>;
+  }): Promise<void> {
+    const { error } = await this.client.from('ab_run_events').insert({
+      run_id: input.run_id,
+      seq: input.seq,
+      event_type: input.event_type,
+      message: input.message,
+      payload_json: input.payload_json ?? {},
+    });
+    throwIfError(error, 'appendRunEvent');
+  }
+
+  async listPendingCommands(limit = 20): Promise<BoardCommand[]> {
+    const { data, error } = await this.client
+      .from('ab_commands')
+      .select('*')
+      .eq('status', 'pending')
+      .order('created_at', { ascending: true })
+      .limit(limit);
+    throwIfError(error, 'listPendingCommands');
+    return (data as BoardCommand[]) ?? [];
+  }
+
+  async updateCommand(
+    commandId: string,
+    patch: Partial<
+      Pick<BoardCommand, 'status' | 'result_json' | 'error_message' | 'started_at' | 'finished_at'>
+    >
+  ): Promise<BoardCommand> {
+    const { data, error } = await this.client
+      .from('ab_commands')
+      .update(patch)
+      .eq('id', commandId)
+      .select('*')
+      .single();
+    throwIfError(error, 'updateCommand');
+    return data as BoardCommand;
+  }
+
+  async createConfigSnapshot(
+    reason: string,
+    createdBy: string,
+    payload: ConfigSnapshotPayload
+  ): Promise<ConfigSnapshot> {
+    const { data, error } = await this.client
+      .from('ab_config_snapshots')
+      .insert({
+        reason,
+        created_by: createdBy,
+        snapshot_json: payload,
+      })
+      .select('*')
+      .single();
+    throwIfError(error, 'createConfigSnapshot');
+    return data as ConfigSnapshot;
+  }
+
+  async getConfigSnapshot(snapshotId: string): Promise<ConfigSnapshot | null> {
+    const { data, error } = await this.client
+      .from('ab_config_snapshots')
+      .select('*')
+      .eq('id', snapshotId)
+      .maybeSingle();
+    throwIfError(error, 'getConfigSnapshot');
+    return (data as ConfigSnapshot | null) ?? null;
+  }
+
+  async getLatestUpgradeCheck(): Promise<UpgradeCheckRecord | null> {
+    const { data, error } = await this.client
+      .from('ab_upgrade_checks')
+      .select('*')
+      .order('checked_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    throwIfError(error, 'getLatestUpgradeCheck');
+    return (data as UpgradeCheckRecord | null) ?? null;
+  }
+
+  async createUpgradeCheck(
+    input: Omit<UpgradeCheckRecord, 'id' | 'created_at'>
+  ): Promise<UpgradeCheckRecord> {
+    const { data, error } = await this.client
+      .from('ab_upgrade_checks')
+      .insert(input)
+      .select('*')
+      .single();
+    throwIfError(error, 'createUpgradeCheck');
+    return data as UpgradeCheckRecord;
+  }
+
+  async updateUpgradeCheck(
+    checkId: string,
+    patch: Partial<
+      Pick<UpgradeCheckRecord, 'status' | 'summary' | 'report_post_id' | 'error_message'>
+    >
+  ): Promise<UpgradeCheckRecord> {
+    const { data, error } = await this.client
+      .from('ab_upgrade_checks')
+      .update(patch)
+      .eq('id', checkId)
+      .select('*')
+      .single();
+    throwIfError(error, 'updateUpgradeCheck');
+    return data as UpgradeCheckRecord;
+  }
+}

@@ -1,0 +1,852 @@
+// BoardView.tsx - 협업 게시판 (리스트/칸반 전환, 새 요청 작성, 상세 스레드·서브태스크·실시간 로그)
+
+import {
+  ArrowLeft,
+  Bot,
+  CheckCircle2,
+  Circle,
+  Columns3,
+  GitBranch,
+  List,
+  Loader2,
+  MessageSquare,
+  Play,
+  Plus,
+  Send,
+  Square,
+  Terminal,
+  User,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import type {
+  AgentProfile,
+  AgentRun,
+  BoardComment,
+  BoardPost,
+  BoardTask,
+  PostStatus,
+  PostType,
+  Priority,
+  RunEvent,
+} from '../types';
+import {
+  EmptyState,
+  POST_STATUS_META,
+  POST_TYPE_LABEL,
+  PRIORITY_LABEL,
+  PostStatusBadge,
+  TASK_STATUS_META,
+  formatRelativeTime,
+} from './StatusBadges';
+
+interface BoardViewProps {
+  posts: BoardPost[];
+  agents: AgentProfile[];
+  selectedPostId: string | null;
+  onSelectPost: (postId: string | null) => void;
+  postDetail: {
+    comments: BoardComment[];
+    tasks: BoardTask[];
+    runs: AgentRun[];
+    events: RunEvent[];
+  } | null;
+  detailLoading: boolean;
+  onCreatePost: (input: {
+    title: string;
+    body_md: string;
+    post_type: PostType;
+    priority: Priority;
+    tags: string[];
+    auto_dispatch_pm: boolean;
+  }) => Promise<void>;
+  onAddComment: (postId: string, bodyMd: string, mentions: string[]) => Promise<void>;
+  onUpdateStatus: (postId: string, status: PostStatus) => Promise<void>;
+  onDispatchPm: (postId: string) => Promise<void>;
+  onCancelRun: (runId: string) => Promise<void>;
+}
+
+const KANBAN_COLUMNS: Array<{ status: PostStatus; label: string }> = [
+  { status: 'inbox', label: '접수됨' },
+  { status: 'triaging', label: 'PM 분석 중' },
+  { status: 'in_progress', label: '작업 중' },
+  { status: 'blocked', label: '답변 필요' },
+  { status: 'done', label: '완료됨' },
+];
+
+export function BoardView({
+  posts,
+  agents,
+  selectedPostId,
+  onSelectPost,
+  postDetail,
+  detailLoading,
+  onCreatePost,
+  onAddComment,
+  onUpdateStatus,
+  onDispatchPm,
+  onCancelRun,
+}: BoardViewProps) {
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [statusFilter, setStatusFilter] = useState<'all' | PostStatus>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | PostType>('all');
+  const [composerOpen, setComposerOpen] = useState(false);
+
+  const [newTitle, setNewTitle] = useState('');
+  const [newBody, setNewBody] = useState('');
+  const [newType, setNewType] = useState<PostType>('request');
+  const [newPriority, setNewPriority] = useState<Priority>('normal');
+  const [newTags, setNewTags] = useState('');
+  const [autoDispatch, setAutoDispatch] = useState(true);
+  const [submittingPost, setSubmittingPost] = useState(false);
+
+  const [commentText, setCommentText] = useState('');
+  const [submittingComment, setSubmittingComment] = useState(false);
+  const [showLiveLogs, setShowLiveLogs] = useState(true);
+
+  const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+
+  const selectedPost = useMemo(
+    () => posts.find((p) => p.id === selectedPostId) ?? null,
+    [posts, selectedPostId]
+  );
+
+  const filteredPosts = useMemo(() => {
+    return posts.filter((post) => {
+      if (statusFilter !== 'all' && post.status !== statusFilter) return false;
+      if (typeFilter !== 'all' && post.post_type !== typeFilter) return false;
+      return true;
+    });
+  }, [posts, statusFilter, typeFilter]);
+
+  useEffect(() => {
+    setCommentText('');
+  }, [selectedPostId]);
+
+  const handleSubmitPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    setSubmittingPost(true);
+    try {
+      const tags = newTags
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      await onCreatePost({
+        title: newTitle.trim(),
+        body_md: newBody.trim(),
+        post_type: newType,
+        priority: newPriority,
+        tags,
+        auto_dispatch_pm: autoDispatch,
+      });
+      setNewTitle('');
+      setNewBody('');
+      setNewTags('');
+      setNewType('request');
+      setNewPriority('normal');
+      setAutoDispatch(true);
+      setComposerOpen(false);
+    } finally {
+      setSubmittingPost(false);
+    }
+  };
+
+  const handleSubmitComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPost || !commentText.trim()) return;
+    setSubmittingComment(true);
+    try {
+      const mentions = [...commentText.matchAll(/@([a-zA-Z0-9_-]+)/g)]
+        .map((m) => m[1])
+        .filter((slug): slug is string => Boolean(slug));
+      await onAddComment(selectedPost.id, commentText.trim(), mentions);
+      setCommentText('');
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const appendMention = (slug: string) => {
+    setCommentText((prev) => `${prev ? `${prev} ` : ''}@${slug} `);
+  };
+
+  // 게시글 상세 화면
+  if (selectedPost) {
+    const runningRun = postDetail?.runs.find((r) => r.status === 'running');
+    const tasks = postDetail?.tasks ?? [];
+    const comments = postDetail?.comments ?? [];
+    const events = postDetail?.events ?? [];
+    const doneCount = tasks.filter((t) => t.status === 'done').length;
+
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => onSelectPost(null)}
+            className="ab-btn-secondary inline-flex items-center gap-2 text-sm"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            목록으로 돌아가기
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="게시글 상태 변경"
+              value={selectedPost.status}
+              onChange={(e) => void onUpdateStatus(selectedPost.id, e.target.value as PostStatus)}
+              className="ab-input !w-auto text-sm font-semibold"
+            >
+              {(Object.keys(POST_STATUS_META) as PostStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {POST_STATUS_META[st].label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => void onDispatchPm(selectedPost.id)}
+              className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+            >
+              <Play className="h-4 w-4" />
+              PM에게 실행 요청하기
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* 좌측 메인 컬럼: 본문 + 서브태스크 + 댓글 */}
+          <div className="space-y-5 lg:col-span-8">
+            <article className="ab-card p-6">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#8b95a1]">
+                <span className="font-semibold text-[#4e5968]">#{selectedPost.post_number}</span>
+                <span>·</span>
+                <span>{POST_TYPE_LABEL[selectedPost.post_type]}</span>
+                <span>·</span>
+                <span>우선순위 {PRIORITY_LABEL[selectedPost.priority]}</span>
+                <span>·</span>
+                <span>{formatRelativeTime(selectedPost.created_at)}</span>
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-start justify-between gap-3">
+                <h1 className="text-xl font-bold text-[#191f28]">{selectedPost.title}</h1>
+                <PostStatusBadge status={selectedPost.status} />
+              </div>
+
+              <div className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed text-[#333d4b]">
+                {selectedPost.body_md || '작성된 본문이 없어요.'}
+              </div>
+
+              {selectedPost.tags.length > 0 ? (
+                <div className="mt-5 flex flex-wrap gap-1.5 border-t border-[#e5e8eb] pt-4">
+                  {selectedPost.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-lg bg-[#f2f4f6] px-2.5 py-1 text-xs font-medium text-[#4e5968]"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </article>
+
+            {/* PM이 분해한 서브태스크 체크리스트 */}
+            <section className="ab-card p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-[#191f28]">PM 작업 분해 및 진행률</h2>
+                  <p className="mt-0.5 text-xs text-[#8b95a1]">
+                    PM이 필요한 전문 서브에이전트를 배정해 자율적으로 처리해요.
+                  </p>
+                </div>
+                {tasks.length > 0 ? (
+                  <span className="text-sm font-bold text-[#3182f6]">
+                    {doneCount} / {tasks.length} 완료
+                  </span>
+                ) : null}
+              </div>
+
+              {detailLoading ? (
+                <div className="mt-4 space-y-2.5">
+                  {[1, 2].map((i) => (
+                    <div key={i} className="h-12 animate-pulse rounded-xl bg-[#f2f4f6]" />
+                  ))}
+                </div>
+              ) : tasks.length === 0 ? (
+                <p className="mt-4 rounded-xl bg-[#f7f9fc] px-4 py-4 text-sm text-[#4e5968]">
+                  아직 분해된 서브태스크가 없어요. PM이 분석을 마치면 여기에 작업 목록이 나타나요.
+                </p>
+              ) : (
+                <ul className="mt-4 divide-y divide-[#e5e8eb]">
+                  {tasks.map((task) => {
+                    const assigned = task.assigned_agent_id
+                      ? agentById.get(task.assigned_agent_id)
+                      : null;
+                    const meta = TASK_STATUS_META[task.status];
+                    return (
+                      <li key={task.id} className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="flex items-start gap-2.5">
+                          {task.status === 'done' ? (
+                            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#03b26c]" />
+                          ) : task.status === 'running' ? (
+                            <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-[#3182f6]" />
+                          ) : (
+                            <Circle className="mt-0.5 h-5 w-5 shrink-0 text-[#8b95a1]" />
+                          )}
+                          <div>
+                            <p className="text-sm font-semibold text-[#191f28]">{task.title}</p>
+                            {task.result_summary ? (
+                              <p className="mt-1 text-xs text-[#4e5968]">{task.result_summary}</p>
+                            ) : task.description_md ? (
+                              <p className="mt-1 text-xs text-[#8b95a1]">{task.description_md}</p>
+                            ) : null}
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#8b95a1]">
+                              {assigned ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-[#3182f6]">
+                                  <Bot className="h-3.5 w-3.5" />
+                                  {assigned.display_name}
+                                </span>
+                              ) : null}
+                              <span>· {task.execution_mode === 't3_code' ? 'T3 Code' : 'Claude 직접'}</span>
+                              {task.worktree_branch ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <GitBranch className="h-3 w-3" />
+                                  {task.worktree_branch}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className="inline-flex shrink-0 self-start rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                          style={{ backgroundColor: meta.bg, color: meta.color }}
+                        >
+                          {meta.label}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {/* 댓글 스레드 */}
+            <section className="ab-card p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-[#191f28]">
+                  대화 스레드 ({comments.length})
+                </h2>
+                <span className="text-xs text-[#8b95a1]">댓글을 남기면 PM이 이어서 자동 처리해요</span>
+              </div>
+
+              <div className="mt-4 divide-y divide-[#e5e8eb]">
+                {comments.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-[#8b95a1]">
+                    아직 대화가 없어요. 추가 지시나 의견을 아래에 남겨 보세요.
+                  </p>
+                ) : (
+                  comments.map((comment) => {
+                    const isHuman = comment.author_type === 'human';
+                    return (
+                      <div key={comment.id} className="py-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
+                              style={{
+                                backgroundColor: isHuman ? '#191f28' : '#e8f3ff',
+                                color: isHuman ? '#ffffff' : '#3182f6',
+                              }}
+                            >
+                              {isHuman ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+                            </span>
+                            <span className="text-sm font-bold text-[#191f28]">
+                              {isHuman ? '나' : comment.author_name}
+                            </span>
+                            {comment.comment_kind !== 'normal' ? (
+                              <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-medium text-[#4e5968]">
+                                {comment.comment_kind}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="text-xs text-[#8b95a1]">
+                            {formatRelativeTime(comment.created_at)}
+                          </span>
+                        </div>
+                        <div className="mt-2.5 whitespace-pre-wrap pl-9 text-sm leading-relaxed text-[#333d4b]">
+                          {comment.body_md}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* 빠른 멘션 칩 + 댓글 입력 */}
+              <form onSubmit={handleSubmitComment} className="mt-4 border-t border-[#e5e8eb] pt-4">
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-[#8b95a1]">빠른 호출:</span>
+                  {agents
+                    .filter((a) => a.status !== 'archived')
+                    .slice(0, 6)
+                    .map((agent) => (
+                      <button
+                        key={agent.id}
+                        type="button"
+                        onClick={() => appendMention(agent.slug)}
+                        className="rounded-full bg-[#f2f4f6] px-2.5 py-1 text-xs font-medium text-[#4e5968] transition hover:bg-[#e5e8eb]"
+                      >
+                        @{agent.slug}
+                      </button>
+                    ))}
+                </div>
+                <textarea
+                  rows={3}
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder="PM에게 추가 지시나 피드백을 남겨 주세요..."
+                  className="ab-input resize-y"
+                />
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={submittingComment || !commentText.trim()}
+                    className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+                  >
+                    {submittingComment ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                    댓글 보내기
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+
+          {/* 우측 사이드 컬럼: 실행 정보 + 실시간 스트림 로그 */}
+          <aside className="space-y-5 lg:col-span-4">
+            <div className="ab-card p-5">
+              <h3 className="text-sm font-bold text-[#191f28]">실행 상태</h3>
+              <dl className="mt-3 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#8b95a1]">PM 자동 실행</dt>
+                  <dd className="font-semibold text-[#191f28]">
+                    {selectedPost.auto_dispatch_pm ? '켜짐' : '꺼짐'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#8b95a1]">자동 턴 횟수</dt>
+                  <dd className="font-semibold text-[#191f28]">{selectedPost.auto_turn_count}회</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#8b95a1]">마지막 실행</dt>
+                  <dd className="font-semibold text-[#191f28]">
+                    {formatRelativeTime(selectedPost.last_dispatched_at)}
+                  </dd>
+                </div>
+                {selectedPost.t3_thread_id ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#8b95a1]">T3 스레드</dt>
+                    <dd className="truncate font-mono text-xs text-[#3182f6]">
+                      {selectedPost.t3_thread_id}
+                    </dd>
+                  </div>
+                ) : null}
+                {selectedPost.pr_url ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#8b95a1]">PR 링크</dt>
+                    <dd>
+                      <a
+                        href={selectedPost.pr_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs font-semibold text-[#3182f6] underline"
+                      >
+                        열기
+                      </a>
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+
+              {runningRun ? (
+                <button
+                  type="button"
+                  onClick={() => void onCancelRun(runningRun.id)}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffebee] py-2.5 text-sm font-semibold text-[#f04452] transition hover:bg-[#ffdde0]"
+                >
+                  <Square className="h-4 w-4" />
+                  진행 중인 실행 중단하기
+                </button>
+              ) : null}
+            </div>
+
+            <div className="ab-card p-5">
+              <div className="flex items-center justify-between">
+                <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-[#191f28]">
+                  <Terminal className="h-4 w-4 text-[#3182f6]" />
+                  실시간 실행 로그 ({events.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowLiveLogs((prev) => !prev)}
+                  className="text-xs font-semibold text-[#4e5968] hover:text-[#191f28]"
+                >
+                  {showLiveLogs ? '접기' : '펼치기'}
+                </button>
+              </div>
+
+              {showLiveLogs ? (
+                events.length === 0 ? (
+                  <p className="mt-3 text-xs text-[#8b95a1]">
+                    아직 수집된 실행 로그가 없어요. 로컬 러너가 작업을 시작하면 여기에 실시간으로 표시돼요.
+                  </p>
+                ) : (
+                  <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1 font-mono text-xs">
+                    {events.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-lg bg-[#f7f9fc] px-3 py-2 text-[#333d4b]"
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-[#8b95a1]">
+                          <span
+                            className="font-bold uppercase"
+                            style={{
+                              color:
+                                ev.event_type === 'error'
+                                  ? '#f04452'
+                                  : ev.event_type === 'tool_use'
+                                    ? '#3182f6'
+                                    : '#4e5968',
+                            }}
+                          >
+                            {ev.event_type}
+                          </span>
+                          <span>{formatRelativeTime(ev.created_at)}</span>
+                        </div>
+                        <p className="mt-1 break-words whitespace-pre-wrap">{ev.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
+  }
+
+  // 게시글 목록 / 칸반 화면
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#191f28]">협업 게시판</h1>
+          <p className="mt-1 text-sm text-[#4e5968]">
+            요청을 올리면 PM이 분석부터 전문 서브에이전트 생성·실행·완료 보고까지 알아서 처리해요.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setComposerOpen(true)}
+          className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+        >
+          <Plus className="h-4 w-4" />
+          새 요청 올리기
+        </button>
+      </div>
+
+      {/* 필터 바 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['all', 'inbox', 'triaging', 'in_progress', 'blocked', 'done'] as const).map((st) => {
+            const active = statusFilter === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className="rounded-full px-3.5 py-2 text-xs font-semibold transition"
+                style={{
+                  backgroundColor: active ? '#191f28' : '#ffffff',
+                  color: active ? '#ffffff' : '#4e5968',
+                  border: '1px solid #e5e8eb',
+                }}
+              >
+                {st === 'all' ? `전체 (${posts.length})` : POST_STATUS_META[st].label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            aria-label="유형 필터"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as 'all' | PostType)}
+            className="ab-input !w-auto !py-2 text-xs font-medium"
+          >
+            <option value="all">모든 유형</option>
+            {(Object.keys(POST_TYPE_LABEL) as PostType[]).map((pt) => (
+              <option key={pt} value={pt}>
+                {POST_TYPE_LABEL[pt]}
+              </option>
+            ))}
+          </select>
+
+          <div className="inline-flex rounded-xl border border-[#e5e8eb] bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              aria-label="리스트 보기"
+              className={`rounded-lg p-2 ${viewMode === 'list' ? 'bg-[#e8f3ff] text-[#3182f6]' : 'text-[#8b95a1]'}`}
+            >
+              <List className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              aria-label="칸반 보기"
+              className={`rounded-lg p-2 ${viewMode === 'kanban' ? 'bg-[#e8f3ff] text-[#3182f6]' : 'text-[#8b95a1]'}`}
+            >
+              <Columns3 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 게시글 목록 */}
+      {filteredPosts.length === 0 ? (
+        <EmptyState
+          icon="💬"
+          title="아직 등록된 요청이 없어요"
+          description="새 요청을 올리면 PM이 바로 분석하고 필요한 전문 에이전트를 만들어 작업을 시작해요."
+          action={
+            <button
+              type="button"
+              onClick={() => setComposerOpen(true)}
+              className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+            >
+              <Plus className="h-4 w-4" />
+              첫 요청 올리기
+            </button>
+          }
+        />
+      ) : viewMode === 'list' ? (
+        <div className="ab-card divide-y divide-[#e5e8eb] overflow-hidden">
+          {filteredPosts.map((post) => {
+            const assigned = post.assigned_agent_id ? agentById.get(post.assigned_agent_id) : null;
+            return (
+              <button
+                key={post.id}
+                type="button"
+                onClick={() => onSelectPost(post.id)}
+                className="flex w-full flex-col gap-2 px-6 py-4 text-left transition hover:bg-[#f7f9fc] focus-visible:outline-2 focus-visible:outline-[#3182f6]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-[#8b95a1]">#{post.post_number}</span>
+                    <span className="rounded-md bg-[#f2f4f6] px-2 py-0.5 text-[11px] font-medium text-[#4e5968]">
+                      {POST_TYPE_LABEL[post.post_type]}
+                    </span>
+                    <span className="text-[15px] font-bold text-[#191f28]">{post.title}</span>
+                  </div>
+                  <PostStatusBadge status={post.status} />
+                </div>
+
+                {post.body_md ? (
+                  <p className="line-clamp-2 text-sm text-[#4e5968]">{post.body_md}</p>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#8b95a1]">
+                  <span>작성: {post.author_name}</span>
+                  {assigned ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-[#3182f6]">
+                      <Bot className="h-3.5 w-3.5" />
+                      {assigned.display_name}
+                    </span>
+                  ) : null}
+                  <span>우선순위: {PRIORITY_LABEL[post.priority]}</span>
+                  <span>{formatRelativeTime(post.updated_at)}</span>
+                  {post.tags.slice(0, 4).map((tag) => (
+                    <span key={tag} className="text-[#4e5968]">
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
+          {KANBAN_COLUMNS.map((col) => {
+            const colPosts = filteredPosts.filter((p) => p.status === col.status);
+            return (
+              <div key={col.status} className="ab-card flex flex-col p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-sm font-bold text-[#191f28]">{col.label}</span>
+                  <span className="rounded-full bg-[#f2f4f6] px-2 py-0.5 text-xs font-semibold text-[#4e5968]">
+                    {colPosts.length}
+                  </span>
+                </div>
+                <div className="divide-y divide-[#e5e8eb]">
+                  {colPosts.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[#8b95a1]">비어 있어요</p>
+                  ) : (
+                    colPosts.map((post) => (
+                      <button
+                        key={post.id}
+                        type="button"
+                        onClick={() => onSelectPost(post.id)}
+                        className="w-full py-3 text-left transition hover:opacity-80"
+                      >
+                        <div className="text-xs text-[#8b95a1]">
+                          #{post.post_number} · {POST_TYPE_LABEL[post.post_type]}
+                        </div>
+                        <p className="mt-1 text-sm font-semibold text-[#191f28]">{post.title}</p>
+                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#8b95a1]">
+                          <span>{formatRelativeTime(post.updated_at)}</span>
+                          <MessageSquare className="h-3.5 w-3.5" />
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 새 요청 작성 모달 */}
+      {composerOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="composer-title"
+        >
+          <form onSubmit={handleSubmitPost} className="ab-card w-full max-w-xl p-6">
+            <h2 id="composer-title" className="text-lg font-bold text-[#191f28]">
+              새 요청 올리기
+            </h2>
+            <p className="mt-1 text-xs text-[#4e5968]">
+              글을 올리면 로컬 러너가 감지해 PM에게 바로 전달해요.
+            </p>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-title">
+                  제목
+                </label>
+                <input
+                  id="post-title"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="예: 로그인 화면 모바일 레이아웃 다듬고 테스트 추가해 주세요"
+                  className="ab-input"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-type">
+                    유형
+                  </label>
+                  <select
+                    id="post-type"
+                    value={newType}
+                    onChange={(e) => setNewType(e.target.value as PostType)}
+                    className="ab-input"
+                  >
+                    <option value="request">작업 요청</option>
+                    <option value="discussion">설계 논의</option>
+                    <option value="incident">버그 · 장애</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-priority">
+                    우선순위
+                  </label>
+                  <select
+                    id="post-priority"
+                    value={newPriority}
+                    onChange={(e) => setNewPriority(e.target.value as Priority)}
+                    className="ab-input"
+                  >
+                    <option value="low">낮음</option>
+                    <option value="normal">보통</option>
+                    <option value="high">높음</option>
+                    <option value="urgent">긴급</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-body">
+                  상세 내용
+                </label>
+                <textarea
+                  id="post-body"
+                  rows={5}
+                  value={newBody}
+                  onChange={(e) => setNewBody(e.target.value)}
+                  placeholder="원하시는 결과나 대상 서비스, 참고 사항을 자유롭게 적어 주세요."
+                  className="ab-input resize-y"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#4e5968]" htmlFor="post-tags">
+                  태그 (쉼표로 구분)
+                </label>
+                <input
+                  id="post-tags"
+                  value={newTags}
+                  onChange={(e) => setNewTags(e.target.value)}
+                  placeholder="css, security, typescript"
+                  className="ab-input"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 text-sm text-[#191f28]">
+                <input
+                  type="checkbox"
+                  checked={autoDispatch}
+                  onChange={(e) => setAutoDispatch(e.target.checked)}
+                  className="h-4 w-4 accent-[#3182f6]"
+                />
+                등록 즉시 PM에게 자동으로 맡기기
+              </label>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setComposerOpen(false)}
+                className="ab-btn-secondary text-sm"
+              >
+                닫기
+              </button>
+              <button
+                type="submit"
+                disabled={submittingPost || !newTitle.trim()}
+                className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+              >
+                {submittingPost ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                요청 올리기
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  );
+}

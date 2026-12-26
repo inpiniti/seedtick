@@ -1,0 +1,35 @@
+{
+  "name": "agent-board",
+  "version": "0.1.0",
+  "description": "Human-Agent collaborative board, autonomous PM orchestrator, dynamic sub-agent factory, and Board MCP server",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "mcp": "bun src/mcp/server.ts",
+    "bootstrap:pm": "bun src/bootstrap.ts",
+    "upgrade:check": "bun src/upgrade-cli.ts",
+    "dev:web": "cd web && bun run dev",
+    "build:web": "cd web && bun run build",
+    "typecheck": "tsc --noEmit",
+    "typecheck:web": "cd web && bun run typecheck",
+    "test": "bun test",
+    "lint": "biome check ./src ./tests",
+    "lint:fix": "biome check --write ./src ./tests",
+    "check": "bun run typecheck && bun test && bun run lint && bun run build:web"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4",
+    "elysia": "^1.2.25"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/bun": "^1.2.9",
+    "typescript": "^5.8.3"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  }
+}

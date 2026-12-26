@@ -1,0 +1,689 @@
+// App.tsx - Agent Board 웹 애플리케이션 루트 (Supabase Auth + Realtime + 데모 폴백 + Kill Switch)
+
+import type { Session } from '@supabase/supabase-js';
+import {
+  Activity,
+  Bot,
+  LayoutDashboard,
+  Loader2,
+  Lock,
+  LogOut,
+  PauseCircle,
+  PlayCircle,
+  Sliders,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  addHumanComment,
+  createBoardPost,
+  enqueueRunnerCommand,
+  fetchBoardSnapshot,
+  fetchPostDetails,
+  getSession,
+  isSupabaseConfigured,
+  saveAgentProfile,
+  signInWithPassword,
+  signOut,
+  subscribeRealtime,
+  supabase,
+  toggleSkillEnabled,
+  updatePostStatus,
+  updateSystemSettings,
+  upsertMcpServer,
+} from './boardClient';
+import { AgentsView } from './components/AgentsView';
+import { BoardView } from './components/BoardView';
+import { CapabilitiesView } from './components/CapabilitiesView';
+import { BoardSkeleton, formatRelativeTime, isRunnerFresh } from './components/StatusBadges';
+import {
+  DEMO_COMMENTS,
+  DEMO_RUNS,
+  DEMO_RUN_EVENTS,
+  DEMO_SNAPSHOT,
+  DEMO_TASKS,
+} from './demoData';
+import type {
+  AgentProfile,
+  AgentRun,
+  BoardComment,
+  BoardPost,
+  BoardStateSnapshot,
+  BoardTask,
+  PostStatus,
+  PostType,
+  Priority,
+  RunEvent,
+} from './types';
+
+type NavTab = 'board' | 'agents' | 'capabilities';
+
+export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<NavTab>('board');
+  const [snapshot, setSnapshot] = useState<BoardStateSnapshot | null>(
+    isSupabaseConfigured ? null : DEMO_SNAPSHOT
+  );
+  const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
+
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const [postDetail, setPostDetail] = useState<{
+    comments: BoardComment[];
+    tasks: BoardTask[];
+    runs: AgentRun[];
+    events: RunEvent[];
+  } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  // 데모 모드용 인메모리 상세 저장소
+  const demoCommentsRef = useRef<Record<string, BoardComment[]>>(DEMO_COMMENTS);
+  const demoTasksRef = useRef<Record<string, BoardTask[]>>(DEMO_TASKS);
+  const demoRunsRef = useRef<Record<string, AgentRun[]>>(DEMO_RUNS);
+
+  const showToast = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
+    setToast({ message, tone });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3600);
+  }, []);
+
+  // Supabase 인증 세션 감시
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    void getSession().then((s) => {
+      setSession(s);
+      setAuthReady(true);
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const refreshSnapshot = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const next = await fetchBoardSnapshot();
+      setSnapshot(next);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '데이터를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+        'error'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  const refreshPostDetail = useCallback(
+    async (postId: string | null) => {
+      if (!postId) {
+        setPostDetail(null);
+        return;
+      }
+      if (!isSupabaseConfigured) {
+        const runs = demoRunsRef.current[postId] ?? [];
+        const events = runs.flatMap((r) => DEMO_RUN_EVENTS[r.id] ?? []);
+        setPostDetail({
+          comments: demoCommentsRef.current[postId] ?? [],
+          tasks: demoTasksRef.current[postId] ?? [],
+          runs,
+          events,
+        });
+        return;
+      }
+      setDetailLoading(true);
+      try {
+        const detail = await fetchPostDetails(postId);
+        setPostDetail(detail);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '상세 정보를 불러오지 못했어요.', 'error');
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [showToast]
+  );
+
+  // 로그인 후 데이터 로드 + Realtime 구독
+  useEffect(() => {
+    if (!isSupabaseConfigured || !session) return;
+    setLoading(true);
+    void refreshSnapshot();
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeRealtime(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshSnapshot();
+        if (selectedPostId) void refreshPostDetail(selectedPostId);
+      }, 250);
+    });
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+    };
+  }, [session, refreshSnapshot, refreshPostDetail, selectedPostId]);
+
+  useEffect(() => {
+    void refreshPostDetail(selectedPostId);
+  }, [selectedPostId, refreshPostDetail]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      await signInWithPassword(email.trim(), password);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : '로그인하지 못했어요. 이메일과 비밀번호를 다시 확인해 주세요.'
+      );
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  // 로그인 화면 (Supabase 연결 모드 & 미로그인)
+  if (isSupabaseConfigured && !authReady) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-14">
+        <BoardSkeleton />
+      </div>
+    );
+  }
+
+  if (isSupabaseConfigured && !session) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-4">
+        <form onSubmit={handleLogin} className="ab-card w-full max-w-md space-y-5 p-7">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[#e8f3ff] text-[#3182f6]">
+              <Lock className="h-5 w-5" />
+            </span>
+            <div>
+              <h1 className="text-xl font-bold text-[#191f28]">Agent Board 로그인</h1>
+              <p className="text-xs text-[#8b95a1]">관리자 전용 계정으로 접속해 주세요.</p>
+            </div>
+          </div>
+
+          {authError ? (
+            <div className="rounded-xl bg-[#ffebee] px-4 py-3 text-xs font-medium text-[#f04452]">
+              {authError}
+            </div>
+          ) : null}
+
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#4e5968]" htmlFor="login-email">
+                이메일
+              </label>
+              <input
+                id="login-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="owner@example.com"
+                className="ab-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#4e5968]" htmlFor="login-pw">
+                비밀번호
+              </label>
+              <input
+                id="login-pw"
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="ab-input"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={signingIn}
+            className="ab-btn-primary inline-flex w-full items-center justify-center gap-2 text-sm"
+          >
+            {signingIn ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            로그인하기
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  const data = snapshot ?? DEMO_SNAPSHOT;
+  const primaryRunner = data.runners[0];
+  const runnerOnline = isRunnerFresh(primaryRunner);
+
+  // 액션 핸들러들 (Supabase 실동작 + 데모 모드 지원)
+  const handleTogglePause = async () => {
+    const nextPaused = !data.settings.paused;
+    if (!isSupabaseConfigured) {
+      setSnapshot({
+        ...data,
+        settings: { ...data.settings, paused: nextPaused },
+      });
+      showToast(nextPaused ? '자동 실행을 일시정지했어요 (데모).' : '자동 실행을 다시 켰어요 (데모).');
+      return;
+    }
+    await updateSystemSettings({ paused: nextPaused });
+    showToast(nextPaused ? '모든 자동 실행을 일시정지했어요.' : 'PM 자동 실행을 다시 시작했어요.');
+    await refreshSnapshot();
+  };
+
+  const handleCreatePost = async (input: {
+    title: string;
+    body_md: string;
+    post_type: PostType;
+    priority: Priority;
+    tags: string[];
+    auto_dispatch_pm: boolean;
+  }) => {
+    if (!isSupabaseConfigured) {
+      const nextNum = (data.posts[0]?.post_number ?? 0) + 1;
+      const nowIso = new Date().toISOString();
+      const post: BoardPost = {
+        id: `post-demo-${Date.now()}`,
+        post_number: nextNum,
+        title: input.title,
+        body_md: input.body_md,
+        post_type: input.post_type,
+        status: 'inbox',
+        priority: input.priority,
+        author_type: 'human',
+        author_name: '나',
+        assigned_agent_id: 'agent-pm',
+        tags: input.tags,
+        auto_dispatch_pm: input.auto_dispatch_pm,
+        pm_session_id: null,
+        t3_thread_id: null,
+        pr_url: null,
+        auto_turn_count: 0,
+        last_human_activity_at: nowIso,
+        last_dispatched_at: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      setSnapshot({ ...data, posts: [post, ...data.posts] });
+      showToast('요청을 올렸어요 (미리보기 데모 모드).');
+      return;
+    }
+    const created = await createBoardPost(input);
+    showToast('요청을 올렸어요. 로컬 러너가 감지하면 PM이 바로 시작해요.');
+    await refreshSnapshot();
+    setSelectedPostId(created.id);
+  };
+
+  const handleAddComment = async (postId: string, bodyMd: string, mentions: string[]) => {
+    if (!isSupabaseConfigured) {
+      const next: BoardComment = {
+        id: `c-${Date.now()}`,
+        post_id: postId,
+        author_type: 'human',
+        author_name: '나',
+        author_agent_id: null,
+        comment_kind: 'normal',
+        body_md: bodyMd,
+        mentions,
+        run_id: null,
+        created_at: new Date().toISOString(),
+      };
+      demoCommentsRef.current[postId] = [...(demoCommentsRef.current[postId] ?? []), next];
+      await refreshPostDetail(postId);
+      showToast('댓글을 남겼어요 (데모).');
+      return;
+    }
+    await addHumanComment(postId, bodyMd, mentions);
+    showToast('댓글을 보냈어요. PM이 이어서 확인할게요.');
+    await refreshPostDetail(postId);
+  };
+
+  const handleUpdateStatus = async (postId: string, status: PostStatus) => {
+    if (!isSupabaseConfigured) {
+      setSnapshot({
+        ...data,
+        posts: data.posts.map((p) => (p.id === postId ? { ...p, status } : p)),
+      });
+      return;
+    }
+    await updatePostStatus(postId, status);
+    await refreshSnapshot();
+  };
+
+  const handleDispatchPm = async (postId: string) => {
+    if (!isSupabaseConfigured) {
+      showToast('데모 모드예요. Supabase와 로컬 러너를 연결하면 PM이 실제로 실행돼요.');
+      return;
+    }
+    await enqueueRunnerCommand('dispatch_post', { post_id: postId });
+    showToast('로컬 러너에게 PM 실행 명령을 보냈어요.');
+  };
+
+  const handleCancelRun = async (runId: string) => {
+    if (!isSupabaseConfigured) return;
+    await enqueueRunnerCommand('cancel_run', { run_id: runId });
+    showToast('실행 중단 요청을 보냈어요.');
+  };
+
+  const handleSaveAgent = async (
+    agentInput: Omit<
+      AgentProfile,
+      'id' | 'created_at' | 'updated_at' | 'usage_count' | 'last_used_at' | 'version'
+    > & { id?: string; version?: number },
+    skillIds: string[],
+    mcpIds: string[]
+  ) => {
+    if (!isSupabaseConfigured) {
+      const nowIso = new Date().toISOString();
+      const id = agentInput.id ?? `agent-demo-${Date.now()}`;
+      const existing = data.agents.find((a) => a.id === id);
+      const nextAgent: AgentProfile = {
+        ...agentInput,
+        id,
+        version: (existing?.version ?? 0) + 1,
+        usage_count: existing?.usage_count ?? 0,
+        last_used_at: existing?.last_used_at ?? null,
+        created_at: existing?.created_at ?? nowIso,
+        updated_at: nowIso,
+      };
+      const nextAgents = existing
+        ? data.agents.map((a) => (a.id === id ? nextAgent : a))
+        : [...data.agents, nextAgent];
+      setSnapshot({
+        ...data,
+        agents: nextAgents,
+        agentSkillMap: { ...data.agentSkillMap, [id]: skillIds },
+        agentMcpMap: { ...data.agentMcpMap, [id]: mcpIds },
+      });
+      showToast('에이전트 설정을 저장했어요 (데모).');
+      return;
+    }
+    await saveAgentProfile(agentInput, skillIds, mcpIds);
+    showToast('에이전트 설정을 저장했어요. 다음 실행부터 바로 적용돼요.');
+    await refreshSnapshot();
+  };
+
+  const handleTestAgent = async (agentId: string) => {
+    if (!isSupabaseConfigured) {
+      showToast('데모 모드예요. 로컬 러너가 연결되면 테스트 실행 결과를 받아볼 수 있어요.');
+      return;
+    }
+    await enqueueRunnerCommand('test_agent', { agent_id: agentId });
+    showToast('로컬 러너에게 연결 테스트를 요청했어요.');
+  };
+
+  const handleToggleSkill = async (skillId: string, enabled: boolean) => {
+    if (!isSupabaseConfigured) {
+      setSnapshot({
+        ...data,
+        skills: data.skills.map((s) => (s.id === skillId ? { ...s, enabled } : s)),
+      });
+      return;
+    }
+    await toggleSkillEnabled(skillId, enabled);
+    await refreshSnapshot();
+  };
+
+  const handleSyncCapabilities = async () => {
+    if (!isSupabaseConfigured) {
+      showToast('데모 모드예요. 로컬 러너 실행 시 자동으로 동기화돼요.');
+      return;
+    }
+    await enqueueRunnerCommand('sync_capabilities');
+    showToast('로컬 스킬·MCP·AI Gateway 모델 재스캔을 요청했어요.');
+  };
+
+  const handleRunUpgradeCheck = async () => {
+    if (!isSupabaseConfigured) {
+      showToast('점검 결과 새로운 변경이 없어 현재 구성을 유지했어요 (데모).');
+      return;
+    }
+    await enqueueRunnerCommand('run_upgrade_check');
+    showToast('로컬 러너에게 2주 업그레이드 수동 점검을 요청했어요.');
+  };
+
+  const handleRollbackSnapshot = async (snapshotId: string) => {
+    if (!isSupabaseConfigured) return;
+    await enqueueRunnerCommand('rollback_snapshot', { snapshot_id: snapshotId });
+    showToast('이전 스냅샷으로 설정 복원을 요청했어요.');
+  };
+
+  const handleUpdateUpgradeSettings = async (patch: {
+    upgrade_interval_days?: number;
+    auto_apply_upgrades?: boolean;
+  }) => {
+    if (!isSupabaseConfigured) {
+      setSnapshot({ ...data, settings: { ...data.settings, ...patch } });
+      return;
+    }
+    await updateSystemSettings(patch);
+    showToast('업그레이드 주기를 저장했어요.');
+    await refreshSnapshot();
+  };
+
+  const handleAddMcp = async (input: {
+    slug: string;
+    name: string;
+    description: string;
+    transport: 'stdio' | 'http' | 'sse';
+    command_or_url: string;
+    args_json: string[];
+    required_env_keys: string[];
+    scope_tags: string[];
+  }) => {
+    if (!isSupabaseConfigured) {
+      setSnapshot({
+        ...data,
+        mcps: [
+          ...data.mcps,
+          {
+            ...input,
+            id: `mcp-${Date.now()}`,
+            version: '1.0.0',
+            trust_level: 'community',
+            health_status: 'unknown',
+            health_detail: '데모 등록',
+            enabled: true,
+            last_checked_at: new Date().toISOString(),
+          },
+        ],
+      });
+      showToast('MCP 서버를 등록했어요 (데모).');
+      return;
+    }
+    await upsertMcpServer(input);
+    await enqueueRunnerCommand('sync_capabilities');
+    showToast('MCP 서버를 등록하고 로컬 헬스체크를 요청했어요.');
+    await refreshSnapshot();
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f7f9fc]">
+      {/* 상단 고정 네비게이션 */}
+      <header className="sticky top-0 z-30 border-b border-[#e5e8eb] bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('board');
+                setSelectedPostId(null);
+              }}
+              className="flex items-center gap-2 text-left"
+            >
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#3182f6] text-white">
+                <Bot className="h-5 w-5" />
+              </span>
+              <span className="text-base font-bold text-[#191f28]">Agent Board</span>
+            </button>
+
+            <nav className="flex items-center gap-1" aria-label="주요 메뉴">
+              {(
+                [
+                  { id: 'board', label: '게시판', icon: LayoutDashboard },
+                  { id: 'agents', label: '에이전트 설정', icon: Bot },
+                  { id: 'capabilities', label: '스킬 · 업그레이드', icon: Sliders },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition"
+                    style={{
+                      backgroundColor: active ? '#e8f3ff' : 'transparent',
+                      color: active ? '#3182f6' : '#4e5968',
+                    }}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* 로컬 러너 상태 배지 */}
+            <div
+              className="inline-flex items-center gap-2 rounded-full border border-[#e5e8eb] bg-[#f7f9fc] px-3 py-1.5 text-xs font-semibold"
+              title={
+                primaryRunner
+                  ? `${primaryRunner.hostname} · ${primaryRunner.claude_version ?? 'Claude'} · 마지막 핑 ${formatRelativeTime(primaryRunner.last_heartbeat_at)}`
+                  : '로컬 러너 미연결'
+              }
+            >
+              <Activity
+                className="h-3.5 w-3.5"
+                style={{ color: runnerOnline ? '#03b26c' : '#8b95a1' }}
+              />
+              <span className="text-[#191f28]">
+                {runnerOnline
+                  ? `러너 온라인 (${primaryRunner?.active_runs ?? 0}/${primaryRunner?.max_concurrency ?? 3})`
+                  : '러너 대기 중'}
+              </span>
+            </div>
+
+            {/* 전역 Kill Switch */}
+            <button
+              type="button"
+              onClick={() => void handleTogglePause()}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition"
+              style={{
+                backgroundColor: data.settings.paused ? '#ffebee' : '#e6f7ef',
+                color: data.settings.paused ? '#f04452' : '#03b26c',
+              }}
+            >
+              {data.settings.paused ? (
+                <>
+                  <PauseCircle className="h-3.5 w-3.5" />
+                  자동 실행 일시정지됨
+                </>
+              ) : (
+                <>
+                  <PlayCircle className="h-3.5 w-3.5" />
+                  PM 완전 자동 켜짐
+                </>
+              )}
+            </button>
+
+            {isSupabaseConfigured ? (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                aria-label="로그아웃"
+                className="rounded-xl p-2 text-[#8b95a1] transition hover:bg-[#f2f4f6] hover:text-[#191f28]"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      {/* 데모 안내 배너 */}
+      {!isSupabaseConfigured ? (
+        <div className="border-b border-[#d0e5ff] bg-[#e8f3ff] px-4 py-2.5 text-center text-xs font-medium text-[#1b64da]">
+          현재 미리보기 데모 모드예요. 신규 Supabase 프로젝트의 <code>VITE_SUPABASE_URL</code>과{' '}
+          <code>VITE_SUPABASE_ANON_KEY</code>를 설정하면 실시간 협업 보드로 바로 전환돼요.
+        </div>
+      ) : null}
+
+      {/* 토스트 알림 */}
+      {toast ? (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-lg"
+          style={{ backgroundColor: toast.tone === 'error' ? '#f04452' : '#191f28' }}
+        >
+          {toast.message}
+        </div>
+      ) : null}
+
+      {/* 메인 콘텐츠 */}
+      <main className="mx-auto max-w-6xl px-4 py-7">
+        {loading ? (
+          <BoardSkeleton />
+        ) : activeTab === 'board' ? (
+          <BoardView
+            posts={data.posts}
+            agents={data.agents}
+            selectedPostId={selectedPostId}
+            onSelectPost={setSelectedPostId}
+            postDetail={postDetail}
+            detailLoading={detailLoading}
+            onCreatePost={handleCreatePost}
+            onAddComment={handleAddComment}
+            onUpdateStatus={handleUpdateStatus}
+            onDispatchPm={handleDispatchPm}
+            onCancelRun={handleCancelRun}
+          />
+        ) : activeTab === 'agents' ? (
+          <AgentsView
+            agents={data.agents}
+            agentSkillMap={data.agentSkillMap}
+            agentMcpMap={data.agentMcpMap}
+            skills={data.skills}
+            mcps={data.mcps}
+            gatewayModels={data.gatewayModels}
+            latestUpgrade={data.upgradeChecks[0] ?? null}
+            onSaveAgent={handleSaveAgent}
+            onTestAgent={handleTestAgent}
+          />
+        ) : (
+          <CapabilitiesView
+            settings={data.settings}
+            skills={data.skills}
+            mcps={data.mcps}
+            upgradeChecks={data.upgradeChecks}
+            onToggleSkill={handleToggleSkill}
+            onSyncCapabilities={handleSyncCapabilities}
+            onRunUpgradeCheck={handleRunUpgradeCheck}
+            onRollbackSnapshot={handleRollbackSnapshot}
+            onUpdateUpgradeSettings={handleUpdateUpgradeSettings}
+            onAddMcp={handleAddMcp}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
