@@ -719,6 +719,8 @@ export class RunnerDaemon {
           if (stillMarkedWorking && !hasOpenSubtasks) {
             postPatch.status = 'blocked';
           }
+          // 실패한 세션을 --resume으로 이어받으면 오류 문맥이 반복될 수 있어 초기화한다.
+          postPatch.pm_session_id = null;
         } else if (refreshed.comments.length <= expectedCommentsWithoutPmReply) {
           const fallbackBody = execResult.finalText.trim() || 'PM이 요청 검토를 마쳤어요.';
           await this.store.addComment({
@@ -732,6 +734,9 @@ export class RunnerDaemon {
           });
           if (stillMarkedWorking && !hasOpenSubtasks) {
             postPatch.status = 'blocked';
+          }
+          if (execResult.modelUsed?.startsWith('opencode/')) {
+            postPatch.pm_session_id = null;
           }
         } else if (stillMarkedWorking && !hasClosingComment && !hasOpenSubtasks) {
           // 초반 계획 댓글만 남기고 완료/질문 보고나 서브태스크 없이 세션이 끝난 경우
@@ -748,6 +753,8 @@ export class RunnerDaemon {
             run_id: activeRunId,
           });
           postPatch.status = 'blocked';
+          // 조기 중단된 세션은 다음 재실행 때 오염된 컨텍스트를 재사용하지 않도록 초기화한다.
+          postPatch.pm_session_id = null;
         }
       }
 

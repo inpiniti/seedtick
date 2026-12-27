@@ -797,6 +797,15 @@ export class ProxyService {
     return Array.from(required);
   }
 
+  /**
+   * opencode-shim 브릿지는 요청의 tools 배열을 전달하지 못하고
+   * 원격 샌드박스(/tmp/oc-shim-*)의 DENY_TOOLS 환경에서만 텍스트 생성을 수행한다.
+   * 따라서 클라이언트 도구 호출(tools)이 필요한 요청은 opencode/* 경로로 보내면 안 된다.
+   */
+  private supportsClientToolCalling(modelId: string): boolean {
+    return !modelId.trim().toLowerCase().startsWith('opencode/');
+  }
+
   private async resolveTargetModels(
     requestedModel: string | undefined,
     requiredInputs: Array<'text' | 'image' | 'audio' | 'video'>,
@@ -815,10 +824,13 @@ export class ProxyService {
     if (direct) {
       // 공개 별칭은 내부 제공사 변형 후보 풀로 확장해 페일오버한다.
       // 각 후보는 기존 키 쿨다운·일일 소진·회로 차단 규칙을 그대로 따른다.
-      const aliasCandidates =
+      const rawAliasCandidates =
         !direct.includes('/') || isPublicModelAlias(direct)
           ? await modelService.resolvePublicModelAliasCandidates(direct)
           : [];
+      const aliasCandidates = requireTools
+        ? rawAliasCandidates.filter((id) => this.supportsClientToolCalling(id))
+        : rawAliasCandidates;
       if (aliasCandidates.length > 0) {
         return this.orderAliasCandidates(direct, aliasCandidates, routing?.sticky);
       }
@@ -846,9 +858,12 @@ export class ProxyService {
       // 게이트웨이 무료 풀에는 Claude 모델이 없어 모든 슬롯에서 400/404가 나므로,
       // 카탈로그에 없으면 기본 공개 별칭(deepseek-4.1) 후보 풀로 호환 라우팅한다.
       if (!directMeta && isClaudeModelName(direct)) {
-        const compatCandidates = await modelService.resolvePublicModelAliasCandidates(
+        const rawCompatCandidates = await modelService.resolvePublicModelAliasCandidates(
           DEFAULT_COMPAT_PUBLIC_ALIAS
         );
+        const compatCandidates = requireTools
+          ? rawCompatCandidates.filter((id) => this.supportsClientToolCalling(id))
+          : rawCompatCandidates;
         if (compatCandidates.length > 0) {
           return this.orderAliasCandidates(
             DEFAULT_COMPAT_PUBLIC_ALIAS,
@@ -912,7 +927,8 @@ export class ProxyService {
         routingRole: routing?.routingRole,
         modelFamily: routing?.modelFamily,
         excludeFamilies: pickedFamilies.length ? pickedFamilies : undefined,
-        isModelBlocked: (id) => this.isModelFullyBlocked(id),
+        isModelBlocked: (id) =>
+          this.isModelFullyBlocked(id) || (requireTools && !this.supportsClientToolCalling(id)),
       });
       if (!selected?.id) break;
       candidates.push(selected.id);

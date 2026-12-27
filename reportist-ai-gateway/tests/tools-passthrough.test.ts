@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { app } from '../src/app.ts';
 import { env } from '../src/config/env.ts';
 import { modelService } from '../src/domain/models/ModelService.ts';
+import { ProxyService } from '../src/domain/proxy/ProxyService.ts';
 import { OpenAICompatAdapter } from '../src/domain/proxy/adapters/OpenAICompatAdapter.ts';
 import type { ChatRequest, FreeModelMeta } from '../src/domain/types.ts';
 
@@ -263,6 +264,55 @@ describe('도구 호출 자동 모델 선택', () => {
       expect(selected?.id).toBe('provider/with-tools:free');
     } finally {
       getSpy.mockRestore();
+    }
+  });
+
+  test('tools가 포함된 공개 별칭(deepseek-4.1) 요청은 opencode-shim(opencode/*) 후보를 제외한다', async () => {
+    const aliasSpy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockResolvedValue([
+      'opencode/deepseek-v4.1-flash-free',
+      'deepseek/deepseek-v4.1-flash:free',
+      'deepseek-v4.1-flash',
+    ]);
+    const service = new ProxyService(undefined, [
+      { provider: 'openrouter', keys: ['sk-or-test-key'] },
+    ]);
+    const resolveTargetModels = (
+      service as unknown as {
+        resolveTargetModels: (
+          requestedModel: string | undefined,
+          requiredInputs: Array<'text' | 'image' | 'audio' | 'video'>,
+          outputModality: 'text' | 'image' | 'audio' | 'video',
+          textOnlyModels?: boolean,
+          preferFastNonReasoning?: boolean,
+          requireTools?: boolean
+        ) => Promise<string[]>;
+      }
+    ).resolveTargetModels.bind(service);
+
+    try {
+      const withTools = await resolveTargetModels(
+        'deepseek-4.1',
+        ['text'],
+        'text',
+        false,
+        false,
+        true
+      );
+      expect(withTools).not.toContain('opencode/deepseek-v4.1-flash-free');
+      expect(withTools).toContain('deepseek/deepseek-v4.1-flash:free');
+      expect(withTools).toContain('deepseek-v4.1-flash');
+
+      const withoutTools = await resolveTargetModels(
+        'deepseek-4.1',
+        ['text'],
+        'text',
+        false,
+        false,
+        false
+      );
+      expect(withoutTools).toContain('opencode/deepseek-v4.1-flash-free');
+    } finally {
+      aliasSpy.mockRestore();
     }
   });
 });
