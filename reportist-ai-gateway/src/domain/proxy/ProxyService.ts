@@ -29,6 +29,7 @@ import {
   type HuggingFaceZeroGpuQuota,
   computeZeroGpuUsageDelta,
   formatMusicLogDetail,
+  formatVideoLogDetail,
   huggingFaceQuotaCache,
   isFreeTierZeroGpuExhausted,
 } from '../music/HuggingFaceQuota.ts';
@@ -55,8 +56,18 @@ import type {
   TranscriptionRequest,
   TranscriptionResponse,
   UserPassThroughConfig,
+  VideoGenerationRequest,
+  VideoGenerationResult,
+  ZeroGpuUsage,
 } from '../types.ts';
 import { FALLBACK_CHAIN } from '../types.ts';
+import {
+  HUGGINGFACE_VIDEO_MODEL_ID,
+  HUGGINGFACE_VIDEO_RESERVED_GPU_SECONDS,
+  callHuggingFaceVideo,
+  normalizeHuggingFaceVideoModel,
+  validateVideoInput,
+} from '../video/HuggingFaceVideo.ts';
 import {
   type OutputLanguage,
   extractMessageText,
@@ -3288,7 +3299,9 @@ export class ProxyService {
         const quotaRes = await this.hfQuota.get(entry.apiKey, { forceRefresh });
         const locallyBlocked =
           this.cooldown.isCoolingDown(provider, model, entry.apiKey) ||
-          this.quota.isExhaustedLocal(provider, model, entry.apiKey);
+          this.quota.isExhaustedLocal(provider, model, entry.apiKey) ||
+          this.cooldown.isCoolingDown(provider, HUGGINGFACE_VIDEO_MODEL_ID, entry.apiKey) ||
+          this.quota.isExhaustedLocal(provider, HUGGINGFACE_VIDEO_MODEL_ID, entry.apiKey);
         const active = this.rotator.getActiveCount(provider, entry.apiKey);
         return { entry, orderIdx, enabled, quotaRes, locallyBlocked, active };
       })
@@ -3586,13 +3599,18 @@ export class ProxyService {
     model: string,
     apiKey: string,
     status: number,
-    errorBody: string
+    errorBody: string,
+    minRemainingForShortCooldown = 45
   ): Promise<void> {
     if (status === 429 || /ZeroGPU runs limit|ZeroGPU quota|quota exceeded/i.test(errorBody)) {
       // 실제 잔여량과 정확한 리셋 시각을 즉시 재조회해 캐시·소진 상태를 맞춘다.
       const fresh = await this.hfQuota.get(apiKey, { forceRefresh: true });
-      if (fresh.ok && !isFreeTierZeroGpuExhausted(fresh.quota) && fresh.quota.remaining >= 45) {
-        // 긴 곡(예: 240초)에만 쿼터가 모자라고 짧은 곡은 아직 가능한 경우 24시간 막지 않고 짧게만 쉰다.
+      if (
+        fresh.ok &&
+        !isFreeTierZeroGpuExhausted(fresh.quota) &&
+        fresh.quota.remaining >= minRemainingForShortCooldown
+      ) {
+        // 긴 작업에만 쿼터가 모자라고 짧은 작업은 아직 가능한 경우 24시간 막지 않고 짧게만 쉰다.
         this.cooldown.setCooldown(provider, model, apiKey, 60_000, 'rate_limited');
         return;
       }
@@ -3608,6 +3626,242 @@ export class ProxyService {
     } else if (status !== 400) {
       this.cooldown.setCooldown(provider, model, apiKey, 30_000, 'server_overloaded');
     }
+  }
+
+  /**
+   * 영상 생성 (Hugging Face ZeroGPU Space, Lightricks LTX-2.3 Distilled 22B · 1× 저차감).
+   * 음악과 동일한 Hugging Face ZeroGPU 키 풀에서 잔여 GPU 시간이 가장 긴 키를 우선 선택하며,
+   * 기본 해상도(768×512)로 무료 쿼터 차감을 최소화하고 생성 전·후 GPU 소모량을 기록한다.
+   */
+  async generateVideo(
+    request: VideoGenerationRequest
+  ): Promise<VideoGenerationResult | GatewayError> {
+    const attempts: GatewayAttempt[] = [];
+    const model = normalizeHuggingFaceVideoModel(request.model);
+    if (!model) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: `지원하지 않는 영상 모델이에요. '${HUGGINGFACE_VIDEO_MODEL_ID}'만 사용할 수 있어요.`,
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+    const validation = validateVideoInput({
+      prompt: request.prompt,
+      seconds: request.seconds,
+      aspectRatio: request.aspect_ratio,
+      quality: request.quality,
+      width: request.width,
+      height: request.height,
+      enhancePrompt: request.enhance_prompt,
+      seed: request.seed,
+      image: request.image,
+    });
+    if (!validation.ok) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: validation.message,
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+    const validated = validation.value;
+
+    const provider: LLMProvider = 'huggingface';
+    const keys = this.keyStore.getKeys(provider);
+    if (keys.length === 0) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message:
+            '영상 생성을 위한 Hugging Face API 키가 등록되지 않았어요. 테스트 화면에서 Hugging Face 키를 추가해 주세요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    const cursor = this.directCursors.get(provider) ?? 0;
+    const baseOrder = this.orderKeysForUse(provider, keys, cursor).filter(
+      ({ key }) =>
+        !this.cooldown.isCoolingDown(provider, model, key) &&
+        !this.quota.isExhaustedLocal(provider, model, key)
+    );
+
+    const probed = await Promise.all(
+      baseOrder.map(async (item, orderIdx) => ({
+        ...item,
+        orderIdx,
+        active: this.rotator.getActiveCount(provider, item.key),
+        quotaRes: await this.hfQuota.get(item.key),
+      }))
+    );
+
+    let skippedFreeExhausted = false;
+    const candidates: typeof probed = [];
+    for (const item of probed) {
+      if (item.quotaRes.ok && isFreeTierZeroGpuExhausted(item.quotaRes.quota)) {
+        skippedFreeExhausted = true;
+        await this.quota.markExhausted(provider, model, item.key, {
+          header: item.quotaRes.quota.resetsAt,
+        });
+        continue;
+      }
+      candidates.push(item);
+    }
+
+    const orderedCandidates = this.rankHuggingFaceCandidates(candidates);
+
+    for (const candidate of orderedCandidates) {
+      const { key, index } = candidate;
+      if (this.cooldown.isCoolingDown(provider, model, key)) continue;
+      if (this.quota.isExhaustedLocal(provider, model, key)) continue;
+      this.rotator.acquireKey(provider, key);
+      try {
+        let beforeQuota: HuggingFaceZeroGpuQuota | null = candidate.quotaRes.ok
+          ? candidate.quotaRes.quota
+          : null;
+        const cachedAge = this.hfQuota.getCachedAgeMs(key);
+        if (beforeQuota && cachedAge !== null && cachedAge > 10_000) {
+          const freshBefore = await this.hfQuota.get(key, { forceRefresh: true });
+          if (freshBefore.ok) beforeQuota = freshBefore.quota;
+        }
+
+        const attemptStartedAt = Date.now();
+        const result = await callHuggingFaceVideo(key, {
+          prompt: validated.prompt,
+          seconds: validated.seconds,
+          width: validated.width,
+          height: validated.height,
+          enhancePrompt: validated.enhancePrompt,
+          seed: validated.seed,
+          image: validated.image,
+        });
+        if (result.ok && result.video) {
+          const afterRes = await this.hfQuota.get(key, { forceRefresh: true });
+          const afterQuota = afterRes.ok ? afterRes.quota : null;
+          const usedSeconds = computeZeroGpuUsageDelta(beforeQuota, afterQuota);
+          const hash = key.slice(-8);
+          const alias = this.keyStore.getAlias(provider, hash);
+          const gpuUsage: ZeroGpuUsage = {
+            ...(usedSeconds !== undefined ? { usedSeconds } : {}),
+            ...(afterQuota
+              ? {
+                  remainingSeconds: afterQuota.remaining,
+                  baseSeconds: afterQuota.base,
+                  resetsAt: afterQuota.resetsAt,
+                  overquotaUsedSeconds: afterQuota.overquotaUsed,
+                }
+              : {}),
+            keyHash: hash,
+            keyAlias: alias,
+          };
+          const detail = formatVideoLogDetail({
+            seconds: validated.seconds,
+            width: validated.width,
+            height: validated.height,
+            mode: validated.mode,
+            gpuUsedSeconds: usedSeconds,
+            gpuRemainingSeconds: afterQuota?.remaining,
+            gpuBaseSeconds: afterQuota?.base,
+            seed: result.seed,
+          });
+          this.logSuccess('video', provider, model, key, Date.now() - attemptStartedAt, detail);
+          this.rehabilitate(provider, model, key);
+          this.directCursors.set(provider, (index + 1) % keys.length);
+          return {
+            contentType: result.contentType ?? 'video/mp4',
+            body: result.video,
+            model,
+            seconds: validated.seconds,
+            width: validated.width,
+            height: validated.height,
+            aspectRatio: validated.aspectRatio,
+            quality: validated.quality,
+            mode: validated.mode,
+            ...(result.seed !== undefined ? { seed: result.seed } : {}),
+            generationId: result.generationId,
+            gpuUsage,
+          };
+        }
+
+        const quotaHit =
+          result.status === 429 ||
+          /ZeroGPU runs limit|ZeroGPU quota|quota exceeded/i.test(result.errorBody);
+        const category = quotaHit
+          ? 'daily_exhausted'
+          : this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'video',
+          provider,
+          model,
+          key,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider,
+          modelId: model,
+          apiKeyHash: key.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        await this.applyMusicFailureCooldown(
+          provider,
+          model,
+          key,
+          result.status,
+          result.errorBody,
+          HUGGINGFACE_VIDEO_RESERVED_GPU_SECONDS
+        );
+        if (result.status === 400) break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logAttempt('video', provider, model, key, 0, 'network_error', null, msg);
+        attempts.push({
+          provider,
+          modelId: model,
+          apiKeyHash: key.slice(-8),
+          httpStatus: 0,
+          errorCategory: 'network_error',
+          errorSnippet: msg.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+      } finally {
+        this.rotator.releaseKey(provider, key);
+      }
+    }
+
+    const lastAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : undefined;
+    const lastSnippet = lastAttempt?.errorSnippet ?? '';
+    const rejectedRequest = lastAttempt?.httpStatus === 400;
+    const quotaExhausted =
+      skippedFreeExhausted ||
+      attempts.some((attempt) => attempt.httpStatus === 429) ||
+      attempts.some((attempt) => /ZeroGPU|quota/i.test(attempt.errorSnippet));
+    return {
+      error: {
+        code: 'GATEWAY_ALL_EXHAUSTED',
+        message:
+          rejectedRequest && lastSnippet
+            ? `영상 생성 요청이 Space에서 거부됐어요: ${lastSnippet}`
+            : quotaExhausted
+              ? 'Hugging Face ZeroGPU 무료 쿼터(계정당 하루 5분 GPU)를 다 썼거나 남은 시간이 부족해요. 다른 Hugging Face 키를 추가하거나 쿼터가 초기화된 뒤 다시 시도해 주세요.'
+              : lastSnippet
+                ? `사용 가능한 영상 생성 키가 없어요. 마지막 오류: ${lastSnippet}`
+                : '사용 가능한 영상 생성 키가 없어요. 잠시 후 다시 시도해 주세요.',
+        type: 'gateway_error',
+        attempts,
+      },
+    } as GatewayError;
   }
 
   /**

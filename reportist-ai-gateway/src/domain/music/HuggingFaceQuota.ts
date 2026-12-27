@@ -162,6 +162,38 @@ export function formatMusicLogDetail(input: {
   return parts.join(' · ');
 }
 
+/** 요청 로그 상세(detail)에 남길 영상 생성 + GPU 소모량 요약 문구를 만든다. */
+export function formatVideoLogDetail(input: {
+  seconds: number;
+  width: number;
+  height: number;
+  mode: 't2v' | 'i2v';
+  gpuUsedSeconds?: number;
+  gpuRemainingSeconds?: number;
+  gpuBaseSeconds?: number;
+  seed?: number;
+}): string {
+  const parts: string[] = [
+    `길이 ${input.seconds}초`,
+    `${input.width}×${input.height}`,
+    input.mode.toUpperCase(),
+  ];
+  if (typeof input.gpuUsedSeconds === 'number' && Number.isFinite(input.gpuUsedSeconds)) {
+    parts.push(`GPU ${input.gpuUsedSeconds}초 사용`);
+  }
+  if (typeof input.gpuRemainingSeconds === 'number' && Number.isFinite(input.gpuRemainingSeconds)) {
+    if (typeof input.gpuBaseSeconds === 'number' && Number.isFinite(input.gpuBaseSeconds)) {
+      parts.push(`남은 ${input.gpuRemainingSeconds}/${input.gpuBaseSeconds}초`);
+    } else {
+      parts.push(`남은 ${input.gpuRemainingSeconds}초`);
+    }
+  }
+  if (typeof input.seed === 'number' && Number.isFinite(input.seed)) {
+    parts.push(`seed ${input.seed}`);
+  }
+  return parts.join(' · ');
+}
+
 /** Hugging Face 키 1개의 실시간 ZeroGPU 쿼터를 조회한다. 예외를 던지지 않고 결과 객체를 반환한다. */
 export async function fetchHuggingFaceZeroGpuQuota(
   apiKey: string,

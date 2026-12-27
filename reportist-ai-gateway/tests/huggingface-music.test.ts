@@ -347,7 +347,7 @@ describe('HuggingFaceQuota - ZeroGPU 쿼터 조회·캐시·소모량 계산', (
 });
 
 describe('ProviderModelCatalog - Hugging Face', () => {
-  test('네트워크 조회 없이 ACE-Music 음악 모델 1개를 노출한다', async () => {
+  test('네트워크 조회 없이 ACE-Music 음악·LTX-2.3 영상 모델을 노출한다', async () => {
     let called = false;
     const catalog = new ProviderModelCatalog((async () => {
       called = true;
@@ -355,12 +355,17 @@ describe('ProviderModelCatalog - Hugging Face', () => {
     }) as unknown as typeof fetch);
     const models = await catalog.listModels('huggingface');
     expect(called).toBe(false);
-    expect(models).toHaveLength(1);
+    expect(models).toHaveLength(2);
     expect(models[0]).toMatchObject({
       id: HUGGINGFACE_MUSIC_MODEL_ID,
       outputModalities: ['music'],
       inputModalities: ['text'],
       isMusicGenerationModel: true,
+    });
+    expect(models[1]).toMatchObject({
+      outputModalities: ['video'],
+      inputModalities: ['text', 'image'],
+      isVideoGenerationModel: true,
     });
   });
 });
@@ -949,7 +954,7 @@ describe('게이트웨이 관리 UI - Hugging Face 음악 테스트', () => {
     expect(bad.status).toBe(401);
   });
 
-  test('GET /gateway/models?provider=huggingface 는 음악 모델 목록을 반환한다', async () => {
+  test('GET /gateway/models?provider=huggingface 는 음악·영상 모델 목록을 반환한다', async () => {
     const res = await req('/gateway/models?provider=huggingface', { headers: authHeader() });
     expect(res.status).toBe(200);
     const json = (await res.json()) as {
@@ -957,11 +962,12 @@ describe('게이트웨이 관리 UI - Hugging Face 음악 테스트', () => {
       models: Array<{ id: string; outputModalities: string[] }>;
     };
     expect(json.provider).toBe('huggingface');
-    expect(json.models).toHaveLength(1);
+    expect(json.models).toHaveLength(2);
     expect(json.models[0]).toMatchObject({
       id: HUGGINGFACE_MUSIC_MODEL_ID,
       outputModalities: ['music'],
     });
+    expect(json.models[1]?.outputModalities).toEqual(['video']);
   });
 
   test('POST /gateway/test 는 Hugging Face 키로 음악을 만들어 audio data URL·실제 길이·GPU 사용량을 돌려준다', async () => {

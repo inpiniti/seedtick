@@ -331,6 +331,50 @@ export interface MusicGenerationResult {
   gpuUsage?: MusicGpuUsage;
 }
 
+// ─────────────────────────────────────────────
+// 영상 생성 (Hugging Face ZeroGPU Space, Lightricks LTX-2.3 Distilled)
+// ─────────────────────────────────────────────
+
+export type ZeroGpuUsage = MusicGpuUsage;
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
+export type VideoQuality = 'standard' | 'high';
+
+export interface VideoGenerationRequest {
+  model?: string;
+  /** 만들고 싶은 장면·움직임·오디오 설명 */
+  prompt: string;
+  /** 영상 길이(초). 1~10 범위로 보정된다. */
+  seconds?: number;
+  /** 화면 비율 (기본 '16:9') */
+  aspect_ratio?: VideoAspectRatio;
+  /** 해상도 프리셋 ('standard'=768×512 저차감 기본, 'high'=1536×1024 고화질) */
+  quality?: VideoQuality;
+  /** 직접 해상도 지정(선택, 64의 배수로 보정) */
+  width?: number;
+  height?: number;
+  /** Space 내 프롬프트 자동 보강 여부(기본 false — GPU 시간 절약) */
+  enhance_prompt?: boolean;
+  /** 시드 (생략 또는 음수면 무작위) */
+  seed?: number;
+  /** 선택적 이미지→영상(I2V) 기준 이미지 (data URL 또는 http(s) URL) */
+  image?: string;
+}
+
+export interface VideoGenerationResult {
+  contentType: string;
+  body: ArrayBuffer;
+  model: string;
+  seconds: number;
+  width: number;
+  height: number;
+  aspectRatio: VideoAspectRatio;
+  quality: VideoQuality;
+  mode: 't2v' | 'i2v';
+  seed?: number;
+  generationId?: string;
+  gpuUsage?: ZeroGpuUsage;
+}
+
 export interface FreeModelMeta {
   id: string;
   name: string;
@@ -353,6 +397,8 @@ export interface FreeModelMeta {
   isTranscriptionModel?: boolean;
   /** 텍스트 설명으로 음악을 생성하는 전용 모델 여부 */
   isMusicGenerationModel?: boolean;
+  /** 텍스트·이미지로 영상을 생성하는 전용 모델 여부 */
+  isVideoGenerationModel?: boolean;
   intelligenceIndex?: number | null;
   codingIndex?: number | null;
   agenticIndex?: number | null;

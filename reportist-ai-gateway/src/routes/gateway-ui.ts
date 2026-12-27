@@ -20,11 +20,18 @@ import {
 import {
   computeZeroGpuUsageDelta,
   formatMusicLogDetail,
+  formatVideoLogDetail,
   huggingFaceQuotaCache,
 } from '../domain/music/HuggingFaceQuota.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import { requestLogService } from '../domain/request-log/RequestLogService.ts';
 import type { ChatMessage, LLMProvider } from '../domain/types.ts';
+import {
+  HUGGINGFACE_VIDEO_MODEL_ID,
+  callHuggingFaceVideo,
+  normalizeHuggingFaceVideoModel,
+  validateVideoInput,
+} from '../domain/video/HuggingFaceVideo.ts';
 import { isGatewayAuthenticated } from '../middleware/auth.ts';
 
 const UI_PROVIDERS: LLMProvider[] = [
@@ -185,6 +192,23 @@ function latestUserPrompt(messages: ChatMessage[]): string {
   return '';
 }
 
+/** 이번 턴의 마지막 user 메시지에 첨부된 첫 번째 이미지 URL(data URL 또는 http URL)을 꺼낸다. */
+function latestUserImageUrl(messages: ChatMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message || message.role !== 'user') continue;
+    if (!Array.isArray(message.content)) return undefined;
+    for (const part of message.content as Array<Record<string, unknown>>) {
+      if (part.type === 'image_url' && part.image_url && typeof part.image_url === 'object') {
+        const url = (part.image_url as { url?: unknown }).url;
+        if (typeof url === 'string' && url.trim()) return url.trim();
+      }
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
 interface TestBody {
   provider?: string;
   keyId?: string;
@@ -203,6 +227,14 @@ interface TestBody {
   musicLyrics?: string;
   musicSeconds?: number;
   musicSeed?: number;
+  /** Hugging Face 영상 생성 테스트 여부 (선택). 길이·비율·화질·프롬프트 보강·기준 이미지를 함께 보낸다. */
+  videoOutput?: boolean;
+  videoSeconds?: number;
+  videoAspectRatio?: string;
+  videoQuality?: string;
+  videoEnhancePrompt?: boolean;
+  videoSeed?: number;
+  videoImage?: string;
   audio?: { dataUrl?: string; format?: string; name?: string };
 }
 
@@ -991,6 +1023,141 @@ export const gatewayUiRoute = new Elysia()
       }
     }
 
+    // Hugging Face 영상 생성 모델(Lightricks LTX-2.3 Distilled 22B · 1× 저차감)은 Space /generate_video로 보낸다.
+    const isHfVideoRequest =
+      Boolean(input.videoOutput) ||
+      (provider === 'huggingface' &&
+        Boolean(model.trim()) &&
+        normalizeHuggingFaceVideoModel(model) !== null);
+    if (isHfVideoRequest) {
+      if (provider !== 'huggingface') {
+        set.status = 400;
+        return {
+          error: {
+            message: '이 모델은 영상을 만드는 모델이에요. Hugging Face 키를 선택해 주세요.',
+          },
+        };
+      }
+      const videoModel = normalizeHuggingFaceVideoModel(model);
+      if (!videoModel) {
+        set.status = 400;
+        return {
+          error: {
+            message: `지원하지 않는 영상 모델이에요. '${HUGGINGFACE_VIDEO_MODEL_ID}'만 사용할 수 있어요.`,
+          },
+        };
+      }
+      const videoPrompt = latestUserPrompt(chatRequest) || promptText;
+      const videoImage = input.videoImage?.trim() || latestUserImageUrl(chatRequest);
+      const validated = validateVideoInput({
+        prompt: videoPrompt,
+        seconds: input.videoSeconds,
+        aspectRatio: input.videoAspectRatio,
+        quality: input.videoQuality,
+        enhancePrompt: input.videoEnhancePrompt,
+        seed: input.videoSeed,
+        image: videoImage,
+      });
+      if (!validated.ok) {
+        set.status = 400;
+        return { error: { message: validated.message } };
+      }
+      const v = validated.value;
+      const beforeQuotaRes = await huggingFaceQuotaCache.get(resolved.apiKey, {
+        forceRefresh: true,
+      });
+      const beforeQuota = beforeQuotaRes.ok ? beforeQuotaRes.quota : null;
+      const videoStartedAt = Date.now();
+      const videoResult = await callHuggingFaceVideo(resolved.apiKey, {
+        prompt: v.prompt,
+        seconds: v.seconds,
+        width: v.width,
+        height: v.height,
+        enhancePrompt: v.enhancePrompt,
+        seed: v.seed,
+        image: v.image,
+      });
+      if (!videoResult.ok || !videoResult.video) {
+        const quotaHit = videoResult.status === 429 || /ZeroGPU|quota/i.test(videoResult.errorBody);
+        if (quotaHit) {
+          await huggingFaceQuotaCache.get(resolved.apiKey, { forceRefresh: true });
+        }
+        const friendly = quotaHit
+          ? 'Hugging Face ZeroGPU 무료 쿼터를 다 썼거나 남은 시간이 부족해요. 다른 Hugging Face 키를 추가하거나 쿼터가 초기화된 뒤 다시 시도해 주세요.'
+          : videoResult.status === 401 || videoResult.status === 403
+            ? `Hugging Face 키가 거부됐어요 (HTTP ${videoResult.status}). 키 값을 확인해 주세요.`
+            : videoResult.status === 400
+              ? `영상 생성 요청이 거부됐어요: ${videoResult.errorBody.slice(0, 300)}`
+              : `영상 생성에 실패했어요 (HTTP ${videoResult.status}): ${videoResult.errorBody.slice(0, 300)}`;
+        logUiTest(
+          provider,
+          videoModel,
+          resolved.apiKey,
+          resolved.alias,
+          'failure',
+          videoResult.status,
+          quotaHit ? 'daily_exhausted' : null,
+          Date.now() - videoStartedAt,
+          videoResult.errorBody
+        );
+        set.status = 502;
+        return { error: { message: friendly } };
+      }
+      const afterQuotaRes = await huggingFaceQuotaCache.get(resolved.apiKey, {
+        forceRefresh: true,
+      });
+      const afterQuota = afterQuotaRes.ok ? afterQuotaRes.quota : null;
+      const gpuUsedSeconds = computeZeroGpuUsageDelta(beforeQuota, afterQuota);
+      const detail = formatVideoLogDetail({
+        seconds: v.seconds,
+        width: v.width,
+        height: v.height,
+        mode: v.mode,
+        gpuUsedSeconds,
+        gpuRemainingSeconds: afterQuota?.remaining,
+        gpuBaseSeconds: afterQuota?.base,
+        seed: videoResult.seed,
+      });
+      const videoContentType = videoResult.contentType ?? 'video/mp4';
+      const video = `data:${videoContentType};base64,${Buffer.from(videoResult.video).toString('base64')}`;
+      logUiTest(
+        provider,
+        videoModel,
+        resolved.apiKey,
+        resolved.alias,
+        'success',
+        200,
+        null,
+        Date.now() - videoStartedAt,
+        detail
+      );
+      return {
+        video,
+        model: videoModel,
+        videoMeta: {
+          model: videoModel,
+          seconds: v.seconds,
+          width: v.width,
+          height: v.height,
+          aspectRatio: v.aspectRatio,
+          quality: v.quality,
+          mode: v.mode,
+          seed: videoResult.seed ?? null,
+          contentType: videoContentType,
+          generationId: videoResult.generationId ?? null,
+          gpuUsage: {
+            usedSeconds: gpuUsedSeconds ?? null,
+            remainingSeconds: afterQuota?.remaining ?? null,
+            baseSeconds: afterQuota?.base ?? null,
+            resetsAt: afterQuota?.resetsAt ?? null,
+            overquotaUsedSeconds: afterQuota?.overquotaUsed ?? null,
+            keyHash: hashOf(resolved.apiKey),
+            keyAlias: resolved.alias,
+          },
+        },
+      };
+    }
+
     // Hugging Face 음악 생성 모델은 채팅이 아니라 Space /compose API로 보낸다.
     if (input.musicOutput || provider === 'huggingface') {
       if (provider !== 'huggingface') {
@@ -1305,6 +1472,8 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .msg.user .bubble{background:#1d1d22;border:1px solid var(--border2);border-radius:14px;padding:10px 15px;max-width:78%}
 .msg.assistant .bubble{background:transparent;padding:2px 0;max-width:100%}
 .bubble img{max-width:100%;border-radius:10px;display:block}
+.bubble video{max-width:100%;max-height:460px;border-radius:10px;display:block;background:#000}
+.video-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
 .chat-empty{margin:auto;text-align:center;color:var(--faint);font-size:14px}
 .chat-empty .big{margin-bottom:10px;display:flex;justify-content:center;color:var(--faint)}
 .composer{flex-shrink:0;padding:8px 20px 16px;background:var(--bg)}
@@ -1513,6 +1682,28 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           </select>
           <input id="musicLyrics" class="input" style="flex:1;max-width:420px;min-width:180px" placeholder="가사 (비워두면 연주곡 · 가사를 넣으면 목표 길이에 더 가까워져요)" aria-label="가사 입력" />
         </div>
+        <div class="meta-row" id="videoRow" style="display:none">
+          <span class="lbl">길이</span>
+          <select id="videoSeconds" class="input" style="max-width:136px;min-width:104px" aria-label="영상 길이 선택">
+            <option value="2">2초 (초저차감)</option>
+            <option value="3" selected>3초 (기본)</option>
+            <option value="5">5초</option>
+            <option value="7">7초</option>
+            <option value="10">10초</option>
+          </select>
+          <span class="lbl">비율</span>
+          <select id="videoAspect" class="input" style="max-width:124px;min-width:96px" aria-label="화면 비율 선택">
+            <option value="16:9" selected>16:9 가로</option>
+            <option value="9:16">9:16 세로</option>
+            <option value="1:1">1:1 정사각</option>
+          </select>
+          <span class="lbl">화질</span>
+          <select id="videoQuality" class="input" style="max-width:180px;min-width:136px" aria-label="영상 화질 선택" title="표준(768×512)이 ZeroGPU 차감이 적고 빨라요.">
+            <option value="standard" selected>표준 · 저차감</option>
+            <option value="high">고화질 (2× 해상도)</option>
+          </select>
+          <label class="check" title="켜면 Space가 프롬프트를 길게 보강하지만 GPU 시간이 조금 더 쓰여요"><input id="videoEnhance" type="checkbox" /> 프롬프트 보강</label>
+        </div>
       </div>
       <div class="chat" id="chatArea">
         <div class="chat-empty" id="chatEmpty">
@@ -1717,6 +1908,10 @@ var state = {
   speechFormat: undefined,
   musicSeconds: 60,
   musicLyrics: '',
+  videoSeconds: 3,
+  videoAspectRatio: '16:9',
+  videoQuality: 'standard',
+  videoEnhancePrompt: false,
   voiceCatalogModel: null,
   voiceSeq: 0,
   apiVoiceModel: null,
@@ -2187,7 +2382,7 @@ function renderHfQuotaRow() {
       if (rt) html += '<span class="badge meta-extra">초기화 ' + esc(rt) + '</span>';
     }
     if (q.selectedNext) {
-      html += '<span class="badge blue" title="/v1/audio/music 외부 API 호출 시 이 키가 먼저 선택돼요">API 1순위</span>';
+      html += '<span class="badge blue" title="/v1/audio/music · /v1/videos/generations 외부 API 호출 시 이 키가 먼저 선택돼요">API 1순위</span>';
     }
   } else if (q && !q.ok) {
     html += '<span class="badge red" title="' + esc(q.error || '') + '">ZeroGPU 잔여량을 확인하지 못했어요</span>';
@@ -2589,7 +2784,7 @@ function renderModelMeta() {
   inputs.forEach(function (k) { html += '<span class="mod" title="' + modalityLabel(k) + ' 입력">' + modalityIcon(k) + modalityLabel(k) + '</span>'; });
   html += '<span style="margin-left:8px">출력</span>';
   outputs.forEach(function (k) {
-    var cls = k === 'image' || k === 'audio' || k === 'speech' || k === 'transcription' || k === 'music' ? 'badge blue' : 'badge secondary';
+    var cls = k === 'image' || k === 'audio' || k === 'speech' || k === 'transcription' || k === 'music' || k === 'video' ? 'badge blue' : 'badge secondary';
     html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
   });
   if (m.contextLengthFormatted) html += '<span class="badge meta-extra">' + esc(m.contextLengthFormatted) + '</span>';
@@ -2609,17 +2804,26 @@ function isMusicModel(m) {
   return outputs.length === 1 && outputs[0] === 'music';
 }
 
+function isVideoModel(m) {
+  var outputs = m && m.outputModalities && m.outputModalities.length ? m.outputModalities : ['text'];
+  return outputs.length === 1 && outputs[0] === 'video';
+}
+
 function renderMusicOptions() {
-  var row = el('musicRow');
-  if (!row) return;
+  var musicRow = el('musicRow');
+  var videoRow = el('videoRow');
   var m = currentModel();
   var isMusic = isMusicModel(m);
-  row.style.display = isMusic ? 'flex' : 'none';
+  var isVideo = isVideoModel(m);
+  if (musicRow) musicRow.style.display = isMusic ? 'flex' : 'none';
+  if (videoRow) videoRow.style.display = isVideo ? 'flex' : 'none';
   var input = el('chatInput');
   if (input) {
     input.placeholder = isMusic
       ? '만들고 싶은 곡의 분위기·스타일·악기를 설명해 주세요 (예: 잔잔한 새벽 카페의 따뜻한 어쿠스틱 피아노)'
-      : '메시지를 입력해 주세요';
+      : isVideo
+        ? '만들고 싶은 장면·움직임·소리를 설명해 주세요 (이미지를 첨부하면 이미지→영상으로 만들어요)'
+        : '메시지를 입력해 주세요';
   }
 }
 
@@ -3010,15 +3214,23 @@ function sendChat() {
   var isImage = outputs.length === 1 && outputs[0] === 'image';
   var isSpeech = outputs.length === 1 && outputs[0] === 'speech';
   var isMusic = outputs.length === 1 && outputs[0] === 'music';
+  var isVideo = outputs.length === 1 && outputs[0] === 'video';
   var isTranscription = outputs.length === 1 && outputs[0] === 'transcription';
   var audioAttachment = null;
+  var imageAttachment = null;
   if (isTranscription) {
     for (var ai = 0; ai < state.attachments.length; ai++) {
       if (state.attachments[ai].kind === 'audio') { audioAttachment = state.attachments[ai]; break; }
     }
     if (!audioAttachment) { toast('전사할 음성을 마이크로 녹음하거나 오디오 파일을 첨부해 주세요.', true); return; }
   }
+  if (isVideo) {
+    for (var vi = 0; vi < state.attachments.length; vi++) {
+      if (state.attachments[vi].kind === 'image') { imageAttachment = state.attachments[vi]; break; }
+    }
+  }
   if (isMusic && !text) { toast('만들고 싶은 곡의 분위기나 스타일을 설명해 주세요.', true); return; }
+  if (isVideo && !text) { toast('만들고 싶은 영상 장면을 설명해 주세요.', true); return; }
   if (!text && state.attachments.length === 0) { toast('보낼 메시지를 입력해 주세요.', true); return; }
 
   var userContent = buildUserContent(text);
@@ -3031,7 +3243,12 @@ function sendChat() {
   btn.disabled = true;
   el('micBtn').disabled = true;
   btn.innerHTML = '<span class="spin"></span>';
-  var pending = appendMessage('assistant', isMusic ? '음악을 만드는 중이에요. GPU에서 한 곡을 만들면 20~60초 정도 걸려요…' : '답변을 기다리는 중이에요…');
+  var pendingText = isMusic
+    ? '음악을 만드는 중이에요. GPU에서 한 곡을 만들면 20~60초 정도 걸려요…'
+    : isVideo
+      ? '영상을 만드는 중이에요. ZeroGPU(1×)에서 영상과 소리를 함께 만들면 보통 20~60초 정도 걸려요…'
+      : '답변을 기다리는 중이에요…';
+  var pending = appendMessage('assistant', pendingText);
 
   api('/gateway/test', {
     method: 'POST',
@@ -3051,10 +3268,60 @@ function sendChat() {
       musicOutput: isMusic,
       musicLyrics: isMusic ? (state.musicLyrics || undefined) : undefined,
       musicSeconds: isMusic ? (Number(state.musicSeconds) || undefined) : undefined,
+      videoOutput: isVideo,
+      videoSeconds: isVideo ? (Number(state.videoSeconds) || undefined) : undefined,
+      videoAspectRatio: isVideo ? state.videoAspectRatio : undefined,
+      videoQuality: isVideo ? state.videoQuality : undefined,
+      videoEnhancePrompt: isVideo ? !!state.videoEnhancePrompt : undefined,
+      videoImage: isVideo && imageAttachment ? imageAttachment.dataUrl : undefined,
       audio: audioAttachment ? { dataUrl: audioAttachment.dataUrl, format: audioAttachment.format, name: audioAttachment.name } : undefined
     }
   }).then(function (res) {
-    if (res.audio) {
+    if (res.video) {
+      pending.textContent = '';
+      var vm = res.videoMeta || null;
+      if (vm) {
+        var vMetaWrap = document.createElement('div');
+        vMetaWrap.className = 'music-result-meta';
+        var vTitle = document.createElement('div');
+        vTitle.className = 'music-result-title';
+        var modeLabel = vm.mode === 'i2v' ? '이미지→영상' : '텍스트→영상';
+        vTitle.textContent = '영상을 만들었어요 · ' + vm.seconds + '초 · ' + vm.width + '×' + vm.height + ' (' + modeLabel + ')';
+        vMetaWrap.appendChild(vTitle);
+
+        var vSub = document.createElement('div');
+        vSub.className = 'music-result-sub';
+        var vSubParts = [vm.model];
+        var vGpu = vm.gpuUsage;
+        if (vGpu) {
+          if (vGpu.usedSeconds != null) vSubParts.push('GPU ' + fmtGpuSeconds(vGpu.usedSeconds) + ' 사용');
+          if (vGpu.remainingSeconds != null) {
+            vSubParts.push('남은 GPU ' + fmtGpuSeconds(vGpu.remainingSeconds) + (vGpu.baseSeconds != null ? ' / ' + fmtGpuSeconds(vGpu.baseSeconds) : ''));
+          }
+        }
+        if (vm.seed != null) vSubParts.push('seed ' + vm.seed);
+        vSub.textContent = vSubParts.join(' · ');
+        vMetaWrap.appendChild(vSub);
+        pending.appendChild(vMetaWrap);
+        if (vGpu) applyLocalHfQuotaUpdate(vGpu);
+      }
+      var vPlayer = document.createElement('video');
+      vPlayer.controls = true;
+      vPlayer.playsInline = true;
+      vPlayer.preload = 'metadata';
+      vPlayer.src = res.video;
+      pending.appendChild(vPlayer);
+      var vActions = document.createElement('div');
+      vActions.className = 'video-actions';
+      var dl = document.createElement('a');
+      dl.className = 'btn secondary small';
+      dl.href = res.video;
+      dl.download = 'ltx-video-' + (vm && vm.seed != null ? vm.seed : Date.now()) + '.mp4';
+      dl.textContent = 'MP4 저장하기';
+      vActions.appendChild(dl);
+      pending.appendChild(vActions);
+      state.messages.push({ role: 'assistant', content: '(영상을 만들었어요)' });
+    } else if (res.audio) {
       pending.textContent = '';
       if (res.music) {
         var metaWrap = document.createElement('div');
@@ -3115,7 +3382,7 @@ function sendChat() {
   }).catch(function (e) {
     pending.textContent = '요청에 실패했어요. ' + e.message;
     state.messages.pop();
-    if (isMusic) loadHfQuotas(true);
+    if (isMusic || isVideo) loadHfQuotas(true);
   }).then(function () {
     state.sending = false;
     btn.disabled = false;
@@ -3318,6 +3585,8 @@ var API_ENDPOINTS = [
   { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요. 음성은 아래 선택기나 본문 voice로 골라요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
   { id: 'audio-music', group: 'LLM API', method: 'POST', path: '/v1/audio/music', title: '음악 생성', desc: 'Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 만들어요. 등록된 Hugging Face 키 중 남은 GPU 시간이 가장 긴 키를 자동으로 골라 실행해요. 기본은 mp3 오디오 바이트, response_format=json이면 data URL JSON을 돌려줘요.', auth: true, params: [], body: { model: 'huggingface/ace-music-v1-flash', prompt: '잔잔한 새벽 카페에서 흐르는 따뜻한 어쿠스틱 피아노', lyrics: '', seconds: 60, response_format: 'mp3' } },
   { id: 'audio-music-quota', group: 'LLM API', method: 'GET', path: '/v1/audio/music/quota', title: '음악 ZeroGPU 잔여량', desc: '등록된 Hugging Face 키별 ZeroGPU 남은 GPU 시간(초)·사용량·초기화 시각과 자동 선택 1순위 키를 조회해요.', auth: true, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 무시하고 최신 조회', def: '' }] },
+  { id: 'videos-generations', group: 'LLM API', method: 'POST', path: '/v1/videos/generations', title: '영상 생성 (LTX-2.3 1× 저차감)', desc: 'Hugging Face ZeroGPU Space(Lightricks LTX-2.3 Distilled 22B · 1× 표준 슬롯)로 동기화 오디오가 포함된 영상을 만들어요. 기본은 768×512 저차감 mp4 바이트(3초, 1~10초)를 반환하고, image를 함께 보내면 이미지→영상(I2V), response_format=json이면 data URL JSON을 돌려줘요.', auth: true, params: [], body: { model: 'huggingface/ltx-2.3-distilled', prompt: 'Golden sunlight streaming through a cozy forest cabin window, gentle steam rising from a warm cup of tea, soft breeze moving the curtains', seconds: 3, aspect_ratio: '16:9', quality: 'standard', enhance_prompt: false, response_format: 'mp4' } },
+  { id: 'videos-quota', group: 'LLM API', method: 'GET', path: '/v1/videos/quota', title: '영상 ZeroGPU 잔여량', desc: '영상 생성에 쓰이는 Hugging Face 키별 ZeroGPU 남은 GPU 시간(초)·사용량·초기화 시각과 자동 선택 1순위 키를 조회해요.', auth: true, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 무시하고 최신 조회', def: '' }] },
   { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)·언어와 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
   { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
@@ -3761,12 +4030,17 @@ function sendApiRequest() {
         seconds: res.headers.get('x-music-seconds'),
         requestedSeconds: res.headers.get('x-music-requested-seconds'),
         actualSeconds: res.headers.get('x-music-actual-seconds'),
+        videoSeconds: res.headers.get('x-video-seconds'),
+        videoWidth: res.headers.get('x-video-width'),
+        videoHeight: res.headers.get('x-video-height'),
+        videoMode: res.headers.get('x-video-mode'),
+        videoSeed: res.headers.get('x-video-seed'),
         gpuUsed: res.headers.get('x-zerogpu-used-seconds'),
         gpuRemaining: res.headers.get('x-zerogpu-remaining-seconds'),
         gpuBase: res.headers.get('x-zerogpu-base-seconds'),
-        keyHash: res.headers.get('x-music-key-hash')
+        keyHash: res.headers.get('x-music-key-hash') || res.headers.get('x-video-key-hash')
       };
-      if (res.ok && ct.indexOf('audio/') === 0) {
+      if (res.ok && (ct.indexOf('audio/') === 0 || ct.indexOf('video/') === 0)) {
         return res.blob().then(function (blob) { return { status: res.status, ok: res.ok, blob: blob, contentType: ct, musicMeta: musicMeta }; });
       }
       return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text, contentType: ct, musicMeta: musicMeta }; });
@@ -3776,6 +4050,48 @@ function sendApiRequest() {
       var ms = Date.now() - startedAt;
       var meta = el('apiRespMeta');
       meta.style.color = out.ok ? 'var(--green)' : 'var(--red)';
+      if (out.blob && out.contentType.indexOf('video/') === 0) {
+        var vUrl = URL.createObjectURL(out.blob);
+        state.apiAudioUrl = vUrl;
+        var vWrap = el('apiAudioWrap');
+        vWrap.innerHTML = '';
+        var vPlayer = document.createElement('video');
+        vPlayer.controls = true;
+        vPlayer.playsInline = true;
+        vPlayer.src = vUrl;
+        vPlayer.style.width = '100%';
+        vPlayer.style.maxHeight = '420px';
+        vPlayer.style.borderRadius = '10px';
+        vPlayer.style.background = '#000';
+        vWrap.appendChild(vPlayer);
+        var vDl = document.createElement('a');
+        vDl.className = 'btn secondary small';
+        vDl.style.marginTop = '8px';
+        vDl.style.display = 'inline-flex';
+        vDl.href = vUrl;
+        vDl.download = 'ltx-video-' + ((out.musicMeta && out.musicMeta.videoSeed) || Date.now()) + '.mp4';
+        vDl.textContent = 'MP4 저장하기';
+        vWrap.appendChild(vDl);
+        vWrap.style.display = '';
+        var vLines = [];
+        var vm = out.musicMeta || {};
+        if (vm.videoSeconds) vLines.push('길이: ' + vm.videoSeconds + '초');
+        if (vm.videoWidth && vm.videoHeight) vLines.push('해상도: ' + vm.videoWidth + '×' + vm.videoHeight);
+        if (vm.videoMode) vLines.push('방식: ' + vm.videoMode.toUpperCase());
+        if (vm.gpuUsed) vLines.push('GPU 사용: ' + vm.gpuUsed + '초');
+        if (vm.gpuRemaining) vLines.push('남은 GPU: ' + vm.gpuRemaining + (vm.gpuBase ? ' / ' + vm.gpuBase + '초' : '초'));
+        if (vm.keyHash) vLines.push('선택된 키: …' + vm.keyHash);
+        el('apiResponse').textContent =
+          '영상 응답이에요 (' + out.contentType + ' · ' + out.blob.size + '바이트). 위 플레이어로 확인해 보세요.' +
+          (vLines.length ? String.fromCharCode(10) + vLines.join(' · ') : '');
+        state.apiRespParsed = null;
+        state.apiRespPretty = null;
+        el('apiRespViewToggle').style.display = 'none';
+        setApiRespView('json');
+        meta.textContent = out.status + ' · ' + ms + 'ms · ' + out.blob.size + '바이트';
+        el('apiRespCopy').style.display = 'none';
+        return;
+      }
       if (out.blob) {
         var isPcm = /pcm/i.test(out.contentType) || out.contentType.indexOf('L16') !== -1;
         var playPromise = Promise.resolve(out.blob);
@@ -3893,6 +4209,10 @@ function init() {
   el('voiceInput').addEventListener('input', function () { state.voice = this.value.trim(); });
   el('musicSeconds').addEventListener('change', function () { state.musicSeconds = Number(this.value) || 60; });
   el('musicLyrics').addEventListener('input', function () { state.musicLyrics = this.value; });
+  el('videoSeconds').addEventListener('change', function () { state.videoSeconds = Number(this.value) || 3; });
+  el('videoAspect').addEventListener('change', function () { state.videoAspectRatio = this.value || '16:9'; });
+  el('videoQuality').addEventListener('change', function () { state.videoQuality = this.value || 'standard'; });
+  el('videoEnhance').addEventListener('change', function () { state.videoEnhancePrompt = !!this.checked; });
   el('apiVoiceSelect').addEventListener('change', function () { syncApiBodyField({ voice: this.value || null }); });
   el('apiVoiceInput').addEventListener('input', function () { syncApiBodyField({ voice: this.value.trim() || null }); });
   el('apiLangSelect').addEventListener('change', function () { syncApiBodyField({ language: this.value || null }); });

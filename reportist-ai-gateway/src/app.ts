@@ -11,6 +11,7 @@ import { healthRoute } from './routes/health.ts';
 import { imagesRoute } from './routes/images.ts';
 import { messagesRoute } from './routes/messages.ts';
 import { modelsRoute } from './routes/models.ts';
+import { videosRoute } from './routes/videos.ts';
 
 const ALLOWED_HEADERS = [
   'Content-Type',
@@ -54,6 +55,7 @@ export const app = new Elysia()
   .use(modelsRoute)
   .use(imagesRoute)
   .use(audioRoute)
+  .use(videosRoute)
   .use(messagesRoute)
   .use(chatRoute)
   .use(debugRoute)
