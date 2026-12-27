@@ -91,6 +91,14 @@ try {
             Move-Item -LiteralPath $WatchdogLogPath -Destination "$WatchdogLogPath.1" -Force -ErrorAction SilentlyContinue
         }
 
+        # 직전 비정상 종료 로그가 재시작 시 덮어써져 유실되지 않도록 백업한다.
+        if ((Test-Path -LiteralPath $ErrLogPath) -and ((Get-Item -LiteralPath $ErrLogPath).Length -gt 0)) {
+            Copy-Item -LiteralPath $ErrLogPath -Destination "$StateDir\daemon.err.prev.log" -Force -ErrorAction SilentlyContinue
+        }
+        if ((Test-Path -LiteralPath $OutLogPath) -and ((Get-Item -LiteralPath $OutLogPath).Length -gt 0)) {
+            Copy-Item -LiteralPath $OutLogPath -Destination "$StateDir\daemon.out.prev.log" -Force -ErrorAction SilentlyContinue
+        }
+
         Write-WatchdogLog '로컬 러너 데몬(bun src/index.ts) 실행 시작'
         $proc = Start-Process `
             -FilePath $bunCmd `

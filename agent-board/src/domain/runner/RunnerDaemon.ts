@@ -73,7 +73,8 @@ export function buildPmPrompt(detail: PostDetailBundle): string {
     '0. **즉시 소통 우선**: 코드 분석이나 파일 수정에 오래 들어가기 전에, 가장 먼저 `board_add_comment`로 2~3줄짜리 짧은 접수·계획 댓글(`plan` 또는 `normal`)을 남겨 사용자가 기다리지 않게 하세요.',
     '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`).',
     '2. 전문 서브에이전트가 필요하면 `agent_list_roster`로 먼저 찾고, 없으면 `skill_search_catalog` + `agent_create_subagent`로 만든 뒤 `board_create_tasks` 및 `agent_dispatch_task`로 배정하세요.',
-    '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.'
+    '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
+    '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.'
   );
 
   return lines.join('\n');
@@ -361,8 +362,17 @@ export class RunnerDaemon {
     ];
     for (const postId of uniquePostIds) {
       try {
-        const detail = await this.store.getPostDetail(postId);
-        if (!detail || detail.post.status === 'cancelled') continue;
+        let shouldRecover = true;
+        try {
+          const detail = await this.store.getPostDetail(postId);
+          if (!detail || detail.post.status === 'cancelled') continue;
+          shouldRecover = detail.post.auto_dispatch_pm;
+        } catch (detailErr) {
+          this.logger.warn('중단 게시글 상세 조회 실패 — 직접 복구 알림으로 폴백', {
+            postId,
+            error: detailErr instanceof Error ? detailErr.message : String(detailErr),
+          });
+        }
         await this.store.addComment({
           post_id: postId,
           author_type: 'agent',
@@ -372,7 +382,7 @@ export class RunnerDaemon {
           body_md:
             '로컬 러너가 재시작되어 직전 작업이 중간에 중단되었어요. 지금 상태를 확인해 이어서 바로 진행할게요.',
         });
-        if (detail.post.auto_dispatch_pm) {
+        if (shouldRecover) {
           await this.store.updatePost(postId, {
             status: 'triaging',
             last_human_activity_at: new Date().toISOString(),
@@ -456,7 +466,12 @@ export class RunnerDaemon {
       for (const run of queuedRuns) {
         if (this.activeControllers.size >= maxConcurrency) break;
         if (this.activeControllers.has(run.id)) continue;
-        void this.executeQueuedSubtaskRun(run);
+        void this.executeQueuedSubtaskRun(run).catch((err) => {
+          this.logger.error('서브태스크 비동기 실행 오류', {
+            runId: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
       }
 
       // 2) 새 글 또는 새 인간 댓글이 달린 게시글에 PM 자동 디스패치
@@ -484,7 +499,12 @@ export class RunnerDaemon {
             });
             continue;
           }
-          void this.dispatchPostToPm(post, 'post_created');
+          void this.dispatchPostToPm(post, 'post_created').catch((err) => {
+            this.logger.error('PM 자동 디스패치 비동기 오류', {
+              postId: post.id,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
         }
       }
 
@@ -693,8 +713,9 @@ export class RunnerDaemon {
             c.author_type === 'agent' &&
             (c.comment_kind === 'result' || c.comment_kind === 'question')
         );
-        const hasOpenSubtasks = refreshed.tasks.some(
-          (t) => t.status === 'todo' || t.status === 'running'
+        // 단순 todo 태스크만 등록되고 실제 큐/실행 중인 서브태스크 런이 없다면 가짜 '작업 중'으로 남기지 않는다.
+        const hasActiveSubtaskRuns = refreshed.runs.some(
+          (r) => r.id !== activeRunId && (r.status === 'queued' || r.status === 'running')
         );
         const stillMarkedWorking =
           refreshed.post.status === 'triaging' || refreshed.post.status === 'in_progress';
@@ -716,7 +737,7 @@ export class RunnerDaemon {
             ),
             run_id: activeRunId,
           });
-          if (stillMarkedWorking && !hasOpenSubtasks) {
+          if (stillMarkedWorking && !hasActiveSubtaskRuns) {
             postPatch.status = 'blocked';
           }
           // 실패한 세션을 --resume으로 이어받으면 오류 문맥이 반복될 수 있어 초기화한다.
@@ -732,14 +753,14 @@ export class RunnerDaemon {
             body_md: maskSecrets(fallbackBody),
             run_id: activeRunId,
           });
-          if (stillMarkedWorking && !hasOpenSubtasks) {
+          if (stillMarkedWorking && !hasActiveSubtaskRuns) {
             postPatch.status = 'blocked';
           }
           if (execResult.modelUsed?.startsWith('opencode/')) {
             postPatch.pm_session_id = null;
           }
-        } else if (stillMarkedWorking && !hasClosingComment && !hasOpenSubtasks) {
-          // 초반 계획 댓글만 남기고 완료/질문 보고나 서브태스크 없이 세션이 끝난 경우
+        } else if (stillMarkedWorking && !hasClosingComment && !hasActiveSubtaskRuns) {
+          // 초반 계획 댓글만 남기고 완료/질문 보고나 진행 중인 서브태스크 런 없이 세션이 끝난 경우
           const closingBody =
             execResult.finalText.trim() ||
             'PM 세션이 완료 보고 전에 종료되어 작업을 잠시 멈췄어요. 이어서 진행하려면 댓글을 남기거나 실행 요청을 눌러 주세요.';
@@ -762,6 +783,51 @@ export class RunnerDaemon {
         await this.store.updatePost(post.id, postPatch);
       }
 
+      return run;
+    } catch (error) {
+      const extraSecrets = [
+        this.env.supabaseServiceRoleKey,
+        this.env.aiGatewaySecret,
+        this.env.apiToken,
+      ].filter(Boolean);
+      const errMsg = maskSecrets(
+        error instanceof Error ? error.message : String(error),
+        extraSecrets
+      );
+      this.logger.error('PM 디스패치 중 예외 발생', { postId: post.id, error: errMsg });
+
+      if (run) {
+        try {
+          await this.store.updateRun(run.id, {
+            status: 'failed',
+            error_message: errMsg.slice(0, 1500),
+            finished_at: new Date().toISOString(),
+          });
+        } catch {
+          // 실행 실패 기록 오류는 무시한다.
+        }
+      }
+      try {
+        await this.store.addComment({
+          post_id: post.id,
+          author_type: 'agent',
+          author_name: pm.slug,
+          author_agent_id: pm.id,
+          comment_kind: 'status_update',
+          body_md: `PM 작업 준비 또는 실행 중 예외가 발생해 중단되었어요.\n\n\`\`\`\n${errMsg.slice(0, 1000)}\n\`\`\``,
+          run_id: run?.id ?? null,
+        });
+      } catch {
+        // 예외 알림 댓글 실패는 데몬 크래시로 전파하지 않는다.
+      }
+      try {
+        await this.store.updatePost(post.id, {
+          status: 'blocked',
+          pm_session_id: null,
+        });
+      } catch {
+        // 상태 복구 실패는 데몬 크래시로 전파하지 않는다.
+      }
       return run;
     } finally {
       if (run) this.activeControllers.delete(run.id);
@@ -858,6 +924,40 @@ export class RunnerDaemon {
             result_summary: (result.finalText || result.errorMessage || '').slice(0, 1000),
             ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
           });
+        }
+      }
+    } catch (error) {
+      const extraSecrets = [
+        this.env.supabaseServiceRoleKey,
+        this.env.aiGatewaySecret,
+        this.env.apiToken,
+      ].filter(Boolean);
+      const errMsg = maskSecrets(
+        error instanceof Error ? error.message : String(error),
+        extraSecrets
+      );
+      this.logger.error('서브태스크 실행 중 예외 발생', {
+        runId: run.id,
+        taskId: run.task_id,
+        error: errMsg,
+      });
+      try {
+        await this.store.updateRun(run.id, {
+          status: 'failed',
+          error_message: errMsg.slice(0, 1500),
+          finished_at: new Date().toISOString(),
+        });
+      } catch {
+        // 무시
+      }
+      if (run.task_id) {
+        try {
+          await this.store.updateTask(run.task_id, {
+            status: 'failed',
+            result_summary: errMsg.slice(0, 1000),
+          });
+        } catch {
+          // 무시
         }
       }
     } finally {

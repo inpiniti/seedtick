@@ -115,6 +115,16 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => {
     void shutdown();
   });
+  process.on('unhandledRejection', (reason) => {
+    logger.error('처리되지 않은 Promise 거부 감지 (데몬 유지)', {
+      error: reason instanceof Error ? reason.stack || reason.message : String(reason),
+    });
+  });
+  process.on('uncaughtException', (err) => {
+    logger.error('처리되지 않은 예외 감지', {
+      error: err.stack || err.message,
+    });
+  });
 }
 
 if (import.meta.main) {

@@ -772,6 +772,110 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     expect(store.commands.get(cmd.id)?.status).toBe('completed');
     await new Promise((r) => setTimeout(r, 80));
   });
+
+  test('디스패치 중 예외 발생 시 데몬이 크래시하지 않고 실행 실패·오류 댓글·blocked 상태로 정리하며, 미큐잉 todo 태스크만으로 in_progress를 유지하지 않는다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+
+    // 1) getPostDetail이 예외를 던져도 unhandledRejection 없이 run=failed, post=blocked, 오류 댓글로 정리된다.
+    const crashPost = await store.createPost({ title: '스키마 예외 테스트', body_md: '예외 검증' });
+    const originalGetPostDetail = store.getPostDetail.bind(store);
+    let shouldThrow = true;
+    store.getPostDetail = async (postId: string) => {
+      if (shouldThrow && postId === crashPost.id) {
+        throw new Error(
+          "[SupabaseStore:getPostDetail.attachments] Could not find the table 'public.ab_attachments'"
+        );
+      }
+      return originalGetPostDetail(postId);
+    };
+
+    const noopAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({
+        success: true,
+        executionMode: 'claude_direct',
+        modelUsed: 'sonnet',
+        finalText: '',
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+      }),
+    };
+
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: noopAdapter,
+      ackFallbackDelayMs: 0,
+    });
+    const failedRun = await daemon.dispatchPostToPm(crashPost, 'post_created');
+    shouldThrow = false;
+
+    expect(failedRun).not.toBeNull();
+    expect(daemon.getActiveRunCount()).toBe(0);
+    const afterCrash = await store.getPostDetail(crashPost.id);
+    expect(afterCrash?.post.status).toBe('blocked');
+    expect(afterCrash?.runs[0]?.status).toBe('failed');
+    expect(afterCrash?.runs[0]?.error_message).toContain('ab_attachments');
+    expect(afterCrash?.comments.some((c) => c.body_md.includes('예외가 발생해 중단되었어요'))).toBe(
+      true
+    );
+
+    // 2) PM이 todo 서브태스크만 만들고 실행 큐(queued/running 런) 없이 실패하면 in_progress에 갇히지 않고 blocked로 전환된다.
+    const todoOnlyPost = await store.createPost({ title: 'todo만 있는 실패', body_md: '검증' });
+    await store.updatePost(todoOnlyPost.id, { status: 'in_progress' });
+    await store.createTasks([
+      { post_id: todoOnlyPost.id, title: '미큐잉 태스크 1', description_md: '아직 안 돌림' },
+    ]);
+    const failingAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({
+        success: false,
+        executionMode: 'claude_direct',
+        modelUsed: 'sonnet',
+        finalText: '',
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        errorMessage: '테스트 실패',
+      }),
+    };
+    const daemonFail = new RunnerDaemon(env, store, {
+      claudeAdapter: failingAdapter,
+      ackFallbackDelayMs: 0,
+    });
+    const refreshedTodoPost = (await store.getPostDetail(todoOnlyPost.id))?.post;
+    expect(refreshedTodoPost).toBeDefined();
+    await daemonFail.dispatchPostToPm(
+      refreshedTodoPost as NonNullable<typeof refreshedTodoPost>,
+      'command'
+    );
+    const afterTodoFail = await store.getPostDetail(todoOnlyPost.id);
+    expect(afterTodoFail?.post.status).toBe('blocked');
+
+    // 3) 반대로 실제로 queued 서브태스크 런이 존재하면 in_progress 상태를 유지한다.
+    const queuedPost = await store.createPost({ title: '큐잉된 서브태스크 존재', body_md: '검증' });
+    await store.updatePost(queuedPost.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      { post_id: queuedPost.id, title: '큐잉된 태스크', description_md: '실행 대기' },
+    ]);
+    await store.createRun({
+      post_id: queuedPost.id,
+      task_id: task?.id ?? null,
+      agent_id: pmId,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    const refreshedQueuedPost = (await store.getPostDetail(queuedPost.id))?.post;
+    await daemonFail.dispatchPostToPm(
+      refreshedQueuedPost as NonNullable<typeof refreshedQueuedPost>,
+      'command'
+    );
+    const afterQueuedFail = await store.getPostDetail(queuedPost.id);
+    expect(afterQueuedFail?.post.status).toBe('in_progress');
+  });
 });
 
 describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브에이전트 자동 장착', () => {
