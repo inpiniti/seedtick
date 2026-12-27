@@ -75,3 +75,12 @@ export function assertSupabaseConfigured(env: DaemonEnv): void {
     );
   }
 }
+
+/** Agent Board는 모든 모델 호출을 반드시 reportist-ai-gateway로만 라우팅한다. */
+export function assertAiGatewayConfigured(env: DaemonEnv): void {
+  if (!env.aiGatewayUrl) {
+    throw new Error(
+      'AI_GATEWAY_URL이 필요합니다. Agent Board는 항상 reportist-ai-gateway를 통해서만 실행됩니다.'
+    );
+  }
+}

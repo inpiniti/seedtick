@@ -4,7 +4,7 @@
 
 - **웹 UI (`web/`)**: Vercel 배포용 Vite + React 19 + Tailwind CSS v4 (Toss Design System)
 - **로컬 러너 데몬 (`src/`)**: Bun + Elysia + TypeScript + Biome — Outbound로 Supabase Realtime 구독 + 주기적 폴링으로 새 글/댓글/명령을 감지해 `Claude Code` 직접 하네스 또는 `T3 Code` 스레드로 실행
-- **모델 라우팅**: `reportist-ai-gateway`(`/v1/messages`, `/v1/models`) 연동 (에이전트별 `AI Gateway` / `Claude 기본 인증` 전환 가능)
+- **모델 라우팅**: 모든 PM·서브에이전트 호출을 무조건 `reportist-ai-gateway`(`/v1/messages`, `/v1/models`)로 라우팅 고정
 - **Board MCP 서버 (`src/mcp/server.ts`)**: `claude_direct`와 `t3_code` 양쪽 에이전트가 공통으로 사용하는 게시판·서브에이전트 팩토리 MCP
 - **2주 주기 자가 업그레이드**: 14일마다 로컬 스킬/MCP/최근 실행 회고를 점검해 변경 없으면 조용히 종료(`no_changes`), 개선점이 있으면 스냅샷 자동 백업 후 반영하고 웹에서 1클릭 롤백 지원
 

@@ -245,6 +245,26 @@ export function buildClaudeArgs(params: {
   return args;
 }
 
+/** 모든 Claude Code 실행을 무조건 reportist-ai-gateway로만 라우팅하는 자식 환경변수를 조립한다. */
+export function buildGatewayChildEnv(
+  env: Pick<DaemonEnv, 'aiGatewayUrl' | 'aiGatewaySecret'>,
+  baseEnv: Record<string, string | undefined> = process.env
+): Record<string, string | undefined> {
+  if (!env.aiGatewayUrl.trim()) {
+    throw new Error(
+      'AI_GATEWAY_URL이 설정되지 않아 실행할 수 없습니다. Agent Board는 항상 reportist-ai-gateway를 통해서만 실행됩니다.'
+    );
+  }
+  const childEnv: Record<string, string | undefined> = { ...baseEnv };
+  childEnv.ANTHROPIC_BASE_URL = env.aiGatewayUrl.trim().replace(/\/+$/, '');
+  if (env.aiGatewaySecret.trim()) {
+    childEnv.ANTHROPIC_AUTH_TOKEN = env.aiGatewaySecret.trim();
+  }
+  // 직접 Anthropic 키가 섞여 게이트웨이를 우회하거나 인증 충돌이 나지 않도록 비운다.
+  childEnv.ANTHROPIC_API_KEY = undefined;
+  return childEnv;
+}
+
 export class ClaudeDirectAdapter implements ExecutionAdapter {
   readonly mode = 'claude_direct' as const;
 
@@ -316,13 +336,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       worktreeName: shouldWorktree ? request.worktreeName : null,
     });
 
-    const childEnv: Record<string, string | undefined> = { ...process.env };
-    if (agent.provider_route === 'ai_gateway' && this.env.aiGatewayUrl) {
-      childEnv.ANTHROPIC_BASE_URL = this.env.aiGatewayUrl;
-      if (this.env.aiGatewaySecret) {
-        childEnv.ANTHROPIC_AUTH_TOKEN = this.env.aiGatewaySecret;
-      }
-    }
+    const childEnv = buildGatewayChildEnv(this.env, process.env);
 
     let sessionId: string | null = request.resumeSessionId ?? null;
     let modelUsed: string | null = agent.model_id;

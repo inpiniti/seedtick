@@ -3,7 +3,11 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createDaemonApp } from './app.ts';
-import { assertSupabaseConfigured, loadDaemonEnv } from './config/env.ts';
+import {
+  assertAiGatewayConfigured,
+  assertSupabaseConfigured,
+  loadDaemonEnv,
+} from './config/env.ts';
 import { SupabaseStore } from './domain/db/SupabaseStore.ts';
 import { createLogger } from './domain/logger.ts';
 import { RunnerDaemon } from './domain/runner/RunnerDaemon.ts';
@@ -75,6 +79,7 @@ async function main(): Promise<void> {
   const logger = createLogger('main');
   const env = loadDaemonEnv();
   assertSupabaseConfigured(env);
+  assertAiGatewayConfigured(env);
 
   const releaseLock = await acquireSingleInstanceLock(env.agentBoardRoot, env.host, env.port);
   process.once('exit', releaseLock);

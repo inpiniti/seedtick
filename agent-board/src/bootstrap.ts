@@ -1,6 +1,10 @@
 // bootstrap.ts - PM(pm-chief) 초기 스킬·MCP·워크스페이스·2주 업그레이드 일정 부트스트랩 (`bun run bootstrap:pm`)
 
-import { assertSupabaseConfigured, loadDaemonEnv } from './config/env.ts';
+import {
+  assertAiGatewayConfigured,
+  assertSupabaseConfigured,
+  loadDaemonEnv,
+} from './config/env.ts';
 import {
   buildDefaultMcpServers,
   evaluateMcpHealth,
@@ -14,14 +18,16 @@ export async function runBootstrap(): Promise<void> {
   const logger = createLogger('bootstrap');
   const env = loadDaemonEnv();
   assertSupabaseConfigured(env);
+  assertAiGatewayConfigured(env);
 
   const store = new SupabaseStore(env.supabaseUrl, env.supabaseServiceRoleKey);
 
-  // 1) 시스템 설정 및 기본 워크스페이스 동기화
+  // 1) 시스템 설정 및 기본 워크스페이스 동기화 (항상 ai-gateway 강제)
   await store.updateSystemSettings({
     full_auto_mode: true,
+    default_provider_route: 'ai_gateway',
     upgrade_interval_days: env.upgradeIntervalDays,
-    ...(env.aiGatewayUrl ? { ai_gateway_url: env.aiGatewayUrl } : {}),
+    ai_gateway_url: env.aiGatewayUrl,
   });
 
   await store.upsertWorkspace({
@@ -77,7 +83,7 @@ export async function runBootstrap(): Promise<void> {
       system_prompt:
         '당신은 Agent Board의 완전 자율 PM 총괄 컨트롤러(pm-chief)입니다. 게시판 요청을 분석·분해하고 필요한 전문 서브에이전트를 생성·배정해 검증 완료 후 한국어 해요체로 보고하세요.',
       execution_mode: 'claude_direct',
-      provider_route: env.aiGatewayUrl ? 'ai_gateway' : 'claude_native',
+      provider_route: 'ai_gateway',
       model_id: 'sonnet',
       fallback_model_id: 'opus',
       reasoning_effort: 'high',

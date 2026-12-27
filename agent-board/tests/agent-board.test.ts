@@ -25,6 +25,7 @@ import {
 } from '../src/domain/capabilities/SkillScanner.ts';
 import {
   buildClaudeArgs,
+  buildGatewayChildEnv,
   parseClaudeStreamLine,
 } from '../src/domain/runner/ClaudeDirectAdapter.ts';
 import type {
@@ -163,9 +164,11 @@ describe('AgentFactory 동적 생성, 재사용 및 ProfileMaterializer', () => 
       languages: ['css', 'typescript'],
       description: 'CSS 및 토스 디자인 담당',
       system_prompt: '깔끔한 CSS를 작성하세요.',
+      provider_route: 'claude_native',
     });
 
     expect(first.reused).toBe(false);
+    expect(first.result.agent.provider_route).toBe('ai_gateway');
     expect(first.result.skills.some((s) => s.slug === 'toss-design')).toBe(true);
     expect(first.result.mcps.some((m) => m.slug === 'agent-board')).toBe(true);
 
@@ -312,6 +315,18 @@ describe('ClaudeDirectAdapter 스트림 파서 및 CLI 인자 조립', () => {
     expect(args).toContain('--fallback-model');
     expect(args).toContain('--worktree');
     expect(args).toContain('ab-worktree-1');
+
+    // 모든 Claude 실행은 무조건 ai-gateway 환경변수를 주입하고 ANTHROPIC_API_KEY를 제거한다.
+    const gwEnv = buildGatewayChildEnv(
+      { aiGatewayUrl: 'https://gw.example.com/', aiGatewaySecret: 'gw-secret' },
+      { PATH: '/usr/bin', ANTHROPIC_API_KEY: 'should-be-removed' }
+    );
+    expect(gwEnv.ANTHROPIC_BASE_URL).toBe('https://gw.example.com');
+    expect(gwEnv.ANTHROPIC_AUTH_TOKEN).toBe('gw-secret');
+    expect(gwEnv.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(() => buildGatewayChildEnv({ aiGatewayUrl: '', aiGatewaySecret: '' }, {})).toThrow(
+      'AI_GATEWAY_URL'
+    );
   });
 });
 

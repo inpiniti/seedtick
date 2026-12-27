@@ -110,7 +110,7 @@ function toDraft(
     description: agent.description,
     system_prompt: agent.system_prompt,
     execution_mode: agent.execution_mode,
-    provider_route: agent.provider_route,
+    provider_route: 'ai_gateway',
     model_id: agent.model_id,
     fallback_model_id: agent.fallback_model_id ?? '',
     reasoning_effort: agent.reasoning_effort,
@@ -209,7 +209,7 @@ export function AgentsView({
           description: draft.description.trim(),
           system_prompt: draft.system_prompt.trim(),
           execution_mode: draft.execution_mode,
-          provider_route: draft.provider_route,
+          provider_route: 'ai_gateway',
           model_id: draft.model_id.trim() || 'sonnet',
           fallback_model_id: draft.fallback_model_id.trim() || null,
           reasoning_effort: draft.reasoning_effort,
@@ -320,9 +320,7 @@ export function AgentsView({
               <p className="text-xs text-[#6d6d76]">모델 라우팅</p>
               <p className="mt-1 text-sm font-bold text-[#ececf1]">
                 {pmAgent.model_id}{' '}
-                <span className="text-xs font-medium text-[#6d6d76]">
-                  ({pmAgent.provider_route === 'ai_gateway' ? 'AI Gateway' : 'Claude 기본'})
-                </span>
+                <span className="text-xs font-medium text-[#6d6d76]">(AI Gateway 고정)</span>
               </p>
             </div>
             <div>
@@ -546,16 +544,11 @@ export function AgentsView({
                     <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
                       프로바이더 경로
                     </label>
-                    <select
-                      value={draft.provider_route}
-                      onChange={(e) =>
-                        setDraft({ ...draft, provider_route: e.target.value as ProviderRoute })
-                      }
-                      className="ab-input"
-                    >
-                      <option value="ai_gateway">reportist-ai-gateway</option>
-                      <option value="claude_native">Claude 기본 인증</option>
-                    </select>
+                    <input
+                      readOnly
+                      value="reportist-ai-gateway (항상 고정)"
+                      className="ab-input cursor-not-allowed opacity-80"
+                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">추론 강도</label>

@@ -220,7 +220,8 @@ export class AgentFactory {
       description: blueprint.description.trim(),
       system_prompt: blueprint.system_prompt.trim(),
       execution_mode: blueprint.execution_mode ?? settings.default_execution_mode,
-      provider_route: blueprint.provider_route ?? settings.default_provider_route,
+      // 모든 에이전트는 무조건 reportist-ai-gateway 경로로 고정한다.
+      provider_route: 'ai_gateway',
       model_id: blueprint.model_id?.trim() || 'sonnet',
       fallback_model_id: blueprint.fallback_model_id ?? null,
       reasoning_effort: blueprint.reasoning_effort ?? 'medium',

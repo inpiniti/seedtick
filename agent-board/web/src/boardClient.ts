@@ -276,7 +276,7 @@ export async function saveAgentProfile(
     description: agent.description,
     system_prompt: agent.system_prompt,
     execution_mode: agent.execution_mode,
-    provider_route: agent.provider_route,
+    provider_route: 'ai_gateway',
     model_id: agent.model_id,
     fallback_model_id: agent.fallback_model_id,
     reasoning_effort: agent.reasoning_effort,
