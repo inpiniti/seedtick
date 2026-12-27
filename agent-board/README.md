@@ -55,13 +55,17 @@ bun install
 bun run bootstrap:pm
 ```
 
-3. 로컬 러너 데몬 시작:
+3. 로컬 러너 데몬 상시 실행 (Windows 작업 스케줄러 등록 — 터미널·T3 Code 종료 및 재부팅 후에도 자동 유지·자가 복구):
 
 ```powershell
-bun run start
+bun run daemon:install   # 상시 자동 실행 등록 및 즉시 시작
+bun run daemon:status    # 실행 상태 · /health · 최근 로그 확인
+bun run daemon:uninstall # 상시 실행 중지 및 해제
 ```
 
-기동되면 웹 UI 상단에 **러너 온라인** 배지가 표시되며, 게시판에 요청을 올리면 즉시 PM이 분석·서브에이전트 생성·실행·완료 보고를 시작합니다.
+*(단발성 포그라운드 테스트 실행만 원할 때는 `bun run start` 사용)*
+
+기동되면 웹 UI 상단에 **러너 온라인** 배지가 표시되며, 게시판에 요청이나 댓글을 올리면 즉시 PM이 접수 확인·분석·서브에이전트 생성·실행·완료 보고를 시작합니다.
 
 ---
 

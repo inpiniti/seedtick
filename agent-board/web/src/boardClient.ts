@@ -214,6 +214,17 @@ export async function updatePostStatus(postId: string, status: PostStatus): Prom
   if (error) throw new Error(error.message);
 }
 
+export async function updatePostAutoDispatch(postId: string, autoDispatch: boolean): Promise<void> {
+  const client = requireClient();
+  const patch: Record<string, unknown> = { auto_dispatch_pm: autoDispatch };
+  if (autoDispatch) {
+    patch.last_human_activity_at = new Date().toISOString();
+    patch.auto_turn_count = 0;
+  }
+  const { error } = await client.from('ab_posts').update(patch).eq('id', postId);
+  if (error) throw new Error(error.message);
+}
+
 export async function addHumanComment(postId: string, bodyMd: string, mentions: string[]): Promise<BoardComment> {
   const client = requireClient();
   const now = new Date().toISOString();
@@ -231,8 +242,11 @@ export async function addHumanComment(postId: string, bodyMd: string, mentions: 
     .single();
   if (error) throw new Error(error.message);
 
-  // 인간 댓글 작성 시 last_human_activity_at을 갱신해 로컬 러너가 즉시 PM에게 전달한다.
-  await client.from('ab_posts').update({ last_human_activity_at: now }).eq('id', postId);
+  // 인간 댓글 작성 시 last_human_activity_at 갱신 + 자동 실행 보장 + 연속 자동 턴 카운트 초기화
+  await client
+    .from('ab_posts')
+    .update({ last_human_activity_at: now, auto_dispatch_pm: true, auto_turn_count: 0 })
+    .eq('id', postId);
   return data as BoardComment;
 }
 

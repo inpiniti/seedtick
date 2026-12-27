@@ -506,8 +506,11 @@ export class InMemoryBoardStore implements IBoardStore {
     return [...this.runs.values()].filter((r) => r.status === 'queued').slice(0, limit);
   }
 
-  async cancelStaleRunningRuns(runnerKey: string, reason: string): Promise<number> {
-    let count = 0;
+  async cancelStaleRunningRuns(
+    runnerKey: string,
+    reason: string
+  ): Promise<Array<{ id: string; post_id: string | null }>> {
+    const cancelled: Array<{ id: string; post_id: string | null }> = [];
     const now = new Date().toISOString();
     for (const run of this.runs.values()) {
       if (run.runner_key === runnerKey && run.status === 'running') {
@@ -517,10 +520,10 @@ export class InMemoryBoardStore implements IBoardStore {
           error_message: reason,
           finished_at: now,
         });
-        count += 1;
+        cancelled.push({ id: run.id, post_id: run.post_id });
       }
     }
-    return count;
+    return cancelled;
   }
 
   async appendRunEvent(input: {

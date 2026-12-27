@@ -30,6 +30,8 @@ export interface RunnerDaemonOptions {
   gatewayClient?: GatewayModelClient;
   upgradeService?: BiweeklyUpgradeService;
   logger?: Logger;
+  /** PM이 지정 시간 내에 첫 댓글을 남기지 않으면 데몬이 대신 접수 확인 댓글을 게시한다 (기본 15초, 0 이하면 비활성). */
+  ackFallbackDelayMs?: number;
 }
 
 /** 게시글 전체 컨텍스트(본문·댓글·태스크)를 PM 실행용 프롬프트로 구성한다. */
@@ -67,10 +69,11 @@ export function buildPmPrompt(detail: PostDetailBundle): string {
 
   lines.push(
     '',
-    '## 실행 규칙',
+    '## 실행 및 소통 규칙 (무응답 금지)',
+    '0. **즉시 소통 우선**: 코드 분석이나 파일 수정에 오래 들어가기 전에, 가장 먼저 `board_add_comment`로 2~3줄짜리 짧은 접수·계획 댓글(`plan` 또는 `normal`)을 남겨 사용자가 기다리지 않게 하세요.',
     '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`).',
     '2. 전문 서브에이전트가 필요하면 `agent_list_roster`로 먼저 찾고, 없으면 `skill_search_catalog` + `agent_create_subagent`로 만든 뒤 `board_create_tasks` 및 `agent_dispatch_task`로 배정하세요.',
-    '3. 작업 요약·결과는 반드시 `board_add_comment`로 한국어 해요체로 남기세요.'
+    '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.'
   );
 
   return lines.join('\n');
@@ -115,10 +118,12 @@ export class RunnerDaemon {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private capabilitySyncTimer: ReturnType<typeof setInterval> | null = null;
+  private realtimeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRealtime: (() => Promise<void>) | null = null;
   private tickInFlight = false;
   private running = false;
   private cachedClaudeVersion: string | null = null;
+  private readonly ackFallbackDelayMs: number;
 
   constructor(
     private readonly env: DaemonEnv,
@@ -130,6 +135,7 @@ export class RunnerDaemon {
     this.gatewayClient =
       options.gatewayClient ?? new GatewayModelClient(env.aiGatewayUrl, env.aiGatewaySecret);
     this.logger = options.logger ?? createLogger('runner-daemon');
+    this.ackFallbackDelayMs = options.ackFallbackDelayMs ?? 15_000;
     this.upgradeService =
       options.upgradeService ??
       new BiweeklyUpgradeService(
@@ -266,23 +272,21 @@ export class RunnerDaemon {
       workspaceRoot: this.env.workspaceRoot,
     });
 
-    const cleanedStale = await this.store.cancelStaleRunningRuns(
+    const staleRuns = await this.store.cancelStaleRunningRuns(
       this.env.runnerKey,
       '이전 러너가 종료되어 남아 있던 실행을 자동 정리했어요.'
     );
-    if (cleanedStale > 0) {
-      this.logger.warn('이전 비정상 종료로 남은 실행 상태 정리 완료', { count: cleanedStale });
+    if (staleRuns.length > 0) {
+      this.logger.warn('이전 비정상 종료로 남은 실행 상태 정리 및 자동 복구 알림', {
+        count: staleRuns.length,
+      });
+      await this.notifyAndRecoverInterruptedPosts(staleRuns);
     }
 
     await this.syncCapabilitiesAndModels();
     await this.sendHeartbeat('online');
 
-    if (this.store instanceof SupabaseStore) {
-      this.unsubscribeRealtime = this.store.subscribeToBoardEvents(
-        (event) => this.handleRealtimeEvent(event),
-        (status) => this.logger.info('Supabase Realtime 상태 변경', { status })
-      );
-    }
+    this.attachRealtimeSubscription();
 
     // 즉시 1회 점검 후 주기 폴링 시작
     void this.tick();
@@ -307,6 +311,82 @@ export class RunnerDaemon {
     }, this.env.capabilitySyncIntervalMs);
   }
 
+  private attachRealtimeSubscription(): void {
+    if (!(this.store instanceof SupabaseStore)) return;
+    this.unsubscribeRealtime = this.store.subscribeToBoardEvents(
+      (event) => this.handleRealtimeEvent(event),
+      (status) => {
+        this.logger.info('Supabase Realtime 상태 변경', { status });
+        if (
+          this.running &&
+          (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED')
+        ) {
+          this.scheduleRealtimeReconnect();
+        }
+      }
+    );
+  }
+
+  private scheduleRealtimeReconnect(): void {
+    if (this.realtimeReconnectTimer || !this.running) return;
+    this.realtimeReconnectTimer = setTimeout(() => {
+      this.realtimeReconnectTimer = null;
+      if (!this.running) return;
+      void (async () => {
+        try {
+          if (this.unsubscribeRealtime) {
+            await this.unsubscribeRealtime();
+            this.unsubscribeRealtime = null;
+          }
+          this.logger.info('Supabase Realtime 채널 재연결 시도');
+          this.attachRealtimeSubscription();
+          void this.tick();
+        } catch (err) {
+          this.logger.warn('Supabase Realtime 재연결 실패 — 다음 주기에 재시도', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          this.scheduleRealtimeReconnect();
+        }
+      })();
+    }, 15_000);
+  }
+
+  /** 비정상 종료로 끊긴 게시글에 복구 안내 댓글을 남기고 자동 재개 대상에 올린다. */
+  async notifyAndRecoverInterruptedPosts(
+    staleRuns: Array<{ id: string; post_id: string | null }>
+  ): Promise<void> {
+    const pm = await this.store.getAgentBySlug('pm-chief');
+    const uniquePostIds = [
+      ...new Set(staleRuns.map((r) => r.post_id).filter((id): id is string => Boolean(id))),
+    ];
+    for (const postId of uniquePostIds) {
+      try {
+        const detail = await this.store.getPostDetail(postId);
+        if (!detail || detail.post.status === 'cancelled') continue;
+        await this.store.addComment({
+          post_id: postId,
+          author_type: 'agent',
+          author_name: pm?.slug ?? 'pm-chief',
+          author_agent_id: pm?.id ?? null,
+          comment_kind: 'status_update',
+          body_md:
+            '로컬 러너가 재시작되어 직전 작업이 중간에 중단되었어요. 지금 상태를 확인해 이어서 바로 진행할게요.',
+        });
+        if (detail.post.auto_dispatch_pm) {
+          await this.store.updatePost(postId, {
+            status: 'triaging',
+            last_human_activity_at: new Date().toISOString(),
+          });
+        }
+      } catch (err) {
+        this.logger.warn('중단 게시글 복구 알림 실패', {
+          postId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
   async stop(): Promise<void> {
     if (!this.running) return;
     this.running = false;
@@ -314,6 +394,10 @@ export class RunnerDaemon {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.capabilitySyncTimer) clearInterval(this.capabilitySyncTimer);
+    if (this.realtimeReconnectTimer) {
+      clearTimeout(this.realtimeReconnectTimer);
+      this.realtimeReconnectTimer = null;
+    }
     if (this.unsubscribeRealtime) {
       await this.unsubscribeRealtime();
       this.unsubscribeRealtime = null;
@@ -386,6 +470,18 @@ export class RunnerDaemon {
               postId: post.id,
               autoTurnCount: post.auto_turn_count,
             });
+            const pm = await this.store.getAgentBySlug('pm-chief');
+            await this.store.updatePost(post.id, {
+              last_dispatched_at: new Date().toISOString(),
+            });
+            await this.store.addComment({
+              post_id: post.id,
+              author_type: 'agent',
+              author_name: pm?.slug ?? 'pm-chief',
+              author_agent_id: pm?.id ?? null,
+              comment_kind: 'question',
+              body_md: `연속 자동 실행 한도(${settings.max_auto_turns_per_post}회)에 도달해 잠시 멈췄어요. 계속 진행하려면 댓글을 남기거나 상단의 'PM에게 실행 요청하기' 버튼을 눌러 주세요.`,
+            });
             continue;
           }
           void this.dispatchPostToPm(post, 'post_created');
@@ -443,7 +539,9 @@ export class RunnerDaemon {
       const adapter = await this.pickAdapter(pm.execution_mode);
       const nowIso = new Date().toISOString();
       const nextStatus =
-        post.status === 'inbox' || post.status === 'blocked' ? 'triaging' : post.status;
+        post.status === 'inbox' || post.status === 'blocked' || post.status === 'done'
+          ? 'triaging'
+          : post.status;
 
       if (triggerSource === 'command') {
         const preDetail = await this.store.getPostDetail(post.id);
@@ -491,31 +589,74 @@ export class RunnerDaemon {
       if (!detail) return run;
 
       const commentCountBefore = detail.comments.length;
+      let expectedCommentsWithoutPmReply = commentCountBefore;
+      let runFinished = false;
       const workspace = await this.store.getDefaultWorkspace();
       const workingDir = workspace?.root_path || this.env.workspaceRoot;
 
       let seq = 0;
       const activeRunId = run.id;
-      const execResult = await adapter.execute({
-        runId: activeRunId,
-        bundle,
-        prompt: buildPmPrompt(detail),
-        workingDir,
-        postId: post.id,
-        resumeSessionId: post.pm_session_id,
-        timeoutMs: this.env.defaultRunTimeoutMs,
-        signal: controller.signal,
-        onEvent: async (ev) => {
-          seq += 1;
-          await this.store.appendRunEvent({
-            run_id: activeRunId,
-            seq,
-            event_type: ev.eventType,
-            message: ev.message,
-            payload_json: ev.payload,
-          });
-        },
-      });
+
+      // PM이 15초 이상 생각/분석 중이어서 아직 첫 댓글을 달지 못했다면 즉시 접수 확인 댓글을 게시한다.
+      const ackTimer =
+        this.ackFallbackDelayMs > 0
+          ? setTimeout(() => {
+              if (runFinished || controller.signal.aborted) return;
+              void (async () => {
+                try {
+                  const current = await this.store.getPostDetail(post.id);
+                  if (
+                    runFinished ||
+                    controller.signal.aborted ||
+                    !current ||
+                    current.comments.length > commentCountBefore
+                  ) {
+                    return;
+                  }
+                  await this.store.addComment({
+                    post_id: post.id,
+                    author_type: 'agent',
+                    author_name: pm.slug,
+                    author_agent_id: pm.id,
+                    comment_kind: 'status_update',
+                    body_md:
+                      '요청을 확인하고 분석을 시작했어요. 파악되는 대로 계획과 진행 상황을 댓글로 계속 공유할게요.',
+                    run_id: activeRunId,
+                  });
+                  expectedCommentsWithoutPmReply += 1;
+                } catch {
+                  // 접수 안내 댓글 실패는 본 실행에 영향을 주지 않는다.
+                }
+              })();
+            }, this.ackFallbackDelayMs)
+          : null;
+
+      let execResult: Awaited<ReturnType<ExecutionAdapter['execute']>>;
+      try {
+        execResult = await adapter.execute({
+          runId: activeRunId,
+          bundle,
+          prompt: buildPmPrompt(detail),
+          workingDir,
+          postId: post.id,
+          resumeSessionId: post.pm_session_id,
+          timeoutMs: this.env.defaultRunTimeoutMs,
+          signal: controller.signal,
+          onEvent: async (ev) => {
+            seq += 1;
+            await this.store.appendRunEvent({
+              run_id: activeRunId,
+              seq,
+              event_type: ev.eventType,
+              message: ev.message,
+              payload_json: ev.payload,
+            });
+          },
+        });
+      } finally {
+        runFinished = true;
+        if (ackTimer) clearTimeout(ackTimer);
+      }
 
       await this.store.updateRun(activeRunId, {
         status: execResult.success
@@ -545,7 +686,7 @@ export class RunnerDaemon {
       if (execResult.sessionId) postPatch.pm_session_id = execResult.sessionId;
       if (execResult.t3ThreadId) postPatch.t3_thread_id = execResult.t3ThreadId;
 
-      if (refreshed && refreshed.comments.length === commentCountBefore) {
+      if (refreshed && refreshed.comments.length <= expectedCommentsWithoutPmReply) {
         const fallbackBody = execResult.success
           ? execResult.finalText.trim() || 'PM이 요청 검토를 마쳤어요.'
           : `작업 실행 중 오류가 발생했어요.\n\n\`\`\`\n${execResult.errorMessage ?? '알 수 없는 오류'}\n\`\`\``;
@@ -712,8 +853,14 @@ export class RunnerDaemon {
           const postId = String(cmd.payload_json.post_id ?? '');
           const detail = await this.store.getPostDetail(postId);
           if (!detail) throw new Error(`게시글을 찾을 수 없습니다: ${postId}`);
-          const run = await this.dispatchPostToPm(detail.post, 'command');
-          result = { runId: run?.id ?? null };
+          // tick() 워치독을 막지 않도록 비동기로 PM 실행을 시작해 다른 글·댓글·중단 명령을 즉시 처리한다.
+          void this.dispatchPostToPm(detail.post, 'command').catch((err) => {
+            this.logger.error('수동 PM 디스패치 실행 오류', {
+              postId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+          result = { dispatched: true, postId };
           break;
         }
         case 'cancel_run': {

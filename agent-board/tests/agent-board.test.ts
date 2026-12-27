@@ -545,7 +545,7 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     });
 
     const cleaned = await store.cancelStaleRunningRuns('local-desktop-main', '정리됨');
-    expect(cleaned).toBe(1);
+    expect(cleaned.length).toBe(1);
 
     let executions = 0;
     const slowAdapter: ExecutionAdapter = {
@@ -567,8 +567,14 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     };
 
     const env = loadDaemonEnv({ RUNNER_KEY: 'local-desktop-main' }, AGENT_BOARD_ROOT);
-    const daemonA = new RunnerDaemon(env, store, { claudeAdapter: slowAdapter });
-    const daemonB = new RunnerDaemon(env, store, { claudeAdapter: slowAdapter });
+    const daemonA = new RunnerDaemon(env, store, {
+      claudeAdapter: slowAdapter,
+      ackFallbackDelayMs: 0,
+    });
+    const daemonB = new RunnerDaemon(env, store, {
+      claudeAdapter: slowAdapter,
+      ackFallbackDelayMs: 0,
+    });
 
     const post = await store.createPost({ title: '동시 선점 테스트', body_md: '1회만 실행' });
     await Promise.all([
@@ -577,5 +583,75 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     ]);
 
     expect(executions).toBe(1);
+  });
+
+  test('PM이 오래 분석하면 자동 접수 댓글을 먼저 남기고, 중단된 런 복구 및 비블로킹 dispatch_post를 지원한다', async () => {
+    const { store, pmId } = await seedBasicStore();
+
+    // 1) 25ms 이상 소요되는 실행에서 15ms 안전망이 접수 확인 댓글을 먼저 남기고 완료 시 결과 댓글도 기록한다.
+    const delayedAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        await new Promise((r) => setTimeout(r, 55));
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          modelUsed: req.bundle.agent.model_id,
+          finalText: '최종 분석을 마쳤어요.',
+          inputTokens: 20,
+          outputTokens: 30,
+          costUsd: 0.001,
+        };
+      },
+    };
+
+    const env = loadDaemonEnv({ RUNNER_KEY: 'local-desktop-main' }, AGENT_BOARD_ROOT);
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: delayedAdapter,
+      ackFallbackDelayMs: 15,
+    });
+
+    const donePost = await store.createPost({
+      title: '완료된 글에 추가 요청',
+      body_md: '추가 확인 부탁해요.',
+      status: 'done',
+    });
+
+    await daemon.dispatchPostToPm(donePost, 'human_comment');
+    const detailAfter = await store.getPostDetail(donePost.id);
+    expect(detailAfter?.post.status).toBe('triaging');
+    expect(detailAfter?.comments.length).toBe(2);
+    expect(detailAfter?.comments[0]?.body_md).toContain('요청을 확인하고 분석을 시작했어요');
+    expect(detailAfter?.comments[1]?.body_md).toContain('최종 분석을 마쳤어요');
+
+    // 2) 비정상 종료된 running 런 복구 시 안내 댓글 + 재실행 대상 복귀 확인
+    const crashedPost = await store.createPost({ title: '중단된 작업', body_md: '복구 테스트' });
+    await store.updatePost(crashedPost.id, {
+      last_dispatched_at: new Date().toISOString(),
+    });
+    await store.createRun({
+      post_id: crashedPost.id,
+      agent_id: pmId,
+      runner_key: 'local-desktop-main',
+      trigger_source: 'post_created',
+      execution_mode: 'claude_direct',
+      status: 'running',
+    });
+    const stale = await store.cancelStaleRunningRuns('local-desktop-main', '재시작 정리');
+    await daemon.notifyAndRecoverInterruptedPosts(stale);
+    const recoveredDetail = await store.getPostDetail(crashedPost.id);
+    expect(recoveredDetail?.comments.some((c) => c.body_md.includes('중간에 중단되었어요'))).toBe(
+      true
+    );
+
+    // 3) dispatch_post 명령은 PM 완료를 블로킹하지 않고 즉시 completed로 반환된다.
+    const cmdPost = await store.createPost({ title: '비블로킹 수동 명령', body_md: '테스트' });
+    const cmd = await store.createCommandForTest('dispatch_post', { post_id: cmdPost.id });
+    const started = Date.now();
+    await daemon.processPendingCommands();
+    expect(Date.now() - started).toBeLessThan(45);
+    expect(store.commands.get(cmd.id)?.status).toBe('completed');
+    await new Promise((r) => setTimeout(r, 80));
   });
 });

@@ -61,6 +61,7 @@ interface BoardViewProps {
   }) => Promise<void>;
   onAddComment: (postId: string, bodyMd: string, mentions: string[]) => Promise<void>;
   onUpdateStatus: (postId: string, status: PostStatus) => Promise<void>;
+  onToggleAutoDispatch: (postId: string, nextValue: boolean) => Promise<void>;
   onDispatchPm: (postId: string) => Promise<void>;
   onCancelRun: (runId: string) => Promise<void>;
 }
@@ -83,6 +84,7 @@ export function BoardView({
   onCreatePost,
   onAddComment,
   onUpdateStatus,
+  onToggleAutoDispatch,
   onDispatchPm,
   onCancelRun,
 }: BoardViewProps) {
@@ -444,8 +446,22 @@ export function BoardView({
               <dl className="mt-3 space-y-2.5 text-sm">
                 <div className="flex items-center justify-between">
                   <dt className="text-[#6d6d76]">PM 자동 실행</dt>
-                  <dd className="font-semibold text-[#ececf1]">
-                    {selectedPost.auto_dispatch_pm ? '켜짐' : '꺼짐'}
+                  <dd>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onToggleAutoDispatch(selectedPost.id, !selectedPost.auto_dispatch_pm)
+                      }
+                      className="rounded-lg px-2 py-0.5 text-xs font-semibold transition"
+                      style={{
+                        backgroundColor: selectedPost.auto_dispatch_pm
+                          ? 'rgba(47,191,113,0.12)'
+                          : 'rgba(245,165,36,0.14)',
+                        color: selectedPost.auto_dispatch_pm ? '#3ecf8e' : '#f5a524',
+                      }}
+                    >
+                      {selectedPost.auto_dispatch_pm ? '켜짐' : '꺼짐 · 클릭해서 켜기'}
+                    </button>
                   </dd>
                 </div>
                 <div className="flex items-center justify-between">

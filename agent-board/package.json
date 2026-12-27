@@ -8,6 +8,9 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
+    "daemon:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-autostart.ps1",
+    "daemon:uninstall": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-autostart.ps1",
+    "daemon:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/status-daemon.ps1",
     "mcp": "bun src/mcp/server.ts",
     "bootstrap:pm": "bun src/bootstrap.ts",
     "upgrade:check": "bun src/upgrade-cli.ts",

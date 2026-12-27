@@ -27,6 +27,7 @@ import {
   subscribeRealtime,
   supabase,
   toggleSkillEnabled,
+  updatePostAutoDispatch,
   updatePostStatus,
   updateSystemSettings,
   upsertMcpServer,
@@ -376,6 +377,25 @@ export function App() {
     await refreshSnapshot();
   };
 
+  const handleTogglePostAutoDispatch = async (postId: string, nextValue: boolean) => {
+    if (!isSupabaseConfigured) {
+      setSnapshot({
+        ...data,
+        posts: data.posts.map((p) =>
+          p.id === postId ? { ...p, auto_dispatch_pm: nextValue } : p
+        ),
+      });
+      return;
+    }
+    await updatePostAutoDispatch(postId, nextValue);
+    showToast(
+      nextValue
+        ? '이 게시글의 PM 자동 실행을 켰어요. 러너가 곧 확인할게요.'
+        : '이 게시글의 PM 자동 실행을 껐어요.'
+    );
+    await refreshSnapshot();
+  };
+
   const handleDispatchPm = async (postId: string) => {
     if (!isSupabaseConfigured) {
       showToast('데모 모드예요. Supabase와 로컬 러너를 연결하면 PM이 실제로 실행돼요.');
@@ -664,6 +684,7 @@ export function App() {
             onCreatePost={handleCreatePost}
             onAddComment={handleAddComment}
             onUpdateStatus={handleUpdateStatus}
+            onToggleAutoDispatch={handleTogglePostAutoDispatch}
             onDispatchPm={handleDispatchPm}
             onCancelRun={handleCancelRun}
           />

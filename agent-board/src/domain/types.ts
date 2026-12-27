@@ -568,8 +568,11 @@ export interface IBoardStore {
   ): Promise<AgentRun>;
   listRecentRuns(sinceIso: string, limit?: number): Promise<AgentRun[]>;
   listQueuedRuns(limit?: number): Promise<AgentRun[]>;
-  /** 이전 비정상 종료로 남아 있는 running 상태 런을 정리한다. */
-  cancelStaleRunningRuns(runnerKey: string, reason: string): Promise<number>;
+  /** 이전 비정상 종료로 남아 있는 running 상태 런을 정리하고 대상 목록을 반환한다. */
+  cancelStaleRunningRuns(
+    runnerKey: string,
+    reason: string
+  ): Promise<Array<{ id: string; post_id: string | null }>>;
   appendRunEvent(input: {
     run_id: string;
     seq: number;

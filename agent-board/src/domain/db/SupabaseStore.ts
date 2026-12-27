@@ -684,7 +684,10 @@ export class SupabaseStore implements IBoardStore {
     return (data as AgentRun[]) ?? [];
   }
 
-  async cancelStaleRunningRuns(runnerKey: string, reason: string): Promise<number> {
+  async cancelStaleRunningRuns(
+    runnerKey: string,
+    reason: string
+  ): Promise<Array<{ id: string; post_id: string | null }>> {
     const { data, error } = await this.client
       .from('ab_runs')
       .update({
@@ -694,9 +697,9 @@ export class SupabaseStore implements IBoardStore {
       })
       .eq('runner_key', runnerKey)
       .eq('status', 'running')
-      .select('id');
+      .select('id, post_id');
     throwIfError(error, 'cancelStaleRunningRuns');
-    return Array.isArray(data) ? data.length : 0;
+    return (data as Array<{ id: string; post_id: string | null }>) ?? [];
   }
 
   async appendRunEvent(input: {
