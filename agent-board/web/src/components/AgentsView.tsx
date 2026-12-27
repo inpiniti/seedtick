@@ -16,6 +16,7 @@ import type {
   UpgradeCheckRecord,
   WorktreePolicy,
 } from '../types';
+import { Modal, ModalCloseButton } from './Modal';
 import { EmptyState, formatDday, formatRelativeTime } from './StatusBadges';
 
 interface AgentsViewProps {
@@ -364,7 +365,7 @@ export function AgentsView({
 
         {subagents.length === 0 ? (
           <EmptyState
-            icon="🤖"
+            icon={Bot}
             title="아직 생성된 서브에이전트가 없어요"
             description="게시판에 요청을 올리면 PM이 디자인·보안·테스트·디버깅·언어별 전문가를 알아서 만들어 배치해요."
           />
@@ -429,7 +430,7 @@ export function AgentsView({
                     <button
                       type="button"
                       onClick={() => openEditor(agent)}
-                      className="rounded-lg bg-[#1c1c20] px-3 py-1.5 font-semibold text-[#ececf1] transition hover:bg-[#26262b]"
+                      className="rounded-lg bg-[#1c1c20] px-3 py-1.5 font-semibold text-[#ececf1] transition hover:bg-[#26262b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                     >
                       설정
                     </button>
@@ -443,11 +444,11 @@ export function AgentsView({
 
       {/* 에이전트 상세 편집 모달 */}
       {draft ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="agent-editor-title"
+        <Modal
+          open
+          onClose={() => setDraft(null)}
+          labelledBy="agent-editor-title"
+          className="w-full max-w-3xl"
         >
           <form
             onSubmit={handleSave}
@@ -460,13 +461,7 @@ export function AgentsView({
                   {draft.id ? `${draft.display_name} 설정 편집` : '새 전문 서브에이전트 만들기'}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setDraft(null)}
-                className="text-sm font-semibold text-[#6d6d76] hover:text-[#ececf1]"
-              >
-                닫기
-              </button>
+              <ModalCloseButton onClick={() => setDraft(null)} />
             </div>
 
             <div className="mt-5 space-y-5">
@@ -604,18 +599,12 @@ export function AgentsView({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">
-                        예산 상한($)
+                        예산 상한
                       </label>
                       <input
-                        type="number"
-                        step="0.5"
-                        min="0.25"
-                        max="30"
-                        value={draft.max_budget_usd}
-                        onChange={(e) =>
-                          setDraft({ ...draft, max_budget_usd: Number(e.target.value) })
-                        }
-                        className="ab-input"
+                        readOnly
+                        value="무제한 (무료 AI Gateway)"
+                        className="ab-input cursor-not-allowed text-xs opacity-80"
                       />
                     </div>
                     <div>
@@ -793,7 +782,7 @@ export function AgentsView({
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       ) : null}
     </div>
   );

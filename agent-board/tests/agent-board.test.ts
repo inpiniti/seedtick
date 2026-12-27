@@ -304,13 +304,14 @@ describe('ClaudeDirectAdapter 스트림 파서 및 CLI 인자 조립', () => {
       modelId: 'sonnet',
       fallbackModelId: 'opus',
       reasoningEffort: 'high',
-      maxBudgetUsd: 3,
+      maxBudgetUsd: null,
       permissionMode: 'workspace_write',
       allowedTools: ['Read', 'Edit', 'mcp__agent-board__*'],
       disallowedTools: [],
       worktreeName: 'ab-worktree-1',
     });
     expect(args).not.toContain('--include-partial-messages');
+    expect(args).not.toContain('--max-budget-usd');
     expect(args).toContain('--permission-mode');
     expect(args).toContain('acceptEdits');
     expect(args).toContain('--fallback-model');
