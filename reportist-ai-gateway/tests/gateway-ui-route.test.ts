@@ -146,22 +146,26 @@ describe('Gateway UI route', () => {
     expect(html).toContain('icon-responsive');
     expect(html).toContain('.icon-responsive .btn-label');
     // 모바일에서는 열린 아코디언이 압축돼 다음 섹션과 겹치지 않도록 사이드바 자체가 스크롤되고
-    // 시크릿 입력은 헤더 둘째 줄에서 전체 너비를 쓴다.
+    // 시크릿 입력은 헤더 자물쇠 버튼으로 열고 닫되 열었을 때 전체 너비를 쓴다.
     expect(html).toContain('aside.side{width:100%;max-height:38dvh;overflow-y:auto');
     expect(html).toContain('.acc-item.open{flex:none}');
-    expect(html).toContain('.secret{flex:1 1 100%}');
+    expect(html).toContain('.secret{flex:1 1 100%;');
+    expect(html).toContain('header.top:not(.secret-open) .secret{display:none}');
     expect(html).toContain('header.top{flex-wrap:wrap;height:auto');
+    expect(html).toContain('id="secretToggleBtn"');
+    expect(html).toContain('function setSecretBarOpen(');
+    expect(html).toContain('function syncSecretToggleState()');
     // 시크릿이 틀려 키 조회가 실패해도 사이드바를 그리고 실패 사실을 안내해야 한다.
     expect(html).toContain('state.keysLoadFailed = true');
     expect(html).toContain('시크릿이 맞지 않거나 키 목록을 불러오지 못했어요');
     expect(html).toContain('loadKeys().then(function (ok) {');
     // 뷰포트 최대 배율을 1로 고정해 포커스 자동 확대를 막고 모바일 입력 글자는 작게 쓴다.
     expect(html).toContain('maximum-scale=1, user-scalable=no');
-    expect(html).toContain('.key-edit .input{font-size:14px}');
-    expect(html).toContain('.composer-input{font-size:14px;height:auto;padding:2px 4px}');
-    expect(html).toContain('.api-body{font-size:13px;height:auto;padding:12px}');
+    expect(html).toContain('.key-edit .input{font-size:14px;height:38px}');
+    expect(html).toContain('.composer-input{font-size:14px;height:auto;min-height:36px');
+    expect(html).toContain('.api-body{font-size:13px;height:auto;min-height:110px');
     expect(html).toContain(
-      '.key-bar,.api-bar,#modelPickerBtn{height:42px;font-size:14.5px;font-weight:600}'
+      '.key-bar,.api-bar,#modelPickerBtn{height:38px;font-size:13.5px;font-weight:600'
     );
     // 모바일 모델 선택은 검색 가능한 바텀시트를 쓰고, 키 선택 시 목록을 접으며,
     // 긴 키 텍스트는 숨기고 메타 배지는 한 줄 가로 스크롤로 접는다.
@@ -296,6 +300,29 @@ describe('Gateway UI route', () => {
     expect(html).toContain('.api-list.sheet-open');
     expect(html).toContain('function openApiSheet(');
     expect(html).toContain('.api-body{width:100%;height:auto');
+    // 모바일 대화 공간 확보: 세부 옵션·GPU 잔여량·키 상세는 바텀시트로 분리하고 한 줄 요약 바로 표시한다.
+    expect(html).toContain('id="headDetails"');
+    expect(html).toContain('id="optionsSheetBtn"');
+    expect(html).toContain('id="optionsSheetClose"');
+    expect(html).toContain('id="mobileSummaryBar"');
+    expect(html).toContain('id="modelSheetRefresh"');
+    expect(html).toContain('.head-details.sheet-open');
+    expect(html).toContain('function openOptionsSheet()');
+    expect(html).toContain('function closeOptionsSheet()');
+    expect(html).toContain('function renderMobileSummary()');
+    expect(html).toContain('function resizeChatInput()');
+    expect(html).toContain('.chip-name{overflow:hidden;text-overflow:ellipsis');
+    expect(html).toContain('#micBtn:disabled:not(.recording){display:none}');
+    expect(html).toContain('#attachHint .hint-extra{display:none}');
+    expect(html).toContain('!ev.isComposing');
+    // 모바일 요청 로그 탭은 보조 필터를 기본 접어두고 활성 필터 개수를 배지로 표시한다.
+    expect(html).toContain('id="logFilterToggle"');
+    expect(html).toContain('id="logFilterCount"');
+    expect(html).toContain('function syncLogFilterBadge()');
+    expect(html).toContain('.filters.filters-open .filters-extra{display:flex}');
+    // 모바일 키·엔드포인트 시트도 일관된 닫기 헤더를 제공한다.
+    expect(html).toContain('data-close-key-sheet="1"');
+    expect(html).toContain('data-close-api-sheet="1"');
   });
 
   test('GET /gateway 인라인 스크립트는 문법 오류 없이 파싱된다', async () => {

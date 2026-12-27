@@ -1398,7 +1398,7 @@ const GATEWAY_PAGE = `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>AI 게이트웨이 관리</title>
 <style>
 :root{
@@ -1536,8 +1536,9 @@ label.lbl{font-size:12px;font-weight:600;color:var(--faint)}
 .composer-row{display:flex;align-items:center;gap:8px;margin-top:6px}
 .attach-chips{display:flex;gap:8px;flex-wrap:wrap}
 .attach-chips:not(:empty){margin-bottom:10px}
-.chip{display:inline-flex;align-items:center;gap:6px;background:var(--sel);border:1px solid var(--border2);border-radius:999px;padding:5px 8px 5px 12px;font-size:12.5px}
-.chip button{border:none;background:none;cursor:pointer;color:var(--muted);line-height:1;padding:2px 4px;border-radius:999px;display:inline-flex;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--sel);border:1px solid var(--border2);border-radius:999px;padding:5px 8px 5px 12px;font-size:12.5px;max-width:100%}
+.chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.chip button{border:none;background:none;cursor:pointer;color:var(--muted);line-height:1;padding:2px 4px;border-radius:999px;display:inline-flex;align-items:center;flex-shrink:0}
 .chip button svg{display:block}
 .chip button:hover{color:var(--red)}
 .hint{font-size:12px;color:var(--faint)}
@@ -1596,101 +1597,218 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .toast.err{background:#3d1618;border-color:rgba(242,85,90,.5);color:#ffb3b8}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:999px;animation:sp .7s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
+.mobile-only{display:none}
+.head-details,.head-details-body,.opt-field,.filters-main,.filters-extra,.api-list-items{display:contents}
+#contextLine{order:-2}
+.model-row{order:-1}
+#logProvider{order:1}
+#logStatus{order:2}
+#logQuery{order:3}
+#logRefresh{order:4}
+.filters-extra .check,#logSourceHint{order:5}
 #modelPickerBtn{display:none}
+#optionsSheetBtn{display:none;position:relative}
+#optionsSheetBtn.has-active::after{content:"";position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:999px;background:var(--blue);box-shadow:0 0 0 2px #26262c}
+#secretToggleBtn{position:relative}
+.secret-dot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:999px;background:#6d6d76;box-shadow:0 0 0 2px #26262c}
+.secret-dot.ok{background:var(--green)}
+.secret-dot.warn{background:#f5c451}
+.secret-dot.bad{background:var(--red)}
+.mobile-summary-bar{display:none}
+.options-scrim{display:none}
 .api-bar{display:none}
 .api-scrim{display:none}
 .key-bar{display:none}
 .key-scrim{display:none}
+.sheet-bar{display:none}
+.sheet-handle{width:36px;height:4px;border-radius:999px;background:#3a3a44;margin:8px auto 4px;flex-shrink:0}
 .model-sheet{position:fixed;inset:0;z-index:60;display:none}
 .model-sheet.open{display:block}
 .model-sheet .scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
-.model-sheet .sheet{position:absolute;left:0;right:0;bottom:0;max-height:72dvh;background:var(--panel);border-top:1px solid var(--border2);border-radius:16px 16px 0 0;display:flex;flex-direction:column}
-.model-sheet .sheet-head{display:flex;gap:8px;align-items:center;padding:12px 12px 8px}
+.model-sheet .sheet{position:absolute;left:0;right:0;bottom:0;max-height:78dvh;background:var(--panel);border-top:1px solid var(--border2);border-radius:18px 18px 0 0;display:flex;flex-direction:column}
+.model-sheet .sheet-head{display:flex;gap:8px;align-items:center;padding:8px 12px 8px}
 .model-sheet .sheet-head .input{flex:1;min-width:0}
 .model-type-tabs{display:flex;gap:6px;flex-shrink:0;overflow-x:auto;padding:2px 12px 10px;scrollbar-width:none}
 .model-type-tabs::-webkit-scrollbar{display:none}
 .model-type-tabs[hidden]{display:none}
-.model-type-tab{appearance:none;display:inline-flex;align-items:center;gap:5px;flex-shrink:0;min-height:32px;padding:5px 12px;border-radius:999px;border:1px solid var(--border2);background:var(--panel2);color:var(--muted);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.model-type-tab{appearance:none;display:inline-flex;align-items:center;gap:5px;flex-shrink:0;min-height:34px;padding:5px 12px;border-radius:999px;border:1px solid var(--border2);background:var(--panel2);color:var(--muted);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .model-type-tab:hover{color:var(--text)}
 .model-type-tab[aria-selected="true"]{background:#2c2c33;color:var(--text)}
 .model-type-count{font-size:11px;font-weight:700;color:var(--faint)}
 .model-type-tab[aria-selected="true"] .model-type-count{color:var(--muted)}
-.model-list{overflow-y:auto;padding:4px 8px calc(10px + env(safe-area-inset-bottom))}
-.model-item{width:100%;display:flex;align-items:center;gap:8px;padding:11px 10px;border:none;border-radius:8px;background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer}
+.model-list{overflow-y:auto;padding:4px 8px calc(12px + env(safe-area-inset-bottom))}
+.model-item{width:100%;display:flex;align-items:center;gap:8px;min-height:44px;padding:10px 10px;border:none;border-radius:10px;background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer}
 .model-item:hover{background:var(--hover)}
 .model-item.sel{background:var(--sel)}
 .model-item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .model-item .aa-badge{margin-left:auto}
 #modelPickerBtn .cur{display:inline-flex;align-items:center;gap:6px;min-width:0}
 #modelPickerBtn .pk-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-#modelPickerBtn .pk-mod{color:var(--muted);flex-shrink:0;white-space:nowrap}
+#modelPickerBtn .pk-mod{color:var(--muted);flex-shrink:0;white-space:nowrap;font-size:12px;font-weight:600}
 @media (max-width:900px){
-  header.top{flex-wrap:wrap;height:auto;min-height:52px;padding:8px 12px;row-gap:8px;column-gap:10px}
+  .mobile-only{display:inline-flex}
+  header.top{flex-wrap:wrap;height:auto;min-height:46px;padding:5px 10px;padding-top:max(5px,env(safe-area-inset-top));row-gap:6px;column-gap:6px}
+  header.top h1{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .top .spacer{display:none}
   .tabs{margin-left:auto}
-  .secret{flex:1 1 100%}
-  .secret .input{width:auto;flex:1;min-width:0}
-  .secret .btn{flex-shrink:0}
+  /* 모바일에서는 시크릿 입력을 기본 접어두고 헤더 자물쇠 버튼으로 열고 닫아 대화 공간을 확보한다 */
+  .secret{flex:1 1 100%;padding-top:4px;border-top:1px solid var(--border)}
+  header.top:not(.secret-open) .secret{display:none}
+  .secret .input{width:auto;flex:1;min-width:0;height:38px}
+  .secret .btn{flex-shrink:0;height:38px}
   .layout{flex-direction:column}
   aside.side{width:100%;max-height:38dvh;overflow-y:auto;border-right:none;border-bottom:1px solid var(--border)}
   .acc-item.open{flex:none}
   .acc-item.open .acc-panel{flex:none;overflow:visible}
-  .main-head{padding:12px}
-  .chat{padding:16px 12px}
-  .composer{padding:8px 12px 12px}
+  /* 상단 컨트롤 영역을 2~3줄 콤팩트 바로 압축하고 세부 옵션·메타·쿼터는 바텀시트로 분리한다 */
+  .main-head{padding:7px 10px;gap:6px}
+  #contextLine,.model-row{order:0}
+  .model-row{gap:6px;flex-wrap:nowrap}
+  #modelRefresh{display:none}
+  #optionsSheetBtn{display:inline-flex;width:38px;height:38px;padding:0;flex-shrink:0}
+  #clearChatBtn{width:38px;height:38px;padding:0;flex-shrink:0}
+  .chat{padding:12px 10px;gap:14px}
+  .msg.user .bubble{max-width:86%;padding:9px 13px;font-size:14px;line-height:1.55}
+  .msg.assistant .bubble{font-size:14px;line-height:1.6}
+  .bubble video{max-height:50dvh}
+  .bubble audio{width:100%}
+  .composer{padding:6px 10px calc(8px + env(safe-area-inset-bottom))}
+  .composer-box{border-radius:14px;padding:8px 10px 6px}
+  .attach-chips:not(:empty){margin-bottom:6px}
+  .chip{padding:4px 6px 4px 10px;font-size:12px}
+  .chip-name{max-width:200px}
+  .composer-row{gap:4px;margin-top:4px}
+  .composer-row .btn.icon{width:34px;height:34px}
+  .composer-row .btn.send{width:34px;height:34px}
+  #micBtn:disabled:not(.recording){display:none}
+  #attachHint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;font-size:11.5px}
+  #attachHint .hint-extra{display:none}
+  .composer-spacer{display:none}
   #modelSelect{min-width:0 !important}
   /* 좁은 화면에서는 긴 라벨 버튼을 아이콘만으로 보여 공간을 확보한다 (aria-label/title로 의미 유지) */
   .icon-responsive .btn-label,.tab .btn-label{display:none}
   .icon-responsive{padding:0 10px;min-width:36px}
-  .tab{padding:5px 10px}
-  .filters{padding:12px}
-  .filters .input[type="search"]{width:100%}
+  .tab{padding:4px 9px;min-height:28px}
+  #apiSend .btn-label{display:inline}
+  #apiSend{padding:0 14px}
   /* 뷰포트 최대 배율을 1로 고정해 포커스 확대를 막고, 입력 글자는 작게 쓴다 */
-  .input{font-size:14px;height:40px;padding:0 14px}
-  .key-edit .input{font-size:14px}
-  .composer-input{font-size:14px;height:auto;padding:2px 4px}
-  .api-body{font-size:13px;height:auto;padding:12px}
-  .key-bar,.api-bar,#modelPickerBtn{height:42px;font-size:14.5px;font-weight:600}
-  /* 모바일에서는 모델 선택을 검색 가능한 바텀시트로 열고, 긴 키 텍스트와 메타 배지는 한 줄로 접는다 */
+  .input{font-size:14px;height:38px;padding:0 12px}
+  .key-edit .input{font-size:14px;height:38px}
+  .composer-input{font-size:14px;height:auto;min-height:36px;max-height:120px;overflow-y:auto;padding:2px 4px}
+  .api-body{font-size:13px;height:auto;min-height:110px;max-height:210px;padding:10px 12px}
+  .key-bar,.api-bar,#modelPickerBtn{height:38px;font-size:13.5px;font-weight:600;padding:0 10px}
+  .key-bar{height:34px;font-size:13px;background:var(--panel2);border-color:var(--border)}
+  /* 모바일에서는 모델 선택을 검색 가능한 바텀시트로 열고, 보조 설정은 옵션 바텀시트로 분리한다 */
   #modelSelect{display:none}
   #modelPickerBtn{display:inline-flex;flex:1;min-width:0;justify-content:space-between}
   #modelPickerBtn .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  #modelPickerBtn .pk-mod-suffix{display:none}
   .context-line .ctx-key{display:none !important}
   .meta-row{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .meta-row::-webkit-scrollbar{display:none}
   .meta-row>*{flex-shrink:0}
   #effortRow{flex-wrap:nowrap;overflow-x:auto}
-  /* 모바일에서는 키 목록을 접힌 바 하나로 두고 누르면 바텀시트로 연다 */
-  .key-bar{display:inline-flex;width:100%;justify-content:space-between}
-  .key-bar .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-  aside.side{display:none}
-  aside.side.sheet-open{display:flex;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:72dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:16px 16px 0 0}
-  .key-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
   .meta-row .meta-extra{display:none}
   .meta-row .mod{font-size:0;gap:0}
+  /* 콤팩트 1줄 요약 바: ZeroGPU 잔여량(잘리지 않게) + 현재 모델 옵션 요약을 한눈에 보여준다 */
+  .mobile-summary-bar{display:flex;align-items:center;gap:6px;min-width:0}
+  .mobile-summary-bar[hidden]{display:none}
+  .sum-gpu-group{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+  .sum-gpu{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px;border-radius:999px;border:1px solid var(--border2);background:var(--panel2);color:var(--muted);font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .sum-gpu.ok{border-color:rgba(62,207,142,.4);color:var(--green);background:rgba(47,191,113,.1)}
+  .sum-gpu.warn{border-color:rgba(245,196,81,.45);color:#f5c451;background:rgba(245,196,81,.12)}
+  .sum-gpu.bad{border-color:rgba(242,85,90,.45);color:#ff8f94;background:rgba(242,85,90,.1)}
+  .sum-refresh{width:28px;height:28px;padding:0;border-radius:999px;flex-shrink:0}
+  .sum-opts{flex:0 1 auto;max-width:100%;min-width:0;display:inline-flex;align-items:center;justify-content:space-between;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--border2);background:var(--panel2);color:var(--muted);font-size:11.5px;font-weight:600;cursor:pointer}
+  .sum-opts:active{transform:scale(.99)}
+  .sum-opts.active{border-color:rgba(110,168,255,.45);color:#9bc2ff;background:rgba(47,111,237,.12)}
+  .sum-opts-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .sum-opts svg{flex-shrink:0;opacity:.75}
+  .sum-alert{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;border:1px solid rgba(242,85,90,.45);background:rgba(242,85,90,.12);color:#ff9aa0;font-size:12px;font-weight:600;cursor:pointer}
+  /* 옵션·상세 바텀시트: 기본 숨김, 열면 모든 옵션을 잘림 없이 세로·2열 그리드로 편하게 조작한다 */
+  .head-details{display:none}
+  .head-details.sheet-open{display:flex;flex-direction:column;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:82dvh;z-index:60;background:var(--panel);border-top:1px solid var(--border2);border-radius:18px 18px 0 0;overflow:hidden}
+  .options-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
+  .sheet-bar{display:flex;flex-direction:column;flex-shrink:0;background:var(--panel);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:3}
+  .sheet-bar-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 14px 10px}
+  .sheet-title{font-size:15px;font-weight:700;color:var(--text)}
+  .head-details.sheet-open .head-details-body{display:flex;flex-direction:column;gap:14px;overflow-y:auto;padding:14px 16px calc(18px + env(safe-area-inset-bottom))}
+  .head-details.sheet-open #videoRow,.head-details.sheet-open #musicRow,.head-details.sheet-open #voiceRow,.head-details.sheet-open #effortRow{order:1;flex-wrap:wrap;overflow:visible;gap:10px;align-items:stretch;padding-bottom:14px;border-bottom:1px solid var(--border)}
+  .head-details.sheet-open #hfQuotaRow{order:2;flex-wrap:wrap;overflow:visible;gap:8px;padding:12px;border-radius:12px;background:var(--panel2);border:1px solid var(--border)}
+  .head-details.sheet-open #hfQuotaRow .hf-bar{flex:1 1 100%;width:100%;height:7px}
+  .head-details.sheet-open #hfQuotaRefreshBtn{margin-left:auto}
+  .head-details.sheet-open #contextLine{order:3;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+  .head-details.sheet-open #contextLine .icon-responsive .btn-label{display:inline}
+  .head-details.sheet-open #modelMeta{order:4;flex-wrap:wrap;overflow:visible;gap:6px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+  .head-details.sheet-open .options-sheet-actions{order:5;display:flex;gap:8px}
+  .head-details.sheet-open .options-sheet-actions .btn{flex:1;height:42px}
+  .head-details.sheet-open .meta-row>*{flex-shrink:1}
+  .head-details.sheet-open .meta-row .meta-extra{display:inline-flex}
+  .head-details.sheet-open .meta-row .mod{font-size:12.5px;gap:4px}
+  .head-details.sheet-open .opt-field{display:flex;flex-direction:column;gap:5px;flex:1 1 calc(50% - 5px);min-width:0}
+  .head-details.sheet-open .opt-field.opt-full,.head-details.sheet-open .opt-field.opt-wide{flex:1 1 100%}
+  .head-details.sheet-open .opt-field .lbl{font-size:12px;font-weight:650;color:var(--muted)}
+  .head-details.sheet-open .opt-field .input{width:100%;max-width:none !important;min-width:0 !important;height:42px;font-size:14px}
+  .head-details.sheet-open .opt-toggle{flex:1 1 100%;min-height:44px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:14px;font-weight:500;gap:10px}
+  .head-details.sheet-open .opt-toggle input[type="checkbox"]{width:18px;height:18px;accent-color:var(--blue);margin:0;flex-shrink:0}
+  .head-details.sheet-open .opt-toggle:has(input:checked){border-color:rgba(47,111,237,.55);background:rgba(47,111,237,.1)}
+  .head-details.sheet-open #effortRow{flex-direction:column;gap:6px}
+  .head-details.sheet-open #effortRow .seg{display:flex;flex-wrap:wrap;width:100%}
+  .head-details.sheet-open #effortRow .seg button{flex:1 1 auto;min-height:38px}
+  /* 모바일에서는 키 목록을 접힌 바 하나로 두고 누르면 바텀시트로 연다 */
+  .key-bar{display:inline-flex;width:100%;justify-content:space-between;gap:8px}
+  .key-bar .key-bar-left{display:inline-flex;align-items:center;gap:7px;min-width:0;flex:1}
+  .key-bar .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  aside.side{display:none}
+  aside.side.sheet-open{display:flex;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:78dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:18px 18px 0 0;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+  aside.side.sheet-open .acc-head{min-height:44px;padding:6px 10px 6px 14px}
+  aside.side.sheet-open .key-row{min-height:44px;padding:6px 10px}
+  aside.side.sheet-open .key-action{width:34px;height:34px}
+  aside.side.sheet-open .add-form .icon-responsive .btn-label{display:inline}
+  aside.side.sheet-open .add-form .btn{height:40px}
+  aside.side.sheet-open .acc-item:last-child{margin-bottom:calc(12px + env(safe-area-inset-bottom))}
+  .key-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
+  /* 요청 로그 탭: 검색+필터 토글+새로고침 1줄로 압축하고 상세 필터는 접어둔다 */
+  .filters{padding:8px 10px;gap:8px}
+  .filters-main{display:flex;align-items:center;gap:6px;width:100%}
+  .filters-main .input[type="search"]{width:auto;flex:1;min-width:0}
+  #logFilterToggle{position:relative;height:38px;padding:0 10px;flex-shrink:0}
+  #logFilterToggle.active{border-color:rgba(110,168,255,.5);color:#9bc2ff;background:rgba(47,111,237,.14)}
+  .filter-count{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--blue);color:#fff;font-size:11px;font-weight:700}
+  .filter-count[hidden]{display:none}
+  .filters-extra{display:none;width:100%;flex-wrap:wrap;gap:8px;padding-top:8px;border-top:1px solid var(--border)}
+  .filters.filters-open .filters-extra{display:flex}
+  .filters-extra select.input{flex:1 1 calc(50% - 4px);min-width:0;width:auto}
+  .filters-extra .check{font-size:13px;min-height:32px}
+  #logSourceHint{flex:1 1 100%;font-size:11.5px !important}
+  .log-scroll{-webkit-overflow-scrolling:touch}
+  .tbl th,.tbl td{padding:8px 10px;font-size:12.5px}
   /* API 테스트 탭도 엔드포인트 목록을 바텀시트로 열고 파라미터는 위아래로 쌓는다 */
   .api-bar{display:inline-flex;width:100%;justify-content:space-between}
   .api-bar .cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
   .api-list{display:none}
-  .api-list.sheet-open{display:block;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:72dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:16px 16px 0 0}
+  .api-list.sheet-open{display:block;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:78dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:18px 18px 0 0;padding:0;overflow-y:auto}
+  .api-list.sheet-open .api-list-items{display:block;padding:6px 10px calc(14px + env(safe-area-inset-bottom))}
+  .api-list.sheet-open .api-ep{min-height:44px;padding:9px 10px}
   .api-scrim.show{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:59}
-  .api-main{padding:14px 12px}
-  .api-param{flex-direction:column;align-items:stretch;gap:6px}
+  .api-main{padding:10px 12px calc(16px + env(safe-area-inset-bottom));gap:10px}
+  .api-param{flex-direction:column;align-items:stretch;gap:5px}
   .api-param label{width:auto}
   .api-route{word-break:break-all}
-  .api-resp{white-space:pre}
+  .api-resp{white-space:pre;min-height:140px}
 }
 </style>
 </head>
 <body>
 <div class="app">
-  <header class="top">
+  <header class="top" id="topHeader">
     <h1>AI 게이트웨이 관리</h1>
     <div class="tabs" role="tablist">
       <button id="tabTest" class="tab" role="tab" aria-selected="true" type="button" aria-label="키·모델 테스트" title="키·모델 테스트"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg><span class="btn-label">키·모델 테스트</span></button>
       <button id="tabLogs" class="tab" role="tab" aria-selected="false" type="button" aria-label="요청 로그" title="요청 로그"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg><span class="btn-label">요청 로그</span></button>
       <button id="tabApi" class="tab" role="tab" aria-selected="false" type="button" aria-label="API 테스트" title="API 테스트"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg><span class="btn-label">API 테스트</span></button>
     </div>
+    <button id="secretToggleBtn" class="btn secondary icon mobile-only" type="button" aria-expanded="false" aria-label="게이트웨이 시크릿" title="게이트웨이 시크릿"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span class="secret-dot" id="secretDot"></span></button>
     <div class="spacer"></div>
     <div class="secret">
       <input id="secretInput" class="input" type="password" placeholder="게이트웨이 시크릿" />
@@ -1702,61 +1820,92 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <aside class="side" id="providerList"></aside>
     <main class="main">
       <div class="main-head">
-        <button id="keyPickerBtn" class="btn secondary key-bar" type="button" aria-label="키 선택하기"><span class="cur" id="keyPickerLabel">키를 선택해 주세요</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg></button>
-        <div class="context-line" id="contextLine"><span style="color:var(--muted)">키 목록에서 키를 선택해 주세요</span></div>
+        <button id="keyPickerBtn" class="btn secondary key-bar" type="button" aria-label="키 선택하기"><span class="key-bar-left"><span class="dot" id="keyPickerDot"></span><span class="cur" id="keyPickerLabel">키를 선택해 주세요</span></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg></button>
         <div class="model-row">
           <select id="modelSelect" class="input" style="flex:1;min-width:220px"></select>
           <button id="modelPickerBtn" class="btn secondary" type="button" aria-label="모델 선택하기"><span class="cur" id="modelPickerLabel">모델 선택</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button id="optionsSheetBtn" class="btn secondary" type="button" aria-label="옵션 및 상세 열기" title="옵션 및 상세"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
           <button id="modelRefresh" class="btn secondary icon-responsive" type="button" aria-label="모델 목록 새로고침" title="모델 목록 새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">모델 목록 새로고침</span></button>
           <button id="clearChatBtn" class="btn secondary icon-responsive" type="button" disabled aria-label="대화 초기화하기" title="대화 초기화하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span class="btn-label">대화 초기화하기</span></button>
         </div>
-        <div class="meta-row" id="modelMeta"></div>
-        <div class="meta-row" id="effortRow" style="display:none">
-          <span class="lbl">노력도</span>
-          <div class="seg" id="effortSeg"></div>
-        </div>
-        <div class="meta-row" id="voiceRow" style="display:none">
-          <span class="lbl">음성</span>
-          <select id="voiceSelect" class="input" style="flex:1;max-width:320px;min-width:160px" aria-label="음성 선택"></select>
-          <input id="voiceInput" class="input" style="display:none;flex:1;max-width:320px;min-width:160px" placeholder="음성 ID를 입력해 주세요" aria-label="음성 ID 입력" />
-          <span class="lbl" id="langLbl" style="display:none">언어</span>
-          <select id="langSelect" class="input" style="display:none;flex:1;max-width:200px;min-width:140px" aria-label="언어 선택"></select>
-        </div>
-        <div class="meta-row" id="hfQuotaRow" style="display:none"></div>
-        <div class="meta-row" id="musicRow" style="display:none">
-          <span class="lbl">목표 길이</span>
-          <select id="musicSeconds" class="input" style="max-width:150px;min-width:110px" aria-label="음악 길이 선택" title="최대 길이 힌트예요. 가사가 없는 연주곡은 모델이 자연스럽게 끝나는 지점에서 마무리될 수 있어요.">
-            <option value="30">30초</option>
-            <option value="60" selected>60초</option>
-            <option value="90">90초</option>
-            <option value="120">120초</option>
-            <option value="180">180초</option>
-            <option value="240">240초</option>
-          </select>
-          <input id="musicLyrics" class="input" style="flex:1;max-width:420px;min-width:180px" placeholder="가사 (비워두면 연주곡 · 가사를 넣으면 목표 길이에 더 가까워져요)" aria-label="가사 입력" />
-        </div>
-        <div class="meta-row" id="videoRow" style="display:none">
-          <span class="lbl">길이</span>
-          <select id="videoSeconds" class="input" style="max-width:136px;min-width:104px" aria-label="영상 길이 선택">
-            <option value="2">2초 (초저차감)</option>
-            <option value="3" selected>3초 (기본)</option>
-            <option value="5">5초</option>
-            <option value="7">7초</option>
-            <option value="10">10초</option>
-          </select>
-          <span class="lbl">비율</span>
-          <select id="videoAspect" class="input" style="max-width:124px;min-width:96px" aria-label="화면 비율 선택">
-            <option value="16:9" selected>16:9 가로</option>
-            <option value="9:16">9:16 세로</option>
-            <option value="1:1">1:1 정사각</option>
-          </select>
-          <span class="lbl">화질</span>
-          <select id="videoQuality" class="input" style="max-width:180px;min-width:136px" aria-label="영상 화질 선택" title="표준(768×512)이 ZeroGPU 차감이 적고 빨라요.">
-            <option value="standard" selected>표준 · 저차감</option>
-            <option value="high">고화질 (2× 해상도)</option>
-          </select>
-          <label class="check" title="첨부한 이미지 1장을 첫 프레임과 마지막 프레임에 똑같이 고정해 카메라 흔들림 없는 무한 반복 루프 영상을 만들어요 (1× 저차감)"><input id="videoLoop" type="checkbox" /> 무한 루프 (첫=끝 고정)</label>
-          <label class="check" title="켜면 Space가 프롬프트를 길게 보강하지만 GPU 시간이 조금 더 쓰여요"><input id="videoEnhance" type="checkbox" /> 프롬프트 보강</label>
+        <div class="mobile-summary-bar" id="mobileSummaryBar" hidden></div>
+        <div class="head-details" id="headDetails">
+          <div class="sheet-bar mobile-only">
+            <div class="sheet-handle" aria-hidden="true"></div>
+            <div class="sheet-bar-row">
+              <strong class="sheet-title">옵션 및 상세</strong>
+              <button id="optionsSheetClose" class="btn secondary small" type="button">닫기</button>
+            </div>
+          </div>
+          <div class="head-details-body">
+            <div class="context-line" id="contextLine"><span style="color:var(--muted)">키 목록에서 키를 선택해 주세요</span></div>
+            <div class="meta-row" id="modelMeta"></div>
+            <div class="meta-row" id="effortRow" style="display:none">
+              <span class="lbl">노력도</span>
+              <div class="seg" id="effortSeg"></div>
+            </div>
+            <div class="meta-row" id="voiceRow" style="display:none">
+              <div class="opt-field opt-full">
+                <span class="lbl">음성</span>
+                <select id="voiceSelect" class="input" style="flex:1;max-width:320px;min-width:160px" aria-label="음성 선택"></select>
+                <input id="voiceInput" class="input" style="display:none;flex:1;max-width:320px;min-width:160px" placeholder="음성 ID를 입력해 주세요" aria-label="음성 ID 입력" />
+              </div>
+              <div class="opt-field opt-full" id="langField" style="display:none">
+                <span class="lbl" id="langLbl" style="display:none">언어</span>
+                <select id="langSelect" class="input" style="display:none;flex:1;max-width:200px;min-width:140px" aria-label="언어 선택"></select>
+              </div>
+            </div>
+            <div class="meta-row" id="hfQuotaRow" style="display:none"></div>
+            <div class="meta-row" id="musicRow" style="display:none">
+              <div class="opt-field opt-full">
+                <span class="lbl">목표 길이</span>
+                <select id="musicSeconds" class="input" style="max-width:150px;min-width:110px" aria-label="음악 길이 선택" title="최대 길이 힌트예요. 가사가 없는 연주곡은 모델이 자연스럽게 끝나는 지점에서 마무리될 수 있어요.">
+                  <option value="30">30초</option>
+                  <option value="60" selected>60초</option>
+                  <option value="90">90초</option>
+                  <option value="120">120초</option>
+                  <option value="180">180초</option>
+                  <option value="240">240초</option>
+                </select>
+              </div>
+              <div class="opt-field opt-wide">
+                <span class="lbl mobile-only">가사</span>
+                <input id="musicLyrics" class="input" style="flex:1;max-width:420px;min-width:180px" placeholder="가사 (비워두면 연주곡 · 가사를 넣으면 목표 길이에 더 가까워져요)" aria-label="가사 입력" />
+              </div>
+            </div>
+            <div class="meta-row" id="videoRow" style="display:none">
+              <div class="opt-field">
+                <span class="lbl">길이</span>
+                <select id="videoSeconds" class="input" style="max-width:136px;min-width:104px" aria-label="영상 길이 선택">
+                  <option value="2">2초 (초저차감)</option>
+                  <option value="3" selected>3초 (기본)</option>
+                  <option value="5">5초</option>
+                  <option value="7">7초</option>
+                  <option value="10">10초</option>
+                </select>
+              </div>
+              <div class="opt-field">
+                <span class="lbl">비율</span>
+                <select id="videoAspect" class="input" style="max-width:124px;min-width:96px" aria-label="화면 비율 선택">
+                  <option value="16:9" selected>16:9 가로</option>
+                  <option value="9:16">9:16 세로</option>
+                  <option value="1:1">1:1 정사각</option>
+                </select>
+              </div>
+              <div class="opt-field opt-full">
+                <span class="lbl">화질</span>
+                <select id="videoQuality" class="input" style="max-width:180px;min-width:136px" aria-label="영상 화질 선택" title="표준(768×512)이 ZeroGPU 차감이 적고 빨라요.">
+                  <option value="standard" selected>표준 · 저차감</option>
+                  <option value="high">고화질 (2× 해상도)</option>
+                </select>
+              </div>
+              <label class="check opt-toggle" title="첨부한 이미지 1장을 첫 프레임과 마지막 프레임에 똑같이 고정해 카메라 흔들림 없는 무한 반복 루프 영상을 만들어요 (1× 저차감)"><input id="videoLoop" type="checkbox" /><span>무한 루프 (첫=끝 고정)</span></label>
+              <label class="check opt-toggle" title="켜면 Space가 프롬프트를 길게 보강하지만 GPU 시간이 조금 더 쓰여요"><input id="videoEnhance" type="checkbox" /><span>프롬프트 보강</span></label>
+            </div>
+            <div class="options-sheet-actions mobile-only">
+              <button id="optionsModelRefresh" class="btn secondary" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>모델 목록 새로고침</span></button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="chat" id="chatArea">
@@ -1779,7 +1928,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
             </button>
             <input id="fileInput" type="file" multiple style="display:none" />
             <span class="hint" id="attachHint"></span>
-            <span style="flex:1"></span>
+            <span class="composer-spacer" style="flex:1"></span>
             <button id="sendBtn" class="btn blue send" type="button" aria-label="보내기">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
             </button>
@@ -1790,34 +1939,39 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   </section>
 
   <section id="paneLogs" style="display:none">
-    <div class="filters">
-      <select id="logProvider" class="input">
-        <option value="all">제공자 전체</option>
-        <option value="gateway-auth">인증 실패(401)</option>
-        <option value="openrouter">OpenRouter</option>
-        <option value="kilo">Kilo</option>
-        <option value="opencode">OpenCode</option>
-        <option value="gemini">Gemini</option>
-        <option value="cline">Cline</option>
-        <option value="orcarouter">OrcaRouter</option>
-        <option value="vaaya">Vaaya</option>
-        <option value="sandbase">SandBase</option>
-        <option value="tokenharbor">TokenHarbor</option>
-        <option value="moonmath">MoonMath</option>
-        <option value="naga">Naga</option>
-        <option value="xkiro">xKiro</option>
-        <option value="huggingface">Hugging Face</option>
-      </select>
-      <select id="logStatus" class="input">
-        <option value="all">결과 전체</option>
-        <option value="success">성공했어요</option>
-        <option value="failure">실패했어요</option>
-      </select>
-      <input id="logQuery" class="input" type="search" placeholder="모델·키 별칭·해시로 검색해요" />
-      <button id="logRefresh" class="btn secondary icon-responsive" type="button" aria-label="새로고침" title="새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">새로고침</span></button>
-      <label class="check"><input id="logAuto" type="checkbox" /> 10초마다 자동 새로고침</label>
-      <label class="check"><input id="logIncludeAuth" type="checkbox" /> 인증 실패(401) 포함</label>
-      <span id="logSourceHint" style="color:var(--faint);font-size:12.5px"></span>
+    <div class="filters" id="logFilters">
+      <div class="filters-main">
+        <input id="logQuery" class="input" type="search" placeholder="모델·키 별칭·해시로 검색해요" />
+        <button id="logFilterToggle" class="btn secondary mobile-only" type="button" aria-expanded="false" aria-label="필터 열기" title="필터"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span class="filter-count" id="logFilterCount" hidden></span></button>
+        <button id="logRefresh" class="btn secondary icon-responsive" type="button" aria-label="새로고침" title="새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="btn-label">새로고침</span></button>
+      </div>
+      <div class="filters-extra" id="logFiltersExtra">
+        <select id="logProvider" class="input">
+          <option value="all">제공자 전체</option>
+          <option value="gateway-auth">인증 실패(401)</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="kilo">Kilo</option>
+          <option value="opencode">OpenCode</option>
+          <option value="gemini">Gemini</option>
+          <option value="cline">Cline</option>
+          <option value="orcarouter">OrcaRouter</option>
+          <option value="vaaya">Vaaya</option>
+          <option value="sandbase">SandBase</option>
+          <option value="tokenharbor">TokenHarbor</option>
+          <option value="moonmath">MoonMath</option>
+          <option value="naga">Naga</option>
+          <option value="xkiro">xKiro</option>
+          <option value="huggingface">Hugging Face</option>
+        </select>
+        <select id="logStatus" class="input">
+          <option value="all">결과 전체</option>
+          <option value="success">성공했어요</option>
+          <option value="failure">실패했어요</option>
+        </select>
+        <label class="check"><input id="logAuto" type="checkbox" /> 10초마다 자동 새로고침</label>
+        <label class="check"><input id="logIncludeAuth" type="checkbox" /> 인증 실패(401) 포함</label>
+        <span id="logSourceHint" style="color:var(--faint);font-size:12.5px"></span>
+      </div>
     </div>
     <div class="log-scroll">
       <table class="tbl">
@@ -1882,11 +2036,14 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 </div>
 <div class="api-scrim" id="apiSheetScrim"></div>
 <div class="key-scrim" id="keySheetScrim"></div>
+<div class="options-scrim" id="optionsSheetScrim"></div>
 <div class="model-sheet" id="modelSheet">
   <div class="scrim" id="modelSheetScrim"></div>
   <div class="sheet" role="dialog" aria-modal="true" aria-label="모델 선택">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head">
       <input id="modelSearch" class="input" type="search" placeholder="모델 검색" aria-label="모델 검색" />
+      <button id="modelSheetRefresh" class="btn secondary icon" type="button" aria-label="모델 목록 새로고침" title="모델 목록 새로고침"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
       <button id="modelSheetClose" class="btn secondary" type="button">닫기</button>
     </div>
     <div class="model-type-tabs" id="modelTypeTabs" role="tablist" aria-label="모델 유형" hidden></div>
@@ -1944,6 +2101,8 @@ var X_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke
 var TRASH_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 var PLUS_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
 var REFRESH_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
+var CHEV_DOWN_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+var API_SEND_HTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span class="btn-label">보내기</span>';
 var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
   keys: [],
@@ -1997,6 +2156,35 @@ function toast(msg, isErr) {
   clearTimeout(t._hide);
   t._hide = setTimeout(function () { t.className = 'toast'; }, 3200);
 }
+function setSecretBarOpen(open, shouldFocus) {
+  var header = el('topHeader');
+  var btn = el('secretToggleBtn');
+  if (!header) return;
+  if (open) header.classList.add('secret-open');
+  else header.classList.remove('secret-open');
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  var input = el('secretInput');
+  if (open && shouldFocus && input) input.focus();
+  if (!open && input && document.activeElement === input) input.blur();
+}
+function syncSecretToggleState() {
+  var dot = el('secretDot');
+  var btn = el('secretToggleBtn');
+  if (!dot || !btn) return;
+  if (state.keysLoadFailed) {
+    dot.className = 'secret-dot bad';
+    btn.title = '시크릿을 다시 확인해 주세요';
+    btn.setAttribute('aria-label', '시크릿을 다시 확인해 주세요');
+  } else if (state.secret) {
+    dot.className = 'secret-dot ok';
+    btn.title = '게이트웨이 시크릿 설정됨';
+    btn.setAttribute('aria-label', '게이트웨이 시크릿 설정됨');
+  } else {
+    dot.className = 'secret-dot warn';
+    btn.title = '게이트웨이 시크릿 입력하기';
+    btn.setAttribute('aria-label', '게이트웨이 시크릿 입력하기');
+  }
+}
 function api(path, opts) {
   opts = opts || {};
   var headers = {};
@@ -2008,7 +2196,12 @@ function api(path, opts) {
       return res.json().catch(function () { return {}; }).then(function (json) {
         if (!res.ok) {
           var msg = (json.error && json.error.message) || ('HTTP ' + res.status);
-          if (res.status === 401) msg = state.secret ? '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.' : '이 작업에는 게이트웨이 시크릿이 필요해요. 상단에 입력하고 저장해 주세요.';
+          if (res.status === 401) {
+            msg = state.secret ? '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.' : '이 작업에는 게이트웨이 시크릿이 필요해요. 상단에 입력하고 저장해 주세요.';
+            if (window.innerWidth <= 900 && (state.secret || (opts.method && opts.method !== 'GET'))) {
+              setSecretBarOpen(true, false);
+            }
+          }
           var err = new Error(msg);
           err.status = res.status;
           err.payload = json;
@@ -2138,6 +2331,7 @@ function focusEditInput(id) {
 }
 function openKeyEdit(key) {
   if (!key || !key.id) return;
+  closeOptionsSheet();
   state.openProviders = {};
   state.openProviders[key.provider] = true;
   state.editingKeyId = key.id;
@@ -2149,7 +2343,11 @@ function openKeyEdit(key) {
 
 function renderProviders() {
   var host = el('providerList');
-  var html = '';
+  var html =
+    '<div class="sheet-bar mobile-only">' +
+    '<div class="sheet-handle" aria-hidden="true"></div>' +
+    '<div class="sheet-bar-row"><strong class="sheet-title">키 선택</strong><button type="button" class="btn secondary small" data-close-key-sheet="1">닫기</button></div>' +
+    '</div>';
   PROVIDERS.forEach(function (p) {
     var keys = state.keys.filter(function (k) { return k.provider === p.id; });
     var open = !!state.openProviders[p.id];
@@ -2224,6 +2422,8 @@ function renderProviders() {
     html += '</div>';
   });
   host.innerHTML = html;
+  var closeKeyBtn = host.querySelector('[data-close-key-sheet]');
+  if (closeKeyBtn) closeKeyBtn.addEventListener('click', closeKeySheet);
   host.querySelectorAll('.acc-toggle').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var id = btn.getAttribute('data-provider');
@@ -2379,6 +2579,7 @@ function selectKey(provider, hash, masked) {
 function renderContext() {
   var host = el('contextLine');
   var key = state.selectedKey;
+  syncSecretToggleState();
   syncKeyPickerLabel(key);
   if (!key) {
     var guide = !state.secret
@@ -2416,6 +2617,7 @@ function renderHfQuotaRow() {
   if (!key || key.provider !== 'huggingface') {
     row.style.display = 'none';
     row.innerHTML = '';
+    renderMobileSummary();
     return;
   }
   row.style.display = 'flex';
@@ -2458,6 +2660,7 @@ function renderHfQuotaRow() {
       loadHfQuotas(true).then(function (ok) { if (ok) toast('ZeroGPU 잔여량을 새로고침했어요'); });
     });
   }
+  renderMobileSummary();
 }
 
 function loadHfQuotas(forceRefresh) {
@@ -2648,7 +2851,7 @@ function syncModelPickerLabel() {
     label.innerHTML =
       '<span class="pk-name">' + esc(m.name || m.id) + '</span>' +
       intelligenceBadge(m) +
-      '<span class="pk-mod">' + modalityLabel(out) + ' 출력</span>';
+      '<span class="pk-mod">' + modalityLabel(out) + '<span class="pk-mod-suffix"> 출력</span></span>';
   }
 }
 
@@ -2771,6 +2974,8 @@ function renderModelSheetList(query) {
 }
 
 function openModelSheet() {
+  closeKeySheet();
+  closeOptionsSheet();
   var search = el('modelSearch');
   search.value = '';
   state.modelTypeFilter = 'all';
@@ -2789,6 +2994,8 @@ function closeModelSheet() {
 
 function syncKeyPickerLabel(key) {
   var label = el('keyPickerLabel');
+  var dot = el('keyPickerDot');
+  if (dot) dot.className = key ? keyStatusDot(key) : 'dot';
   if (!label) return;
   if (!key) {
     label.textContent = !state.secret
@@ -2803,6 +3010,8 @@ function syncKeyPickerLabel(key) {
 
 function openKeySheet() {
   if (window.innerWidth > 900) return;
+  closeModelSheet();
+  closeOptionsSheet();
   el('providerList').classList.add('sheet-open');
   el('keySheetScrim').classList.add('show');
 }
@@ -2820,6 +3029,7 @@ function syncApiPickerLabel(ep) {
 
 function openApiSheet() {
   if (window.innerWidth > 900) return;
+  closeAllSheets();
   el('apiEndpointList').classList.add('sheet-open');
   el('apiSheetScrim').classList.add('show');
 }
@@ -2827,6 +3037,140 @@ function openApiSheet() {
 function closeApiSheet() {
   el('apiEndpointList').classList.remove('sheet-open');
   el('apiSheetScrim').classList.remove('show');
+}
+
+function openOptionsSheet() {
+  if (window.innerWidth > 900) return;
+  closeKeySheet();
+  closeModelSheet();
+  el('headDetails').classList.add('sheet-open');
+  el('optionsSheetScrim').classList.add('show');
+}
+
+function closeOptionsSheet() {
+  var details = el('headDetails');
+  if (details) details.classList.remove('sheet-open');
+  var scrim = el('optionsSheetScrim');
+  if (scrim) scrim.classList.remove('show');
+}
+
+function closeAllSheets() {
+  closeKeySheet();
+  closeModelSheet();
+  closeOptionsSheet();
+  closeApiSheet();
+}
+
+function renderMobileSummary() {
+  var bar = el('mobileSummaryBar');
+  var optBtn = el('optionsSheetBtn');
+  if (!bar) return;
+  var key = state.selectedKey;
+  var m = currentModel();
+  var hasActiveOpt = false;
+  var optText = '';
+  if (isVideoModel(m)) {
+    var vParts = [
+      (state.videoSeconds || 3) + '초',
+      state.videoAspectRatio || '16:9',
+      state.videoQuality === 'high' ? '고화질' : '표준'
+    ];
+    if (state.videoLoop) vParts.push('루프');
+    if (state.videoEnhancePrompt) vParts.push('보강');
+    optText = vParts.join(' · ');
+    hasActiveOpt = !!(state.videoLoop || state.videoEnhancePrompt || state.videoQuality === 'high' || Number(state.videoSeconds) !== 3 || state.videoAspectRatio !== '16:9');
+  } else if (isMusicModel(m)) {
+    var hasLyrics = !!(state.musicLyrics && state.musicLyrics.trim());
+    optText = (state.musicSeconds || 60) + '초 · ' + (hasLyrics ? '가사 있음' : '연주곡');
+    hasActiveOpt = !!(hasLyrics || Number(state.musicSeconds) !== 60);
+  } else if (isSpeechModel(m) && key && (key.provider === 'openrouter' || key.provider === 'gemini')) {
+    var sParts = [state.voice ? state.voice : '기본 음성'];
+    if (state.language) sParts.push(state.language);
+    optText = sParts.join(' · ');
+    hasActiveOpt = !!(state.voice || state.language);
+  } else if (m && m.supportsReasoning !== false) {
+    var eff = state.effort || 'none';
+    optText = '노력도 ' + (EFFORT_LABELS[eff] || eff);
+    hasActiveOpt = eff !== 'none';
+  }
+  if (optBtn) {
+    if (hasActiveOpt) optBtn.classList.add('has-active');
+    else optBtn.classList.remove('has-active');
+  }
+  if (state.keysLoadFailed) {
+    bar.hidden = false;
+    bar.innerHTML = '<button type="button" class="sum-alert" data-open-secret="1">시크릿이 맞지 않아요 · 눌러서 다시 입력하기</button>';
+    var alertBtn = bar.querySelector('[data-open-secret]');
+    if (alertBtn) alertBtn.addEventListener('click', function () { setSecretBarOpen(true, true); });
+    return;
+  }
+  var html = '';
+  if (key && key.provider === 'huggingface') {
+    var q = state.hfQuotas[key.hash];
+    html += '<span class="sum-gpu-group">';
+    if (state.hfQuotaLoading && !q) {
+      html += '<span class="sum-gpu">GPU 조회 중…</span>';
+    } else if (q && q.ok) {
+      var tone = hfQuotaTone(q);
+      var remShort = fmtGpuSeconds(q.remainingSeconds).replace(/초$/, '');
+      html += '<span class="sum-gpu' + (tone ? ' ' + tone : '') + '">GPU ' + esc(remShort) + '/' + esc(fmtGpuSeconds(q.baseSeconds)) + '</span>';
+    } else if ((q && !q.ok) || state.hfQuotaError) {
+      html += '<span class="sum-gpu bad">GPU 확인 불가</span>';
+    } else {
+      html += '<span class="sum-gpu">GPU 확인 전</span>';
+    }
+    html += '<button type="button" class="btn secondary sum-refresh" data-mobile-hf-refresh="1"' + (state.hfQuotaLoading ? ' disabled' : '') + ' aria-label="GPU 잔여량 새로고침" title="GPU 잔여량 새로고침">' + (state.hfQuotaLoading ? '<span class="spin" style="width:12px;height:12px"></span>' : REFRESH_ICON) + '</button>';
+    html += '</span>';
+  }
+  if (optText) {
+    html += '<button type="button" class="sum-opts' + (hasActiveOpt ? ' active' : '') + '" data-open-options="1" aria-label="모델 옵션 열기"><span class="sum-opts-text">' + esc(optText) + '</span>' + CHEV_DOWN_ICON + '</button>';
+  }
+  if (!html) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = html;
+  var refBtn = bar.querySelector('[data-mobile-hf-refresh]');
+  if (refBtn) {
+    refBtn.addEventListener('click', function () {
+      loadHfQuotas(true).then(function (ok) { if (ok) toast('ZeroGPU 잔여량을 새로고침했어요'); });
+    });
+  }
+  var openBtn = bar.querySelector('[data-open-options]');
+  if (openBtn) openBtn.addEventListener('click', openOptionsSheet);
+}
+
+function resizeChatInput() {
+  var input = el('chatInput');
+  if (!input) return;
+  if (window.innerWidth > 900) {
+    input.style.height = '';
+    return;
+  }
+  if (!input.value) {
+    input.style.height = '36px';
+    return;
+  }
+  input.style.height = '0px';
+  var next = Math.min(120, Math.max(36, input.scrollHeight));
+  input.style.height = next + 'px';
+}
+
+function syncLogFilterBadge() {
+  var countEl = el('logFilterCount');
+  var toggleBtn = el('logFilterToggle');
+  if (!countEl || !toggleBtn) return;
+  var active = 0;
+  if (el('logProvider').value !== 'all') active += 1;
+  if (el('logStatus').value !== 'all') active += 1;
+  if (el('logAuto').checked) active += 1;
+  if (el('logIncludeAuth').checked) active += 1;
+  countEl.hidden = active === 0;
+  countEl.textContent = active ? String(active) : '';
+  if (active > 0) toggleBtn.classList.add('active');
+  else toggleBtn.classList.remove('active');
 }
 
 function renderModelMeta() {
@@ -2881,6 +3225,7 @@ function renderMusicOptions() {
         ? '만들고 싶은 장면·움직임·소리를 설명해 주세요 (이미지를 첨부하면 이미지→영상으로 만들어요)'
         : '메시지를 입력해 주세요';
   }
+  renderMobileSummary();
 }
 
 function fetchVoiceCatalog(modelId) {
@@ -2893,13 +3238,16 @@ function renderVoice() {
   var input = el('voiceInput');
   var langSelect = el('langSelect');
   var langLbl = el('langLbl');
+  var langField = el('langField');
   var m = currentModel();
   var provider = state.selectedKey ? state.selectedKey.provider : null;
   if (!row || !select || !input || !isSpeechModel(m) || (provider !== 'openrouter' && provider !== 'gemini')) {
     if (row) row.style.display = 'none';
+    renderMobileSummary();
     return;
   }
   row.style.display = 'flex';
+  renderMobileSummary();
   if (state.voiceCatalogModel === m.id) return; // 이미 이 모델 목록을 그려 둔 상태
   var seq = ++state.voiceSeq;
   select.innerHTML = '<option value="">음성 목록을 불러오는 중이에요…</option>';
@@ -2923,10 +3271,12 @@ function renderVoice() {
         langSelect.value = state.language || '';
         langSelect.style.display = '';
         langLbl.style.display = '';
+        if (langField) langField.style.display = '';
       } else {
         state.language = '';
         langSelect.style.display = 'none';
         langLbl.style.display = 'none';
+        if (langField) langField.style.display = 'none';
       }
     }
     if (cat.voice_type === 'enum' && cat.voices && cat.voices.length) {
@@ -2946,6 +3296,7 @@ function renderVoice() {
       input.value = state.voice || '';
       input.placeholder = '음성 ID (비워두면 모델 기본 음성)';
     }
+    renderMobileSummary();
   }).catch(function () {
     if (seq !== state.voiceSeq) return;
     select.style.display = 'none';
@@ -2954,6 +3305,8 @@ function renderVoice() {
     input.placeholder = '음성 목록을 가져오지 못했어요. 음성 ID를 입력하거나 비워두세요';
     if (langSelect) langSelect.style.display = 'none';
     if (langLbl) langLbl.style.display = 'none';
+    if (langField) langField.style.display = 'none';
+    renderMobileSummary();
   });
 }
 
@@ -2961,7 +3314,7 @@ function renderEffort() {
   var row = el('effortRow');
   var seg = el('effortSeg');
   var m = currentModel();
-  if (!m || m.supportsReasoning === false) { row.style.display = 'none'; return; }
+  if (!m || m.supportsReasoning === false) { row.style.display = 'none'; renderMobileSummary(); return; }
   var efforts = m.supportedEfforts && m.supportedEfforts.length ? m.supportedEfforts : ['none', 'low', 'medium', 'high'];
   if (!state.effort || efforts.indexOf(state.effort) === -1) {
     state.effort = efforts.indexOf('none') !== -1 ? 'none' : efforts[0];
@@ -2973,6 +3326,7 @@ function renderEffort() {
   seg.querySelectorAll('[data-effort]').forEach(function (btn) {
     btn.addEventListener('click', function () { state.effort = btn.getAttribute('data-effort'); renderEffort(); });
   });
+  renderMobileSummary();
 }
 
 function attachKinds() {
@@ -2992,9 +3346,8 @@ function renderAttachState() {
     btn.disabled = true; hint.textContent = '선택한 모델은 텍스트만 입력받아요.';
   } else {
     btn.disabled = false;
-    hint.textContent = (kinds.indexOf('audio') !== -1
-      ? '마이크로 녹음하거나 첨부할 수 있어요: '
-      : '첨부할 수 있어요: ') + attachable.map(modalityLabel).join(', ') + ' (텍스트 파일은 내용으로 넣어드려요)';
+    var prefix = kinds.indexOf('audio') !== -1 ? '녹음·첨부 가능: ' : '첨부 가능: ';
+    hint.innerHTML = esc(prefix + attachable.map(modalityLabel).join(', ')) + '<span class="hint-extra"> (텍스트 파일은 내용으로 넣어드려요)</span>';
   }
   // 녹음 중에는 마이크 버튼만 눌러 멈출 수 있게 하고, 첨부와 전송은 막아요.
   var canRecord = !!state.selectedKey && kinds.indexOf('audio') !== -1;
@@ -3005,7 +3358,7 @@ function renderAttachState() {
 function renderAttachChips() {
   var host = el('attachChips');
   host.innerHTML = state.attachments.map(function (a, i) {
-    return '<span class="chip">' + esc(a.name) + '<button type="button" data-att-idx="' + i + '" aria-label="첨부 제거" title="첨부 제거">' + X_ICON + '</button></span>';
+    return '<span class="chip"><span class="chip-name" title="' + esc(a.name) + '">' + esc(a.name) + '</span><button type="button" data-att-idx="' + i + '" aria-label="첨부 제거" title="첨부 제거">' + X_ICON + '</button></span>';
   }).join('');
   host.querySelectorAll('[data-att-idx]').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -3577,6 +3930,7 @@ function sendChat() {
     btn.innerHTML = SEND_ICON;
     state.attachments = [];
     el('chatInput').value = '';
+    resizeChatInput();
     renderAttachChips();
     renderAttachState();
     renderClearChatBtn();
@@ -3631,6 +3985,7 @@ function loadMatrix() {
       });
     });
     renderProviders();
+    syncKeyPickerLabel(state.selectedKey);
   }).catch(function () { /* 상태 조회 실패는 조용히 넘어가요 */ });
 }
 
@@ -3800,7 +4155,11 @@ function apiEpById(id) {
 function renderApiEndpoints() {
   var host = el('apiEndpointList');
   if (!host) return;
-  var html = '';
+  var html =
+    '<div class="sheet-bar mobile-only">' +
+    '<div class="sheet-handle" aria-hidden="true"></div>' +
+    '<div class="sheet-bar-row"><strong class="sheet-title">엔드포인트 선택</strong><button type="button" class="btn secondary small" data-close-api-sheet="1">닫기</button></div>' +
+    '</div><div class="api-list-items">';
   var lastGroup = '';
   API_ENDPOINTS.forEach(function (ep) {
     if (ep.group !== lastGroup) {
@@ -3811,7 +4170,10 @@ function renderApiEndpoints() {
       + '<span class="m-badge ' + (ep.method === 'GET' ? 'm-get' : 'm-post') + '">' + esc(ep.method) + '</span>'
       + '<span class="path">' + esc(ep.path) + '</span></button>';
   });
+  html += '</div>';
   host.innerHTML = html;
+  var closeApiBtn = host.querySelector('[data-close-api-sheet]');
+  if (closeApiBtn) closeApiBtn.addEventListener('click', closeApiSheet);
   host.querySelectorAll('[data-api-ep]').forEach(function (btn) {
     btn.addEventListener('click', function () { selectApiEndpoint(this.getAttribute('data-api-ep')); });
   });
@@ -4129,7 +4491,7 @@ function resetApiResponse() {
     state.apiSending = false;
     var sendBtn = el('apiSend');
     sendBtn.disabled = false;
-    sendBtn.textContent = '보내기';
+    sendBtn.innerHTML = API_SEND_HTML;
   }
   el('apiResponse').textContent = '응답이 여기에 표시돼요.';
   state.apiRespParsed = null;
@@ -4348,7 +4710,7 @@ function sendApiRequest() {
       if (reqSeq !== state.apiRequestSeq) return;
       state.apiSending = false;
       sendBtn.disabled = false;
-      sendBtn.textContent = '보내기';
+      sendBtn.innerHTML = API_SEND_HTML;
     });
 }
 
@@ -4377,33 +4739,44 @@ function setTab(tab) {
 
 function init() {
   if (state.secret) el('secretInput').value = state.secret;
+  syncSecretToggleState();
+  el('secretToggleBtn').addEventListener('click', function () {
+    var isOpen = el('topHeader').classList.contains('secret-open');
+    setSecretBarOpen(!isOpen, !isOpen);
+  });
   el('secretSave').addEventListener('click', function () {
     state.secret = el('secretInput').value.trim();
     sessionStorage.setItem('gw_secret', state.secret);
+    syncSecretToggleState();
     loadKeys().then(function (ok) {
-      if (ok) toast(state.secret ? '시크릿을 저장했어요' : '시크릿 없이 목록을 불러왔어요');
+      syncSecretToggleState();
+      if (ok) {
+        if (window.innerWidth <= 900) setSecretBarOpen(false, false);
+        toast(state.secret ? '시크릿을 저장했어요' : '시크릿 없이 목록을 불러왔어요');
+      }
     });
   });
   el('secretInput').addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter') { ev.preventDefault(); el('secretSave').click(); }
+    if (ev.key === 'Escape') setSecretBarOpen(false, false);
   });
-  el('tabTest').addEventListener('click', function () { setTab('test'); });
-  el('tabLogs').addEventListener('click', function () { setTab('logs'); });
-  el('tabApi').addEventListener('click', function () { setTab('api'); });
+  el('tabTest').addEventListener('click', function () { closeAllSheets(); setTab('test'); });
+  el('tabLogs').addEventListener('click', function () { closeAllSheets(); setTab('logs'); });
+  el('tabApi').addEventListener('click', function () { closeAllSheets(); setTab('api'); });
   el('apiSend').addEventListener('click', sendApiRequest);
   el('apiPickerBtn').addEventListener('click', openApiSheet);
   el('apiSheetScrim').addEventListener('click', closeApiSheet);
   el('apiBody').addEventListener('input', onApiBodyInput);
-  el('voiceSelect').addEventListener('change', function () { state.voice = this.value; });
-  el('langSelect').addEventListener('change', function () { state.language = this.value; });
-  el('voiceInput').addEventListener('input', function () { state.voice = this.value.trim(); });
-  el('musicSeconds').addEventListener('change', function () { state.musicSeconds = Number(this.value) || 60; });
-  el('musicLyrics').addEventListener('input', function () { state.musicLyrics = this.value; });
-  el('videoSeconds').addEventListener('change', function () { state.videoSeconds = Number(this.value) || 3; });
-  el('videoAspect').addEventListener('change', function () { state.videoAspectRatio = this.value || '16:9'; });
-  el('videoQuality').addEventListener('change', function () { state.videoQuality = this.value || 'standard'; });
-  el('videoLoop').addEventListener('change', function () { state.videoLoop = !!this.checked; });
-  el('videoEnhance').addEventListener('change', function () { state.videoEnhancePrompt = !!this.checked; });
+  el('voiceSelect').addEventListener('change', function () { state.voice = this.value; renderMobileSummary(); });
+  el('langSelect').addEventListener('change', function () { state.language = this.value; renderMobileSummary(); });
+  el('voiceInput').addEventListener('input', function () { state.voice = this.value.trim(); renderMobileSummary(); });
+  el('musicSeconds').addEventListener('change', function () { state.musicSeconds = Number(this.value) || 60; renderMobileSummary(); });
+  el('musicLyrics').addEventListener('input', function () { state.musicLyrics = this.value; renderMobileSummary(); });
+  el('videoSeconds').addEventListener('change', function () { state.videoSeconds = Number(this.value) || 3; renderMobileSummary(); });
+  el('videoAspect').addEventListener('change', function () { state.videoAspectRatio = this.value || '16:9'; renderMobileSummary(); });
+  el('videoQuality').addEventListener('change', function () { state.videoQuality = this.value || 'standard'; renderMobileSummary(); });
+  el('videoLoop').addEventListener('change', function () { state.videoLoop = !!this.checked; renderMobileSummary(); });
+  el('videoEnhance').addEventListener('change', function () { state.videoEnhancePrompt = !!this.checked; renderMobileSummary(); });
   el('apiVoiceSelect').addEventListener('change', function () { syncApiBodyField({ voice: this.value || null }); });
   el('apiVoiceInput').addEventListener('input', function () { syncApiBodyField({ voice: this.value.trim() || null }); });
   el('apiLangSelect').addEventListener('change', function () { syncApiBodyField({ language: this.value || null }); });
@@ -4433,8 +4806,20 @@ function init() {
   el('modelPickerBtn').addEventListener('click', openModelSheet);
   el('keyPickerBtn').addEventListener('click', openKeySheet);
   el('keySheetScrim').addEventListener('click', closeKeySheet);
+  el('optionsSheetBtn').addEventListener('click', openOptionsSheet);
+  el('optionsSheetClose').addEventListener('click', closeOptionsSheet);
+  el('optionsSheetScrim').addEventListener('click', closeOptionsSheet);
+  el('optionsModelRefresh').addEventListener('click', function () {
+    loadModels(true).then(function () { toast('최신 모델 목록을 불러왔어요'); });
+  });
   el('modelSheetScrim').addEventListener('click', closeModelSheet);
   el('modelSheetClose').addEventListener('click', closeModelSheet);
+  el('modelSheetRefresh').addEventListener('click', function () {
+    loadModels(true).then(function () {
+      renderModelSheetList(el('modelSearch').value);
+      toast('최신 모델 목록을 불러왔어요');
+    });
+  });
   el('modelSearch').addEventListener('input', function () {
     renderModelSheetList(this.value);
   });
@@ -4453,16 +4838,32 @@ function init() {
     this.value = '';
   });
   el('sendBtn').addEventListener('click', sendChat);
+  el('chatInput').addEventListener('input', resizeChatInput);
   el('chatInput').addEventListener('keydown', function (ev) {
-    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); sendChat(); }
+  });
+  window.addEventListener('resize', resizeChatInput);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      closeAllSheets();
+      setSecretBarOpen(false, false);
+    }
+  });
+  el('logFilterToggle').addEventListener('click', function () {
+    var filters = el('logFilters');
+    var open = filters.classList.toggle('filters-open');
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+    this.setAttribute('aria-label', open ? '필터 접기' : '필터 열기');
   });
   el('logRefresh').addEventListener('click', loadLogs);
-  el('logProvider').addEventListener('change', loadLogs);
-  el('logStatus').addEventListener('change', loadLogs);
+  el('logProvider').addEventListener('change', function () { syncLogFilterBadge(); loadLogs(); });
+  el('logStatus').addEventListener('change', function () { syncLogFilterBadge(); loadLogs(); });
   el('logQuery').addEventListener('input', loadLogs);
-  el('logIncludeAuth').addEventListener('change', loadLogs);
-  el('logAuto').addEventListener('change', function () { setTab(el('paneLogs').style.display === 'none' ? 'test' : 'logs'); });
+  el('logIncludeAuth').addEventListener('change', function () { syncLogFilterBadge(); loadLogs(); });
+  el('logAuto').addEventListener('change', function () { syncLogFilterBadge(); setTab(el('paneLogs').style.display === 'none' ? 'test' : 'logs'); });
 
+  syncLogFilterBadge();
+  resizeChatInput();
   renderProviders();
   renderContext();
   loadKeys().then(function () { return loadModels(false); }).then(function () { return loadMatrix(); });
