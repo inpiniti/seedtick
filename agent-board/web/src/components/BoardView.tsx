@@ -18,6 +18,7 @@ import {
   User,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { MAX_ATTACHMENTS_PER_TARGET, validateAttachmentFiles } from '../boardClient';
 import { TONES } from '../theme';
 import type {
   AgentProfile,
@@ -117,6 +118,7 @@ export function BoardView({
 
   const [newFiles, setNewFiles] = useState<File[]>([]);
   const [commentFiles, setCommentFiles] = useState<File[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
@@ -140,6 +142,7 @@ export function BoardView({
   useEffect(() => {
     setCommentText('');
     setCommentFiles([]);
+    setAttachmentError(null);
   }, [selectedPostId]);
 
   const latestEventId = postDetail?.events[postDetail.events.length - 1]?.id ?? null;
@@ -153,6 +156,12 @@ export function BoardView({
   const handleSubmitPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
+    const fileProblem = validateAttachmentFiles(newFiles);
+    if (fileProblem) {
+      setAttachmentError(fileProblem);
+      return;
+    }
+    setAttachmentError(null);
     setSubmittingPost(true);
     try {
       const tags = newTags
@@ -176,6 +185,11 @@ export function BoardView({
       setNewPriority('normal');
       setAutoDispatch(true);
       setComposerOpen(false);
+    } catch (err) {
+      // 첨부 검증/업로드 실패 시 입력 내용을 유지하고 오류를 보여 준다.
+      setAttachmentError(
+        err instanceof Error ? err.message : '요청을 올리지 못했어요. 잠시 뒤 다시 시도해 주세요.'
+      );
     } finally {
       setSubmittingPost(false);
     }
@@ -183,18 +197,41 @@ export function BoardView({
 
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPost || !commentText.trim()) return;
+    if (!selectedPost || (!commentText.trim() && commentFiles.length === 0)) return;
+    const fileProblem = validateAttachmentFiles(commentFiles);
+    if (fileProblem) {
+      setAttachmentError(fileProblem);
+      return;
+    }
+    setAttachmentError(null);
     setSubmittingComment(true);
     try {
       const mentions = [...commentText.matchAll(/@([a-zA-Z0-9_-]+)/g)]
         .map((m) => m[1])
         .filter((slug): slug is string => Boolean(slug));
-      await onAddComment(selectedPost.id, commentText.trim(), mentions, commentFiles);
+      const bodyText = commentText.trim() || '첨부 파일을 남겼어요.';
+      await onAddComment(selectedPost.id, bodyText, mentions, commentFiles);
       setCommentText('');
       setCommentFiles([]);
+    } catch (err) {
+      setAttachmentError(
+        err instanceof Error ? err.message : '댓글을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요.'
+      );
     } finally {
       setSubmittingComment(false);
     }
+  };
+
+  const pickFiles = (incoming: File[], setter: (files: File[]) => void, input: HTMLInputElement) => {
+    const merged = [...incoming];
+    const problem = validateAttachmentFiles(merged);
+    if (problem) {
+      setAttachmentError(problem);
+      input.value = '';
+      return;
+    }
+    setAttachmentError(null);
+    setter(merged);
   };
 
   const appendMention = (slug: string) => {
@@ -487,19 +524,46 @@ export function BoardView({
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#9a9aa3] hover:text-[#ececf1]">
-                    📎 이미지·영상·오디오 첨부
+                    📎 이미지·영상·오디오 첨부 (최대 {MAX_ATTACHMENTS_PER_TARGET}개)
                     <input
                       type="file"
                       multiple
                       accept="image/*,video/*,audio/*"
                       className="hidden"
-                      onChange={(e) => setCommentFiles(Array.from(e.target.files ?? []))}
+                      onChange={(e) => {
+                        const input = e.currentTarget;
+                        pickFiles(Array.from(input.files ?? []), setCommentFiles, input);
+                      }}
                     />
                   </label>
                   {commentFiles.length > 0 ? (
-                    <span className="text-xs text-[#6ea8ff]">{commentFiles.map((f) => f.name).join(', ')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCommentFiles([])}
+                      className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
+                    >
+                      첨부 비우기
+                    </button>
                   ) : null}
                 </div>
+                {commentFiles.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {commentFiles.map((f) => (
+                      <span
+                        key={`${f.name}-${f.size}-${f.lastModified}`}
+                        className="max-w-[240px] truncate rounded-lg border border-[#26262b] bg-[#151518] px-2 py-1 text-xs text-[#6ea8ff]"
+                        title={`${f.name} (${(f.size / 1024).toFixed(1)}KB)`}
+                      >
+                        {f.name}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {attachmentError ? (
+                  <p className="mt-2 text-xs font-medium text-[#ff8a8a]" role="alert">
+                    {attachmentError}
+                  </p>
+                ) : null}
                 <div className="mt-3 flex justify-end">
                   <button
                     type="submit"
@@ -967,18 +1031,43 @@ export function BoardView({
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-files">
-                  첨부 미디어 (여러 장 가능 · 이미지·영상·오디오)
+                  첨부 미디어 (여러 장 가능 · 이미지·영상·오디오 · 최대 {MAX_ATTACHMENTS_PER_TARGET}개)
                 </label>
                 <input
                   id="post-files"
                   type="file"
                   multiple
                   accept="image/*,video/*,audio/*"
-                  onChange={(e) => setNewFiles(Array.from(e.target.files ?? []))}
+                  onChange={(e) => {
+                    const input = e.currentTarget;
+                    pickFiles(Array.from(input.files ?? []), setNewFiles, input);
+                  }}
                   className="block w-full text-xs text-[#9a9aa3]"
                 />
                 {newFiles.length > 0 ? (
-                  <p className="mt-1.5 text-xs text-[#6ea8ff]">{newFiles.map((f) => f.name).join(', ')}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {newFiles.map((f) => (
+                      <span
+                        key={`${f.name}-${f.size}-${f.lastModified}`}
+                        className="max-w-[240px] truncate rounded-lg border border-[#26262b] bg-[#151518] px-2 py-1 text-xs text-[#6ea8ff]"
+                        title={`${f.name} (${(f.size / 1024).toFixed(1)}KB)`}
+                      >
+                        {f.name}
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setNewFiles([])}
+                      className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
+                    >
+                      첨부 비우기
+                    </button>
+                  </div>
+                ) : null}
+                {attachmentError ? (
+                  <p className="mt-1.5 text-xs font-medium text-[#ff8a8a]" role="alert">
+                    {attachmentError}
+                  </p>
                 ) : null}
               </div>
 

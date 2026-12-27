@@ -132,6 +132,7 @@ export async function fetchBoardSnapshot(): Promise<BoardStateSnapshot> {
 
 export const MEDIA_BUCKET = 'agent-board-media';
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_TARGET = 10;
 export const ALLOWED_ATTACHMENT_MIME_TYPES = [
   'image/png',
   'image/jpeg',
@@ -148,6 +149,23 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES = [
   'audio/flac',
 ];
 
+/** 새 테이블(`ab_attachments`)이 아직 Supabase에 적용되지 않았을 때의 오류인지 판별한다. */
+export function isMissingAttachmentTableError(error: {
+  code?: string | null;
+  message?: string | null;
+}): boolean {
+  const code = (error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST205' || code === '42P01' || code === '42703' || code === 'PGRST204') {
+    return true;
+  }
+  const message = (error.message ?? '').toLowerCase();
+  return (
+    message.includes('could not find the table') ||
+    message.includes('does not exist') ||
+    (message.includes('relation') && message.includes('ab_attachments'))
+  );
+}
+
 export function classifyAttachmentMime(mimeType: string): BoardAttachment['kind'] {
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/')) return 'video';
@@ -156,7 +174,8 @@ export function classifyAttachmentMime(mimeType: string): BoardAttachment['kind'
 }
 
 export function validateAttachmentFile(file: File): string | null {
-  if (!ALLOWED_ATTACHMENT_MIME_TYPES.includes(file.type)) {
+  const mime = file.type.trim().toLowerCase();
+  if (!ALLOWED_ATTACHMENT_MIME_TYPES.includes(mime)) {
     return `'${file.name}'은(는) 지원하지 않는 형식이에요. (이미지·영상·오디오만 첨부할 수 있어요)`;
   }
   if (file.size > MAX_ATTACHMENT_BYTES) {
@@ -165,16 +184,47 @@ export function validateAttachmentFile(file: File): string | null {
   return null;
 }
 
+/** 첨부 파일 목록 전체를 검증해 첫 번째 오류 메시지를 돌려준다. */
+export function validateAttachmentFiles(files: File[]): string | null {
+  if (files.length > MAX_ATTACHMENTS_PER_TARGET) {
+    return `첨부는 한 번에 최대 ${MAX_ATTACHMENTS_PER_TARGET}개까지 올릴 수 있어요.`;
+  }
+  for (const file of files) {
+    const problem = validateAttachmentFile(file);
+    if (problem) return problem;
+  }
+  return null;
+}
+
 async function withSignedUrls(attachments: BoardAttachment[]): Promise<BoardAttachment[]> {
   const client = requireClient();
-  return Promise.all(
-    attachments.map(async (attachment) => {
+  const byBucket = new Map<string, BoardAttachment[]>();
+  for (const attachment of attachments) {
+    const bucket = attachment.storage_bucket || MEDIA_BUCKET;
+    const list = byBucket.get(bucket) ?? [];
+    list.push(attachment);
+    byBucket.set(bucket, list);
+  }
+  const signed = new Map<string, string | null>();
+  for (const [bucket, list] of byBucket) {
+    try {
       const { data } = await client.storage
-        .from(attachment.storage_bucket || MEDIA_BUCKET)
-        .createSignedUrl(attachment.storage_path, 3600);
-      return { ...attachment, signed_url: data?.signedUrl ?? null };
-    })
-  );
+        .from(bucket)
+        .createSignedUrls(
+          list.map((a) => a.storage_path),
+          3600
+        );
+      for (const item of data ?? []) {
+        if (item.path) signed.set(`${bucket}:${item.path}`, item.signedUrl ?? null);
+      }
+    } catch {
+      // 서명 URL 생성 실패 시에도 메타데이터는 보여 준다.
+    }
+  }
+  return attachments.map((attachment) => {
+    const bucket = attachment.storage_bucket || MEDIA_BUCKET;
+    return { ...attachment, signed_url: signed.get(`${bucket}:${attachment.storage_path}`) ?? null };
+  });
 }
 
 export async function uploadAttachments(
@@ -182,15 +232,18 @@ export async function uploadAttachments(
   files: File[],
   commentId: string | null = null
 ): Promise<BoardAttachment[]> {
+  if (files.length === 0) return [];
+  // 게시글·댓글을 만들기 전에 모든 파일을 먼저 검증해 절반만 올라가는 상황을 막는다.
+  const problem = validateAttachmentFiles(files);
+  if (problem) throw new Error(problem);
   const client = requireClient();
   const created: BoardAttachment[] = [];
   for (const file of files) {
-    const problem = validateAttachmentFile(file);
-    if (problem) throw new Error(problem);
+    const mime = file.type.trim().toLowerCase();
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
     const path = `${postId}/${commentId ?? 'post'}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
     const uploadRes = await client.storage.from(MEDIA_BUCKET).upload(path, file, {
-      contentType: file.type,
+      contentType: mime,
       upsert: false,
     });
     if (uploadRes.error) throw new Error(`'${file.name}' 업로드 실패: ${uploadRes.error.message}`);
@@ -199,16 +252,28 @@ export async function uploadAttachments(
       .insert({
         post_id: postId,
         comment_id: commentId,
-        kind: classifyAttachmentMime(file.type),
+        kind: classifyAttachmentMime(mime),
         file_name: file.name,
-        mime_type: file.type,
+        mime_type: mime,
         size_bytes: file.size,
         storage_bucket: MEDIA_BUCKET,
         storage_path: path,
       })
       .select('*')
       .single();
-    if (insertRes.error) throw new Error(insertRes.error.message);
+    if (insertRes.error) {
+      // 메타데이터 저장 실패 시 고아가 된 Storage 객체를 정리한다.
+      await client.storage
+        .from(MEDIA_BUCKET)
+        .remove([path])
+        .catch(() => undefined);
+      if (isMissingAttachmentTableError(insertRes.error)) {
+        throw new Error(
+          '첨부 메타데이터 테이블(ab_attachments)이 아직 Supabase에 적용되지 않았어요. supabase/schema.sql을 실행해 주세요.'
+        );
+      }
+      throw new Error(`'${file.name}' 첨부 저장 실패: ${insertRes.error.message}`);
+    }
     created.push(insertRes.data as BoardAttachment);
   }
   return created;
@@ -249,7 +314,10 @@ export async function fetchPostDetails(postId: string): Promise<{
   if (commentsRes.error) throw new Error(commentsRes.error.message);
   if (tasksRes.error) throw new Error(tasksRes.error.message);
   if (runsRes.error) throw new Error(runsRes.error.message);
-  if (attachmentsRes.error) throw new Error(attachmentsRes.error.message);
+  // ab_attachments 테이블 미적용 환경에서도 게시글 상세가 열리도록 빈 첨부 목록으로 폴백한다.
+  if (attachmentsRes.error && !isMissingAttachmentTableError(attachmentsRes.error)) {
+    throw new Error(attachmentsRes.error.message);
+  }
 
   const runs = (runsRes.data as AgentRun[]) ?? [];
   const latestRun = runs.find((r) => r.status === 'running') ?? runs[0];
@@ -266,13 +334,10 @@ export async function fetchPostDetails(postId: string): Promise<{
     events = ((evRes.data as RunEvent[]) ?? []).reverse();
   }
 
-  const rawAttachments = (attachmentsRes.data as BoardAttachment[]) ?? [];
-  let attachments: BoardAttachment[] = [];
-  try {
-    attachments = await withSignedUrls(rawAttachments);
-  } catch {
-    attachments = rawAttachments;
-  }
+  const rawAttachments = attachmentsRes.error
+    ? []
+    : ((attachmentsRes.data as BoardAttachment[]) ?? []);
+  const attachments = rawAttachments.length > 0 ? await withSignedUrls(rawAttachments) : [];
 
   return {
     comments: (commentsRes.data as BoardComment[]) ?? [],
@@ -295,6 +360,10 @@ export async function createBoardPost(input: {
   const client = requireClient();
   const now = new Date().toISOString();
   const { files, ...postInput } = input;
+  if (files && files.length > 0) {
+    const problem = validateAttachmentFiles(files);
+    if (problem) throw new Error(problem);
+  }
   const { data, error } = await client
     .from('ab_posts')
     .insert({
@@ -309,7 +378,20 @@ export async function createBoardPost(input: {
     .single();
   if (error) throw new Error(error.message);
   if (files && files.length > 0) {
-    await uploadAttachments((data as BoardPost).id, files);
+    try {
+      await uploadAttachments((data as BoardPost).id, files);
+    } catch (err) {
+      // 첨부 업로드가 실패하면 게시글만 남지 않도록 되돌린다.
+      await client
+        .from('ab_posts')
+        .delete()
+        .eq('id', (data as BoardPost).id)
+        .then(
+          () => undefined,
+          () => undefined
+        );
+      throw err;
+    }
   }
   return data as BoardPost;
 }
@@ -339,6 +421,10 @@ export async function addHumanComment(
 ): Promise<BoardComment> {
   const client = requireClient();
   const now = new Date().toISOString();
+  if (files.length > 0) {
+    const problem = validateAttachmentFiles(files);
+    if (problem) throw new Error(problem);
+  }
   const { data, error } = await client
     .from('ab_comments')
     .insert({
@@ -354,7 +440,20 @@ export async function addHumanComment(
   if (error) throw new Error(error.message);
 
   if (files.length > 0) {
-    await uploadAttachments(postId, files, (data as BoardComment).id);
+    try {
+      await uploadAttachments(postId, files, (data as BoardComment).id);
+    } catch (err) {
+      // 첨부 업로드가 실패하면 댓글만 남지 않도록 되돌린다.
+      await client
+        .from('ab_comments')
+        .delete()
+        .eq('id', (data as BoardComment).id)
+        .then(
+          () => undefined,
+          () => undefined
+        );
+      throw err;
+    }
   }
 
   // 인간 댓글 작성 시 last_human_activity_at 갱신 + 자동 실행 보장 + 연속 자동 턴 카운트 초기화

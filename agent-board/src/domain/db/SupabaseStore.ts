@@ -49,6 +49,26 @@ function throwIfError(error: { message: string } | null, context: string): void 
   }
 }
 
+/**
+ * 새 테이블·컬럼이 아직 Supabase에 적용되지 않아 발생하는 오류인지 판별한다.
+ * (PGRST205: 스키마 캐시에 테이블 없음, 42P01: relation does not exist, 42703: column does not exist)
+ */
+export function isMissingRelationError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = (error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST205' || code === '42P01' || code === '42703' || code === 'PGRST204') {
+    return true;
+  }
+  const message = (error.message ?? '').toLowerCase();
+  return (
+    message.includes('could not find the table') ||
+    message.includes('does not exist') ||
+    (message.includes('relation') && message.includes('ab_attachments'))
+  );
+}
+
 export class SupabaseStore implements IBoardStore {
   private readonly client: SupabaseClient;
 
@@ -265,14 +285,17 @@ export class SupabaseStore implements IBoardStore {
     throwIfError(commentsRes.error, 'getPostDetail.comments');
     throwIfError(tasksRes.error, 'getPostDetail.tasks');
     throwIfError(runsRes.error, 'getPostDetail.runs');
-    throwIfError(attachmentsRes.error, 'getPostDetail.attachments');
+    // ab_attachments 테이블이 아직 적용되지 않은 환경에서도 기존 보드가 죽지 않도록 빈 목록으로 폴백한다.
+    if (attachmentsRes.error && !isMissingRelationError(attachmentsRes.error)) {
+      throwIfError(attachmentsRes.error, 'getPostDetail.attachments');
+    }
 
     return {
       post: postRes.data as BoardPost,
       comments: (commentsRes.data as BoardComment[]) ?? [],
       tasks: (tasksRes.data as BoardTask[]) ?? [],
       runs: (runsRes.data as AgentRun[]) ?? [],
-      attachments: (attachmentsRes.data as BoardAttachment[]) ?? [],
+      attachments: attachmentsRes.error ? [] : ((attachmentsRes.data as BoardAttachment[]) ?? []),
     };
   }
 
@@ -282,8 +305,22 @@ export class SupabaseStore implements IBoardStore {
       .select('*')
       .eq('post_id', postId)
       .order('created_at', { ascending: true });
+    if (error && isMissingRelationError(error)) return [];
     throwIfError(error, 'listAttachments');
     return (data as BoardAttachment[]) ?? [];
+  }
+
+  /** 비공개 Storage 버킷에서 첨부 파일 바이트를 내려받는다 (service_role 키로 실행되는 데몬 전용). */
+  async downloadAttachmentBytes(attachment: BoardAttachment): Promise<Uint8Array | null> {
+    try {
+      const { data, error } = await this.client.storage
+        .from(attachment.storage_bucket || 'agent-board-media')
+        .download(attachment.storage_path);
+      if (error || !data) return null;
+      return new Uint8Array(await data.arrayBuffer());
+    } catch {
+      return null;
+    }
   }
 
   async addAttachment(input: CreateAttachmentInput): Promise<BoardAttachment> {

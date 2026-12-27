@@ -10,7 +10,11 @@ import {
 import { type RealtimeBoardEvent, SupabaseStore } from '../db/SupabaseStore.ts';
 import { GatewayModelClient } from '../gateway/GatewayModelClient.ts';
 import { type Logger, createLogger } from '../logger.ts';
-import { describeAttachments } from '../media/attachments.ts';
+import {
+  type MediaUnderstandingResult,
+  renderAttachmentSection,
+  understandAttachments,
+} from '../media/attachments.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type {
   AgentProfile,
@@ -33,10 +37,19 @@ export interface RunnerDaemonOptions {
   logger?: Logger;
   /** PM이 지정 시간 내에 첫 댓글을 남기지 않으면 데몬이 대신 접수 확인 댓글을 게시한다 (기본 15초, 0 이하면 비활성). */
   ackFallbackDelayMs?: number;
+  /** 첨부 미디어 이해(멀티모달 게이트웨이 호출)용 fetch 구현 (테스트 주입용) */
+  mediaFetchImpl?: typeof fetch;
+  /** 영상 첨부를 멀티모달 모델로 이해할지 여부 (기본 true) */
+  includeVideoUnderstanding?: boolean;
+  /** 오디오 첨부를 멀티모달 모델로 이해할지 여부 (기본 true) */
+  includeAudioUnderstanding?: boolean;
 }
 
-/** 게시글 전체 컨텍스트(본문·댓글·태스크)를 PM 실행용 프롬프트로 구성한다. */
-export function buildPmPrompt(detail: PostDetailBundle): string {
+/** 게시글 전체 컨텍스트(본문·댓글·태스크·첨부)를 PM 실행용 프롬프트로 구성한다. */
+export function buildPmPrompt(
+  detail: PostDetailBundle,
+  mediaUnderstanding: MediaUnderstandingResult[] = []
+): string {
   const { post, comments, tasks, attachments } = detail;
   const lines: string[] = [
     '당신은 Agent Board의 완전 자율 PM(pm-chief)입니다.',
@@ -53,8 +66,10 @@ export function buildPmPrompt(detail: PostDetailBundle): string {
   ];
 
   if (attachments.length > 0) {
-    lines.push('', '### 첨부 미디어', ...describeAttachments(attachments));
-    lines.push('첨부 파일은 `board_read_post` 응답의 attachments 메타데이터로 확인하고, 모델이 처리 가능한 이미지·영상·오디오는 내용을 함께 고려해 주세요.');
+    lines.push('', ...renderAttachmentSection(attachments, mediaUnderstanding, '### 첨부 미디어'));
+    lines.push(
+      '첨부 파일은 `board_read_post` 응답의 attachments 메타데이터로 확인하고, 모델이 처리 가능한 이미지·영상·오디오는 내용을 함께 고려해 주세요.'
+    );
   }
 
   if (tasks.length > 0) {
@@ -90,7 +105,8 @@ export function buildPmPrompt(detail: PostDetailBundle): string {
 export function buildSubtaskPrompt(
   detail: PostDetailBundle,
   taskId: string,
-  agent: AgentProfile
+  agent: AgentProfile,
+  mediaUnderstanding: MediaUnderstandingResult[] = []
 ): string {
   const task = detail.tasks.find((t) => t.id === taskId);
   return [
@@ -100,9 +116,7 @@ export function buildSubtaskPrompt(
     `- Post ID: ${detail.post.id} (#${detail.post.post_number})`,
     `- 제목: ${detail.post.title}`,
     detail.post.body_md,
-    ...(detail.attachments.length > 0
-      ? ['', '## 첨부 미디어', ...describeAttachments(detail.attachments)]
-      : []),
+    ...renderAttachmentSection(detail.attachments, mediaUnderstanding, '## 첨부 미디어'),
     '',
     '## 담당 서브태스크',
     `- Task ID: ${taskId}`,
@@ -134,6 +148,9 @@ export class RunnerDaemon {
   private running = false;
   private cachedClaudeVersion: string | null = null;
   private readonly ackFallbackDelayMs: number;
+  private readonly mediaFetchImpl: typeof fetch | undefined;
+  private readonly includeVideoUnderstanding: boolean;
+  private readonly includeAudioUnderstanding: boolean;
 
   constructor(
     private readonly env: DaemonEnv,
@@ -146,6 +163,9 @@ export class RunnerDaemon {
       options.gatewayClient ?? new GatewayModelClient(env.aiGatewayUrl, env.aiGatewaySecret);
     this.logger = options.logger ?? createLogger('runner-daemon');
     this.ackFallbackDelayMs = options.ackFallbackDelayMs ?? 15_000;
+    this.mediaFetchImpl = options.mediaFetchImpl;
+    this.includeVideoUnderstanding = options.includeVideoUnderstanding ?? true;
+    this.includeAudioUnderstanding = options.includeAudioUnderstanding ?? true;
     this.upgradeService =
       options.upgradeService ??
       new BiweeklyUpgradeService(
@@ -155,6 +175,34 @@ export class RunnerDaemon {
           getClaudeVersion: async () => this.resolveClaudeVersion(),
         }
       );
+  }
+
+  /**
+   * 게시글·댓글 첨부(이미지·영상·오디오)를 reportist-ai-gateway 멀티모달 모델로 이해해
+   * 텍스트 요약을 만든다. 저장소 조회나 이해가 실패해도 실행 자체는 막지 않는다.
+   */
+  private async understandPostAttachments(
+    detail: PostDetailBundle
+  ): Promise<MediaUnderstandingResult[]> {
+    const attachments = detail.attachments;
+    if (attachments.length === 0) return [];
+    const loadBytes = this.store.downloadAttachmentBytes?.bind(this.store);
+    if (!loadBytes) return [];
+    try {
+      return await understandAttachments(attachments, loadBytes, {
+        gatewayUrl: this.env.aiGatewayUrl,
+        gatewaySecret: this.env.aiGatewaySecret,
+        fetchImpl: this.mediaFetchImpl,
+        includeVideo: this.includeVideoUnderstanding,
+        includeAudio: this.includeAudioUnderstanding,
+      });
+    } catch (error) {
+      this.logger.warn('첨부 미디어 이해 실패 (메타데이터만 전달)', {
+        postId: detail.post.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
   }
 
   getActiveRunCount(): number {
@@ -662,10 +710,11 @@ export class RunnerDaemon {
 
       let execResult: Awaited<ReturnType<ExecutionAdapter['execute']>>;
       try {
+        const mediaUnderstanding = await this.understandPostAttachments(detail);
         execResult = await adapter.execute({
           runId: activeRunId,
           bundle,
-          prompt: buildPmPrompt(detail),
+          prompt: buildPmPrompt(detail, mediaUnderstanding),
           workingDir,
           postId: post.id,
           resumeSessionId: post.pm_session_id,
@@ -875,9 +924,11 @@ export class RunnerDaemon {
       const workspace = await this.store.getDefaultWorkspace();
       const workingDir = workspace?.root_path || this.env.workspaceRoot;
 
+      const subtaskMediaUnderstanding =
+        detail && run.task_id ? await this.understandPostAttachments(detail) : [];
       const prompt =
         detail && run.task_id
-          ? buildSubtaskPrompt(detail, run.task_id, bundle.agent)
+          ? buildSubtaskPrompt(detail, run.task_id, bundle.agent, subtaskMediaUnderstanding)
           : `에이전트 '${bundle.agent.display_name}' 실행을 시작하세요.`;
 
       let seq = 0;

@@ -49,7 +49,8 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: 'board_read_post',
-    description: '특정 게시글의 본문, 댓글 스레드, 서브태스크, 실행 이력을 모두 조회합니다.',
+    description:
+      '특정 게시글의 본문, 댓글 스레드, 서브태스크, 실행 이력, 첨부 미디어(이미지·영상·오디오) 메타데이터를 모두 조회합니다.',
     inputSchema: {
       type: 'object',
       required: ['post_id'],

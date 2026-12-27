@@ -23,6 +23,14 @@ import {
   matchSkillsForRoleAndLanguages,
   scanLocalSkills,
 } from '../src/domain/capabilities/SkillScanner.ts';
+import { isMissingRelationError } from '../src/domain/db/SupabaseStore.ts';
+import {
+  MAX_ATTACHMENTS_PER_TARGET,
+  classifyAttachmentMime,
+  describeAttachments,
+  renderAttachmentSection,
+  understandAttachments,
+} from '../src/domain/media/attachments.ts';
 import {
   buildClaudeArgs,
   buildGatewayChildEnv,
@@ -35,9 +43,13 @@ import type {
   RunExecutionRequest,
   RunExecutionResult,
 } from '../src/domain/runner/ExecutionAdapter.ts';
-import { RunnerDaemon } from '../src/domain/runner/RunnerDaemon.ts';
+import {
+  RunnerDaemon,
+  buildPmPrompt,
+  buildSubtaskPrompt,
+} from '../src/domain/runner/RunnerDaemon.ts';
 import { maskSecrets, scanSkillSecurity } from '../src/domain/security/secretMasker.ts';
-import type { UpsertSkillInput } from '../src/domain/types.ts';
+import type { BoardAttachment, UpsertSkillInput } from '../src/domain/types.ts';
 import { BiweeklyUpgradeService } from '../src/domain/upgrade/BiweeklyUpgradeService.ts';
 import { BoardMcpHandler } from '../src/mcp/server.ts';
 import { InMemoryBoardStore } from './InMemoryBoardStore.ts';
@@ -928,7 +940,7 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
         );
       }
       return new Response('not found', { status: 404 });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const discovery = new ExternalSkillDiscovery({ fetchImpl: fakeFetch });
     const candidates = await discovery.discover('css tokens', { limit: 2, includeGithub: false });
@@ -975,7 +987,7 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
         return new Response('<html></html>', { status: 200 });
       }
       return new Response('not found', { status: 404 });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const tmpRoot = resolve(AGENT_BOARD_ROOT, '.agent-board', 'test-external-skills');
     const handler = new BoardMcpHandler(
@@ -1128,5 +1140,433 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
     await new Promise((r) => setTimeout(r, 70));
     expect(clearedGuard.reason).toBeNull();
     expect(clearedReasons).toEqual([]);
+  });
+});
+
+describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처리 가능한 영상·오디오)', () => {
+  function makeAttachment(overrides: Partial<BoardAttachment> = {}): BoardAttachment {
+    return {
+      id: overrides.id ?? 'att-1',
+      post_id: overrides.post_id ?? 'post-1',
+      comment_id: overrides.comment_id ?? null,
+      kind: overrides.kind ?? 'image',
+      file_name: overrides.file_name ?? 'screen.png',
+      mime_type: overrides.mime_type ?? 'image/png',
+      size_bytes: overrides.size_bytes ?? 12,
+      storage_bucket: overrides.storage_bucket ?? 'agent-board-media',
+      storage_path: overrides.storage_path ?? 'post-1/post/screen.png',
+      width: overrides.width ?? null,
+      height: overrides.height ?? null,
+      duration_seconds: overrides.duration_seconds ?? null,
+      created_at: overrides.created_at ?? new Date().toISOString(),
+    };
+  }
+
+  test('MIME 분류·메타데이터 요약과 새 테이블 미적용 오류 판별이 정확하다', () => {
+    expect(classifyAttachmentMime('IMAGE/PNG')).toBe('image');
+    expect(classifyAttachmentMime('video/mp4')).toBe('video');
+    expect(classifyAttachmentMime('audio/mpeg')).toBe('audio');
+    expect(classifyAttachmentMime('application/pdf')).toBe('file');
+
+    const described = describeAttachments([
+      makeAttachment({ width: 800, height: 600, file_name: 'a.png' }),
+      makeAttachment({
+        id: 'att-2',
+        kind: 'audio',
+        file_name: 'voice.m4a',
+        mime_type: 'audio/mp4',
+        duration_seconds: 12.5,
+      }),
+    ]);
+    expect(described[0]).toContain('[image] a.png (image/png, 12 bytes, 800x600)');
+    expect(described[1]).toContain('[audio] voice.m4a (audio/mp4, 12 bytes, 12.5s)');
+
+    // Supabase 미적용 테이블/컬럼 오류는 폴백 대상으로 판별한다.
+    expect(isMissingRelationError({ code: 'PGRST205', message: 'x' })).toBe(true);
+    expect(isMissingRelationError({ code: '42P01', message: 'x' })).toBe(true);
+    expect(isMissingRelationError({ code: '42703', message: 'x' })).toBe(true);
+    expect(
+      isMissingRelationError({
+        message: "Could not find the table 'public.ab_attachments' in the schema cache",
+      })
+    ).toBe(true);
+    expect(isMissingRelationError({ code: '23505', message: 'duplicate key' })).toBe(false);
+    expect(isMissingRelationError(null)).toBe(false);
+  });
+
+  test('understandAttachments가 이미지·영상·오디오를 게이트웨이 멀티모달 요청으로 보내고 실패·한도 초과는 격리한다', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown>; auth: string | null }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      requests.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        auth: headers.get('authorization'),
+      });
+      if (String(input).includes('fail')) {
+        return new Response('boom', { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '첨부 요약 결과예요.' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch;
+
+    const attachments = [
+      makeAttachment({ id: 'img-1', kind: 'image', file_name: 'shot.png' }),
+      makeAttachment({
+        id: 'vid-1',
+        kind: 'video',
+        file_name: 'clip.mp4',
+        mime_type: 'video/mp4',
+      }),
+      makeAttachment({
+        id: 'aud-1',
+        kind: 'audio',
+        file_name: 'voice.m4a',
+        mime_type: 'audio/mp4',
+      }),
+      makeAttachment({
+        id: 'big-1',
+        kind: 'image',
+        file_name: 'huge.png',
+        size_bytes: 999,
+      }),
+      makeAttachment({
+        id: 'pdf-1',
+        kind: 'file',
+        file_name: 'doc.pdf',
+        mime_type: 'application/pdf',
+      }),
+    ];
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+
+    const results = await understandAttachments(attachments, async () => bytes, {
+      gatewayUrl: 'https://gateway.example/',
+      gatewaySecret: 'secret-token',
+      fetchImpl: fakeFetch,
+      maxBytes: 100,
+    });
+
+    // 파일(kind=file)과 한도 초과를 제외한 3건만 모델에 전달된다.
+    expect(requests.length).toBe(3);
+    expect(requests.every((r) => r.url === 'https://gateway.example/v1/chat/completions')).toBe(
+      true
+    );
+    expect(requests.every((r) => r.auth === 'Bearer secret-token')).toBe(true);
+
+    const imageParts = (
+      requests[0]?.body.messages as Array<{ content: Array<Record<string, unknown>> }>
+    )[0]?.content;
+    expect(imageParts?.[0]).toMatchObject({ type: 'image_url' });
+    const videoParts = (
+      requests[1]?.body.messages as Array<{ content: Array<Record<string, unknown>> }>
+    )[0]?.content;
+    expect(videoParts?.[0]).toMatchObject({ type: 'video_url' });
+    const audioParts = (
+      requests[2]?.body.messages as Array<{ content: Array<Record<string, unknown>> }>
+    )[0]?.content;
+    expect(audioParts?.[0]).toMatchObject({
+      type: 'input_audio',
+      input_audio: { format: 'm4a' },
+    });
+
+    expect(results.length).toBe(4);
+    expect(results.find((r) => r.attachmentId === 'img-1')?.summary).toContain('첨부 요약 결과');
+    expect(results.find((r) => r.attachmentId === 'big-1')?.error).toContain('한도');
+    expect(results.find((r) => r.attachmentId === 'aud-1')?.summary).toContain('첨부 요약 결과');
+  });
+
+  test('데몬이 Storage 바이너리를 게이트웨이로 이해시켜 PM·서브에이전트 프롬프트에 첨부 요약을 삽입한다', async () => {
+    const { store } = await seedBasicStore();
+    await store.createUpgradeCheck({
+      trigger_type: 'manual',
+      checked_at: new Date().toISOString(),
+      next_check_at: new Date(Date.now() + 14 * 86400 * 1000).toISOString(),
+      status: 'no_changes',
+      summary: '초기화',
+      findings_json: [],
+      applied_changes_json: [],
+      snapshot_id: null,
+      report_post_id: null,
+      error_message: null,
+    });
+
+    // 1) 첨부 이미지 2장 + 오디오 1건이 Storage에 저장된 상황
+    const post = await store.createPost({
+      title: '화면 보고 고쳐 주세요',
+      body_md: '첨부 그림을 확인해 주세요.',
+    });
+    const image = await store.addAttachment({
+      post_id: post.id,
+      kind: 'image',
+      file_name: 'error-screen.png',
+      mime_type: 'image/png',
+      size_bytes: 4,
+      storage_path: 'p/img/error-screen.png',
+    });
+    const audio = await store.addAttachment({
+      post_id: post.id,
+      kind: 'audio',
+      file_name: 'voice.mp3',
+      mime_type: 'audio/mpeg',
+      size_bytes: 4,
+      storage_path: 'p/aud/voice.mp3',
+    });
+    store.attachmentBytes.set(image.id, new Uint8Array([1, 2, 3, 4]));
+    store.attachmentBytes.set(audio.id, new Uint8Array([5, 6, 7, 8]));
+
+    let gatewayCalls = 0;
+    const fakeMediaFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      gatewayCalls += 1;
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ content?: Array<{ type?: string }> }>;
+      };
+      const hasAudio = body.messages?.[0]?.content?.some((p) => p.type === 'input_audio');
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: hasAudio
+                  ? '음성 내용: 버튼이 안 눌린다고 말합니다.'
+                  : '화면 내용: 오류 배너가 보입니다.',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch;
+
+    const capturedPrompts: string[] = [];
+    const fakeAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req: RunExecutionRequest): Promise<RunExecutionResult> => {
+        capturedPrompts.push(req.prompt);
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          sessionId: 'sess-media-1',
+          modelUsed: req.bundle.agent.model_id,
+          finalText: '첨부 이미지와 음성을 확인해 수정했어요.',
+          inputTokens: 10,
+          outputTokens: 10,
+          costUsd: 0,
+        };
+      },
+    };
+
+    const env = loadDaemonEnv(
+      { AI_GATEWAY_URL: 'https://gateway.example', AI_GATEWAY_SECRET: 'secret-token' },
+      AGENT_BOARD_ROOT
+    );
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: fakeAdapter,
+      ackFallbackDelayMs: 0,
+      mediaFetchImpl: fakeMediaFetch,
+    });
+
+    await daemon.dispatchPostToPm(post, 'human_comment');
+
+    expect(gatewayCalls).toBe(2);
+    expect(capturedPrompts.length).toBe(1);
+    const prompt = capturedPrompts[0] ?? '';
+    expect(prompt).toContain('### 첨부 미디어');
+    expect(prompt).toContain('[image] error-screen.png');
+    expect(prompt).toContain('[audio] voice.mp3');
+    expect(prompt).toContain('error-screen.png 내용 요약: 화면 내용: 오류 배너가 보입니다.');
+    expect(prompt).toContain('voice.mp3 내용 요약: 음성 내용: 버튼이 안 눌린다고 말합니다.');
+
+    // 2) 서브태스크 프롬프트에도 첨부 요약이 그대로 전달된다.
+    const detail = await store.getPostDetail(post.id);
+    if (!detail) throw new Error('게시글 상세를 찾을 수 없어요.');
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '이미지 속 오류 수정',
+        description_md: '스크린샷의 오류를 고쳐 주세요.',
+      },
+    ]);
+    if (!task) throw new Error('서브태스크 생성 실패');
+    const pm = await store.getAgentBySlug('pm-chief');
+    if (!pm) throw new Error('pm-chief 없음');
+    const subtaskPrompt = buildSubtaskPrompt(detail, task.id, pm, [
+      {
+        attachmentId: image.id,
+        fileName: 'error-screen.png',
+        kind: 'image',
+        summary: '화면 내용: 오류 배너가 보입니다.',
+      },
+      {
+        attachmentId: audio.id,
+        fileName: 'voice.mp3',
+        kind: 'audio',
+        summary: '음성 내용: 버튼이 안 눌린다고 말합니다.',
+      },
+    ]);
+    expect(subtaskPrompt).toContain('## 첨부 미디어');
+    expect(subtaskPrompt).toContain('error-screen.png 내용 요약: 화면 내용: 오류 배너가 보입니다.');
+    expect(subtaskPrompt).toContain('voice.mp3 내용 요약: 음성 내용: 버튼이 안 눌린다고 말합니다.');
+  });
+
+  test('첨부 이해가 실패해도 메타데이터만으로 실행을 계속하고, 게이트웨이 응답 없음/저장소 오류는 오류 요약으로 남긴다', async () => {
+    const { store } = await seedBasicStore();
+    const post = await store.createPost({
+      title: '첨부 이해 실패 폴백',
+      body_md: '내용',
+    });
+    const attachment = await store.addAttachment({
+      post_id: post.id,
+      kind: 'video',
+      file_name: 'demo.mp4',
+      mime_type: 'video/mp4',
+      size_bytes: 4,
+      storage_path: 'p/v/demo.mp4',
+    });
+
+    // 저장소에서 바이너리를 못 읽은 경우
+    const missingBytes = await understandAttachments([attachment], async () => null, {
+      gatewayUrl: 'https://gateway.example',
+      gatewaySecret: '',
+      fetchImpl: (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(missingBytes[0]?.error).toContain('저장소에서 첨부 파일을 읽지 못했어요');
+    expect(renderAttachmentSection([attachment], missingBytes).join('\n')).toContain(
+      'demo.mp4 이해 실패'
+    );
+
+    store.attachmentBytes.set(attachment.id, new Uint8Array([1, 2, 3]));
+    const gatewayError = await understandAttachments(
+      [attachment],
+      async () => new Uint8Array([1]),
+      {
+        gatewayUrl: 'https://gateway.example',
+        gatewaySecret: '',
+        fetchImpl: (async () =>
+          new Response('upstream down', { status: 503 })) as unknown as typeof fetch,
+      }
+    );
+    expect(gatewayError[0]?.error).toContain('게이트웨이 응답 HTTP 503');
+
+    // 데몬은 이해 실패에도 불구하고 프롬프트에 메타데이터·실패 사유를 넣고 실행을 완료한다.
+    const env = loadDaemonEnv({ AI_GATEWAY_URL: 'https://gateway.example' }, AGENT_BOARD_ROOT);
+    let promptSeen = '';
+    const daemon = new RunnerDaemon(env, store, {
+      ackFallbackDelayMs: 0,
+      mediaFetchImpl: (async () =>
+        new Response('down', { status: 500 })) as unknown as typeof fetch,
+      claudeAdapter: {
+        mode: 'claude_direct',
+        isAvailable: async () => true,
+        execute: async (req) => {
+          promptSeen = req.prompt;
+          return {
+            success: true,
+            executionMode: 'claude_direct',
+            modelUsed: 'deepseek-4.1',
+            finalText: '처리했어요.',
+            inputTokens: 1,
+            outputTokens: 1,
+            costUsd: 0,
+          };
+        },
+      },
+    });
+    const run = await daemon.dispatchPostToPm(post, 'human_comment');
+    expect(run).not.toBeNull();
+    expect(promptSeen).toContain('[video] demo.mp4');
+    expect(promptSeen).toContain('demo.mp4 이해 실패');
+    expect(promptSeen).toContain('게이트웨이 응답 HTTP 500');
+
+    // buildPmPrompt는 첨부가 없으면 첨부 섹션을 넣지 않는다.
+    const noAttachmentDetail = await store.getPostDetail(
+      (await store.createPost({ title: '첨부 없는 글', body_md: '본문' })).id
+    );
+    if (!noAttachmentDetail) throw new Error('첨부 없는 글 상세 없음');
+    expect(buildPmPrompt(noAttachmentDetail)).not.toContain('첨부 미디어');
+
+    // 첨부 개수 한도 초과분은 모델 호출 없이 건너뛴다.
+    const many = Array.from({ length: MAX_ATTACHMENTS_PER_TARGET + 1 }, (_, i) =>
+      makeAttachment({ id: `att-${i}`, kind: 'image', file_name: `f-${i}.png` })
+    );
+    let calls = 0;
+    const manyResults = await understandAttachments(many, async () => new Uint8Array([1]), {
+      gatewayUrl: 'https://gateway.example',
+      gatewaySecret: '',
+      fetchImpl: (async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+          status: 200,
+        });
+      }) as unknown as typeof fetch,
+    });
+    expect(calls).toBe(MAX_ATTACHMENTS_PER_TARGET);
+    expect(manyResults.at(-1)?.error).toContain('초과');
+  });
+
+  test('MCP board_read_post 응답에 첨부 메타데이터가 포함되고 웹 클라이언트의 첨부 검증이 동작한다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const post = await store.createPost({ title: '첨부 있는 글', body_md: '그림 확인' });
+    await store.addAttachment({
+      post_id: post.id,
+      kind: 'image',
+      file_name: 'wireframe.png',
+      mime_type: 'image/png',
+      size_bytes: 10,
+      storage_path: `${post.id}/post/wireframe.png`,
+    });
+
+    const handler = new BoardMcpHandler(store, {
+      agentId: pmId,
+      agentSlug: 'pm-chief',
+      role: 'pm',
+      runId: 'run-media-1',
+      agentBoardRoot: AGENT_BOARD_ROOT,
+    });
+    const output = (await handler.callTool('board_read_post', { post_id: post.id })) as {
+      attachments: BoardAttachment[];
+    };
+    expect(output.attachments.length).toBe(1);
+    expect(output.attachments[0]).toMatchObject({
+      kind: 'image',
+      file_name: 'wireframe.png',
+      mime_type: 'image/png',
+      storage_path: `${post.id}/post/wireframe.png`,
+    });
+
+    // 웹 클라이언트 검증 로직 확인 (파일 개수·형식·용량)
+    const webClient = (await import('../web/src/boardClient.ts')) as unknown as {
+      validateAttachmentFile: (file: { name: string; type: string; size: number }) => string | null;
+      validateAttachmentFiles: (
+        files: Array<{ name: string; type: string; size: number }>
+      ) => string | null;
+      isMissingAttachmentTableError: (error: { code?: string; message?: string }) => boolean;
+    };
+    expect(
+      webClient.validateAttachmentFile({ name: 'a.pdf', type: 'application/pdf', size: 10 })
+    ).toContain('지원하지 않는 형식');
+    expect(
+      webClient.validateAttachmentFile({
+        name: 'big.png',
+        type: 'image/png',
+        size: 51 * 1024 * 1024,
+      })
+    ).toContain('한도');
+    expect(
+      webClient.validateAttachmentFile({ name: 'ok.mp4', type: 'video/mp4', size: 1024 })
+    ).toBeNull();
+    expect(
+      webClient.validateAttachmentFiles(
+        Array.from({ length: MAX_ATTACHMENTS_PER_TARGET + 1 }, (_, i) => ({
+          name: `img-${i}.png`,
+          type: 'image/png',
+          size: 10,
+        }))
+      )
+    ).toContain('최대');
+    expect(webClient.isMissingAttachmentTableError({ code: 'PGRST205' })).toBe(true);
+    expect(webClient.isMissingAttachmentTableError({ message: 'duplicate key' })).toBe(false);
   });
 });

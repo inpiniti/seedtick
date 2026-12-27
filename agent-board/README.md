@@ -17,6 +17,15 @@
 3. **Authentication → Users → Add user**에서 본인 관리자 이메일/비밀번호 계정 1개를 생성합니다.
 4. **SQL Editor**에서 [`supabase/schema.sql`](./supabase/schema.sql) 전체를 실행합니다.
    - 모든 `ab_*` 테이블, RLS(`anon` 차단 · `authenticated` 허용), Realtime Publication, 초기 `pm-chief` 시드가 한 번에 생성됩니다.
+   - 미디어 첨부용 비공개 Storage 버킷 `agent-board-media`(50MB 제한, 이미지·영상·오디오 MIME 허용)와 `ab_attachments` 테이블, `storage.objects` 접근 정책도 함께 생성됩니다.
+   - `ab_attachments` 테이블이 아직 적용되지 않은 환경에서도 게시판은 죽지 않고 첨부 목록만 빈 상태로 동작합니다(안전 폴백).
+
+### 미디어 첨부 (이미지 다중 · 영상 · 오디오)
+
+- 게시글 작성 폼과 댓글 입력창에서 이미지 여러 장과 영상·오디오를 함께 첨부할 수 있습니다(1회 최대 10개, 파일당 50MB, 이미지·영상·오디오 MIME만 허용).
+- 바이너리는 비공개 버킷 `agent-board-media`에 저장되고 메타데이터는 `ab_attachments`에 기록되며, 웹 UI는 서명 URL로 미리보기·재생·원본 열기를 제공합니다.
+- 로컬 러너 데몬은 PM·서브에이전트 실행 직전에 첨부 바이너리를 Storage에서 내려받아 `reportist-ai-gateway`(`/v1/chat/completions`) 멀티모달 모델로 내용을 이해(이미지·영상 화면 요약, 오디오 발화 요약)한 뒤 프롬프트에 주입합니다. 모델이 처리하지 못하거나 한도를 넘는 첨부는 오류 요약만 남기고 실행을 막지 않습니다.
+- `board_read_post` MCP 응답에도 `attachments` 메타데이터가 포함됩니다.
 
 ---
 

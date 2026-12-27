@@ -4,6 +4,8 @@ import type { BoardAttachment } from '../types.ts';
 
 export const MEDIA_BUCKET = 'agent-board-media';
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+/** 모델 이해용으로 게이트웨이에 1회에 전달하는 최대 바이트 (base64 인코딩 팽창 고려) */
+export const MEDIA_MODEL_MAX_BYTES = 15 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_TARGET = 10;
 
 export const ALLOWED_MEDIA_MIME_TYPES: Record<string, 'image' | 'video' | 'audio'> = {
@@ -60,6 +62,16 @@ export interface MediaUnderstandingOptions {
   model?: string;
   fetchImpl?: typeof fetch;
   maxBytes?: number;
+  /** 첨부 1건당 게이트웨이 호출 제한 시간(ms, 기본 60초) */
+  timeoutMs?: number;
+  /** 첨부 전체 이해 단계의 총 제한 시간(ms, 기본 120초) */
+  maxTotalMs?: number;
+  /** 첨부 1건당 모델 전달 최대 바이트 (기본 MEDIA_MODEL_MAX_BYTES) */
+  maxModelBytes?: number;
+  /** 영상 첨부를 모델에 전달할지 여부 (기본 true) */
+  includeVideo?: boolean;
+  /** 오디오 첨부를 모델에 전달할지 여부 (기본 true) */
+  includeAudio?: boolean;
 }
 
 function toDataUrl(mimeType: string, base64: string): string {
@@ -96,11 +108,43 @@ export async function understandAttachments(
   options: MediaUnderstandingOptions
 ): Promise<MediaUnderstandingResult[]> {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const maxBytes = options.maxBytes ?? MAX_ATTACHMENT_BYTES;
+  const maxBytes = Math.min(
+    options.maxBytes ?? MAX_ATTACHMENT_BYTES,
+    options.maxModelBytes ?? MEDIA_MODEL_MAX_BYTES
+  );
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  const maxTotalMs = options.maxTotalMs ?? 120_000;
+  const includeVideo = options.includeVideo ?? true;
+  const includeAudio = options.includeAudio ?? true;
   const results: MediaUnderstandingResult[] = [];
+  const startedAt = Date.now();
+  let processed = 0;
 
   for (const attachment of attachments) {
     if (attachment.kind === 'file') continue;
+    if (attachment.kind === 'video' && !includeVideo) continue;
+    if (attachment.kind === 'audio' && !includeAudio) continue;
+    processed += 1;
+    if (processed > MAX_ATTACHMENTS_PER_TARGET) {
+      results.push({
+        attachmentId: attachment.id,
+        fileName: attachment.file_name,
+        kind: attachment.kind,
+        summary: '',
+        error: `첨부가 한 번에 처리할 수 있는 개수(${MAX_ATTACHMENTS_PER_TARGET}개)를 초과해 건너뛰었어요.`,
+      });
+      continue;
+    }
+    if (Date.now() - startedAt >= maxTotalMs) {
+      results.push({
+        attachmentId: attachment.id,
+        fileName: attachment.file_name,
+        kind: attachment.kind,
+        summary: '',
+        error: `첨부 이해 전체 제한 시간(${Math.round(maxTotalMs / 1000)}초)을 초과해 건너뛰었어요.`,
+      });
+      continue;
+    }
     if (attachment.size_bytes > maxBytes) {
       results.push({
         attachmentId: attachment.id,
@@ -111,6 +155,20 @@ export async function understandAttachments(
       });
       continue;
     }
+    if (!options.gatewayUrl) {
+      results.push({
+        attachmentId: attachment.id,
+        fileName: attachment.file_name,
+        kind: attachment.kind,
+        summary: '',
+        error: 'AI Gateway URL이 설정되지 않아 첨부를 이해할 수 없어요.',
+      });
+      continue;
+    }
+    const remainingMs = Math.max(1_000, maxTotalMs - (Date.now() - startedAt));
+    const attemptTimeoutMs = Math.min(timeoutMs, remainingMs);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
     try {
       const bytes = await loadBytes(attachment);
       if (!bytes || bytes.length === 0) {
@@ -119,15 +177,20 @@ export async function understandAttachments(
       const base64 = Buffer.from(bytes).toString('base64');
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (options.gatewaySecret) headers.Authorization = `Bearer ${options.gatewaySecret}`;
-      const response = await fetchImpl(`${options.gatewayUrl.replace(/\/+$/, '')}/v1/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          ...(options.model ? { model: options.model } : {}),
-          messages: [{ role: 'user', content: buildContentParts(attachment, base64) }],
-          max_tokens: 1024,
-        }),
-      });
+      const response = await fetchImpl(
+        `${options.gatewayUrl.replace(/\/+$/, '')}/v1/chat/completions`,
+        {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            ...(options.model ? { model: options.model } : {}),
+            messages: [{ role: 'user', content: buildContentParts(attachment, base64) }],
+            max_tokens: 1024,
+            stream: false,
+          }),
+        }
+      );
       if (!response.ok) {
         const body = await response.text();
         throw new Error(`게이트웨이 응답 HTTP ${response.status}: ${body.slice(0, 200)}`);
@@ -143,13 +206,20 @@ export async function understandAttachments(
         summary: summary || '(모델이 빈 응답을 반환했어요.)',
       });
     } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
       results.push({
         attachmentId: attachment.id,
         fileName: attachment.file_name,
         kind: attachment.kind,
         summary: '',
-        error: error instanceof Error ? error.message : String(error),
+        error: isAbort
+          ? `게이트웨이 응답이 ${Math.round(attemptTimeoutMs / 1000)}초 안에 오지 않아 첨부 이해를 건너뛰었어요.`
+          : error instanceof Error
+            ? error.message
+            : String(error),
       });
+    } finally {
+      clearTimeout(timer);
     }
   }
   return results;
@@ -158,10 +228,11 @@ export async function understandAttachments(
 /** 프롬프트에 삽입할 첨부 섹션을 만든다. */
 export function renderAttachmentSection(
   attachments: BoardAttachment[],
-  understanding: MediaUnderstandingResult[] = []
+  understanding: MediaUnderstandingResult[] = [],
+  heading = '### 첨부 미디어'
 ): string[] {
   if (attachments.length === 0) return [];
-  const lines = ['', '### 첨부 미디어', ...describeAttachments(attachments)];
+  const lines = ['', heading, ...describeAttachments(attachments)];
   const byId = new Map(understanding.map((u) => [u.attachmentId, u]));
   for (const attachment of attachments) {
     if (attachment.kind === 'file') continue;

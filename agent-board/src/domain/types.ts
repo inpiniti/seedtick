@@ -497,6 +497,8 @@ export interface IBoardStore {
   getPostDetail(postId: string): Promise<PostDetailBundle | null>;
   listAttachments(postId: string): Promise<BoardAttachment[]>;
   addAttachment(input: CreateAttachmentInput): Promise<BoardAttachment>;
+  /** 비공개 Storage 버킷에서 첨부 바이너리를 내려받는다 (지원 스토어만 구현). */
+  downloadAttachmentBytes?(attachment: BoardAttachment): Promise<Uint8Array | null>;
   createPost(input: CreatePostInput): Promise<BoardPost>;
   updatePost(
     postId: string,

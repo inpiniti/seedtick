@@ -70,6 +70,7 @@ export class InMemoryBoardStore implements IBoardStore {
   snapshots = new Map<string, ConfigSnapshot>();
   upgradeChecks: UpgradeCheckRecord[] = [];
   attachments: BoardAttachment[] = [];
+  attachmentBytes = new Map<string, Uint8Array>();
   private postCounter = 0;
   private eventCounter = 0;
 
@@ -191,6 +192,10 @@ export class InMemoryBoardStore implements IBoardStore {
     };
     this.attachments.push(attachment);
     return attachment;
+  }
+
+  async downloadAttachmentBytes(attachment: BoardAttachment): Promise<Uint8Array | null> {
+    return this.attachmentBytes.get(attachment.id) ?? null;
   }
 
   async createPost(input: CreatePostInput): Promise<BoardPost> {

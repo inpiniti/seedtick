@@ -552,3 +552,11 @@ values (
   ]
 )
 on conflict (id) do nothing;
+
+-- 비공개 버킷 storage.objects 접근 정책: anon 차단, 로그인한 관리자(authenticated)만 읽기/쓰기 허용
+-- (로컬 러너 데몬은 service_role 키로 RLS를 우회해 다운로드한다)
+drop policy if exists "agent-board-media authenticated access" on storage.objects;
+create policy "agent-board-media authenticated access" on storage.objects
+  for all to authenticated
+  using (bucket_id = 'agent-board-media')
+  with check (bucket_id = 'agent-board-media');
