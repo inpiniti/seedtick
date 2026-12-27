@@ -23,6 +23,15 @@ import {
   normalizeHuggingFaceMusicModel,
   validateMusicInput,
 } from '../music/HuggingFaceMusic.ts';
+import {
+  HuggingFaceQuotaCache,
+  type HuggingFaceQuotaResult,
+  type HuggingFaceZeroGpuQuota,
+  computeZeroGpuUsageDelta,
+  formatMusicLogDetail,
+  huggingFaceQuotaCache,
+  isFreeTierZeroGpuExhausted,
+} from '../music/HuggingFaceQuota.ts';
 import { requestLogService } from '../request-log/RequestLogService.ts';
 import type {
   ChatMessage,
@@ -40,6 +49,7 @@ import type {
   ModelConfig,
   MusicGenerationRequest,
   MusicGenerationResult,
+  MusicGpuUsage,
   SpeechGenerationRequest,
   SpeechGenerationResult,
   TranscriptionRequest,
@@ -132,11 +142,45 @@ const DEFAULT_FAILURE_OUTCOME: FailureOutcome = {
   circuitOpened: false,
 };
 
+export interface HuggingFaceKeyQuotaItem {
+  id?: string;
+  alias: string | null;
+  masked: string;
+  hash: string;
+  enabled: boolean;
+  ok: boolean;
+  baseSeconds: number | null;
+  remainingSeconds: number | null;
+  usedSeconds: number | null;
+  overquotaUsedSeconds: number | null;
+  resetsAt: string | null;
+  fetchedAt: string | null;
+  error: string | null;
+  locallyBlocked: boolean;
+  activeRequests: number;
+  selectedNext: boolean;
+}
+
+export interface HuggingFaceQuotaSummary {
+  totalBaseSeconds: number;
+  totalRemainingSeconds: number;
+  totalUsedSeconds: number;
+  totalOverquotaUsedSeconds: number;
+  keyCount: number;
+  queriedOkCount: number;
+  availableKeyCount: number;
+  exhaustedKeyCount: number;
+  bestKeyHash: string | null;
+  fetchedAt: string;
+  keys: HuggingFaceKeyQuotaItem[];
+}
+
 export class ProxyService {
   private readonly rotator: KeyRotator;
   private readonly cooldown: CooldownManager;
   private readonly classifier: ErrorClassifier;
   private readonly quota: QuotaManager;
+  private readonly hfQuota: HuggingFaceQuotaCache;
   private readonly errorLogger: ErrorLogService;
   private readonly adapters: Map<LLMProvider, ILLMAdapter>;
   // Supabase 키 스토어 (키의 유일한 출처는 DB). 런타임에 키 목록이 바뀌면 refreshKeyPools가 큐/슬롯을 교체한다.
@@ -193,6 +237,7 @@ export class ProxyService {
     this.cooldown = new CooldownManager();
     this.classifier = new ErrorClassifier();
     this.quota = new QuotaManager();
+    this.hfQuota = customProviders ? new HuggingFaceQuotaCache() : huggingFaceQuotaCache;
 
     this.adapters = new Map();
     this.initializeAdapters();
@@ -1072,7 +1117,8 @@ export class ProxyService {
     provider: LLMProvider,
     modelId: string,
     apiKey: string,
-    latencyMs: number | null
+    latencyMs: number | null,
+    detail?: string | null
   ): void {
     const hash = apiKey ? apiKey.slice(-8) : null;
     requestLogService.record({
@@ -1086,7 +1132,7 @@ export class ProxyService {
       category: null,
       latencyMs,
       source,
-      detail: null,
+      detail: detail ? detail.replace(/\s+/g, ' ').slice(0, 300) : null,
     });
   }
 
@@ -3178,10 +3224,155 @@ export class ProxyService {
     }
   }
 
+  private rankHuggingFaceCandidates<
+    T extends {
+      orderIdx: number;
+      active: number;
+      quotaRes: HuggingFaceQuotaResult;
+    },
+  >(items: T[]): T[] {
+    const bucketOf = (res: HuggingFaceQuotaResult): number => {
+      if (res.ok && res.quota.remaining > 0) return 0;
+      if (!res.ok) return 1;
+      return 2;
+    };
+    return [...items].sort((a, b) => {
+      if (a.active !== b.active) return a.active - b.active;
+      const ba = bucketOf(a.quotaRes);
+      const bb = bucketOf(b.quotaRes);
+      if (ba !== bb) return ba - bb;
+      if (ba === 0 && a.quotaRes.ok && b.quotaRes.ok) {
+        if (b.quotaRes.quota.remaining !== a.quotaRes.quota.remaining) {
+          return b.quotaRes.quota.remaining - a.quotaRes.quota.remaining;
+        }
+      }
+      return a.orderIdx - b.orderIdx;
+    });
+  }
+
+  /**
+   * 등록된 Hugging Face 키별 ZeroGPU 잔여량·사용량·리셋 시각을 집계한다.
+   * 원시 키 값은 절대 반환하지 않는다.
+   */
+  async getHuggingFaceQuotaSummary(options?: {
+    forceRefresh?: boolean;
+    entries?: Array<{
+      id?: string;
+      alias: string | null;
+      apiKey: string;
+      hash: string;
+      enabled?: boolean;
+    }>;
+  }): Promise<HuggingFaceQuotaSummary> {
+    const provider: LLMProvider = 'huggingface';
+    const model = HUGGINGFACE_MUSIC_MODEL_ID;
+    const rawEntries: Array<{
+      id?: string;
+      alias: string | null;
+      apiKey: string;
+      hash: string;
+      enabled?: boolean;
+    }> =
+      options?.entries ??
+      this.keyStore.getEntries(provider).map((entry) => ({
+        alias: entry.alias,
+        apiKey: entry.apiKey,
+        hash: entry.hash,
+        enabled: true,
+      }));
+    const forceRefresh = options?.forceRefresh === true;
+
+    const probed = await Promise.all(
+      rawEntries.map(async (entry, orderIdx) => {
+        const enabled = entry.enabled !== false;
+        const quotaRes = await this.hfQuota.get(entry.apiKey, { forceRefresh });
+        const locallyBlocked =
+          this.cooldown.isCoolingDown(provider, model, entry.apiKey) ||
+          this.quota.isExhaustedLocal(provider, model, entry.apiKey);
+        const active = this.rotator.getActiveCount(provider, entry.apiKey);
+        return { entry, orderIdx, enabled, quotaRes, locallyBlocked, active };
+      })
+    );
+
+    const selectable = this.rankHuggingFaceCandidates(
+      probed.filter(
+        (item) =>
+          item.enabled &&
+          !item.locallyBlocked &&
+          !(item.quotaRes.ok && isFreeTierZeroGpuExhausted(item.quotaRes.quota))
+      )
+    );
+    const bestKeyHash = selectable[0]?.entry.hash ?? null;
+
+    let totalBaseSeconds = 0;
+    let totalRemainingSeconds = 0;
+    let totalUsedSeconds = 0;
+    let totalOverquotaUsedSeconds = 0;
+    let queriedOkCount = 0;
+    let availableKeyCount = 0;
+    let exhaustedKeyCount = 0;
+
+    const keys: HuggingFaceKeyQuotaItem[] = probed.map(
+      ({ entry, enabled, quotaRes, locallyBlocked, active }) => {
+        const masked =
+          entry.apiKey.length <= 8
+            ? '***'
+            : `${entry.apiKey.slice(0, 4)}…${entry.apiKey.slice(-4)}`;
+        if (quotaRes.ok) {
+          queriedOkCount += 1;
+          totalBaseSeconds += quotaRes.quota.base;
+          totalRemainingSeconds += quotaRes.quota.remaining;
+          totalUsedSeconds += quotaRes.quota.used;
+          totalOverquotaUsedSeconds += quotaRes.quota.overquotaUsed;
+        }
+        const freeExhausted = quotaRes.ok && isFreeTierZeroGpuExhausted(quotaRes.quota);
+        if (freeExhausted || locallyBlocked) {
+          exhaustedKeyCount += 1;
+        } else if (enabled) {
+          availableKeyCount += 1;
+        }
+        return {
+          ...(entry.id ? { id: entry.id } : {}),
+          alias: entry.alias,
+          masked,
+          hash: entry.hash,
+          enabled,
+          ok: quotaRes.ok,
+          baseSeconds: quotaRes.ok ? quotaRes.quota.base : null,
+          remainingSeconds: quotaRes.ok ? quotaRes.quota.remaining : null,
+          usedSeconds: quotaRes.ok ? quotaRes.quota.used : null,
+          overquotaUsedSeconds: quotaRes.ok ? quotaRes.quota.overquotaUsed : null,
+          resetsAt: quotaRes.ok ? quotaRes.quota.resetsAt : null,
+          fetchedAt: quotaRes.ok ? quotaRes.quota.fetchedAt : null,
+          error: quotaRes.ok ? null : quotaRes.error,
+          locallyBlocked,
+          activeRequests: active,
+          selectedNext: bestKeyHash !== null && entry.hash === bestKeyHash && enabled,
+        };
+      }
+    );
+
+    const roundTenth = (v: number) => Math.round(v * 10) / 10;
+    return {
+      totalBaseSeconds: roundTenth(totalBaseSeconds),
+      totalRemainingSeconds: roundTenth(totalRemainingSeconds),
+      totalUsedSeconds: roundTenth(totalUsedSeconds),
+      totalOverquotaUsedSeconds: roundTenth(totalOverquotaUsedSeconds),
+      keyCount: keys.length,
+      queriedOkCount,
+      availableKeyCount,
+      exhaustedKeyCount,
+      bestKeyHash,
+      fetchedAt: new Date().toISOString(),
+      keys,
+    };
+  }
+
   /**
    * 음악 생성 (Hugging Face ZeroGPU Space, ACE-Music V1 Flash).
-   * 키마다 ZeroGPU 무료 쿼터(하루 5분 GPU)가 따로 있으므로 여러 HF 키를 순환해 사용한다.
-   * 실패한 키는 상태에 따라 쿨다운(쿼터 소진은 일일 소진)으로 막고 다음 키로 넘어간다.
+   * 사용 가능한 HF 키들의 실시간 ZeroGPU 잔여량을 조회해 잔여 시간이 가장 긴 키를 우선 선택한다.
+   * 쿼터 API 조회가 일시 실패하면 기존 라운드로빈 순서로 안전하게 폴백하고,
+   * 생성 전·후 잔여량 차이로 실제 소모된 GPU-초를 측정해 결과·로그에 남긴다.
    */
   async generateMusic(
     request: MusicGenerationRequest
@@ -3225,11 +3416,53 @@ export class ProxyService {
     }
 
     const cursor = this.directCursors.get(provider) ?? 0;
-    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor)) {
+    const baseOrder = this.orderKeysForUse(provider, keys, cursor).filter(
+      ({ key }) =>
+        !this.cooldown.isCoolingDown(provider, model, key) &&
+        !this.quota.isExhaustedLocal(provider, model, key)
+    );
+
+    // 사용 가능한 모든 HF 키의 ZeroGPU 잔여 쿼터를 병렬 조회한다(TTL 캐시 적용).
+    const probed = await Promise.all(
+      baseOrder.map(async (item, orderIdx) => ({
+        ...item,
+        orderIdx,
+        active: this.rotator.getActiveCount(provider, item.key),
+        quotaRes: await this.hfQuota.get(item.key),
+      }))
+    );
+
+    let skippedFreeExhausted = false;
+    const candidates: typeof probed = [];
+    for (const item of probed) {
+      if (item.quotaRes.ok && isFreeTierZeroGpuExhausted(item.quotaRes.quota)) {
+        skippedFreeExhausted = true;
+        await this.quota.markExhausted(provider, model, item.key, {
+          header: item.quotaRes.quota.resetsAt,
+        });
+        continue;
+      }
+      candidates.push(item);
+    }
+
+    const orderedCandidates = this.rankHuggingFaceCandidates(candidates);
+
+    for (const candidate of orderedCandidates) {
+      const { key, index } = candidate;
       if (this.cooldown.isCoolingDown(provider, model, key)) continue;
       if (this.quota.isExhaustedLocal(provider, model, key)) continue;
       this.rotator.acquireKey(provider, key);
       try {
+        // 잔여량 델타를 정확히 재기 위해 캐시가 10초 넘게 지났으면 호출 직전 한 번 갱신한다.
+        let beforeQuota: HuggingFaceZeroGpuQuota | null = candidate.quotaRes.ok
+          ? candidate.quotaRes.quota
+          : null;
+        const cachedAge = this.hfQuota.getCachedAgeMs(key);
+        if (beforeQuota && cachedAge !== null && cachedAge > 10_000) {
+          const freshBefore = await this.hfQuota.get(key, { forceRefresh: true });
+          if (freshBefore.ok) beforeQuota = freshBefore.quota;
+        }
+
         const attemptStartedAt = Date.now();
         const result = await callHuggingFaceMusic(key, {
           prompt: request.prompt.trim(),
@@ -3238,15 +3471,45 @@ export class ProxyService {
           seed: request.seed,
         });
         if (result.ok && result.audio) {
-          this.logSuccess('music', provider, model, key, Date.now() - attemptStartedAt);
+          const afterRes = await this.hfQuota.get(key, { forceRefresh: true });
+          const afterQuota = afterRes.ok ? afterRes.quota : null;
+          const usedSeconds = computeZeroGpuUsageDelta(beforeQuota, afterQuota);
+          const hash = key.slice(-8);
+          const alias = this.keyStore.getAlias(provider, hash);
+          const gpuUsage: MusicGpuUsage = {
+            ...(usedSeconds !== undefined ? { usedSeconds } : {}),
+            ...(afterQuota
+              ? {
+                  remainingSeconds: afterQuota.remaining,
+                  baseSeconds: afterQuota.base,
+                  resetsAt: afterQuota.resetsAt,
+                  overquotaUsedSeconds: afterQuota.overquotaUsed,
+                }
+              : {}),
+            keyHash: hash,
+            keyAlias: alias,
+          };
+          const detail = formatMusicLogDetail({
+            requestedSeconds: validation.seconds,
+            actualSeconds: result.actualSeconds,
+            gpuUsedSeconds: usedSeconds,
+            gpuRemainingSeconds: afterQuota?.remaining,
+            gpuBaseSeconds: afterQuota?.base,
+            seed: result.seed,
+          });
+          this.logSuccess('music', provider, model, key, Date.now() - attemptStartedAt, detail);
           this.rehabilitate(provider, model, key);
           this.directCursors.set(provider, (index + 1) % keys.length);
           return {
             contentType: result.contentType ?? 'audio/mpeg',
             body: result.audio,
             model,
-            seconds: validation.seconds,
+            seconds: result.actualSeconds ?? validation.seconds,
+            requestedSeconds: validation.seconds,
+            ...(result.actualSeconds !== undefined ? { actualSeconds: result.actualSeconds } : {}),
+            ...(result.seed !== undefined ? { seed: result.seed } : {}),
             generationId: result.generationId,
+            gpuUsage,
           };
         }
         const quotaHit =
@@ -3298,6 +3561,7 @@ export class ProxyService {
     const lastSnippet = lastAttempt?.errorSnippet ?? '';
     const rejectedRequest = lastAttempt?.httpStatus === 400;
     const quotaExhausted =
+      skippedFreeExhausted ||
       attempts.some((attempt) => attempt.httpStatus === 429) ||
       attempts.some((attempt) => /ZeroGPU|quota/i.test(attempt.errorSnippet));
     return {
@@ -3325,8 +3589,17 @@ export class ProxyService {
     errorBody: string
   ): Promise<void> {
     if (status === 429 || /ZeroGPU runs limit|ZeroGPU quota|quota exceeded/i.test(errorBody)) {
-      // ZeroGPU 무료 GPU 쿼터는 계정(키) 단위 일일 한도라 소진 시각까지 키를 쉬게 한다.
-      await this.quota.markExhausted(provider, model, apiKey, { errorBody });
+      // 실제 잔여량과 정확한 리셋 시각을 즉시 재조회해 캐시·소진 상태를 맞춘다.
+      const fresh = await this.hfQuota.get(apiKey, { forceRefresh: true });
+      if (fresh.ok && !isFreeTierZeroGpuExhausted(fresh.quota) && fresh.quota.remaining >= 45) {
+        // 긴 곡(예: 240초)에만 쿼터가 모자라고 짧은 곡은 아직 가능한 경우 24시간 막지 않고 짧게만 쉰다.
+        this.cooldown.setCooldown(provider, model, apiKey, 60_000, 'rate_limited');
+        return;
+      }
+      await this.quota.markExhausted(provider, model, apiKey, {
+        header: fresh.ok ? fresh.quota.resetsAt : null,
+        errorBody,
+      });
       this.cooldown.setCooldown(provider, model, apiKey, 60_000, 'daily_exhausted');
     } else if (status === 401 || status === 403) {
       this.cooldown.setProviderKeyCooldown(provider, apiKey, 1_800_000, 'unauthorized');

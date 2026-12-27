@@ -62,7 +62,8 @@ export const authMiddleware = new Elysia().onBeforeHandle(
       request.method === 'GET' &&
       (url.pathname === '/gateway/keys' ||
         url.pathname === '/gateway/models' ||
-        url.pathname === '/gateway/logs')
+        url.pathname === '/gateway/logs' ||
+        url.pathname === '/gateway/huggingface/quota')
     ) {
       if (!headers.authorization && !headers['x-api-key']) return;
       if (isGatewayAuthenticated(headers)) return;

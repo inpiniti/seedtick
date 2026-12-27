@@ -132,6 +132,50 @@ export const audioRoute = new Elysia()
       },
     }
   )
+  .get(
+    '/v1/audio/music/quota',
+    async ({ query }) => {
+      const forceRefresh = query.refresh === '1' || query.refresh === 'true';
+      const summary = await proxyService.getHuggingFaceQuotaSummary({ forceRefresh });
+      return {
+        object: 'audio.music.quota',
+        fetched_at: summary.fetchedAt,
+        total_base_seconds: summary.totalBaseSeconds,
+        total_remaining_seconds: summary.totalRemainingSeconds,
+        total_used_seconds: summary.totalUsedSeconds,
+        total_overquota_used_seconds: summary.totalOverquotaUsedSeconds,
+        key_count: summary.keyCount,
+        queried_ok_count: summary.queriedOkCount,
+        available_key_count: summary.availableKeyCount,
+        exhausted_key_count: summary.exhaustedKeyCount,
+        best_key_hash: summary.bestKeyHash,
+        keys: summary.keys.map((item) => ({
+          key_hash: item.hash,
+          key_alias: item.alias,
+          masked: item.masked,
+          ok: item.ok,
+          base_seconds: item.baseSeconds,
+          remaining_seconds: item.remainingSeconds,
+          used_seconds: item.usedSeconds,
+          overquota_used_seconds: item.overquotaUsedSeconds,
+          resets_at: item.resetsAt,
+          fetched_at: item.fetchedAt,
+          error: item.error,
+          locally_blocked: item.locallyBlocked,
+          active_requests: item.activeRequests,
+          selected_next: item.selectedNext,
+        })),
+      };
+    },
+    {
+      detail: {
+        summary: 'Music ZeroGPU Quota',
+        description:
+          '등록된 Hugging Face 키별 ZeroGPU 남은 GPU 시간(초)·사용량·초기화 시각과 자동 선택 1순위 키를 조회합니다.',
+        tags: ['Audio'],
+      },
+    }
+  )
   .post(
     '/v1/audio/music',
     async ({ body, set }) => {
@@ -156,19 +200,52 @@ export const audioRoute = new Elysia()
           created: Math.floor(Date.now() / 1000),
           model: result.model,
           seconds: result.seconds,
+          requested_seconds: result.requestedSeconds ?? result.seconds,
+          ...(result.actualSeconds !== undefined ? { actual_seconds: result.actualSeconds } : {}),
+          ...(result.seed !== undefined ? { seed: result.seed } : {}),
+          ...(result.gpuUsage
+            ? {
+                gpu_usage: {
+                  used_seconds: result.gpuUsage.usedSeconds ?? null,
+                  remaining_seconds: result.gpuUsage.remainingSeconds ?? null,
+                  base_seconds: result.gpuUsage.baseSeconds ?? null,
+                  resets_at: result.gpuUsage.resetsAt ?? null,
+                  overquota_used_seconds: result.gpuUsage.overquotaUsedSeconds ?? null,
+                  key_hash: result.gpuUsage.keyHash,
+                  key_alias: result.gpuUsage.keyAlias ?? null,
+                },
+              }
+            : {}),
           content_type: result.contentType,
           data: [{ url: `data:${result.contentType};base64,${base64}` }],
         };
       }
 
-      return new Response(result.body, {
-        headers: {
-          'Content-Type': result.contentType,
-          'X-Music-Model': result.model,
-          'X-Music-Seconds': String(result.seconds),
-          ...(result.generationId ? { 'X-Generation-Id': result.generationId } : {}),
-        },
-      });
+      const headers: Record<string, string> = {
+        'Content-Type': result.contentType,
+        'X-Music-Model': result.model,
+        'X-Music-Seconds': String(result.seconds),
+        'X-Music-Requested-Seconds': String(result.requestedSeconds ?? result.seconds),
+        ...(result.actualSeconds !== undefined
+          ? { 'X-Music-Actual-Seconds': String(result.actualSeconds) }
+          : {}),
+        ...(result.seed !== undefined ? { 'X-Music-Seed': String(result.seed) } : {}),
+        ...(result.generationId ? { 'X-Generation-Id': result.generationId } : {}),
+        ...(result.gpuUsage?.keyHash ? { 'X-Music-Key-Hash': result.gpuUsage.keyHash } : {}),
+        ...(result.gpuUsage?.usedSeconds !== undefined
+          ? { 'X-ZeroGPU-Used-Seconds': String(result.gpuUsage.usedSeconds) }
+          : {}),
+        ...(result.gpuUsage?.remainingSeconds !== undefined
+          ? { 'X-ZeroGPU-Remaining-Seconds': String(result.gpuUsage.remainingSeconds) }
+          : {}),
+        ...(result.gpuUsage?.baseSeconds !== undefined
+          ? { 'X-ZeroGPU-Base-Seconds': String(result.gpuUsage.baseSeconds) }
+          : {}),
+        ...(result.gpuUsage?.resetsAt ? { 'X-ZeroGPU-Resets-At': result.gpuUsage.resetsAt } : {}),
+        'Access-Control-Expose-Headers':
+          'X-Music-Model, X-Music-Seconds, X-Music-Requested-Seconds, X-Music-Actual-Seconds, X-Music-Seed, X-Generation-Id, X-Music-Key-Hash, X-ZeroGPU-Used-Seconds, X-ZeroGPU-Remaining-Seconds, X-ZeroGPU-Base-Seconds, X-ZeroGPU-Resets-At',
+      };
+      return new Response(result.body, { headers });
     },
     {
       body: t.Object({
@@ -186,7 +263,7 @@ export const audioRoute = new Elysia()
       }),
       detail: {
         summary: 'Music Generation',
-        description: `Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 생성합니다. 기본값은 mp3 오디오 바이트(${HUGGINGFACE_MUSIC_DEFAULT_SECONDS}초, 최대 ${HUGGINGFACE_MUSIC_MAX_SECONDS}초)를 반환하며 response_format=json이면 data URL JSON을 반환합니다.`,
+        description: `Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 생성합니다. 등록된 Hugging Face 키 중 ZeroGPU 잔여 시간이 가장 긴 키를 자동 선택하며, 기본값은 mp3 오디오 바이트(${HUGGINGFACE_MUSIC_DEFAULT_SECONDS}초, 최대 ${HUGGINGFACE_MUSIC_MAX_SECONDS}초)를 반환하고 response_format=json이면 data URL JSON을 반환합니다.`,
         tags: ['Audio'],
       },
     }

@@ -297,12 +297,38 @@ export interface MusicGenerationRequest {
   seed?: number;
 }
 
+export interface MusicGpuUsage {
+  /** 이번 음악 생성에 실제로 차감된 GPU 시간(초). 전·후 쿼터 차이로 계산한다. */
+  usedSeconds?: number;
+  /** 생성 직후 해당 키의 남은 ZeroGPU 쿼터(초). */
+  remainingSeconds?: number;
+  /** 해당 키의 일일 기본 ZeroGPU 할당량(초). */
+  baseSeconds?: number;
+  /** 해당 키의 쿼터 리셋 시각(ISO 8601). */
+  resetsAt?: string | null;
+  /** 기본 쿼터 초과 후 유료 크레딧으로 쓴 GPU 시간(초). */
+  overquotaUsedSeconds?: number;
+  /** 생성에 사용된 Hugging Face 키 해시(뒤 8자). */
+  keyHash: string;
+  /** 생성에 사용된 Hugging Face 키 별칭(있으면). */
+  keyAlias?: string | null;
+}
+
 export interface MusicGenerationResult {
   contentType: string;
   body: ArrayBuffer;
   model: string;
+  /** 실제 생성 길이(초). Space가 길이를 알려주지 않으면 요청 길이와 같다. */
   seconds: number;
+  /** 클라이언트가 요청한 목표 길이(초). */
+  requestedSeconds?: number;
+  /** Space status에서 파싱한 실제 생성 길이(초). */
+  actualSeconds?: number;
+  /** Space가 실제로 사용한 시드. */
+  seed?: number;
   generationId?: string;
+  /** 이번 호출에 쓰인 키의 ZeroGPU 사용량·잔여량 정보. */
+  gpuUsage?: MusicGpuUsage;
 }
 
 export interface FreeModelMeta {

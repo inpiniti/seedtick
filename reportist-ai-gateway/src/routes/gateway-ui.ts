@@ -17,6 +17,11 @@ import {
   normalizeHuggingFaceMusicModel,
   validateMusicInput,
 } from '../domain/music/HuggingFaceMusic.ts';
+import {
+  computeZeroGpuUsageDelta,
+  formatMusicLogDetail,
+  huggingFaceQuotaCache,
+} from '../domain/music/HuggingFaceQuota.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import { requestLogService } from '../domain/request-log/RequestLogService.ts';
 import type { ChatMessage, LLMProvider } from '../domain/types.ts';
@@ -443,6 +448,28 @@ export const gatewayUiRoute = new Elysia()
       },
     });
     return { provider, models };
+  })
+  .get('/gateway/huggingface/quota', async ({ query }) => {
+    const forceRefresh = query.refresh === '1' || query.refresh === 'true';
+    const supabaseRows = await fetchSupabaseKeys();
+    const entries =
+      supabaseRows !== null
+        ? supabaseRows
+            .filter((row) => row.provider === 'huggingface')
+            .map((row) => ({
+              id: row.id,
+              alias: row.alias,
+              apiKey: row.api_key,
+              hash: row.key_hash,
+              enabled: row.enabled,
+            }))
+        : proxyService.getKeyEntries('huggingface').map((entry) => ({
+            alias: entry.alias,
+            apiKey: entry.apiKey,
+            hash: entry.hash,
+            enabled: true,
+          }));
+    return proxyService.getHuggingFaceQuotaSummary({ forceRefresh, entries });
   })
   .post('/gateway/test', async ({ body, set }) => {
     const input = (body ?? {}) as TestBody;
@@ -989,6 +1016,10 @@ export const gatewayUiRoute = new Elysia()
         set.status = 400;
         return { error: { message: validated.message } };
       }
+      const beforeQuotaRes = await huggingFaceQuotaCache.get(resolved.apiKey, {
+        forceRefresh: true,
+      });
+      const beforeQuota = beforeQuotaRes.ok ? beforeQuotaRes.quota : null;
       const musicStartedAt = Date.now();
       const musicResult = await callHuggingFaceMusic(resolved.apiKey, {
         prompt: musicPrompt,
@@ -998,6 +1029,9 @@ export const gatewayUiRoute = new Elysia()
       });
       if (!musicResult.ok || !musicResult.audio) {
         const quotaHit = musicResult.status === 429 || /ZeroGPU|quota/i.test(musicResult.errorBody);
+        if (quotaHit) {
+          await huggingFaceQuotaCache.get(resolved.apiKey, { forceRefresh: true });
+        }
         const friendly = quotaHit
           ? 'Hugging Face ZeroGPU 무료 쿼터를 다 썼어요. 다른 Hugging Face 키를 추가하거나 쿼터가 초기화된 뒤 다시 시도해 주세요.'
           : musicResult.status === 401 || musicResult.status === 403
@@ -1019,6 +1053,20 @@ export const gatewayUiRoute = new Elysia()
         set.status = 502;
         return { error: { message: friendly } };
       }
+      const afterQuotaRes = await huggingFaceQuotaCache.get(resolved.apiKey, {
+        forceRefresh: true,
+      });
+      const afterQuota = afterQuotaRes.ok ? afterQuotaRes.quota : null;
+      const gpuUsedSeconds = computeZeroGpuUsageDelta(beforeQuota, afterQuota);
+      const effectiveSeconds = musicResult.actualSeconds ?? validated.seconds;
+      const detail = formatMusicLogDetail({
+        requestedSeconds: validated.seconds,
+        actualSeconds: musicResult.actualSeconds,
+        gpuUsedSeconds,
+        gpuRemainingSeconds: afterQuota?.remaining,
+        gpuBaseSeconds: afterQuota?.base,
+        seed: musicResult.seed,
+      });
       const musicContentType = musicResult.contentType ?? 'audio/mpeg';
       const audio = `data:${musicContentType};base64,${Buffer.from(musicResult.audio).toString('base64')}`;
       logUiTest(
@@ -1029,16 +1077,29 @@ export const gatewayUiRoute = new Elysia()
         'success',
         200,
         null,
-        Date.now() - musicStartedAt
+        Date.now() - musicStartedAt,
+        detail
       );
       return {
         audio,
         model: musicModel,
         music: {
           model: musicModel,
-          seconds: validated.seconds,
+          seconds: effectiveSeconds,
+          requestedSeconds: validated.seconds,
+          actualSeconds: musicResult.actualSeconds ?? null,
+          seed: musicResult.seed ?? null,
           contentType: musicContentType,
           generationId: musicResult.generationId ?? null,
+          gpuUsage: {
+            usedSeconds: gpuUsedSeconds ?? null,
+            remainingSeconds: afterQuota?.remaining ?? null,
+            baseSeconds: afterQuota?.base ?? null,
+            resetsAt: afterQuota?.resetsAt ?? null,
+            overquotaUsedSeconds: afterQuota?.overquotaUsed ?? null,
+            keyHash: hashOf(resolved.apiKey),
+            keyAlias: resolved.alias,
+          },
         },
       };
     }
@@ -1189,7 +1250,22 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 .badge.secondary{background:var(--sel);color:var(--text);border-color:transparent}
 .badge.blue{border-color:rgba(110,168,255,.45);color:#6ea8ff;background:rgba(47,111,237,.13)}
 .badge.green{border-color:rgba(62,207,142,.4);color:var(--green);background:rgba(47,191,113,.1)}
+.badge.amber{border-color:rgba(245,196,81,.45);color:#f5c451;background:rgba(245,196,81,.12)}
 .badge.red{border-color:rgba(242,85,90,.45);color:#ff8f94;background:rgba(242,85,90,.1)}
+.hf-quota-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 8px;margin:0 2px 6px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.hf-quota-summary strong{color:var(--text)}
+.hf-key-pill{flex-shrink:0;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:999px;border:1px solid var(--border2);color:var(--muted);background:var(--panel2);line-height:1.4}
+.hf-key-pill.ok{color:var(--green);border-color:rgba(62,207,142,.4);background:rgba(47,191,113,.1)}
+.hf-key-pill.warn{color:#f5c451;border-color:rgba(245,196,81,.45);background:rgba(245,196,81,.12)}
+.hf-key-pill.bad{color:#ff8f94;border-color:rgba(242,85,90,.45);background:rgba(242,85,90,.1)}
+.hf-bar{width:76px;height:6px;border-radius:999px;background:#26262c;overflow:hidden;flex-shrink:0}
+.hf-bar-fill{height:100%;border-radius:999px;transition:width .25s ease;background:var(--green)}
+.hf-bar-fill.warn{background:#f5c451}
+.hf-bar-fill.bad{background:var(--red)}
+.music-result-meta{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.music-result-title{font-size:13.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.music-result-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.music-result-note{font-size:12px;color:var(--faint)}
 .badge.aa-badge{flex-shrink:0;justify-content:center;min-width:54px;font-size:12px;font-weight:800;padding:2px 9px;border-color:rgba(110,168,255,.55);color:#8ab8ff;background:rgba(47,111,237,.18)}
 .key-row-wrap{display:flex;align-items:center;gap:2px;min-width:0}
 .key-row{display:flex;align-items:center;gap:8px;flex:1;min-width:0;width:auto;padding:4px 9px;border-radius:7px;border:1px solid transparent;background:none;cursor:pointer;text-align:left;color:var(--text);min-height:30px}
@@ -1424,9 +1500,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span class="lbl" id="langLbl" style="display:none">언어</span>
           <select id="langSelect" class="input" style="display:none;flex:1;max-width:200px;min-width:140px" aria-label="언어 선택"></select>
         </div>
+        <div class="meta-row" id="hfQuotaRow" style="display:none"></div>
         <div class="meta-row" id="musicRow" style="display:none">
-          <span class="lbl">음악 길이</span>
-          <select id="musicSeconds" class="input" style="max-width:150px;min-width:110px" aria-label="음악 길이 선택">
+          <span class="lbl">목표 길이</span>
+          <select id="musicSeconds" class="input" style="max-width:150px;min-width:110px" aria-label="음악 길이 선택" title="최대 길이 힌트예요. 가사가 없는 연주곡은 모델이 자연스럽게 끝나는 지점에서 마무리될 수 있어요.">
             <option value="30">30초</option>
             <option value="60" selected>60초</option>
             <option value="90">90초</option>
@@ -1434,7 +1511,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
             <option value="180">180초</option>
             <option value="240">240초</option>
           </select>
-          <input id="musicLyrics" class="input" style="flex:1;max-width:420px;min-width:180px" placeholder="가사 (비워두면 연주곡 · [Verse] 같은 구조 태그도 쓸 수 있어요)" aria-label="가사 입력" />
+          <input id="musicLyrics" class="input" style="flex:1;max-width:420px;min-width:180px" placeholder="가사 (비워두면 연주곡 · 가사를 넣으면 목표 길이에 더 가까워져요)" aria-label="가사 입력" />
         </div>
       </div>
       <div class="chat" id="chatArea">
@@ -1621,12 +1698,17 @@ var PENCIL_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 var X_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 var TRASH_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 var PLUS_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
+var REFRESH_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
 var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
   keys: [],
   models: [],
   modelTypeFilter: 'all',
   matrix: {},
+  hfQuotaSummary: null,
+  hfQuotas: {},
+  hfQuotaLoading: false,
+  hfQuotaError: null,
   selectedKey: null,
   modelId: null,
   effort: null,
@@ -1689,7 +1771,60 @@ function providerLabel(id) {
   for (var i = 0; i < PROVIDERS.length; i++) if (PROVIDERS[i].id === id) return PROVIDERS[i].label;
   return id;
 }
+function fmtGpuSeconds(sec) {
+  if (sec == null || isNaN(Number(sec))) return '-';
+  var n = Math.round(Number(sec) * 10) / 10;
+  var text = Math.abs(n - Math.round(n)) < 0.05
+    ? Math.round(n).toLocaleString('ko-KR')
+    : n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+  return text + '초';
+}
+function fmtClockSec(sec) {
+  if (sec == null || isNaN(Number(sec))) return '-';
+  var total = Math.max(0, Math.round(Number(sec)));
+  var m = Math.floor(total / 60);
+  var s = total % 60;
+  return m + ':' + (s < 10 ? '0' : '') + s;
+}
+function fmtResetAt(iso) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  var now = new Date();
+  var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return (sameDay ? '오늘 ' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+function hfQuotaTone(q) {
+  if (!q || !q.ok || q.remainingSeconds == null) return '';
+  if (q.remainingSeconds <= 0) return 'bad';
+  if (q.baseSeconds && q.remainingSeconds / q.baseSeconds <= 0.3) return 'warn';
+  return 'ok';
+}
+function hfQuotaTooltip(q) {
+  if (!q) return 'ZeroGPU 잔여량을 불러오는 중이에요';
+  if (!q.ok) return q.error || 'ZeroGPU 잔여량을 확인하지 못했어요';
+  var parts = [
+    '남은 GPU ' + fmtGpuSeconds(q.remainingSeconds) + ' / ' + fmtGpuSeconds(q.baseSeconds),
+    '오늘 ' + fmtGpuSeconds(q.usedSeconds) + ' 사용'
+  ];
+  if (q.overquotaUsedSeconds > 0) parts.push('크레딧 +' + fmtGpuSeconds(q.overquotaUsedSeconds));
+  if (q.resetsAt) {
+    var rt = fmtResetAt(q.resetsAt);
+    if (rt) parts.push('초기화 ' + rt);
+  }
+  if (q.selectedNext) parts.push('외부 API(/v1/audio/music) 1순위');
+  return parts.join(' · ');
+}
 function keyStatusDot(key) {
+  if (key.provider === 'huggingface') {
+    var q = state.hfQuotas[key.hash];
+    if (q && q.ok) {
+      if (q.locallyBlocked) return 'dot bad';
+      if (q.remainingSeconds > 0) return 'dot ok';
+      if (q.baseSeconds != null && q.baseSeconds <= 300) return 'dot bad';
+    }
+  }
   var row = state.matrix[key.provider + ':' + key.hash];
   if (!row) return 'dot';
   return row.availableCount > 0 ? 'dot ok' : 'dot bad';
@@ -1784,6 +1919,19 @@ function renderProviders() {
     html += '</div>';
     if (keys.length === 0) {
       html += '<div class="empty">아직 등록한 키가 없어요.<br/>+ 버튼을 눌러 키를 추가해 주세요.</div>';
+    } else if (p.id === 'huggingface') {
+      var hfSum = state.hfQuotaSummary;
+      var sumLabel = state.hfQuotaLoading && !hfSum
+        ? 'ZeroGPU 잔여량을 불러오는 중이에요…'
+        : hfSum && hfSum.queriedOkCount > 0
+          ? '남은 GPU <strong>' + esc(fmtGpuSeconds(hfSum.totalRemainingSeconds)) + '</strong> / ' + esc(fmtGpuSeconds(hfSum.totalBaseSeconds))
+          : state.hfQuotaError
+            ? 'ZeroGPU 잔여량을 불러오지 못했어요'
+            : 'ZeroGPU 잔여량을 확인해 주세요';
+      html += '<div class="hf-quota-summary">';
+      html += '<span>' + sumLabel + '</span>';
+      html += '<button type="button" class="btn oghost key-action" data-hf-quota-refresh="1" title="ZeroGPU 잔여량 새로고침" aria-label="ZeroGPU 잔여량 새로고침"' + (state.hfQuotaLoading ? ' disabled' : '') + '>' + (state.hfQuotaLoading ? '<span class="spin" style="width:12px;height:12px"></span>' : REFRESH_ICON) + '</button>';
+      html += '</div>';
     }
     keys.forEach(function (key) {
       var sel = state.selectedKey && state.selectedKey.provider === key.provider && state.selectedKey.hash === key.hash && state.selectedKey.masked === key.masked;
@@ -1793,6 +1941,18 @@ function renderProviders() {
       // 목록은 별칭만 보여준다. 별칭이 없으면 마스킹(앞 4자…뒤 4자)으로만 식별하고,
       // 잘린 긴 별칭은 title로 확인할 수 있게 한다.
       html += '<span class="key-alias" title="' + esc(key.alias || maskedKey(key)) + '">' + esc(key.alias || maskedKey(key)) + '</span>';
+      if (key.provider === 'huggingface') {
+        var hfq = state.hfQuotas[key.hash];
+        var pillText = hfq && hfq.ok
+          ? fmtGpuSeconds(hfq.remainingSeconds)
+          : state.hfQuotaLoading
+            ? '조회 중'
+            : hfq && !hfq.ok
+              ? '확인 불가'
+              : '-';
+        var pillCls = hfq && hfq.ok ? hfQuotaTone(hfq) : '';
+        html += '<span class="hf-key-pill' + (pillCls ? ' ' + pillCls : '') + '" title="' + esc(hfQuotaTooltip(hfq)) + '">' + esc(pillText) + '</span>';
+      }
       html += '</button>';
       html += '<button type="button" class="btn oghost key-action" data-copy-key-provider="' + esc(key.provider) + '" data-copy-key-hash="' + esc(key.hash) + '" data-copy-key-masked="' + esc(key.masked) + '" title="키 복사하기" aria-label="키 복사하기">' + COPY_ICON + '</button>';
       if (key.id) {
@@ -1894,6 +2054,12 @@ function renderProviders() {
   host.querySelectorAll('[data-add-key]').forEach(function (btn) {
     btn.addEventListener('click', function () { addKey(btn.getAttribute('data-add-key')); });
   });
+  host.querySelectorAll('[data-hf-quota-refresh]').forEach(function (btn) {
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      loadHfQuotas(true).then(function (ok) { if (ok) toast('ZeroGPU 잔여량을 새로고침했어요'); });
+    });
+  });
   host.querySelectorAll('.add-form .input').forEach(function (input) {
     input.addEventListener('keydown', function (ev) {
       var id = input.id.replace(/^(alias|newkey)-/, '');
@@ -1970,6 +2136,7 @@ function renderContext() {
         ? '시크릿이 맞지 않거나 키 목록을 불러오지 못했어요. 시크릿을 확인해 주세요'
         : '키 목록에서 키를 선택해 주세요';
     host.innerHTML = '<span style="color:var(--muted)">' + guide + '</span>';
+    renderHfQuotaRow();
     return;
   }
   // 상세도 전체 키를 펼치지 않는다: 별칭이 있으면 마스킹만 보조로 보여주고,
@@ -1988,6 +2155,151 @@ function renderContext() {
   if (editBtn) {
     editBtn.addEventListener('click', function () { openKeyEdit(state.selectedKey); });
   }
+  renderHfQuotaRow();
+}
+
+function renderHfQuotaRow() {
+  var row = el('hfQuotaRow');
+  if (!row) return;
+  var key = state.selectedKey;
+  if (!key || key.provider !== 'huggingface') {
+    row.style.display = 'none';
+    row.innerHTML = '';
+    return;
+  }
+  row.style.display = 'flex';
+  var q = state.hfQuotas[key.hash];
+  var html = '';
+  if (state.hfQuotaLoading && !q) {
+    html += '<span class="badge">ZeroGPU 잔여량을 불러오는 중이에요…</span>';
+  } else if (q && q.ok) {
+    var tone = hfQuotaTone(q);
+    var badgeCls = tone === 'ok' ? 'green' : tone === 'warn' ? 'amber' : tone === 'bad' ? 'red' : '';
+    var pct = q.baseSeconds > 0 ? Math.max(0, Math.min(100, Math.round((q.remainingSeconds / q.baseSeconds) * 100))) : 0;
+    html += '<span class="badge ' + badgeCls + '">ZeroGPU 남은 ' + esc(fmtGpuSeconds(q.remainingSeconds)) + ' / ' + esc(fmtGpuSeconds(q.baseSeconds)) + '</span>';
+    html += '<span class="hf-bar" aria-hidden="true"><span class="hf-bar-fill ' + tone + '" style="width:' + pct + '%"></span></span>';
+    html += '<span class="badge meta-extra">오늘 ' + esc(fmtGpuSeconds(q.usedSeconds)) + ' 사용</span>';
+    if (q.overquotaUsedSeconds > 0) {
+      html += '<span class="badge amber meta-extra">크레딧 +' + esc(fmtGpuSeconds(q.overquotaUsedSeconds)) + '</span>';
+    }
+    if (q.resetsAt) {
+      var rt = fmtResetAt(q.resetsAt);
+      if (rt) html += '<span class="badge meta-extra">초기화 ' + esc(rt) + '</span>';
+    }
+    if (q.selectedNext) {
+      html += '<span class="badge blue" title="/v1/audio/music 외부 API 호출 시 이 키가 먼저 선택돼요">API 1순위</span>';
+    }
+  } else if (q && !q.ok) {
+    html += '<span class="badge red" title="' + esc(q.error || '') + '">ZeroGPU 잔여량을 확인하지 못했어요</span>';
+  } else if (state.hfQuotaError) {
+    html += '<span class="badge red">' + esc(state.hfQuotaError) + '</span>';
+  } else {
+    html += '<span class="badge">ZeroGPU 잔여량 확인 전이에요</span>';
+  }
+  if (state.hfQuotaSummary && state.hfQuotaSummary.keyCount > 1 && state.hfQuotaSummary.queriedOkCount > 0) {
+    html += '<span class="hint meta-extra">전체 ' + state.hfQuotaSummary.keyCount + '개 키 합계 ' + esc(fmtGpuSeconds(state.hfQuotaSummary.totalRemainingSeconds)) + ' 남음</span>';
+  }
+  html += '<button type="button" class="btn secondary small" id="hfQuotaRefreshBtn"' + (state.hfQuotaLoading ? ' disabled' : '') + ' aria-label="GPU 잔여량 새로고침">' + (state.hfQuotaLoading ? '<span class="spin" style="width:12px;height:12px"></span><span>조회 중…</span>' : REFRESH_ICON + '<span>GPU 새로고침</span>') + '</button>';
+  row.innerHTML = html;
+  var refreshBtn = el('hfQuotaRefreshBtn');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', function () {
+      loadHfQuotas(true).then(function (ok) { if (ok) toast('ZeroGPU 잔여량을 새로고침했어요'); });
+    });
+  }
+}
+
+function loadHfQuotas(forceRefresh) {
+  var hasHf = state.keys.some(function (k) { return k.provider === 'huggingface'; });
+  if (!hasHf) {
+    state.hfQuotaSummary = null;
+    state.hfQuotas = {};
+    state.hfQuotaError = null;
+    state.hfQuotaLoading = false;
+    renderHfQuotaRow();
+    return Promise.resolve(false);
+  }
+  state.hfQuotaLoading = true;
+  state.hfQuotaError = null;
+  renderProviders();
+  renderHfQuotaRow();
+  return api('/gateway/huggingface/quota' + (forceRefresh ? '?refresh=1' : ''))
+    .then(function (res) {
+      state.hfQuotaSummary = res || null;
+      state.hfQuotas = {};
+      (res && res.keys ? res.keys : []).forEach(function (item) {
+        if (item && item.hash) state.hfQuotas[item.hash] = item;
+      });
+      state.hfQuotaLoading = false;
+      renderProviders();
+      renderHfQuotaRow();
+      return true;
+    })
+    .catch(function (e) {
+      state.hfQuotaLoading = false;
+      state.hfQuotaError = (e && e.message) || 'ZeroGPU 잔여량을 불러오지 못했어요';
+      renderProviders();
+      renderHfQuotaRow();
+      return false;
+    });
+}
+
+function applyLocalHfQuotaUpdate(gpuUsage) {
+  if (!gpuUsage || !gpuUsage.keyHash || gpuUsage.remainingSeconds == null) return;
+  var prev = state.hfQuotas[gpuUsage.keyHash] || { hash: gpuUsage.keyHash, enabled: true, locallyBlocked: false, activeRequests: 0 };
+  var base = gpuUsage.baseSeconds != null ? gpuUsage.baseSeconds : (prev.baseSeconds != null ? prev.baseSeconds : 300);
+  var rem = gpuUsage.remainingSeconds;
+  var used = Math.max(0, Math.round((base - rem) * 10) / 10);
+  var next = {
+    id: prev.id,
+    alias: gpuUsage.keyAlias != null ? gpuUsage.keyAlias : prev.alias,
+    masked: prev.masked || ('…' + gpuUsage.keyHash),
+    hash: gpuUsage.keyHash,
+    enabled: prev.enabled !== false,
+    ok: true,
+    baseSeconds: base,
+    remainingSeconds: rem,
+    usedSeconds: used,
+    overquotaUsedSeconds: gpuUsage.overquotaUsedSeconds != null ? gpuUsage.overquotaUsedSeconds : (prev.overquotaUsedSeconds || 0),
+    resetsAt: gpuUsage.resetsAt !== undefined ? gpuUsage.resetsAt : prev.resetsAt,
+    fetchedAt: new Date().toISOString(),
+    error: null,
+    locallyBlocked: prev.locallyBlocked || false,
+    activeRequests: 0,
+    selectedNext: prev.selectedNext || false
+  };
+  state.hfQuotas[gpuUsage.keyHash] = next;
+  var all = Object.keys(state.hfQuotas).map(function (h) { return state.hfQuotas[h]; });
+  var totalBase = 0;
+  var totalRem = 0;
+  var totalUsed = 0;
+  var okCount = 0;
+  var bestHash = null;
+  var bestRem = -1;
+  all.forEach(function (item) {
+    if (item && item.ok && item.remainingSeconds != null) {
+      okCount += 1;
+      totalBase += item.baseSeconds || 0;
+      totalRem += item.remainingSeconds || 0;
+      totalUsed += item.usedSeconds || 0;
+      if (item.enabled !== false && !item.locallyBlocked && item.remainingSeconds > bestRem) {
+        bestRem = item.remainingSeconds;
+        bestHash = item.hash;
+      }
+    }
+  });
+  all.forEach(function (item) {
+    if (item) item.selectedNext = !!(bestHash && item.hash === bestHash);
+  });
+  if (state.hfQuotaSummary) {
+    state.hfQuotaSummary.totalBaseSeconds = Math.round(totalBase * 10) / 10;
+    state.hfQuotaSummary.totalRemainingSeconds = Math.round(totalRem * 10) / 10;
+    state.hfQuotaSummary.totalUsedSeconds = Math.round(totalUsed * 10) / 10;
+    state.hfQuotaSummary.queriedOkCount = okCount;
+    state.hfQuotaSummary.bestKeyHash = bestHash;
+  }
+  renderProviders();
+  renderHfQuotaRow();
 }
 
 function currentModel() {
@@ -2745,9 +3057,42 @@ function sendChat() {
     if (res.audio) {
       pending.textContent = '';
       if (res.music) {
-        var meta = document.createElement('div');
-        meta.textContent = '음악을 만들었어요 (' + res.music.seconds + '초 · ' + res.music.model + ')';
-        pending.appendChild(meta);
+        var metaWrap = document.createElement('div');
+        metaWrap.className = 'music-result-meta';
+        var title = document.createElement('div');
+        title.className = 'music-result-title';
+        var actualSec = res.music.actualSeconds;
+        var reqSec = res.music.requestedSeconds != null ? res.music.requestedSeconds : res.music.seconds;
+        if (actualSec != null && reqSec != null && actualSec !== reqSec) {
+          title.textContent = '음악을 만들었어요 · 실제 ' + fmtClockSec(actualSec) + ' (' + actualSec + '초) / 요청 ' + fmtClockSec(reqSec) + ' (' + reqSec + '초)';
+        } else {
+          var shownSec = actualSec != null ? actualSec : res.music.seconds;
+          title.textContent = '음악을 만들었어요 (' + fmtClockSec(shownSec) + ' · ' + shownSec + '초 · ' + res.music.model + ')';
+        }
+        metaWrap.appendChild(title);
+
+        var sub = document.createElement('div');
+        sub.className = 'music-result-sub';
+        var subParts = [res.music.model];
+        var gpu = res.music.gpuUsage;
+        if (gpu) {
+          if (gpu.usedSeconds != null) subParts.push('GPU ' + fmtGpuSeconds(gpu.usedSeconds) + ' 사용');
+          if (gpu.remainingSeconds != null) {
+            subParts.push('남은 GPU ' + fmtGpuSeconds(gpu.remainingSeconds) + (gpu.baseSeconds != null ? ' / ' + fmtGpuSeconds(gpu.baseSeconds) : ''));
+          }
+        }
+        if (res.music.seed != null) subParts.push('seed ' + res.music.seed);
+        sub.textContent = subParts.join(' · ');
+        metaWrap.appendChild(sub);
+
+        if (actualSec != null && reqSec != null && actualSec < reqSec - 10) {
+          var note = document.createElement('div');
+          note.className = 'music-result-note';
+          note.textContent = '모델이 곡을 자연스럽게 마무리해 요청한 최대 길이보다 짧게 끝났어요.';
+          metaWrap.appendChild(note);
+        }
+        pending.appendChild(metaWrap);
+        if (gpu) applyLocalHfQuotaUpdate(gpu);
       }
       var player = document.createElement('audio');
       player.controls = true;
@@ -2770,6 +3115,7 @@ function sendChat() {
   }).catch(function (e) {
     pending.textContent = '요청에 실패했어요. ' + e.message;
     state.messages.pop();
+    if (isMusic) loadHfQuotas(true);
   }).then(function () {
     state.sending = false;
     btn.disabled = false;
@@ -2806,6 +3152,7 @@ function loadKeys() {
     renderProviders();
     renderContext();
     loadModels(false);
+    loadHfQuotas(false);
     return true;
   }).catch(function (e) {
     state.keysLoadFailed = true;
@@ -2969,7 +3316,8 @@ var API_ENDPOINTS = [
   { id: 'images', group: 'LLM API', method: 'POST', path: '/v1/images', title: '이미지 생성 (레거시)', desc: '텍스트→이미지 생성 API예요. 결과는 data URL로 반환돼요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', aspect_ratio: '1:1', n: 1 } },
   { id: 'messages', group: 'LLM API', method: 'POST', path: '/v1/messages', title: '메시지 (Anthropic 표준)', desc: 'Claude Messages API 표준이에요. x-api-key 또는 Bearer 인증을 받고 stream도 변환해 줘요.', auth: true, params: [], body: { model: 'gemini-3.5-flash-lite', max_tokens: 1024, messages: [{ role: 'user', content: '안녕이라고 답해줘' }], stream: false } },
   { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요. 음성은 아래 선택기나 본문 voice로 골라요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
-  { id: 'audio-music', group: 'LLM API', method: 'POST', path: '/v1/audio/music', title: '음악 생성', desc: 'Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 만들어요. 기본은 mp3 오디오 바이트, response_format=json이면 data URL JSON을 돌려줘요. prompt에 분위기·스타일, lyrics에 가사를 넣어요.', auth: true, params: [], body: { model: 'huggingface/ace-music-v1-flash', prompt: '잔잔한 새벽 카페에서 흐르는 따뜻한 어쿠스틱 피아노', lyrics: '', seconds: 60, response_format: 'mp3' } },
+  { id: 'audio-music', group: 'LLM API', method: 'POST', path: '/v1/audio/music', title: '음악 생성', desc: 'Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 만들어요. 등록된 Hugging Face 키 중 남은 GPU 시간이 가장 긴 키를 자동으로 골라 실행해요. 기본은 mp3 오디오 바이트, response_format=json이면 data URL JSON을 돌려줘요.', auth: true, params: [], body: { model: 'huggingface/ace-music-v1-flash', prompt: '잔잔한 새벽 카페에서 흐르는 따뜻한 어쿠스틱 피아노', lyrics: '', seconds: 60, response_format: 'mp3' } },
+  { id: 'audio-music-quota', group: 'LLM API', method: 'GET', path: '/v1/audio/music/quota', title: '음악 ZeroGPU 잔여량', desc: '등록된 Hugging Face 키별 ZeroGPU 남은 GPU 시간(초)·사용량·초기화 시각과 자동 선택 1순위 키를 조회해요.', auth: true, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 무시하고 최신 조회', def: '' }] },
   { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)·언어와 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
   { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
@@ -3409,10 +3757,19 @@ function sendApiRequest() {
   fetch(buildApiPath(ep), { method: ep.method, headers: headers, body: ep.method === 'POST' ? bodyText : undefined })
     .then(function (res) {
       var ct = res.headers.get('content-type') || '';
+      var musicMeta = {
+        seconds: res.headers.get('x-music-seconds'),
+        requestedSeconds: res.headers.get('x-music-requested-seconds'),
+        actualSeconds: res.headers.get('x-music-actual-seconds'),
+        gpuUsed: res.headers.get('x-zerogpu-used-seconds'),
+        gpuRemaining: res.headers.get('x-zerogpu-remaining-seconds'),
+        gpuBase: res.headers.get('x-zerogpu-base-seconds'),
+        keyHash: res.headers.get('x-music-key-hash')
+      };
       if (res.ok && ct.indexOf('audio/') === 0) {
-        return res.blob().then(function (blob) { return { status: res.status, ok: res.ok, blob: blob, contentType: ct }; });
+        return res.blob().then(function (blob) { return { status: res.status, ok: res.ok, blob: blob, contentType: ct, musicMeta: musicMeta }; });
       }
-      return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text, contentType: ct }; });
+      return res.text().then(function (text) { return { status: res.status, ok: res.ok, text: text, contentType: ct, musicMeta: musicMeta }; });
     })
     .then(function (out) {
       if (reqSeq !== state.apiRequestSeq) return;
@@ -3441,7 +3798,19 @@ function sendApiRequest() {
           player.style.width = '100%';
           wrap.appendChild(player);
           wrap.style.display = '';
-          el('apiResponse').textContent = '오디오 응답이에요 (' + playType + ' · ' + playBlob.size + '바이트). 위 플레이어로 들어보세요.';
+          var extraLines = [];
+          var mm = out.musicMeta || {};
+          if (mm.actualSeconds && mm.requestedSeconds && mm.actualSeconds !== mm.requestedSeconds) {
+            extraLines.push('실제 길이: ' + mm.actualSeconds + '초 (요청 ' + mm.requestedSeconds + '초)');
+          } else if (mm.seconds) {
+            extraLines.push('길이: ' + mm.seconds + '초');
+          }
+          if (mm.gpuUsed) extraLines.push('GPU 사용: ' + mm.gpuUsed + '초');
+          if (mm.gpuRemaining) extraLines.push('남은 GPU: ' + mm.gpuRemaining + (mm.gpuBase ? ' / ' + mm.gpuBase + '초' : '초'));
+          if (mm.keyHash) extraLines.push('선택된 키: …' + mm.keyHash);
+          el('apiResponse').textContent =
+            '오디오 응답이에요 (' + playType + ' · ' + playBlob.size + '바이트). 위 플레이어로 들어보세요.' +
+            (extraLines.length ? String.fromCharCode(10) + extraLines.join(' · ') : '');
           state.apiRespParsed = null;
           state.apiRespPretty = null;
           el('apiRespViewToggle').style.display = 'none';

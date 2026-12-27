@@ -32,6 +32,36 @@ export interface HuggingFaceMusicCallResult {
   contentType?: string;
   errorBody: string;
   generationId?: string;
+  /** Space가 반환한 실제 생성 길이(초). status("Done: 146 s, seed ...")에서 파싱한다. */
+  actualSeconds?: number;
+  /** Space가 실제로 사용한 시드 */
+  seed?: number;
+  /** Space 완료 상태 원문 */
+  statusText?: string;
+}
+
+/**
+ * ACE-Music Space의 완료 status 문자열(예: "Done: 146 s, seed 28940123")에서
+ * 실제 생성 길이(초)와 시드를 파싱한다.
+ */
+export function parseComposeStatus(status: unknown): { actualSeconds?: number; seed?: number } {
+  if (typeof status !== 'string' || !status.trim()) return {};
+  const result: { actualSeconds?: number; seed?: number } = {};
+  const secondsMatch = status.match(/(?:^|[:,\s])(\d+(?:\.\d+)?)\s*s(?:\b|(?=[,\s)]|$))/i);
+  if (secondsMatch) {
+    const parsed = Number.parseFloat(secondsMatch[1] ?? '');
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 3600) {
+      result.actualSeconds = Math.round(parsed);
+    }
+  }
+  const seedMatch = status.match(/\bseed\s*[:=]?\s*(-?\d+)\b/i);
+  if (seedMatch) {
+    const parsedSeed = Number.parseInt(seedMatch[1] ?? '', 10);
+    if (Number.isSafeInteger(parsedSeed)) {
+      result.seed = parsedSeed;
+    }
+  }
+  return result;
 }
 
 export class HuggingFaceMusicError extends Error {
@@ -289,6 +319,8 @@ export async function callHuggingFaceMusic(
     const rawType = audioRes.headers.get('content-type') ?? '';
     const contentType = rawType.startsWith('audio/') ? rawType : 'audio/mpeg';
     const audio = await audioRes.arrayBuffer();
+    const statusText = typeof payload?.status === 'string' ? payload.status.trim() : undefined;
+    const parsedStatus = parseComposeStatus(statusText);
     return {
       ok: true,
       status: 200,
@@ -296,6 +328,11 @@ export async function callHuggingFaceMusic(
       contentType,
       errorBody: '',
       generationId: eventId,
+      ...(parsedStatus.actualSeconds !== undefined
+        ? { actualSeconds: parsedStatus.actualSeconds }
+        : {}),
+      ...(parsedStatus.seed !== undefined ? { seed: parsedStatus.seed } : {}),
+      ...(statusText ? { statusText } : {}),
     };
   } catch (error) {
     const isAbort = error instanceof Error && error.name === 'AbortError';
