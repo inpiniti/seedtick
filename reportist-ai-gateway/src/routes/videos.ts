@@ -72,6 +72,8 @@ export const videosRoute = new Elysia()
         enhance_prompt: body.enhance_prompt,
         seed: body.seed,
         image: body.image,
+        last_image: body.last_image,
+        loop: body.loop,
       });
 
       if ('error' in result) {
@@ -92,6 +94,7 @@ export const videosRoute = new Elysia()
           aspect_ratio: result.aspectRatio,
           quality: result.quality,
           mode: result.mode,
+          loop: result.loop,
           ...(result.seed !== undefined ? { seed: result.seed } : {}),
           ...(result.gpuUsage
             ? {
@@ -118,6 +121,7 @@ export const videosRoute = new Elysia()
         'X-Video-Width': String(result.width),
         'X-Video-Height': String(result.height),
         'X-Video-Mode': result.mode,
+        'X-Video-Loop': String(result.loop),
         ...(result.seed !== undefined ? { 'X-Video-Seed': String(result.seed) } : {}),
         ...(result.generationId ? { 'X-Generation-Id': result.generationId } : {}),
         ...(result.gpuUsage?.keyHash ? { 'X-Video-Key-Hash': result.gpuUsage.keyHash } : {}),
@@ -132,7 +136,7 @@ export const videosRoute = new Elysia()
           : {}),
         ...(result.gpuUsage?.resetsAt ? { 'X-ZeroGPU-Resets-At': result.gpuUsage.resetsAt } : {}),
         'Access-Control-Expose-Headers':
-          'X-Video-Model, X-Video-Seconds, X-Video-Width, X-Video-Height, X-Video-Mode, X-Video-Seed, X-Generation-Id, X-Video-Key-Hash, X-ZeroGPU-Used-Seconds, X-ZeroGPU-Remaining-Seconds, X-ZeroGPU-Base-Seconds, X-ZeroGPU-Resets-At',
+          'X-Video-Model, X-Video-Seconds, X-Video-Width, X-Video-Height, X-Video-Mode, X-Video-Loop, X-Video-Seed, X-Generation-Id, X-Video-Key-Hash, X-ZeroGPU-Used-Seconds, X-ZeroGPU-Remaining-Seconds, X-ZeroGPU-Base-Seconds, X-ZeroGPU-Resets-At',
       };
       return new Response(result.body, { headers });
     },
@@ -153,11 +157,13 @@ export const videosRoute = new Elysia()
         enhance_prompt: t.Optional(t.Boolean()),
         seed: t.Optional(t.Number()),
         image: t.Optional(t.String()),
+        last_image: t.Optional(t.String()),
+        loop: t.Optional(t.Boolean()),
         response_format: t.Optional(t.Union([t.Literal('mp4'), t.Literal('json')])),
       }),
       detail: {
         summary: 'Video Generation',
-        description: `Hugging Face ZeroGPU Space(Lightricks LTX-2.3 Distilled 22B · 1× 저차감)로 동기화 오디오가 포함된 영상을 생성합니다. 기본값은 768×512 저차감 mp4 바이트(${HUGGINGFACE_VIDEO_DEFAULT_SECONDS}초, 1~${HUGGINGFACE_VIDEO_MAX_SECONDS}초)를 반환하며, image를 함께 보내면 이미지→영상(I2V)으로 동작하고 response_format=json이면 data URL JSON을 반환합니다.`,
+        description: `Hugging Face ZeroGPU Space(Lightricks LTX-2.3 Distilled 22B · 1× 저차감)로 동기화 오디오가 포함된 영상을 생성합니다. 기본값은 768×512 저차감 mp4 바이트(${HUGGINGFACE_VIDEO_DEFAULT_SECONDS}초, 1~${HUGGINGFACE_VIDEO_MAX_SECONDS}초)를 반환하며, image를 함께 보내면 이미지→영상(I2V), loop=true(또는 last_image 지정)이면 첫·끝 프레임을 고정해 카메라 흔들림 없는 무한 반복 루프 영상(First-Last-Frame, 동일 1× 저차감)을 생성합니다. response_format=json이면 data URL JSON을 반환합니다.`,
         tags: ['Videos'],
       },
     }

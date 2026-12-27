@@ -235,6 +235,8 @@ interface TestBody {
   videoEnhancePrompt?: boolean;
   videoSeed?: number;
   videoImage?: string;
+  videoLastImage?: string;
+  videoLoop?: boolean;
   audio?: { dataUrl?: string; format?: string; name?: string };
 }
 
@@ -1057,6 +1059,8 @@ export const gatewayUiRoute = new Elysia()
         enhancePrompt: input.videoEnhancePrompt,
         seed: input.videoSeed,
         image: videoImage,
+        lastImage: input.videoLastImage?.trim() || undefined,
+        loop: input.videoLoop === true,
       });
       if (!validated.ok) {
         set.status = 400;
@@ -1076,6 +1080,8 @@ export const gatewayUiRoute = new Elysia()
         enhancePrompt: v.enhancePrompt,
         seed: v.seed,
         image: v.image,
+        lastImage: v.lastImage,
+        loop: v.loop,
       });
       if (!videoResult.ok || !videoResult.video) {
         const quotaHit = videoResult.status === 429 || /ZeroGPU|quota/i.test(videoResult.errorBody);
@@ -1142,6 +1148,7 @@ export const gatewayUiRoute = new Elysia()
           aspectRatio: v.aspectRatio,
           quality: v.quality,
           mode: v.mode,
+          loop: v.loop,
           seed: videoResult.seed ?? null,
           contentType: videoContentType,
           generationId: videoResult.generationId ?? null,
@@ -1702,6 +1709,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
             <option value="standard" selected>표준 · 저차감</option>
             <option value="high">고화질 (2× 해상도)</option>
           </select>
+          <label class="check" title="첨부한 이미지 1장을 첫 프레임과 마지막 프레임에 똑같이 고정해 카메라 흔들림 없는 무한 반복 루프 영상을 만들어요 (1× 저차감)"><input id="videoLoop" type="checkbox" /> 무한 루프 (첫=끝 고정)</label>
           <label class="check" title="켜면 Space가 프롬프트를 길게 보강하지만 GPU 시간이 조금 더 쓰여요"><input id="videoEnhance" type="checkbox" /> 프롬프트 보강</label>
         </div>
       </div>
@@ -1911,6 +1919,7 @@ var state = {
   videoSeconds: 3,
   videoAspectRatio: '16:9',
   videoQuality: 'standard',
+  videoLoop: false,
   videoEnhancePrompt: false,
   voiceCatalogModel: null,
   voiceSeq: 0,
@@ -3228,6 +3237,10 @@ function sendChat() {
     for (var vi = 0; vi < state.attachments.length; vi++) {
       if (state.attachments[vi].kind === 'image') { imageAttachment = state.attachments[vi]; break; }
     }
+    if (state.videoLoop && !imageAttachment) {
+      toast('무한 루프(첫=끝 고정)를 쓰려면 먼저 클립 버튼으로 기준 이미지 1장을 첨부해 주세요.', true);
+      return;
+    }
   }
   if (isMusic && !text) { toast('만들고 싶은 곡의 분위기나 스타일을 설명해 주세요.', true); return; }
   if (isVideo && !text) { toast('만들고 싶은 영상 장면을 설명해 주세요.', true); return; }
@@ -3245,9 +3258,11 @@ function sendChat() {
   btn.innerHTML = '<span class="spin"></span>';
   var pendingText = isMusic
     ? '음악을 만드는 중이에요. GPU에서 한 곡을 만들면 20~60초 정도 걸려요…'
-    : isVideo
-      ? '영상을 만드는 중이에요. ZeroGPU(1×)에서 영상과 소리를 함께 만들면 보통 20~60초 정도 걸려요…'
-      : '답변을 기다리는 중이에요…';
+    : isVideo && state.videoLoop
+      ? '무한 루프 영상을 만드는 중이에요. 첨부 이미지를 첫·끝 프레임에 똑같이 고정해 만들고 있어요 (20~60초)…'
+      : isVideo
+        ? '영상을 만드는 중이에요. ZeroGPU(1×)에서 영상과 소리를 함께 만들면 보통 20~60초 정도 걸려요…'
+        : '답변을 기다리는 중이에요…';
   var pending = appendMessage('assistant', pendingText);
 
   api('/gateway/test', {
@@ -3273,6 +3288,7 @@ function sendChat() {
       videoAspectRatio: isVideo ? state.videoAspectRatio : undefined,
       videoQuality: isVideo ? state.videoQuality : undefined,
       videoEnhancePrompt: isVideo ? !!state.videoEnhancePrompt : undefined,
+      videoLoop: isVideo ? !!state.videoLoop : undefined,
       videoImage: isVideo && imageAttachment ? imageAttachment.dataUrl : undefined,
       audio: audioAttachment ? { dataUrl: audioAttachment.dataUrl, format: audioAttachment.format, name: audioAttachment.name } : undefined
     }
@@ -3285,7 +3301,13 @@ function sendChat() {
         vMetaWrap.className = 'music-result-meta';
         var vTitle = document.createElement('div');
         vTitle.className = 'music-result-title';
-        var modeLabel = vm.mode === 'i2v' ? '이미지→영상' : '텍스트→영상';
+        var modeLabel = vm.mode === 'loop'
+          ? '무한 루프 · 첫=끝 고정'
+          : vm.mode === 'flf'
+            ? '첫→끝 프레임'
+            : vm.mode === 'i2v'
+              ? '이미지→영상'
+              : '텍스트→영상';
         vTitle.textContent = '영상을 만들었어요 · ' + vm.seconds + '초 · ' + vm.width + '×' + vm.height + ' (' + modeLabel + ')';
         vMetaWrap.appendChild(vTitle);
 
@@ -3302,6 +3324,12 @@ function sendChat() {
         if (vm.seed != null) vSubParts.push('seed ' + vm.seed);
         vSub.textContent = vSubParts.join(' · ');
         vMetaWrap.appendChild(vSub);
+        if (vm.mode === 'loop') {
+          var vLoopNote = document.createElement('div');
+          vLoopNote.className = 'music-result-note';
+          vLoopNote.textContent = '반복 재생이 켜져 있어요. 재생해서 첫·끝 이음새를 바로 확인해 보세요.';
+          vMetaWrap.appendChild(vLoopNote);
+        }
         pending.appendChild(vMetaWrap);
         if (vGpu) applyLocalHfQuotaUpdate(vGpu);
       }
@@ -3309,6 +3337,7 @@ function sendChat() {
       vPlayer.controls = true;
       vPlayer.playsInline = true;
       vPlayer.preload = 'metadata';
+      if (vm && (vm.loop || vm.mode === 'loop')) vPlayer.loop = true;
       vPlayer.src = res.video;
       pending.appendChild(vPlayer);
       var vActions = document.createElement('div');
@@ -3585,7 +3614,7 @@ var API_ENDPOINTS = [
   { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요. 음성은 아래 선택기나 본문 voice로 골라요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
   { id: 'audio-music', group: 'LLM API', method: 'POST', path: '/v1/audio/music', title: '음악 생성', desc: 'Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 만들어요. 등록된 Hugging Face 키 중 남은 GPU 시간이 가장 긴 키를 자동으로 골라 실행해요. 기본은 mp3 오디오 바이트, response_format=json이면 data URL JSON을 돌려줘요.', auth: true, params: [], body: { model: 'huggingface/ace-music-v1-flash', prompt: '잔잔한 새벽 카페에서 흐르는 따뜻한 어쿠스틱 피아노', lyrics: '', seconds: 60, response_format: 'mp3' } },
   { id: 'audio-music-quota', group: 'LLM API', method: 'GET', path: '/v1/audio/music/quota', title: '음악 ZeroGPU 잔여량', desc: '등록된 Hugging Face 키별 ZeroGPU 남은 GPU 시간(초)·사용량·초기화 시각과 자동 선택 1순위 키를 조회해요.', auth: true, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 무시하고 최신 조회', def: '' }] },
-  { id: 'videos-generations', group: 'LLM API', method: 'POST', path: '/v1/videos/generations', title: '영상 생성 (LTX-2.3 1× 저차감)', desc: 'Hugging Face ZeroGPU Space(Lightricks LTX-2.3 Distilled 22B · 1× 표준 슬롯)로 동기화 오디오가 포함된 영상을 만들어요. 기본은 768×512 저차감 mp4 바이트(3초, 1~10초)를 반환하고, image를 함께 보내면 이미지→영상(I2V), response_format=json이면 data URL JSON을 돌려줘요.', auth: true, params: [], body: { model: 'huggingface/ltx-2.3-distilled', prompt: 'Golden sunlight streaming through a cozy forest cabin window, gentle steam rising from a warm cup of tea, soft breeze moving the curtains', seconds: 3, aspect_ratio: '16:9', quality: 'standard', enhance_prompt: false, response_format: 'mp4' } },
+  { id: 'videos-generations', group: 'LLM API', method: 'POST', path: '/v1/videos/generations', title: '영상 생성 (LTX-2.3 1× 저차감)', desc: 'Hugging Face ZeroGPU Space(Lightricks LTX-2.3 Distilled 22B · 1× 표준 슬롯)로 동기화 오디오가 포함된 영상을 만들어요. 기본은 768×512 저차감 mp4 바이트(3초, 1~10초)를 반환하고, image + loop=true를 보내면 첨부 이미지를 첫·끝 프레임에 고정한 무한 반복 루프 영상을 만들어요.', auth: true, params: [], body: { model: 'huggingface/ltx-2.3-distilled', prompt: 'Golden sunlight streaming through a cozy forest cabin window, gentle steam rising from a warm cup of tea, soft breeze moving the curtains', seconds: 3, aspect_ratio: '16:9', quality: 'standard', loop: false, enhance_prompt: false, response_format: 'mp4' } },
   { id: 'videos-quota', group: 'LLM API', method: 'GET', path: '/v1/videos/quota', title: '영상 ZeroGPU 잔여량', desc: '영상 생성에 쓰이는 Hugging Face 키별 ZeroGPU 남은 GPU 시간(초)·사용량·초기화 시각과 자동 선택 1순위 키를 조회해요.', auth: true, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 무시하고 최신 조회', def: '' }] },
   { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)·언어와 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
   { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
@@ -4034,6 +4063,7 @@ function sendApiRequest() {
         videoWidth: res.headers.get('x-video-width'),
         videoHeight: res.headers.get('x-video-height'),
         videoMode: res.headers.get('x-video-mode'),
+        videoLoop: res.headers.get('x-video-loop'),
         videoSeed: res.headers.get('x-video-seed'),
         gpuUsed: res.headers.get('x-zerogpu-used-seconds'),
         gpuRemaining: res.headers.get('x-zerogpu-remaining-seconds'),
@@ -4058,6 +4088,7 @@ function sendApiRequest() {
         var vPlayer = document.createElement('video');
         vPlayer.controls = true;
         vPlayer.playsInline = true;
+        if (out.musicMeta && out.musicMeta.videoLoop === 'true') vPlayer.loop = true;
         vPlayer.src = vUrl;
         vPlayer.style.width = '100%';
         vPlayer.style.maxHeight = '420px';
@@ -4212,6 +4243,7 @@ function init() {
   el('videoSeconds').addEventListener('change', function () { state.videoSeconds = Number(this.value) || 3; });
   el('videoAspect').addEventListener('change', function () { state.videoAspectRatio = this.value || '16:9'; });
   el('videoQuality').addEventListener('change', function () { state.videoQuality = this.value || 'standard'; });
+  el('videoLoop').addEventListener('change', function () { state.videoLoop = !!this.checked; });
   el('videoEnhance').addEventListener('change', function () { state.videoEnhancePrompt = !!this.checked; });
   el('apiVoiceSelect').addEventListener('change', function () { syncApiBodyField({ voice: this.value || null }); });
   el('apiVoiceInput').addEventListener('input', function () { syncApiBodyField({ voice: this.value.trim() || null }); });

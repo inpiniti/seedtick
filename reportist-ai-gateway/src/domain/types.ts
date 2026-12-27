@@ -338,6 +338,7 @@ export interface MusicGenerationResult {
 export type ZeroGpuUsage = MusicGpuUsage;
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
 export type VideoQuality = 'standard' | 'high';
+export type VideoGenerationMode = 't2v' | 'i2v' | 'loop' | 'flf';
 
 export interface VideoGenerationRequest {
   model?: string;
@@ -358,6 +359,10 @@ export interface VideoGenerationRequest {
   seed?: number;
   /** 선택적 이미지→영상(I2V) 기준 이미지 (data URL 또는 http(s) URL) */
   image?: string;
+  /** 선택적 마지막 프레임 이미지 (First-Last-Frame 전환용, data URL 또는 http(s) URL) */
+  last_image?: string;
+  /** true이면 첨부한 image를 첫 프레임과 마지막 프레임에 동일 고정해 무한 반복 루프 영상을 생성한다. */
+  loop?: boolean;
 }
 
 export interface VideoGenerationResult {
@@ -369,7 +374,8 @@ export interface VideoGenerationResult {
   height: number;
   aspectRatio: VideoAspectRatio;
   quality: VideoQuality;
-  mode: 't2v' | 'i2v';
+  mode: VideoGenerationMode;
+  loop: boolean;
   seed?: number;
   generationId?: string;
   gpuUsage?: ZeroGpuUsage;

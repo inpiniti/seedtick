@@ -3658,6 +3658,8 @@ export class ProxyService {
       enhancePrompt: request.enhance_prompt,
       seed: request.seed,
       image: request.image,
+      lastImage: request.last_image,
+      loop: request.loop,
     });
     if (!validation.ok) {
       return {
@@ -3740,6 +3742,8 @@ export class ProxyService {
           enhancePrompt: validated.enhancePrompt,
           seed: validated.seed,
           image: validated.image,
+          lastImage: validated.lastImage,
+          loop: validated.loop,
         });
         if (result.ok && result.video) {
           const afterRes = await this.hfQuota.get(key, { forceRefresh: true });
@@ -3783,6 +3787,7 @@ export class ProxyService {
             aspectRatio: validated.aspectRatio,
             quality: validated.quality,
             mode: validated.mode,
+            loop: validated.loop,
             ...(result.seed !== undefined ? { seed: result.seed } : {}),
             generationId: result.generationId,
             gpuUsage,

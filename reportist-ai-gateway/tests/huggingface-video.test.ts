@@ -12,6 +12,7 @@ import { ProxyService, proxyService } from '../src/domain/proxy/ProxyService.ts'
 import { requestLogService } from '../src/domain/request-log/RequestLogService.ts';
 import {
   HUGGINGFACE_VIDEO_DEFAULT_SECONDS,
+  HUGGINGFACE_VIDEO_FLF_SPACE_BASE_URL,
   HUGGINGFACE_VIDEO_MODEL_ID,
   callHuggingFaceVideo,
   extractVideoResult,
@@ -154,16 +155,18 @@ describe('HuggingFaceVideo - 프로토콜·검증 유틸', () => {
     });
   });
 
-  test('validateVideoInput 은 빈 프롬프트·잘못된 이미지를 거부하고 길이를 1~10초로 보정한다', () => {
+  test('validateVideoInput 은 빈 프롬프트·잘못된 이미지·이미지 없는 loop를 거부하고 길이를 1~10초로 보정한다', () => {
     expect(validateVideoInput({ prompt: '   ' }).ok).toBe(false);
     expect(validateVideoInput({ prompt: 'a'.repeat(2001) }).ok).toBe(false);
     expect(validateVideoInput({ prompt: '해변 파도', image: 'not-a-valid-image' }).ok).toBe(false);
+    expect(validateVideoInput({ prompt: '무한 루프', loop: true }).ok).toBe(false);
 
     const low = validateVideoInput({ prompt: '숲속 아침 햇살', seconds: 0.2 });
     expect(low.ok).toBe(true);
     if (low.ok) {
       expect(low.value.seconds).toBe(1);
       expect(low.value.mode).toBe('t2v');
+      expect(low.value.loop).toBe(false);
       expect(low.value.width).toBe(768);
       expect(low.value.height).toBe(512);
     }
@@ -181,6 +184,19 @@ describe('HuggingFaceVideo - 프로토콜·검증 유틸', () => {
       expect(high.value.mode).toBe('i2v');
       expect(high.value.width).toBe(1024);
       expect(high.value.height).toBe(1536);
+    }
+
+    const loopValidated = validateVideoInput({
+      prompt: '곰돌이가 제자리에서 손 흔들기',
+      seconds: 5,
+      image: TINY_PNG_DATA_URL,
+      loop: true,
+    });
+    expect(loopValidated.ok).toBe(true);
+    if (loopValidated.ok) {
+      expect(loopValidated.value.mode).toBe('loop');
+      expect(loopValidated.value.loop).toBe(true);
+      expect(loopValidated.value.lastImage).toBe(TINY_PNG_DATA_URL);
     }
   });
 
@@ -279,6 +295,54 @@ describe('callHuggingFaceVideo - Gradio SSE 호출', () => {
     expect(body.data[5]).toBe(false);
     expect(body.data[6]).toBe(768);
     expect(body.data[7]).toBe(512);
+  });
+
+  test('loop=true 무한 루프는 First-Last-Frame Space로 호출하고 업로드 1회로 첫·끝 프레임에 동일 이미지를 넣는다', async () => {
+    const capture: { calls: Array<{ url: string; init?: RequestInit }> } = { calls: [] };
+    const result = await callHuggingFaceVideo(
+      'hf_video_token_loop',
+      {
+        prompt: 'Cute bear waving happily in place',
+        seconds: 5,
+        width: 768,
+        height: 512,
+        seed: 77,
+        image: TINY_PNG_DATA_URL,
+        loop: true,
+      },
+      { fetchImpl: mockVideoSpaceFetch({ capture, seed: 77 }) }
+    );
+
+    expect(result.ok).toBe(true);
+    const uploadCalls = capture.calls.filter((c) => c.url.endsWith('/gradio_api/upload'));
+    expect(uploadCalls).toHaveLength(1);
+    expect(uploadCalls[0]?.url).toBe(`${HUGGINGFACE_VIDEO_FLF_SPACE_BASE_URL}/gradio_api/upload`);
+
+    const submitCall = capture.calls.find((c) => c.url.endsWith('/gradio_api/call/generate_video'));
+    expect(submitCall?.url).toBe(
+      `${HUGGINGFACE_VIDEO_FLF_SPACE_BASE_URL}/gradio_api/call/generate_video`
+    );
+    const body = JSON.parse(String(submitCall?.init?.body)) as { data: unknown[] };
+    const expectedFileData = {
+      path: '/tmp/gradio/abc123/input.png',
+      orig_name: 'input.png',
+      mime_type: 'image/png',
+      is_stream: false,
+      meta: { _type: 'gradio.FileData' },
+    };
+    // linoyts/LTX-2-3-First-Last-Frame 10개 인자: [first, last, audio, prompt, duration, enhance, seed, randomize, height, width]
+    expect(body.data).toEqual([
+      expectedFileData,
+      expectedFileData,
+      null,
+      'Cute bear waving happily in place',
+      5,
+      false,
+      77,
+      false,
+      512,
+      768,
+    ]);
   });
 
   test('Space가 내부 예외로 [null, seed]를 반환하면 502 실패로 처리한다', async () => {
@@ -452,6 +516,7 @@ describe('HTTP 라우트 /v1/videos/* 및 /gateway UI 영상 테스트', () => {
       aspectRatio: '16:9',
       quality: 'standard',
       mode: 't2v',
+      loop: false,
       seed: 9090,
       generationId: 'vid-evt-hdr',
       gpuUsage: {
@@ -477,6 +542,7 @@ describe('HTTP 라우트 /v1/videos/* 및 /gateway UI 영상 테스트', () => {
       expect(res.headers.get('x-video-width')).toBe('768');
       expect(res.headers.get('x-video-height')).toBe('512');
       expect(res.headers.get('x-video-mode')).toBe('t2v');
+      expect(res.headers.get('x-video-loop')).toBe('false');
       expect(res.headers.get('x-video-seed')).toBe('9090');
       expect(res.headers.get('x-zerogpu-used-seconds')).toBe('26');
       expect(res.headers.get('x-zerogpu-remaining-seconds')).toBe('274');
@@ -498,6 +564,7 @@ describe('HTTP 라우트 /v1/videos/* 및 /gateway UI 영상 테스트', () => {
       aspectRatio: '9:16',
       quality: 'standard',
       mode: 'i2v',
+      loop: false,
       seed: 1234,
       gpuUsage: {
         usedSeconds: 35,
@@ -601,6 +668,7 @@ describe('HTTP 라우트 /v1/videos/* 및 /gateway UI 영상 테스트', () => {
     expect(html).toContain('id="videoSeconds"');
     expect(html).toContain('id="videoAspect"');
     expect(html).toContain('id="videoQuality"');
+    expect(html).toContain('id="videoLoop"');
     expect(html).toContain('/v1/videos/generations');
     expect(html).toContain('/v1/videos/quota');
   });
@@ -690,5 +758,78 @@ describe('HTTP 라우트 /v1/videos/* 및 /gateway UI 영상 테스트', () => {
     expect(json.videoMeta.seed).toBe(31415);
     expect(json.videoMeta.gpuUsage.usedSeconds).toBe(25);
     expect(json.videoMeta.gpuUsage.remainingSeconds).toBe(265);
+  });
+
+  test('POST /gateway/test 는 videoLoop=true 일 때 무한 루프(첫=끝 고정) 모드로 실행하고 이미지 없으면 400을 반환한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const capturedUrls: string[] = [];
+    const spaceFetch = mockVideoSpaceFetch({
+      capture: { calls: [] },
+      seed: 2026,
+    });
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      capturedUrls.push(url);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'hf-key-loop-1',
+              provider: 'huggingface',
+              alias: 'HF-Loop',
+              api_key: 'hf_test_loop_key_5555',
+              key_hash: 'key_5555',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return spaceFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const missingImg = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'huggingface',
+        keyId: 'hf-key-loop-1',
+        model: HUGGINGFACE_VIDEO_MODEL_ID,
+        videoOutput: true,
+        videoLoop: true,
+        messages: [{ role: 'user', content: 'Cute bear waving' }],
+      }),
+    });
+    expect(missingImg.status).toBe(400);
+
+    const okRes = await req('/gateway/test', {
+      method: 'POST',
+      headers: { ...authHeader(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'huggingface',
+        keyId: 'hf-key-loop-1',
+        model: HUGGINGFACE_VIDEO_MODEL_ID,
+        videoOutput: true,
+        videoLoop: true,
+        videoSeconds: 5,
+        videoImage: TINY_PNG_DATA_URL,
+        messages: [{ role: 'user', content: 'Cute bear waving gently in place' }],
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    const json = (await okRes.json()) as {
+      video: string;
+      videoMeta: { mode: string; loop: boolean; seconds: number };
+    };
+    expect(json.video).toStartWith('data:video/mp4;base64,');
+    expect(json.videoMeta.mode).toBe('loop');
+    expect(json.videoMeta.loop).toBe(true);
+    expect(json.videoMeta.seconds).toBe(5);
+    expect(
+      capturedUrls.some((u) =>
+        u.startsWith(`${HUGGINGFACE_VIDEO_FLF_SPACE_BASE_URL}/gradio_api/call/generate_video`)
+      )
+    ).toBe(true);
   });
 });

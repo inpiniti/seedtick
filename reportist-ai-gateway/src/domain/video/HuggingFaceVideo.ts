@@ -16,10 +16,13 @@
 //   3) GET  video url MP4 바이트 다운로드
 
 import { parseSseBlock } from '../music/HuggingFaceMusic.ts';
-import type { VideoAspectRatio, VideoQuality } from '../types.ts';
+import type { VideoAspectRatio, VideoGenerationMode, VideoQuality } from '../types.ts';
 
 export const HUGGINGFACE_VIDEO_MODEL_ID = 'huggingface/ltx-2.3-distilled';
 export const HUGGINGFACE_VIDEO_SPACE_BASE_URL = 'https://lightricks-ltx-2-3.hf.space';
+/** 첫 프레임·마지막 프레임 동시 고정(무한 반복 루프)용 1× 저차감 ZeroGPU Space. */
+export const HUGGINGFACE_VIDEO_FLF_SPACE_BASE_URL =
+  'https://linoyts-ltx-2-3-first-last-frame.hf.space';
 export const HUGGINGFACE_VIDEO_MIN_SECONDS = 1;
 export const HUGGINGFACE_VIDEO_MAX_SECONDS = 10;
 export const HUGGINGFACE_VIDEO_DEFAULT_SECONDS = 3;
@@ -60,6 +63,10 @@ export interface HuggingFaceVideoCallRequest {
   seed?: number;
   /** 선택적 이미지→영상(I2V) 기준 이미지 (data:image/...;base64,... 또는 http(s):// URL) */
   image?: string;
+  /** 선택적 마지막 프레임 이미지 (First-Last-Frame용) */
+  lastImage?: string;
+  /** true이면 image를 첫 프레임과 마지막 프레임에 똑같이 고정해 무한 반복 루프를 생성한다. */
+  loop?: boolean;
 }
 
 export interface HuggingFaceVideoCallResult {
@@ -82,7 +89,9 @@ export interface ValidatedVideoInput {
   enhancePrompt: boolean;
   seed?: number;
   image?: string;
-  mode: 't2v' | 'i2v';
+  lastImage?: string;
+  loop: boolean;
+  mode: VideoGenerationMode;
 }
 
 interface GradioFileDataPayload {
@@ -302,25 +311,54 @@ export async function callHuggingFaceVideo(
   options: CallHuggingFaceVideoOptions = {}
 ): Promise<HuggingFaceVideoCallResult> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const baseUrl = (options.baseUrl ?? HUGGINGFACE_VIDEO_SPACE_BASE_URL).replace(/\/+$/, '');
+  const useFirstLastFrameSpace = request.loop === true || Boolean(request.lastImage?.trim());
+  const defaultSpaceUrl = useFirstLastFrameSpace
+    ? HUGGINGFACE_VIDEO_FLF_SPACE_BASE_URL
+    : HUGGINGFACE_VIDEO_SPACE_BASE_URL;
+  const baseUrl = (options.baseUrl ?? defaultSpaceUrl).replace(/\/+$/, '');
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const imagePrepared = await prepareInputImagePayload(
+    const firstImagePrepared = await prepareInputImagePayload(
       apiKey,
       baseUrl,
       request.image,
       fetchImpl,
       controller.signal
     );
-    if (!imagePrepared.ok) {
+    if (!firstImagePrepared.ok) {
       return {
         ok: false,
-        status: imagePrepared.status,
-        errorBody: imagePrepared.errorBody,
+        status: firstImagePrepared.status,
+        errorBody: firstImagePrepared.errorBody,
       };
+    }
+
+    let lastImagePayload: GradioFileDataPayload | null = null;
+    if (useFirstLastFrameSpace) {
+      const explicitLast = request.lastImage?.trim();
+      if (explicitLast && explicitLast !== request.image?.trim()) {
+        const lastImagePrepared = await prepareInputImagePayload(
+          apiKey,
+          baseUrl,
+          explicitLast,
+          fetchImpl,
+          controller.signal
+        );
+        if (!lastImagePrepared.ok) {
+          return {
+            ok: false,
+            status: lastImagePrepared.status,
+            errorBody: lastImagePrepared.errorBody,
+          };
+        }
+        lastImagePayload = lastImagePrepared.payload;
+      } else {
+        // loop=true이거나 lastImage가 image와 같으면 업로드된 FileData를 그대로 재사용한다.
+        lastImagePayload = firstImagePrepared.payload;
+      }
     }
 
     const explicitSeed =
@@ -331,23 +369,37 @@ export async function callHuggingFaceVideo(
       explicitSeed !== undefined ? Math.min(MAX_LTX_SEED, Math.floor(explicitSeed)) : 10;
     const randomizeSeed = explicitSeed === undefined;
 
-    const submitRes = await fetchImpl(`${baseUrl}/gradio_api/call/generate_video`, {
-      method: 'POST',
-      headers: authHeaders(apiKey, { 'Content-Type': 'application/json' }),
-      signal: controller.signal,
-      body: JSON.stringify({
-        data: [
-          imagePrepared.payload,
+    // linoyts/LTX-2-3-First-Last-Frame: [first_image, last_image, input_audio, prompt, duration, enhance, seed, randomize, height, width]
+    // Lightricks/LTX-2-3:               [input_image, prompt, duration, enhance, seed, randomize, height, width]
+    const submitData = useFirstLastFrameSpace
+      ? [
+          firstImagePrepared.payload,
+          lastImagePayload,
+          null,
           request.prompt,
           request.seconds,
           request.enhancePrompt === true,
           seedValue,
           randomizeSeed,
-          // Lightricks/LTX-2-3 app.py 입력 순서: height([6]) → width([7])
           request.height,
           request.width,
-        ],
-      }),
+        ]
+      : [
+          firstImagePrepared.payload,
+          request.prompt,
+          request.seconds,
+          request.enhancePrompt === true,
+          seedValue,
+          randomizeSeed,
+          request.height,
+          request.width,
+        ];
+
+    const submitRes = await fetchImpl(`${baseUrl}/gradio_api/call/generate_video`, {
+      method: 'POST',
+      headers: authHeaders(apiKey, { 'Content-Type': 'application/json' }),
+      signal: controller.signal,
+      body: JSON.stringify({ data: submitData }),
     });
     const submitText = await submitRes.text();
     if (!submitRes.ok) {
@@ -537,6 +589,10 @@ export function resolveVideoDimensions(options: {
   return { aspectRatio, quality, width: preset.width, height: preset.height };
 }
 
+function isValidImageInput(value: string): boolean {
+  return /^https?:\/\//i.test(value) || /^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(value);
+}
+
 export function validateVideoInput(input: {
   prompt: string;
   seconds?: number;
@@ -547,6 +603,8 @@ export function validateVideoInput(input: {
   enhancePrompt?: boolean;
   seed?: number;
   image?: string;
+  lastImage?: string;
+  loop?: boolean;
 }): { ok: true; value: ValidatedVideoInput } | { ok: false; message: string } {
   const prompt = (input.prompt ?? '').trim();
   if (!prompt) {
@@ -562,14 +620,26 @@ export function validateVideoInput(input: {
     };
   }
   const rawImage = (input.image ?? '').trim();
-  if (
-    rawImage &&
-    !/^https?:\/\//i.test(rawImage) &&
-    !/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(rawImage)
-  ) {
+  const rawLastImage = (input.lastImage ?? '').trim();
+  const wantsLoop = input.loop === true;
+  if (rawImage && !isValidImageInput(rawImage)) {
     return {
       ok: false,
       message: '기준 이미지는 data:image/...;base64,... 형식이나 http(s) URL로 보내 주세요.',
+    };
+  }
+  if (rawLastImage && !isValidImageInput(rawLastImage)) {
+    return {
+      ok: false,
+      message:
+        '마지막 프레임 이미지는 data:image/...;base64,... 형식이나 http(s) URL로 보내 주세요.',
+    };
+  }
+  if (wantsLoop && !rawImage) {
+    return {
+      ok: false,
+      message:
+        '무한 반복 루프(loop)는 첫·끝 프레임에 고정할 기준 이미지(image)를 첨부해야 사용할 수 있어요.',
     };
   }
   const rawSeconds =
@@ -591,6 +661,14 @@ export function validateVideoInput(input: {
     typeof input.seed === 'number' && Number.isFinite(input.seed)
       ? Math.floor(input.seed)
       : undefined;
+  const effectiveLastImage = wantsLoop ? rawImage : rawLastImage;
+  const mode: VideoGenerationMode = wantsLoop
+    ? 'loop'
+    : rawImage && effectiveLastImage
+      ? 'flf'
+      : rawImage
+        ? 'i2v'
+        : 't2v';
 
   return {
     ok: true,
@@ -604,7 +682,9 @@ export function validateVideoInput(input: {
       enhancePrompt: input.enhancePrompt === true,
       ...(seed !== undefined ? { seed } : {}),
       ...(rawImage ? { image: rawImage } : {}),
-      mode: rawImage ? 'i2v' : 't2v',
+      ...(effectiveLastImage ? { lastImage: effectiveLastImage } : {}),
+      loop: wantsLoop,
+      mode,
     },
   };
 }

@@ -167,7 +167,7 @@ export function formatVideoLogDetail(input: {
   seconds: number;
   width: number;
   height: number;
-  mode: 't2v' | 'i2v';
+  mode: 't2v' | 'i2v' | 'loop' | 'flf';
   gpuUsedSeconds?: number;
   gpuRemainingSeconds?: number;
   gpuBaseSeconds?: number;
