@@ -315,4 +315,99 @@ describe('도구 호출 자동 모델 선택', () => {
       aliasSpy.mockRestore();
     }
   });
+
+  test('opencode/* 명시 요청에 tools가 포함되면 chat/chatStream 모두 GATEWAY_MODEL_NOT_SUPPORTED를 반환한다', async () => {
+    const service = new ProxyService(undefined, [{ provider: 'opencode', keys: ['sk-oc-test'] }]);
+    const chatRes = await service.chat({
+      model: 'opencode/deepseek-v4.1-flash-free',
+      messages: [{ role: 'user', content: '서울 날씨 알려줘' }],
+      tools: TOOLS,
+    });
+    expect('error' in chatRes).toBe(true);
+    if ('error' in chatRes) {
+      expect(chatRes.error.code).toBe('GATEWAY_MODEL_NOT_SUPPORTED');
+    }
+
+    const streamRes = await service.chatStream({
+      model: 'opencode/deepseek-v4.1-flash-free',
+      messages: [
+        { role: 'user', content: '이전 도구 결과야' },
+        { role: 'tool', tool_call_id: 'call_1', content: '{"ok":true}' },
+      ],
+    });
+    expect('error' in streamRes).toBe(true);
+    if ('error' in streamRes) {
+      expect(streamRes.error.code).toBe('GATEWAY_MODEL_NOT_SUPPORTED');
+    }
+  });
+
+  test('도구 왕복 히스토리(role=tool)가 있으면 tools 배열이 생략돼도 opencode/* 후보를 제외하고 비도구 스티키 라우트와 격리한다', async () => {
+    const aliasSpy = spyOn(modelService, 'resolvePublicModelAliasCandidates').mockResolvedValue([
+      'opencode/deepseek-v4.1-flash-free',
+      'vaaya/deepseek-v4.1-test',
+    ]);
+    const service = new ProxyService(undefined, [
+      { provider: 'opencode', keys: ['sk-oc-test'] },
+      { provider: 'vaaya', keys: ['sk-vaaya-test'] },
+    ]);
+    const calls: Array<{ provider: string; model: string }> = [];
+    const internal = service as unknown as {
+      adapters: Map<
+        string,
+        {
+          call?: (req: ChatRequest, modelId: string, apiKey: string) => Promise<unknown>;
+        }
+      >;
+    };
+    for (const provider of ['opencode', 'vaaya']) {
+      internal.adapters.set(provider, {
+        call: async (_req, modelId) => {
+          calls.push({ provider, model: modelId });
+          return {
+            ok: true,
+            status: 200,
+            response: {
+              id: `chatcmpl-${provider}`,
+              object: 'chat.completion',
+              model: modelId,
+              choices: [
+                {
+                  index: 0,
+                  message: { role: 'assistant', content: 'ok' },
+                  finish_reason: 'stop',
+                },
+              ],
+              usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+            },
+            errorBody: '',
+          };
+        },
+      });
+    }
+
+    try {
+      // 1) 같은 세션에서 비도구 요청이 opencode에 스티키로 고정돼도
+      await service.chat(
+        { model: 'deepseek-4.1', messages: [{ role: 'user', content: '제목만 요약해줘' }] },
+        undefined,
+        { sessionKey: 'sess-tool-isolation' }
+      );
+      // 2) 이어지는 tool 히스토리 요청은 opencode가 아닌 vaaya로 라우팅된다.
+      const res = await service.chat(
+        {
+          model: 'deepseek-4.1',
+          messages: [
+            { role: 'user', content: '이어서 진행해줘' },
+            { role: 'tool', tool_call_id: 'call_1', content: '{"status":"ok"}' },
+          ],
+        },
+        undefined,
+        { sessionKey: 'sess-tool-isolation' }
+      );
+      expect('error' in res).toBe(false);
+      expect(calls.at(-1)).toEqual({ provider: 'vaaya', model: 'vaaya/deepseek-v4.1-test' });
+    } finally {
+      aliasSpy.mockRestore();
+    }
+  });
 });

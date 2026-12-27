@@ -187,6 +187,20 @@ function mapClaudePermissionMode(mode?: PermissionMode): string {
   return 'acceptEdits';
 }
 
+/**
+ * Claude Code CLI는 항상 도구 호출(tools)을 포함해 요청하므로 텍스트 전용 opencode-shim(opencode/*)
+ * 모델은 사용할 수 없다. opencode/*가 지정된 경우 도구 호출 지원 모델 별칭으로 안전하게 교정한다.
+ */
+export function normalizeToolCapableModelId(
+  modelId: string | null | undefined,
+  defaultModel: string | null = 'deepseek-4.1'
+): string | null {
+  const trimmed = (modelId ?? '').trim();
+  if (!trimmed) return defaultModel;
+  if (trimmed.toLowerCase().startsWith('opencode/')) return defaultModel;
+  return trimmed;
+}
+
 /** 에이전트 프로필에 맞는 Claude Code CLI 인자 배열을 조립한다. */
 export function buildClaudeArgs(params: {
   prompt: string;
@@ -320,13 +334,17 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       (agent.worktree_policy === 'always_worktree' ||
         (agent.worktree_policy === 'isolate_on_write' && agent.permission_mode !== 'read_only'));
 
+    const effectiveModelId =
+      normalizeToolCapableModelId(agent.model_id, 'deepseek-4.1') ?? 'sonnet';
+    const effectiveFallbackModelId = normalizeToolCapableModelId(agent.fallback_model_id, null);
+
     const args = buildClaudeArgs({
       prompt: request.prompt,
       agentsJsonPath: materialized.agentsJsonPath,
       mcpConfigPath: materialized.mcpConfigPath,
       agentSlug: materialized.agentSlug,
-      modelId: agent.model_id,
-      fallbackModelId: agent.fallback_model_id,
+      modelId: effectiveModelId,
+      fallbackModelId: effectiveFallbackModelId,
       reasoningEffort: agent.reasoning_effort,
       maxBudgetUsd: agent.max_budget_usd,
       permissionMode: agent.permission_mode,
@@ -339,7 +357,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
     const childEnv = buildGatewayChildEnv(this.env, process.env);
 
     let sessionId: string | null = request.resumeSessionId ?? null;
-    let modelUsed: string | null = agent.model_id;
+    let modelUsed: string | null = effectiveModelId;
     let finalText = '';
     let resultError: string | null = null;
     let inputTokens = 0;

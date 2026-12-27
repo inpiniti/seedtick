@@ -1,6 +1,7 @@
 // AgentFactory.ts - 동적 서브에이전트 로스터 재사용 매칭, 권한 상한 검증 및 생성/갱신
 
 import { matchSkillsForRoleAndLanguages } from '../capabilities/SkillScanner.ts';
+import { normalizeToolCapableModelId } from '../runner/ClaudeDirectAdapter.ts';
 import type {
   AgentLifecycle,
   AgentProfile,
@@ -220,10 +221,10 @@ export class AgentFactory {
       description: blueprint.description.trim(),
       system_prompt: blueprint.system_prompt.trim(),
       execution_mode: blueprint.execution_mode ?? settings.default_execution_mode,
-      // 모든 에이전트는 무조건 reportist-ai-gateway 경로로 고정한다.
+      // 모든 에이전트는 무조건 reportist-ai-gateway 경로로 고정하며, 도구 미지원 opencode/* 모델은 허용하지 않는다.
       provider_route: 'ai_gateway',
-      model_id: blueprint.model_id?.trim() || 'sonnet',
-      fallback_model_id: blueprint.fallback_model_id ?? null,
+      model_id: normalizeToolCapableModelId(blueprint.model_id, 'sonnet') ?? 'sonnet',
+      fallback_model_id: normalizeToolCapableModelId(blueprint.fallback_model_id, null),
       reasoning_effort: blueprint.reasoning_effort ?? 'medium',
       max_budget_usd: ceiling.maxBudgetUsd,
       max_turns: ceiling.maxTurns,

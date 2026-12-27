@@ -138,7 +138,13 @@ export function materializeAgentRunBundle(options: MaterializeOptions): Material
   });
 
   const { agent, mcps } = options.bundle;
-  const activeMcps = mcps.filter((mcp) => mcp.enabled && mcp.trust_level !== 'blocked');
+  const activeMcps = mcps.filter(
+    (mcp) =>
+      mcp.enabled &&
+      mcp.trust_level !== 'blocked' &&
+      (mcp.slug === 'agent-board' ||
+        (mcp.health_status !== 'missing_env' && mcp.health_status !== 'offline'))
+  );
   const mcpWildcardTools = activeMcps.map((mcp) => `mcp__${mcp.slug}__*`);
   const effectiveAllowedTools =
     agent.allowed_tools.length > 0

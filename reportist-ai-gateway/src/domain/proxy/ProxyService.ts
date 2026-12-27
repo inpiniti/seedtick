@@ -446,8 +446,9 @@ export class ProxyService {
     return undefined;
   }
 
-  private buildStickyRouteKey(alias: string, sessionKey: string): string {
-    return `${alias.trim().toLowerCase()}:${sessionKey}`;
+  private buildStickyRouteKey(alias: string, sessionKey: string, requireTools = false): string {
+    const normalized = alias.trim().toLowerCase();
+    return requireTools ? `${normalized}:tools:${sessionKey}` : `${normalized}:${sessionKey}`;
   }
 
   private getStickyRoute(stickyKey: string): StickyRoute | undefined {
@@ -804,6 +805,18 @@ export class ProxyService {
    */
   private supportsClientToolCalling(modelId: string): boolean {
     return !modelId.trim().toLowerCase().startsWith('opencode/');
+  }
+
+  /**
+   * 현재 요청이 클라이언트 도구 호출(tools 정의, tool_choice, 또는 tool 왕복 히스토리)을
+   * 필요로 하는지 판별한다.
+   */
+  private requestNeedsToolCalling(request: ChatRequest): boolean {
+    if (Array.isArray(request.tools) && request.tools.length > 0) return true;
+    if (request.tool_choice !== undefined && request.tool_choice !== 'none') return true;
+    return request.messages.some(
+      (msg) => msg.role === 'tool' || (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
+    );
   }
 
   private async resolveTargetModels(
@@ -1747,8 +1760,19 @@ export class ProxyService {
     const effectiveRequest =
       outputLanguage === 'ko' ? this.prepareKoreanOutputRequest(request) : request;
 
+    const requireTools = this.requestNeedsToolCalling(effectiveRequest);
     const directModel = request.model?.trim();
     if (directModel?.startsWith('opencode/')) {
+      if (requireTools) {
+        return {
+          error: {
+            code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+            message: `요청 모델 ${directModel}은(는) opencode-shim 텍스트 전용 경로라 도구 호출(tools)을 지원하지 않아요. deepseek-4.1 등 도구 호출 지원 모델을 사용해 주세요.`,
+            type: 'gateway_error',
+            attempts,
+          },
+        } as GatewayError;
+      }
       if (isAborted()) return abortedError();
       const directResult = await this.chatOpenCode(
         effectiveRequest,
@@ -1783,7 +1807,7 @@ export class ProxyService {
     const stickyAlias = this.resolveStickyAliasName(request.model);
     const stickyKey =
       stickyAlias && stickySessionKey
-        ? this.buildStickyRouteKey(stickyAlias, stickySessionKey)
+        ? this.buildStickyRouteKey(stickyAlias, stickySessionKey, requireTools)
         : undefined;
     const stickyRoute = stickyKey ? this.getStickyRoute(stickyKey) : undefined;
     const requiredInputs = this.inferRequiredInputs(effectiveRequest);
@@ -1797,7 +1821,7 @@ export class ProxyService {
       'text',
       options?.textOnlyModels === true,
       preferFastNonReasoning,
-      Boolean(request.tools?.length),
+      requireTools,
       {
         routingRole: options?.routingRole,
         modelFamily: options?.modelFamily,
@@ -2278,15 +2302,26 @@ export class ProxyService {
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
     this.refreshKeyPoolsInBackground();
     const attempts: GatewayAttempt[] = [];
+    const requireTools = this.requestNeedsToolCalling(request);
     const directModel = request.model?.trim();
     if (directModel?.startsWith('opencode/')) {
+      if (requireTools) {
+        return {
+          error: {
+            code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+            message: `요청 모델 ${directModel}은(는) opencode-shim 텍스트 전용 경로라 도구 호출(tools)을 지원하지 않아요. deepseek-4.1 등 도구 호출 지원 모델을 사용해 주세요.`,
+            type: 'gateway_error',
+            attempts,
+          },
+        } as GatewayError;
+      }
       return this.chatStreamOpenCode(request, directModel, opencodeKeyOverride);
     }
     const stickySessionKey = options?.sessionKey ?? deriveSessionKeyFromChatRequest(request);
     const stickyAlias = this.resolveStickyAliasName(request.model);
     const stickyKey =
       stickyAlias && stickySessionKey
-        ? this.buildStickyRouteKey(stickyAlias, stickySessionKey)
+        ? this.buildStickyRouteKey(stickyAlias, stickySessionKey, requireTools)
         : undefined;
     const stickyRoute = stickyKey ? this.getStickyRoute(stickyKey) : undefined;
     const requiredInputs = this.inferRequiredInputs(request);
@@ -2296,7 +2331,7 @@ export class ProxyService {
       'text',
       false,
       options?.routingRole === 'fast-extract',
-      Boolean(request.tools?.length),
+      requireTools,
       {
         routingRole: options?.routingRole,
         modelFamily: options?.modelFamily,

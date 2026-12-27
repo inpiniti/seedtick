@@ -267,6 +267,15 @@ export async function saveAgentProfile(
   mcpIds: string[]
 ): Promise<AgentProfile> {
   const client = requireClient();
+  const safeModelId =
+    agent.model_id.trim() && !agent.model_id.trim().toLowerCase().startsWith('opencode/')
+      ? agent.model_id.trim()
+      : 'deepseek-4.1';
+  const safeFallbackModelId =
+    agent.fallback_model_id?.trim() &&
+    !agent.fallback_model_id.trim().toLowerCase().startsWith('opencode/')
+      ? agent.fallback_model_id.trim()
+      : null;
   const payload = {
     slug: agent.slug,
     display_name: agent.display_name,
@@ -277,8 +286,8 @@ export async function saveAgentProfile(
     system_prompt: agent.system_prompt,
     execution_mode: agent.execution_mode,
     provider_route: 'ai_gateway',
-    model_id: agent.model_id,
-    fallback_model_id: agent.fallback_model_id,
+    model_id: safeModelId,
+    fallback_model_id: safeFallbackModelId,
     reasoning_effort: agent.reasoning_effort,
     max_budget_usd: agent.max_budget_usd,
     max_turns: agent.max_turns,

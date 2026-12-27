@@ -26,6 +26,7 @@ import {
 import {
   buildClaudeArgs,
   buildGatewayChildEnv,
+  normalizeToolCapableModelId,
   parseClaudeStreamLine,
 } from '../src/domain/runner/ClaudeDirectAdapter.ts';
 import type {
@@ -903,5 +904,78 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
     })) as { attached_skills: string[] };
     expect(created.attached_skills.length).toBeGreaterThan(0);
     rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  test('도구 미지원 opencode/* 모델 지정은 도구 지원 모델로 교정하고 missing_env 선택 MCP는 런타임에서 제외한다', async () => {
+    expect(normalizeToolCapableModelId('opencode/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
+    expect(normalizeToolCapableModelId('opencode/hy4-flash-free', null)).toBeNull();
+    expect(normalizeToolCapableModelId('deepseek-4.1')).toBe('deepseek-4.1');
+
+    const { store } = await seedBasicStore();
+    const factory = new AgentFactory(store);
+    const { result } = await factory.synthesizeSubagent({
+      display_name: 'UI 전문가',
+      specialty_role: 'design',
+      languages: ['typescript', 'css'],
+      description: 'UI/UX 최적화',
+      system_prompt: 'UI를 개선하세요.',
+      model_id: 'opencode/deepseek-v4.1-flash-free',
+      fallback_model_id: 'opencode/muse-ember-1.1-free',
+    });
+    expect(result.agent.model_id).toBe('sonnet');
+    expect(result.agent.fallback_model_id).toBeNull();
+
+    // missing_env 상태인 선택 MCP는 제외하되 agent-board 코어 MCP는 항상 유지한다.
+    const boardMcp = await store.upsertMcpServer({
+      slug: 'agent-board',
+      name: 'Agent Board MCP',
+      description: 'core',
+      transport: 'stdio',
+      command_or_url: 'bun',
+      args_json: ['server.ts'],
+      required_env_keys: ['SUPABASE_URL'],
+      scope_tags: ['pm'],
+      version: '0.1.0',
+      trust_level: 'verified',
+      health_status: 'healthy',
+      health_detail: null,
+      enabled: true,
+      last_checked_at: new Date().toISOString(),
+    });
+    const missingEnvMcp = await store.upsertMcpServer({
+      slug: 'github',
+      name: 'GitHub MCP',
+      description: 'optional',
+      transport: 'stdio',
+      command_or_url: 'npx',
+      args_json: ['-y', '@modelcontextprotocol/server-github'],
+      required_env_keys: ['GITHUB_PERSONAL_ACCESS_TOKEN'],
+      scope_tags: ['pm'],
+      version: 'latest',
+      trust_level: 'verified',
+      health_status: 'missing_env',
+      health_detail: 'missing token',
+      enabled: true,
+      last_checked_at: new Date().toISOString(),
+    });
+    const materialized = materializeAgentRunBundle({
+      agentBoardRoot: AGENT_BOARD_ROOT,
+      runId: 'test-mcp-filter',
+      bundle: {
+        agent: result.agent,
+        skills: [],
+        mcps: [boardMcp, missingEnvMcp],
+      },
+      callerRole: 'subagent',
+      env: { SUPABASE_URL: 'https://example.supabase.co' },
+    });
+    try {
+      const mcpConfig = JSON.parse(readFileSync(materialized.mcpConfigPath, 'utf8')) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(Object.keys(mcpConfig.mcpServers)).toEqual(['agent-board']);
+    } finally {
+      materialized.cleanup();
+    }
   });
 });

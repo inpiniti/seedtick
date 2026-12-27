@@ -37,7 +37,7 @@ interface AgentsViewProps {
   onTestAgent: (agentId: string) => Promise<void>;
 }
 
-const DEFAULT_MODEL_SUGGESTIONS = ['sonnet', 'opus', 'haiku'];
+const DEFAULT_MODEL_SUGGESTIONS = ['sonnet', 'deepseek-4.1', 'opus', 'haiku'];
 
 interface EditorDraft {
   id?: string;
@@ -156,9 +156,14 @@ export function AgentsView({
   const modelChoices = useMemo(() => {
     const ids = new Set<string>(DEFAULT_MODEL_SUGGESTIONS);
     for (const m of gatewayModels) {
-      if (m.available) ids.add(m.model_id);
+      // opencode/* 는 opencode-shim 텍스트 전용 경로라 도구 호출이 필요한 에이전트 선택지에서 제외한다.
+      if (m.available && !m.model_id.toLowerCase().startsWith('opencode/')) {
+        ids.add(m.model_id);
+      }
     }
-    if (draft?.model_id) ids.add(draft.model_id);
+    if (draft?.model_id && !draft.model_id.toLowerCase().startsWith('opencode/')) {
+      ids.add(draft.model_id);
+    }
     return [...ids];
   }, [gatewayModels, draft?.model_id]);
 
