@@ -281,6 +281,97 @@ export function buildGatewayChildEnv(
   return childEnv;
 }
 
+export type RunTimeoutReason = 'idle' | 'hard';
+
+export interface RunTimeoutGuard {
+  /** 원본 stdout/stderr 활동이 감지될 때마다 호출해 무응답 타이머를 초기화한다. */
+  touch(): void;
+  clear(): void;
+  readonly reason: RunTimeoutReason | null;
+}
+
+/**
+ * 이중 타임아웃 감시기:
+ * - hardTimeoutMs: 활동 여부와 무관한 전체 최대 실행 시간 상한
+ * - idleTimeoutMs: 원본 스트림 출력(touch)이 지정 시간 동안 전혀 없을 때만 무응답으로 중단
+ */
+export function createRunTimeoutGuard(params: {
+  hardTimeoutMs: number;
+  idleTimeoutMs?: number;
+  onTimeout: (reason: RunTimeoutReason) => void;
+}): RunTimeoutGuard {
+  let reason: RunTimeoutReason | null = null;
+  let cleared = false;
+  let hardTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimers = (): void => {
+    if (hardTimer) {
+      clearTimeout(hardTimer);
+      hardTimer = null;
+    }
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const trigger = (kind: RunTimeoutReason): void => {
+    if (cleared || reason !== null) return;
+    reason = kind;
+    clearTimers();
+    params.onTimeout(kind);
+  };
+
+  const scheduleIdle = (): void => {
+    if (cleared || reason !== null) return;
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    if (typeof params.idleTimeoutMs === 'number' && params.idleTimeoutMs > 0) {
+      idleTimer = setTimeout(() => trigger('idle'), params.idleTimeoutMs);
+    }
+  };
+
+  if (params.hardTimeoutMs > 0) {
+    hardTimer = setTimeout(() => trigger('hard'), params.hardTimeoutMs);
+  }
+  scheduleIdle();
+
+  return {
+    touch(): void {
+      scheduleIdle();
+    },
+    clear(): void {
+      cleared = true;
+      clearTimers();
+    },
+    get reason(): RunTimeoutReason | null {
+      return reason;
+    },
+  };
+}
+
+/** Windows에서는 자식 프로세스(bun·vite·bash 등)가 좀비로 남지 않도록 프로세스 트리까지 종료한다. */
+function terminateProcessTree(proc: { pid?: number; kill: () => void }): void {
+  if (process.platform === 'win32' && typeof proc.pid === 'number' && proc.pid > 0) {
+    try {
+      Bun.spawn(['taskkill', '/PID', String(proc.pid), '/T', '/F'], {
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
+    } catch {
+      // taskkill 실패 시 아래 기본 kill로 폴백한다.
+    }
+  }
+  try {
+    proc.kill();
+  } catch {
+    // 이미 종료된 프로세스 무시
+  }
+}
+
 export class ClaudeDirectAdapter implements ExecutionAdapter {
   readonly mode = 'claude_direct' as const;
 
@@ -366,7 +457,8 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
     let inputTokens = 0;
     let outputTokens = 0;
     let costUsd = 0;
-    let timedOut = false;
+    let timeoutGuard: RunTimeoutGuard | null = null;
+    let onAbort: (() => void) | null = null;
 
     try {
       const proc = Bun.spawn([this.env.claudeBin, ...args], {
@@ -377,24 +469,43 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       });
 
       const killProc = (): void => {
-        try {
-          proc.kill();
-        } catch {
-          // 이미 종료된 프로세스 무시
-        }
+        terminateProcessTree(proc);
       };
 
-      const timeoutHandle = setTimeout(() => {
-        timedOut = true;
-        killProc();
-      }, request.timeoutMs);
+      const guard = createRunTimeoutGuard({
+        hardTimeoutMs: request.timeoutMs,
+        idleTimeoutMs: request.idleTimeoutMs,
+        onTimeout: () => {
+          killProc();
+        },
+      });
+      timeoutGuard = guard;
 
-      const onAbort = (): void => {
+      onAbort = (): void => {
         killProc();
       };
       request.signal?.addEventListener('abort', onAbort, { once: true });
 
-      const stderrPromise = new Response(proc.stderr).text();
+      const stderrPromise = (async (): Promise<string> => {
+        const chunks: string[] = [];
+        const errReader = proc.stderr.getReader();
+        const errDecoder = new TextDecoder();
+        try {
+          while (true) {
+            const { value, done } = await errReader.read();
+            if (done) break;
+            if (value.byteLength > 0) {
+              guard.touch();
+              chunks.push(errDecoder.decode(value, { stream: true }));
+            }
+          }
+          const tail = errDecoder.decode();
+          if (tail) chunks.push(tail);
+        } catch {
+          // 강제 종료 시 stderr 스트림 중단 무시
+        }
+        return chunks.join('');
+      })();
 
       const reader = proc.stdout.getReader();
       const decoder = new TextDecoder();
@@ -413,32 +524,40 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
           });
       };
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let newlineIdx = buffer.indexOf('\n');
-        while (newlineIdx !== -1) {
-          const line = buffer.slice(0, newlineIdx);
-          buffer = buffer.slice(newlineIdx + 1);
-          const parsed = parseClaudeStreamLine(line);
-          if (parsed) {
-            if (parsed.sessionId) sessionId = parsed.sessionId;
-            if (parsed.model) modelUsed = parsed.model;
-            if (parsed.inputTokens !== undefined) inputTokens = parsed.inputTokens;
-            if (parsed.outputTokens !== undefined) outputTokens = parsed.outputTokens;
-            if (parsed.costUsd !== undefined) costUsd = parsed.costUsd;
-            if (parsed.finalText) finalText = parsed.finalText;
-            if (parsed.errorDetail) resultError = parsed.errorDetail;
-
-            enqueueEvent({
-              eventType: parsed.eventType,
-              message: maskSecrets(parsed.message, extraSecrets),
-              payload: parsed.raw,
-            });
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value.byteLength > 0) {
+            // 필터링 전 원본 스트림 바이트 수신 시점에 무응답 타이머를 리셋해 오탐을 방지한다.
+            guard.touch();
           }
-          newlineIdx = buffer.indexOf('\n');
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIdx = buffer.indexOf('\n');
+          while (newlineIdx !== -1) {
+            const line = buffer.slice(0, newlineIdx);
+            buffer = buffer.slice(newlineIdx + 1);
+            const parsed = parseClaudeStreamLine(line);
+            if (parsed) {
+              if (parsed.sessionId) sessionId = parsed.sessionId;
+              if (parsed.model) modelUsed = parsed.model;
+              if (parsed.inputTokens !== undefined) inputTokens = parsed.inputTokens;
+              if (parsed.outputTokens !== undefined) outputTokens = parsed.outputTokens;
+              if (parsed.costUsd !== undefined) costUsd = parsed.costUsd;
+              if (parsed.finalText) finalText = parsed.finalText;
+              if (parsed.errorDetail) resultError = parsed.errorDetail;
+
+              enqueueEvent({
+                eventType: parsed.eventType,
+                message: maskSecrets(parsed.message, extraSecrets),
+                payload: parsed.raw,
+              });
+            }
+            newlineIdx = buffer.indexOf('\n');
+          }
         }
+      } catch {
+        // 강제 종료 시 stdout 스트림 중단 무시
       }
 
       if (buffer.trim()) {
@@ -454,10 +573,16 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       }
 
       const [exitCode, stderrText] = await Promise.all([proc.exited, stderrPromise, eventQueue]);
-      clearTimeout(timeoutHandle);
+      const timeoutReason = guard.reason;
+      guard.clear();
       request.signal?.removeEventListener('abort', onAbort);
+      onAbort = null;
 
-      if (timedOut) {
+      if (timeoutReason) {
+        const timeoutMsg =
+          timeoutReason === 'idle'
+            ? `무응답 제한 시간(${Math.round((request.idleTimeoutMs ?? 0) / 1000)}초 동안 출력 없음)을 초과해 중단했어요.`
+            : `전체 실행 제한 시간(${Math.round(request.timeoutMs / 1000)}초)을 초과해 중단했어요.`;
         return {
           success: false,
           executionMode: 'claude_direct',
@@ -467,7 +592,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
           inputTokens,
           outputTokens,
           costUsd,
-          errorMessage: `실행 제한 시간(${Math.round(request.timeoutMs / 1000)}초)을 초과해 중단했어요.`,
+          errorMessage: timeoutMsg,
         };
       }
 
@@ -518,6 +643,10 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
         costUsd,
       };
     } finally {
+      timeoutGuard?.clear();
+      if (onAbort) {
+        request.signal?.removeEventListener('abort', onAbort);
+      }
       materialized.cleanup();
     }
   }

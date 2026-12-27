@@ -17,7 +17,10 @@ export interface DaemonEnv {
   heartbeatIntervalMs: number;
   capabilitySyncIntervalMs: number;
   maxConcurrency: number;
+  /** 전체 실행 최대 상한(ms, 기본 60분) */
   defaultRunTimeoutMs: number;
+  /** 원본 스트림 출력이 전혀 없을 때 무응답 중단 기준(ms, 기본 8분, 0이면 비활성) */
+  runIdleTimeoutMs: number;
   upgradeIntervalDays: number;
   claudeBin: string;
   t3AcpMcpCall: string;
@@ -60,7 +63,16 @@ export function loadDaemonEnv(
       3600000
     ),
     maxConcurrency: parseIntOrDefault(source.MAX_CONCURRENCY, 3, 1, 10),
-    defaultRunTimeoutMs: parseIntOrDefault(source.DEFAULT_RUN_TIMEOUT_MS, 900000, 10000, 3600000),
+    defaultRunTimeoutMs: parseIntOrDefault(
+      source.DEFAULT_RUN_TIMEOUT_MS,
+      3_600_000,
+      10_000,
+      7_200_000
+    ),
+    runIdleTimeoutMs:
+      (source.RUN_IDLE_TIMEOUT_MS ?? '').trim() === '0'
+        ? 0
+        : parseIntOrDefault(source.RUN_IDLE_TIMEOUT_MS, 480_000, 10_000, 3_600_000),
     upgradeIntervalDays: parseIntOrDefault(source.UPGRADE_INTERVAL_DAYS, 14, 1, 90),
     claudeBin: (source.CLAUDE_BIN ?? 'claude').trim() || 'claude',
     t3AcpMcpCall: (source.T3_ACP_MCP_CALL ?? '').trim(),

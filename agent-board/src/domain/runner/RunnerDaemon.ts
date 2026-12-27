@@ -661,6 +661,7 @@ export class RunnerDaemon {
           postId: post.id,
           resumeSessionId: post.pm_session_id,
           timeoutMs: this.env.defaultRunTimeoutMs,
+          idleTimeoutMs: this.env.runIdleTimeoutMs,
           signal: controller.signal,
           onEvent: async (ev) => {
             seq += 1;
@@ -884,6 +885,7 @@ export class RunnerDaemon {
         taskId: run.task_id,
         worktreeName,
         timeoutMs: this.env.defaultRunTimeoutMs,
+        idleTimeoutMs: this.env.runIdleTimeoutMs,
         signal: controller.signal,
         onEvent: async (ev) => {
           seq += 1;

@@ -26,6 +26,7 @@ import {
 import {
   buildClaudeArgs,
   buildGatewayChildEnv,
+  createRunTimeoutGuard,
   normalizeToolCapableModelId,
   parseClaudeStreamLine,
 } from '../src/domain/runner/ClaudeDirectAdapter.ts';
@@ -1082,5 +1083,50 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
     } finally {
       materialized.cleanup();
     }
+  });
+
+  test('이중 타임아웃 감시기는 스트림 활동 중 Idle 타이머를 리셋하고, 무응답 또는 전체 상한 도달 시 정확히 구분해 중단한다', async () => {
+    const defaultEnv = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+    expect(defaultEnv.defaultRunTimeoutMs).toBe(3_600_000);
+    expect(defaultEnv.runIdleTimeoutMs).toBe(480_000);
+    expect(loadDaemonEnv({ RUN_IDLE_TIMEOUT_MS: '0' }, AGENT_BOARD_ROOT).runIdleTimeoutMs).toBe(0);
+
+    // 1) 활동이 없으면 hardTimeout 전에 idle 타임아웃이 먼저 발동한다.
+    const idleReasons: string[] = [];
+    const idleGuard = createRunTimeoutGuard({
+      hardTimeoutMs: 500,
+      idleTimeoutMs: 40,
+      onTimeout: (r) => idleReasons.push(r),
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(idleGuard.reason).toBe('idle');
+    expect(idleReasons).toEqual(['idle']);
+    idleGuard.clear();
+
+    // 2) touch()가 계속 들어오면 idleTimeout을 넘겨도 유지되다가 hardTimeout에 도달해야 중단된다.
+    const hardReasons: string[] = [];
+    const hardGuard = createRunTimeoutGuard({
+      hardTimeoutMs: 110,
+      idleTimeoutMs: 50,
+      onTimeout: (r) => hardReasons.push(r),
+    });
+    const ticker = setInterval(() => hardGuard.touch(), 20);
+    await new Promise((r) => setTimeout(r, 150));
+    clearInterval(ticker);
+    expect(hardGuard.reason).toBe('hard');
+    expect(hardReasons).toEqual(['hard']);
+    hardGuard.clear();
+
+    // 3) clear() 이후에는 타이머가 절대 발동하지 않는다.
+    const clearedReasons: string[] = [];
+    const clearedGuard = createRunTimeoutGuard({
+      hardTimeoutMs: 40,
+      idleTimeoutMs: 25,
+      onTimeout: (r) => clearedReasons.push(r),
+    });
+    clearedGuard.clear();
+    await new Promise((r) => setTimeout(r, 70));
+    expect(clearedGuard.reason).toBeNull();
+    expect(clearedReasons).toEqual([]);
   });
 });
