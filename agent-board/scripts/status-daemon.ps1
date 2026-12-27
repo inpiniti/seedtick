@@ -11,13 +11,27 @@ $StateDir = Join-Path $AgentBoardRoot '.agent-board'
 $OutLogPath = Join-Path $StateDir 'daemon.out.log'
 $ErrLogPath = Join-Path $StateDir 'daemon.err.log'
 $WatchdogLogPath = Join-Path $StateDir 'watchdog.log'
+$WatchdogLockPath = Join-Path $StateDir 'watchdog.lock'
 
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($task) {
     $info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction SilentlyContinue
-    Write-Host "ScheduledTask: $($task.TaskName) | State=$($task.State) | LastRun=$($info.LastRunTime)"
+    $exec = ($task.Actions | Select-Object -First 1).Execute
+    Write-Host "ScheduledTask: $($task.TaskName) | State=$($task.State) | Execute=$exec | LastRun=$($info.LastRunTime)"
 } else {
     Write-Host "ScheduledTask: 미등록 (bun run daemon:install 로 상시 실행을 등록할 수 있습니다)"
+}
+
+if (Test-Path -LiteralPath $WatchdogLockPath) {
+    $wdPidRaw = (Get-Content -LiteralPath $WatchdogLockPath -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $wdPid = 0
+    if ([int]::TryParse(($wdPidRaw -as [string]), [ref]$wdPid) -and (Get-Process -Id $wdPid -ErrorAction SilentlyContinue)) {
+        Write-Host "Watchdog: RUNNING (PID=$wdPid)"
+    } else {
+        Write-Host "Watchdog: STOPPED (stale lock PID=$wdPidRaw)"
+    }
+} else {
+    Write-Host 'Watchdog: STOPPED'
 }
 
 try {

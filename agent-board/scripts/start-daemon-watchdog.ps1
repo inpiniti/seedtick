@@ -15,6 +15,7 @@ if (-not (Test-Path -LiteralPath $StateDir)) {
 $WatchdogLogPath = Join-Path $StateDir 'watchdog.log'
 $OutLogPath = Join-Path $StateDir 'daemon.out.log'
 $ErrLogPath = Join-Path $StateDir 'daemon.err.log'
+$RunnerLockPath = Join-Path $StateDir 'runner.lock'
 $WatchdogLockPath = Join-Path $StateDir 'watchdog.lock'
 $StopFlagPath = Join-Path $StateDir 'runner.stop'
 
@@ -48,19 +49,25 @@ function Test-DaemonHealth([string]$HostAddr = '127.0.0.1', [int]$Port = 4100) {
     }
 }
 
-# 이미 다른 워치독이나 데몬이 살아 있으면 중복 실행하지 않고 조용히 종료
-if (Test-Path -LiteralPath $WatchdogLockPath) {
-    $prevPidRaw = (Get-Content -LiteralPath $WatchdogLockPath -ErrorAction SilentlyContinue | Select-Object -First 1)
-    $prevPid = 0
-    if ([int]::TryParse(($prevPidRaw -as [string]), [ref]$prevPid) -and $prevPid -ne $PID) {
-        if (Get-Process -Id $prevPid -ErrorAction SilentlyContinue) {
-            exit 0
-        }
+function Get-LockPid([string]$LockPath) {
+    if (-not (Test-Path -LiteralPath $LockPath)) {
+        return 0
     }
+    $raw = (Get-Content -LiteralPath $LockPath -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $parsed = 0
+    if ([int]::TryParse(($raw -as [string]), [ref]$parsed) -and $parsed -gt 0) {
+        return $parsed
+    }
+    return 0
 }
 
-if (Test-DaemonHealth) {
-    exit 0
+# 이미 다른 워치독이 살아 있으면 중복 실행하지 않고 조용히 종료
+$prevPid = Get-LockPid $WatchdogLockPath
+if ($prevPid -gt 0 -and $prevPid -ne $PID) {
+    $prevProc = Get-Process -Id $prevPid -ErrorAction SilentlyContinue
+    if ($prevProc -and $prevProc.ProcessName -match '^(powershell|pwsh)$') {
+        exit 0
+    }
 }
 
 if (Test-Path -LiteralPath $StopFlagPath) {
@@ -85,6 +92,40 @@ try {
         if (Test-Path -LiteralPath $StopFlagPath) {
             Write-WatchdogLog '중지 요청 플래그(runner.stop) 감지 — 워치독을 정상 종료합니다.'
             break
+        }
+
+        # 워치독만 종료되고 데몬이 살아 있던 경우 중복 기동하지 않고 기존 데몬을 이어서 감시한다.
+        if (Test-DaemonHealth) {
+            $adoptedPid = Get-LockPid $RunnerLockPath
+            $adoptedProc = if ($adoptedPid -gt 0) { Get-Process -Id $adoptedPid -ErrorAction SilentlyContinue } else { $null }
+            if ($adoptedProc -and $adoptedProc.ProcessName -eq 'bun') {
+                Write-WatchdogLog "기존 실행 중인 로컬 러너 데몬을 감지해 감시 모드로 연결합니다 (PID=$adoptedPid)"
+                while (Get-Process -Id $adoptedPid -ErrorAction SilentlyContinue) {
+                    if (Test-Path -LiteralPath $StopFlagPath) {
+                        Write-WatchdogLog "중지 요청 플래그 감지 — 기존 데몬(PID=$adoptedPid)을 종료합니다."
+                        try { Stop-Process -Id $adoptedPid -Force -ErrorAction SilentlyContinue } catch {}
+                        break
+                    }
+                    Start-Sleep -Seconds 2
+                }
+            } else {
+                Write-WatchdogLog '기존 실행 중인 로컬 러너 데몬(/health)을 감지해 감시 모드로 대기합니다.'
+                while (Test-DaemonHealth) {
+                    if (Test-Path -LiteralPath $StopFlagPath) {
+                        break
+                    }
+                    Start-Sleep -Seconds 5
+                }
+            }
+
+            if (Test-Path -LiteralPath $StopFlagPath) {
+                Write-WatchdogLog '중지 요청 플래그(runner.stop) 감지 — 워치독을 정상 종료합니다.'
+                break
+            }
+
+            Write-WatchdogLog '기존 데몬이 종료되었습니다. 5초 뒤 자동으로 재기동합니다.'
+            Start-Sleep -Seconds 5
+            continue
         }
 
         if ((Test-Path -LiteralPath $WatchdogLogPath) -and ((Get-Item -LiteralPath $WatchdogLogPath).Length -gt 5MB)) {

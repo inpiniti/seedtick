@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 $TaskName = 'SeedtickAgentBoardRunner'
 $AgentBoardRoot = Split-Path -Parent $PSScriptRoot
 $WatchdogScript = Join-Path $PSScriptRoot 'start-daemon-watchdog.ps1'
+$LauncherVbs = Join-Path $PSScriptRoot 'run-watchdog-hidden.vbs'
+$WscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $StateDir = Join-Path $AgentBoardRoot '.agent-board'
 $StopFlagPath = Join-Path $StateDir 'runner.stop'
 
@@ -15,13 +17,30 @@ if (-not (Test-Path -LiteralPath (Join-Path $AgentBoardRoot '.env'))) {
     throw "agent-board/.env 파일이 없습니다. 먼저 .env.example을 복사해 Supabase 설정을 입력해 주세요."
 }
 
+if (-not (Test-Path -LiteralPath $WatchdogScript)) {
+    throw "워치독 스크립트를 찾을 수 없습니다: $WatchdogScript"
+}
+
+if (-not (Test-Path -LiteralPath $LauncherVbs)) {
+    throw "백그라운드 숨김 런처(.vbs)를 찾을 수 없습니다: $LauncherVbs"
+}
+
 if (Test-Path -LiteralPath $StopFlagPath) {
     Remove-Item -LiteralPath $StopFlagPath -Force -ErrorAction SilentlyContinue
 }
 
+# 기존 등록 작업이 실행 중이라면 새 숨김 런처 액션으로 전환되도록 먼저 중지한다.
+$existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($existingTask -and $existingTask.State -eq 'Running') {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+
+# 콘솔(CUI)인 powershell.exe를 직접 호출하면 작업 스케줄러 실행 시 CLI 창이 깜빡이므로
+# GUI 서브시스템인 wscript.exe 래퍼를 통해 창 생성 없이(SW_HIDE) 워치독을 실행한다.
 $action = New-ScheduledTaskAction `
-    -Execute 'powershell.exe' `
-    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$WatchdogScript`"" `
+    -Execute $WscriptExe `
+    -Argument "//B //NoLogo `"$LauncherVbs`"" `
     -WorkingDirectory $AgentBoardRoot
 
 $triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
