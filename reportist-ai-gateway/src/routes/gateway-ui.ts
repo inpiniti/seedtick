@@ -6,6 +6,7 @@
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
+import { gatewayMediaStore } from '../domain/media/GatewayMediaStore.ts';
 import { modelService, speechLanguageOptionForModel } from '../domain/models/ModelService.ts';
 import {
   type CatalogProvider,
@@ -1125,6 +1126,12 @@ export const gatewayUiRoute = new Elysia()
         seed: videoResult.seed,
       });
       const videoContentType = videoResult.contentType ?? 'video/mp4';
+      const videoFilename = `ltx-video-${videoResult.seed ?? Date.now()}.mp4`;
+      const storedVideo = gatewayMediaStore.put({
+        bytes: videoResult.video,
+        contentType: videoContentType,
+        filename: videoFilename,
+      });
       const video = `data:${videoContentType};base64,${Buffer.from(videoResult.video).toString('base64')}`;
       logUiTest(
         provider,
@@ -1139,6 +1146,8 @@ export const gatewayUiRoute = new Elysia()
       );
       return {
         video,
+        videoDownloadUrl: storedVideo?.downloadUrl ?? null,
+        videoFilename: storedVideo?.filename ?? videoFilename,
         model: videoModel,
         videoMeta: {
           model: videoModel,
@@ -1347,6 +1356,42 @@ export const gatewayUiRoute = new Elysia()
       model: result.model,
       usage: result.usage,
     };
+  })
+  .get('/gateway/media/:token/:filename', ({ params, request, set }) => {
+    const item = gatewayMediaStore.get(params.token, params.filename);
+    if (!item) {
+      set.status = 404;
+      const accept = request.headers.get('accept') ?? '';
+      if (accept.includes('text/html')) {
+        return new Response(
+          '<!doctype html><html lang="ko"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>다운로드 링크 만료</title><style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#0a0a0b;color:#ececf1;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px;text-align:center}a{display:inline-block;margin-top:16px;padding:10px 16px;border-radius:8px;background:#26262c;color:#ececf1;text-decoration:none;border:1px solid #32323a}</style></head><body><div><h2>임시 다운로드 링크가 만료되었어요</h2><p>영상은 생성 후 30분 동안만 저장할 수 있어요.</p><a href="/gateway">게이트웨이로 돌아가기</a></div></body></html>',
+          {
+            status: 404,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'private, no-store',
+            },
+          }
+        );
+      }
+      return {
+        error: {
+          code: 'MEDIA_NOT_FOUND',
+          message: '임시 다운로드 링크가 만료되었거나 올바르지 않아요.',
+        },
+      };
+    }
+    return new Response(item.bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': item.contentType,
+        'Content-Disposition': `attachment; filename="${item.filename}"`,
+        'Content-Length': String(item.bytes.byteLength),
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      },
+    });
   });
 
 const GATEWAY_PAGE = `<!doctype html>
@@ -1389,6 +1434,7 @@ input[type="password"]{letter-spacing:1px}
 .input:focus{outline:2px solid var(--blue);outline-offset:1px}
 .input::placeholder{color:var(--faint)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--border2);font-size:13.5px;font-weight:600;cursor:pointer;transition:background .12s,transform .05s;background:#26262c;color:var(--text);white-space:nowrap}
+a.btn{text-decoration:none}
 .btn:hover{background:#303038}
 .btn:active{transform:scale(.98)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
@@ -1926,6 +1972,7 @@ var state = {
   apiVoiceModel: null,
   apiVoiceSeq: 0,
   apiAudioUrl: null,
+  chatObjectUrls: [],
   attachments: [],
   messages: [],
   sending: false,
@@ -3180,11 +3227,121 @@ function renderClearChatBtn() {
   el('clearChatBtn').disabled = state.sending || !!micRec || !hasChatHistory();
 }
 function resetChat() {
+  if (state.chatObjectUrls && state.chatObjectUrls.length) {
+    state.chatObjectUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+    state.chatObjectUrls = [];
+  }
   state.messages = [];
   state.attachments = [];
   el('chatArea').innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="big"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></div><div>모델을 고르고 메시지를 보내면<br/>선택한 키로 바로 테스트해요</div></div>';
   renderAttachChips();
   renderClearChatBtn();
+}
+
+function isIosBrowser() {
+  var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  if (/iPhone|iPad|iPod|CriOS|FxiOS|EdgiOS/i.test(ua)) return true;
+  return typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+}
+
+function isMobileBrowser() {
+  var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  return isIosBrowser() || /Android|Mobile/i.test(ua);
+}
+
+function dataUrlToBlob(dataUrl) {
+  if (typeof dataUrl !== 'string' || dataUrl.indexOf('data:') !== 0) return null;
+  var comma = dataUrl.indexOf(',');
+  if (comma === -1) return null;
+  var header = dataUrl.slice(5, comma);
+  var mime = header.split(';')[0] || 'application/octet-stream';
+  var isBase64 = header.indexOf(';base64') !== -1;
+  var raw = dataUrl.slice(comma + 1);
+  try {
+    if (!isBase64) return new Blob([decodeURIComponent(raw)], { type: mime });
+    var bin = atob(raw);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  } catch (e) {
+    return null;
+  }
+}
+
+function buildVideoFile(blob, filename) {
+  if (!blob || typeof File !== 'function') return null;
+  try {
+    return new File([blob], filename, { type: blob.type || 'video/mp4' });
+  } catch (e) {
+    return null;
+  }
+}
+
+function canShareVideoFile(file) {
+  if (!file || typeof navigator === 'undefined') return false;
+  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false;
+  try {
+    return !!navigator.canShare({ files: [file] });
+  } catch (e) {
+    return false;
+  }
+}
+
+function buildVideoActionRow(opts) {
+  var filename = opts.filename || ('ltx-video-' + Date.now() + '.mp4');
+  var blob = opts.blob || null;
+  var blobUrl = opts.blobUrl || '';
+  var downloadUrl = opts.downloadUrl || '';
+  var ios = isIosBrowser();
+  var mobile = isMobileBrowser();
+  var file = buildVideoFile(blob, filename);
+  var shareSupported = canShareVideoFile(file);
+
+  var actions = document.createElement('div');
+  actions.className = 'video-actions';
+
+  var dl = document.createElement('a');
+  dl.className = 'btn secondary small';
+  dl.textContent = 'MP4 저장하기';
+  if (ios && downloadUrl) {
+    // iOS Safari/Chrome(WKWebView)은 data:/blob: a[download]를 무반응으로 무시하므로
+    // 서버의 Content-Disposition: attachment HTTPS URL로 직접 내려받게 한다.
+    dl.href = downloadUrl;
+  } else if (blobUrl) {
+    dl.href = blobUrl;
+    dl.download = filename;
+  } else if (downloadUrl) {
+    dl.href = downloadUrl;
+    if (!ios) dl.download = filename;
+  } else if (opts.fallbackDataUrl) {
+    dl.href = opts.fallbackDataUrl;
+    dl.download = filename;
+  }
+  if (ios && !downloadUrl && shareSupported && file) {
+    dl.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      navigator.share({ files: [file], title: filename }).catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        toast('모바일 저장 시트를 열지 못했어요. 영상 플레이어 메뉴에서 저장해 주세요.', true);
+      });
+    });
+  }
+  actions.appendChild(dl);
+
+  if (mobile && shareSupported && file) {
+    var shareBtn = document.createElement('button');
+    shareBtn.type = 'button';
+    shareBtn.className = 'btn secondary small';
+    shareBtn.textContent = ios ? '사진첩 · 공유' : '공유하기';
+    shareBtn.addEventListener('click', function () {
+      navigator.share({ files: [file], title: filename }).catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        toast('공유 시트를 열지 못했어요. MP4 저장하기를 이용해 주세요.', true);
+      });
+    });
+    actions.appendChild(shareBtn);
+  }
+  return actions;
 }
 function clearChat() {
   if (state.sending) return;
@@ -3333,22 +3490,24 @@ function sendChat() {
         pending.appendChild(vMetaWrap);
         if (vGpu) applyLocalHfQuotaUpdate(vGpu);
       }
+      var vBlob = dataUrlToBlob(res.video);
+      var vBlobUrl = vBlob ? URL.createObjectURL(vBlob) : '';
+      if (vBlobUrl) state.chatObjectUrls.push(vBlobUrl);
       var vPlayer = document.createElement('video');
       vPlayer.controls = true;
       vPlayer.playsInline = true;
       vPlayer.preload = 'metadata';
       if (vm && (vm.loop || vm.mode === 'loop')) vPlayer.loop = true;
-      vPlayer.src = res.video;
+      vPlayer.src = vBlobUrl || res.video;
       pending.appendChild(vPlayer);
-      var vActions = document.createElement('div');
-      vActions.className = 'video-actions';
-      var dl = document.createElement('a');
-      dl.className = 'btn secondary small';
-      dl.href = res.video;
-      dl.download = 'ltx-video-' + (vm && vm.seed != null ? vm.seed : Date.now()) + '.mp4';
-      dl.textContent = 'MP4 저장하기';
-      vActions.appendChild(dl);
-      pending.appendChild(vActions);
+      var vFilename = res.videoFilename || ('ltx-video-' + (vm && vm.seed != null ? vm.seed : Date.now()) + '.mp4');
+      pending.appendChild(buildVideoActionRow({
+        blob: vBlob,
+        blobUrl: vBlobUrl,
+        downloadUrl: res.videoDownloadUrl || '',
+        fallbackDataUrl: res.video,
+        filename: vFilename
+      }));
       state.messages.push({ role: 'assistant', content: '(영상을 만들었어요)' });
     } else if (res.audio) {
       pending.textContent = '';
@@ -4065,6 +4224,7 @@ function sendApiRequest() {
         videoMode: res.headers.get('x-video-mode'),
         videoLoop: res.headers.get('x-video-loop'),
         videoSeed: res.headers.get('x-video-seed'),
+        videoDownloadUrl: res.headers.get('x-video-download-url'),
         gpuUsed: res.headers.get('x-zerogpu-used-seconds'),
         gpuRemaining: res.headers.get('x-zerogpu-remaining-seconds'),
         gpuBase: res.headers.get('x-zerogpu-base-seconds'),
@@ -4095,14 +4255,13 @@ function sendApiRequest() {
         vPlayer.style.borderRadius = '10px';
         vPlayer.style.background = '#000';
         vWrap.appendChild(vPlayer);
-        var vDl = document.createElement('a');
-        vDl.className = 'btn secondary small';
-        vDl.style.marginTop = '8px';
-        vDl.style.display = 'inline-flex';
-        vDl.href = vUrl;
-        vDl.download = 'ltx-video-' + ((out.musicMeta && out.musicMeta.videoSeed) || Date.now()) + '.mp4';
-        vDl.textContent = 'MP4 저장하기';
-        vWrap.appendChild(vDl);
+        var apiVideoFilename = 'ltx-video-' + ((out.musicMeta && out.musicMeta.videoSeed) || Date.now()) + '.mp4';
+        vWrap.appendChild(buildVideoActionRow({
+          blob: out.blob,
+          blobUrl: vUrl,
+          downloadUrl: (out.musicMeta && out.musicMeta.videoDownloadUrl) || '',
+          filename: apiVideoFilename
+        }));
         vWrap.style.display = '';
         var vLines = [];
         var vm = out.musicMeta || {};

@@ -2,6 +2,7 @@
 // Hugging Face ZeroGPU Space(Lightricks LTX-2.3 Distilled 22B · 1× 저차감) 영상+오디오 생성 엔드포인트
 
 import { Elysia, t } from 'elysia';
+import { gatewayMediaStore } from '../domain/media/GatewayMediaStore.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import {
   HUGGINGFACE_VIDEO_DEFAULT_SECONDS,
@@ -114,6 +115,13 @@ export const videosRoute = new Elysia()
         };
       }
 
+      const videoFilename = `ltx-video-${result.seed ?? Date.now()}.mp4`;
+      const storedVideo = gatewayMediaStore.put({
+        bytes: result.body,
+        contentType: result.contentType,
+        filename: videoFilename,
+      });
+
       const headers: Record<string, string> = {
         'Content-Type': result.contentType,
         'X-Video-Model': result.model,
@@ -124,6 +132,7 @@ export const videosRoute = new Elysia()
         'X-Video-Loop': String(result.loop),
         ...(result.seed !== undefined ? { 'X-Video-Seed': String(result.seed) } : {}),
         ...(result.generationId ? { 'X-Generation-Id': result.generationId } : {}),
+        ...(storedVideo ? { 'X-Video-Download-Url': storedVideo.downloadUrl } : {}),
         ...(result.gpuUsage?.keyHash ? { 'X-Video-Key-Hash': result.gpuUsage.keyHash } : {}),
         ...(result.gpuUsage?.usedSeconds !== undefined
           ? { 'X-ZeroGPU-Used-Seconds': String(result.gpuUsage.usedSeconds) }
@@ -136,7 +145,7 @@ export const videosRoute = new Elysia()
           : {}),
         ...(result.gpuUsage?.resetsAt ? { 'X-ZeroGPU-Resets-At': result.gpuUsage.resetsAt } : {}),
         'Access-Control-Expose-Headers':
-          'X-Video-Model, X-Video-Seconds, X-Video-Width, X-Video-Height, X-Video-Mode, X-Video-Loop, X-Video-Seed, X-Generation-Id, X-Video-Key-Hash, X-ZeroGPU-Used-Seconds, X-ZeroGPU-Remaining-Seconds, X-ZeroGPU-Base-Seconds, X-ZeroGPU-Resets-At',
+          'X-Video-Model, X-Video-Seconds, X-Video-Width, X-Video-Height, X-Video-Mode, X-Video-Loop, X-Video-Seed, X-Generation-Id, X-Video-Download-Url, X-Video-Key-Hash, X-ZeroGPU-Used-Seconds, X-ZeroGPU-Remaining-Seconds, X-ZeroGPU-Base-Seconds, X-ZeroGPU-Resets-At',
       };
       return new Response(result.body, { headers });
     },
