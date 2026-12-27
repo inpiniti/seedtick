@@ -9,7 +9,7 @@ import {
   GitBranch,
   List,
   Loader2,
-  MessageSquare,
+  MessageSquareText,
   Play,
   Plus,
   Send,
@@ -18,6 +18,7 @@ import {
   User,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { TONES } from '../theme';
 import type {
   AgentProfile,
   AgentRun,
@@ -29,8 +30,12 @@ import type {
   Priority,
   RunEvent,
 } from '../types';
+import { Modal, ModalCloseButton } from './Modal';
 import {
+  BoardSkeleton,
+  CommentKindBadge,
   EmptyState,
+  LineSkeleton,
   POST_STATUS_META,
   POST_TYPE_LABEL,
   PRIORITY_LABEL,
@@ -66,13 +71,19 @@ interface BoardViewProps {
   onCancelRun: (runId: string) => Promise<void>;
 }
 
-const KANBAN_COLUMNS: Array<{ status: PostStatus; label: string }> = [
-  { status: 'inbox', label: '접수됨' },
-  { status: 'triaging', label: 'PM 분석 중' },
-  { status: 'in_progress', label: '작업 중' },
-  { status: 'blocked', label: '답변 필요' },
-  { status: 'done', label: '완료됨' },
+const STATUS_FILTER_ORDER: PostStatus[] = [
+  'inbox',
+  'triaging',
+  'in_progress',
+  'review',
+  'blocked',
+  'done',
+  'cancelled',
 ];
+
+const KANBAN_COLUMNS: Array<{ status: PostStatus; label: string }> = STATUS_FILTER_ORDER.map(
+  (status) => ({ status, label: POST_STATUS_META[status].label })
+);
 
 export function BoardView({
   posts,
@@ -378,9 +389,7 @@ export function BoardView({
                               {isHuman ? '나' : comment.author_name}
                             </span>
                             {comment.comment_kind !== 'normal' ? (
-                              <span className="rounded-md bg-[#1c1c20] px-2 py-0.5 text-[11px] font-medium text-[#9a9aa3]">
-                                {comment.comment_kind}
-                              </span>
+                              <CommentKindBadge kind={comment.comment_kind} />
                             ) : null}
                           </div>
                           <span className="text-xs text-[#6d6d76]">
@@ -452,12 +461,13 @@ export function BoardView({
                       onClick={() =>
                         void onToggleAutoDispatch(selectedPost.id, !selectedPost.auto_dispatch_pm)
                       }
-                      className="rounded-lg px-2 py-0.5 text-xs font-semibold transition"
+                      aria-pressed={selectedPost.auto_dispatch_pm}
+                      className="rounded-lg px-2 py-0.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                       style={{
                         backgroundColor: selectedPost.auto_dispatch_pm
-                          ? 'rgba(47,191,113,0.12)'
-                          : 'rgba(245,165,36,0.14)',
-                        color: selectedPost.auto_dispatch_pm ? '#3ecf8e' : '#f5a524',
+                          ? TONES.green.bg
+                          : TONES.amber.bg,
+                        color: selectedPost.auto_dispatch_pm ? TONES.green.color : TONES.amber.color,
                       }}
                     >
                       {selectedPost.auto_dispatch_pm ? '켜짐' : '꺼짐 · 클릭해서 켜기'}
@@ -601,21 +611,24 @@ export function BoardView({
       {/* 필터 바 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'inbox', 'triaging', 'in_progress', 'blocked', 'done'] as const).map((st) => {
+          {(['all', ...STATUS_FILTER_ORDER] as const).map((st) => {
             const active = statusFilter === st;
+            const count =
+              st === 'all' ? posts.length : posts.filter((post) => post.status === st).length;
             return (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className="rounded-full px-3.5 py-2 text-xs font-semibold transition"
+                aria-pressed={active}
+                className="rounded-full px-3.5 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                 style={{
                   backgroundColor: active ? '#232329' : '#151518',
                   color: active ? '#ececf1' : '#9a9aa3',
-                  border: '1px solid #26262b',
+                  border: `1px solid ${active ? '#32323a' : '#26262b'}`,
                 }}
               >
-                {st === 'all' ? `전체 (${posts.length})` : POST_STATUS_META[st].label}
+                {st === 'all' ? `전체 (${count})` : `${POST_STATUS_META[st].label} (${count})`}
               </button>
             );
           })}
@@ -641,7 +654,8 @@ export function BoardView({
               type="button"
               onClick={() => setViewMode('list')}
               aria-label="리스트 보기"
-              className={`rounded-lg p-2 ${viewMode === 'list' ? 'bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]' : 'text-[#6d6d76]'}`}
+              aria-pressed={viewMode === 'list'}
+              className={`rounded-lg p-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] ${viewMode === 'list' ? 'bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]' : 'text-[#6d6d76] hover:text-[#ececf1]'}`}
             >
               <List className="h-4 w-4" />
             </button>
@@ -649,7 +663,8 @@ export function BoardView({
               type="button"
               onClick={() => setViewMode('kanban')}
               aria-label="칸반 보기"
-              className={`rounded-lg p-2 ${viewMode === 'kanban' ? 'bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]' : 'text-[#6d6d76]'}`}
+              aria-pressed={viewMode === 'kanban'}
+              className={`rounded-lg p-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] ${viewMode === 'kanban' ? 'bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]' : 'text-[#6d6d76] hover:text-[#ececf1]'}`}
             >
               <Columns3 className="h-4 w-4" />
             </button>
@@ -660,9 +675,13 @@ export function BoardView({
       {/* 게시글 목록 */}
       {filteredPosts.length === 0 ? (
         <EmptyState
-          icon="💬"
-          title="아직 등록된 요청이 없어요"
-          description="새 요청을 올리면 PM이 바로 분석하고 필요한 전문 에이전트를 만들어 작업을 시작해요."
+          icon={MessageSquareText}
+          title={statusFilter === 'all' && typeFilter === 'all' ? '아직 등록된 요청이 없어요' : '조건에 맞는 요청이 없어요'}
+          description={
+            statusFilter === 'all' && typeFilter === 'all'
+              ? '새 요청을 올리면 PM이 바로 분석하고 필요한 전문 에이전트를 만들어 작업을 시작해요.'
+              : '다른 상태나 유형으로 필터를 바꿔 보세요.'
+          }
           action={
             <button
               type="button"
@@ -721,13 +740,23 @@ export function BoardView({
           })}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
+        <div className="flex snap-x gap-4 overflow-x-auto pb-2">
           {KANBAN_COLUMNS.map((col) => {
             const colPosts = filteredPosts.filter((p) => p.status === col.status);
             return (
-              <div key={col.status} className="ab-card flex flex-col p-4">
+              <div
+                key={col.status}
+                className="ab-card flex w-72 shrink-0 snap-start flex-col p-4"
+              >
                 <div className="mb-3 flex items-center justify-between">
-                  <span className="text-sm font-bold text-[#ececf1]">{col.label}</span>
+                  <span className="inline-flex items-center gap-2 text-sm font-bold text-[#ececf1]">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: POST_STATUS_META[col.status].color }}
+                      aria-hidden="true"
+                    />
+                    {col.label}
+                  </span>
                   <span className="rounded-full bg-[#1c1c20] px-2 py-0.5 text-xs font-semibold text-[#9a9aa3]">
                     {colPosts.length}
                   </span>
@@ -741,15 +770,24 @@ export function BoardView({
                         key={post.id}
                         type="button"
                         onClick={() => onSelectPost(post.id)}
-                        className="w-full py-3 text-left transition hover:opacity-80"
+                        className="w-full rounded-lg py-3 text-left transition hover:bg-[#1c1c20] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                       >
-                        <div className="text-xs text-[#6d6d76]">
-                          #{post.post_number} · {POST_TYPE_LABEL[post.post_type]}
+                        <div className="flex items-center gap-1.5 px-1 text-xs text-[#6d6d76]">
+                          <span>#{post.post_number}</span>
+                          <span>·</span>
+                          <span>{POST_TYPE_LABEL[post.post_type]}</span>
                         </div>
-                        <p className="mt-1 text-sm font-semibold text-[#ececf1]">{post.title}</p>
-                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#6d6d76]">
+                        <p className="mt-1 px-1 text-sm font-semibold text-[#ececf1]">
+                          {post.title}
+                        </p>
+                        <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-[#6d6d76]">
                           <span>{formatRelativeTime(post.updated_at)}</span>
-                          <MessageSquare className="h-3.5 w-3.5" />
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#6ea8ff]">
+                            <Bot className="h-3.5 w-3.5" />
+                            {post.assigned_agent_id
+                              ? (agentById.get(post.assigned_agent_id)?.display_name ?? 'PM')
+                              : 'PM'}
+                          </span>
                         </div>
                       </button>
                     ))
@@ -762,20 +800,24 @@ export function BoardView({
       )}
 
       {/* 새 요청 작성 모달 */}
-      {composerOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="composer-title"
-        >
-          <form onSubmit={handleSubmitPost} className="ab-card w-full max-w-xl p-6">
-            <h2 id="composer-title" className="text-lg font-bold text-[#ececf1]">
-              새 요청 올리기
-            </h2>
-            <p className="mt-1 text-xs text-[#9a9aa3]">
-              글을 올리면 로컬 러너가 감지해 PM에게 바로 전달해요.
-            </p>
+      <Modal
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        labelledBy="composer-title"
+        className="w-full max-w-xl"
+      >
+        <form onSubmit={handleSubmitPost} className="ab-card p-6">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="composer-title" className="text-lg font-bold text-[#ececf1]">
+                새 요청 올리기
+              </h2>
+              <p className="mt-1 text-xs text-[#9a9aa3]">
+                글을 올리면 로컬 러너가 감지해 PM에게 바로 전달해요.
+              </p>
+            </div>
+            <ModalCloseButton onClick={() => setComposerOpen(false)} />
+          </div>
 
             <div className="mt-4 space-y-4">
               <div>
@@ -882,8 +924,7 @@ export function BoardView({
               </button>
             </div>
           </form>
-        </div>
-      ) : null}
+      </Modal>
     </div>
   );
 }

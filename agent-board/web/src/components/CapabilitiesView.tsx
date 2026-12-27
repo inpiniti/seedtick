@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { McpServerRecord, SkillRecord, SystemSettings, UpgradeCheckRecord } from '../types';
+import { Modal, ModalCloseButton } from './Modal';
 import { EmptyState, formatDday, formatRelativeTime } from './StatusBadges';
 
 interface CapabilitiesViewProps {
@@ -199,7 +200,7 @@ export function CapabilitiesView({
 
           {filteredSkills.length === 0 ? (
             <EmptyState
-              icon="🧩"
+              icon={Sparkles}
               title="표시할 스킬이 없어요"
               description="로컬 러너가 기동되면 .agents/skills와 agent-board/skills를 자동으로 불러와요."
             />
@@ -505,21 +506,11 @@ export function CapabilitiesView({
 
       {/* SKILL.md 미리보기 모달 */}
       {previewSkill ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Modal open onClose={() => setPreviewSkill(null)} className="w-full max-w-2xl">
           <div className="ab-card max-h-[85vh] w-full max-w-2xl overflow-y-auto p-6">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <h3 className="text-lg font-bold text-[#ececf1]">{previewSkill.name}</h3>
-              <button
-                type="button"
-                onClick={() => setPreviewSkill(null)}
-                className="ab-btn-secondary !min-h-9 text-xs"
-              >
-                닫기
-              </button>
+              <ModalCloseButton onClick={() => setPreviewSkill(null)} />
             </div>
             {previewSkill.local_path ? (
               <p className="mt-1 font-mono text-xs text-[#6d6d76]">{previewSkill.local_path}</p>
@@ -528,18 +519,17 @@ export function CapabilitiesView({
               {previewSkill.content_preview}
             </pre>
           </div>
-        </div>
+        </Modal>
       ) : null}
 
       {/* MCP 추가 모달 */}
       {mcpModalOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Modal open onClose={() => setMcpModalOpen(false)} className="w-full max-w-lg">
           <form onSubmit={handleAddMcp} className="ab-card w-full max-w-lg space-y-4 p-6">
-            <h3 className="text-lg font-bold text-[#ececf1]">새 MCP 서버 등록</h3>
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold text-[#ececf1]">새 MCP 서버 등록</h3>
+              <ModalCloseButton onClick={() => setMcpModalOpen(false)} />
+            </div>
             <p className="text-xs text-[#9a9aa3]">
               실제 시크릿 값은 DB에 넣지 않고, 로컬 PC의 `.env` 키 이름만 등록해요.
             </p>
@@ -635,7 +625,7 @@ export function CapabilitiesView({
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       ) : null}
     </div>
   );

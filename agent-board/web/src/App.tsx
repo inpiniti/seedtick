@@ -71,6 +71,7 @@ export function App() {
     isSupabaseConfigured ? null : DEMO_SNAPSHOT
   );
   const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
 
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
@@ -119,11 +120,12 @@ export function App() {
     try {
       const next = await fetchBoardSnapshot();
       setSnapshot(next);
+      setLoadError(null);
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '데이터를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.',
-        'error'
-      );
+      const message =
+        err instanceof Error ? err.message : '데이터를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+      setLoadError(message);
+      showToast(message, 'error');
     } finally {
       setLoading(false);
     }
@@ -578,7 +580,8 @@ export function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition"
+                    aria-current={active ? 'page' : undefined}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                     style={{
                       backgroundColor: active ? '#232329' : 'transparent',
                       color: active ? '#ececf1' : '#9a9aa3',
@@ -673,6 +676,24 @@ export function App() {
       <main className="mx-auto max-w-6xl px-4 py-7">
         {loading ? (
           <BoardSkeleton />
+        ) : isSupabaseConfigured && !snapshot && loadError ? (
+          <div className="ab-card flex flex-col items-center justify-center px-6 py-14 text-center">
+            <div className="mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[rgba(242,85,90,0.1)] text-[#ff8f94]">
+              <Activity className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h3 className="text-base font-bold text-[#ececf1]">보드 데이터를 불러오지 못했어요</h3>
+            <p className="mt-1.5 max-w-md text-sm text-[#9a9aa3]">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void refreshSnapshot();
+              }}
+              className="ab-btn-primary mt-5 inline-flex items-center gap-2 text-sm"
+            >
+              다시 시도
+            </button>
+          </div>
         ) : activeTab === 'board' ? (
           <BoardView
             posts={data.posts}

@@ -1,5 +1,7 @@
 // StatusBadges.tsx - 토스 스타일 상태 배지, 스켈레톤, 빈 상태, 날짜 포맷 유틸
 
+import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { TONES } from '../theme';
 import type { PostStatus, PostType, Priority, RunnerRecord, TaskStatus } from '../types';
 
@@ -40,6 +42,25 @@ export const TASK_STATUS_META: Record<TaskStatus, { label: string; color: string
   blocked: { label: '보류', color: TONES.red.color, bg: TONES.red.bg },
 };
 
+export const COMMENT_KIND_META: Record<string, { label: string; bg: string; color: string }> = {
+  normal: { label: '메시지', bg: TONES.neutral.bg, color: TONES.neutral.color },
+  plan: { label: '계획', bg: TONES.blue.bg, color: TONES.blue.color },
+  status_update: { label: '진행 상황', bg: TONES.neutral.bg, color: TONES.neutral.color },
+  result: { label: '결과 보고', bg: TONES.green.bg, color: TONES.green.color },
+  question: { label: '질문', bg: TONES.amber.bg, color: TONES.amber.color },
+  upgrade_summary: { label: '업그레이드 요약', bg: TONES.blue.bg, color: TONES.blueStrong.color },
+};
+
+export function getCommentKindMeta(kind: string): { label: string; bg: string; color: string } {
+  return (
+    COMMENT_KIND_META[kind] ?? {
+      label: kind.replace(/_/g, ' '),
+      bg: TONES.neutral.bg,
+      color: TONES.neutral.color,
+    }
+  );
+}
+
 export function formatRelativeTime(iso: string | null | undefined): string {
   if (!iso) return '기록 없음';
   const diffSec = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
@@ -73,21 +94,36 @@ export function PostStatusBadge({ status }: { status: PostStatus }) {
   );
 }
 
+export function CommentKindBadge({ kind }: { kind: string }) {
+  const meta = getCommentKindMeta(kind);
+  return (
+    <span
+      className="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold"
+      style={{ backgroundColor: meta.bg, color: meta.color }}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
 export function EmptyState({
-  icon,
+  icon: Icon,
   title,
   description,
   action,
 }: {
-  icon: string;
+  icon: LucideIcon;
   title: string;
   description: string;
-  action?: React.ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <div className="ab-card flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="mb-3 text-4xl" aria-hidden="true">
-        {icon}
+      <div
+        className="mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]"
+        aria-hidden="true"
+      >
+        <Icon className="h-6 w-6" />
       </div>
       <h3 className="text-base font-bold text-[#ececf1]">{title}</h3>
       <p className="mt-1.5 max-w-md text-sm text-[#9a9aa3]">{description}</p>
@@ -110,6 +146,18 @@ export function BoardSkeleton() {
             <div className="h-5 w-16 rounded-full bg-[#1c1c20]" />
             <div className="h-5 w-20 rounded-full bg-[#1c1c20]" />
           </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function LineSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="space-y-2.5" aria-hidden="true">
+      {Array.from({ length: rows }, (_, idx) => (
+        <div key={idx} className="animate-pulse rounded-xl bg-[#1c1c20]">
+          <div className="h-4 w-full rounded-xl bg-transparent" />
         </div>
       ))}
     </div>
