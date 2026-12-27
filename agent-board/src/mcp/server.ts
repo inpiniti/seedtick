@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { assertSupabaseConfigured, loadDaemonEnv } from '../config/env.ts';
 import { AgentFactory, normalizeSlug } from '../domain/agents/AgentFactory.ts';
+import { ExternalSkillDiscovery } from '../domain/capabilities/ExternalSkillDiscovery.ts';
 import { matchSkillsForRoleAndLanguages } from '../domain/capabilities/SkillScanner.ts';
 import { SupabaseStore } from '../domain/db/SupabaseStore.ts';
 import { createLogger } from '../domain/logger.ts';
@@ -224,10 +225,27 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'skill_research_external',
+    description:
+      '[PM 전용] skills.sh·GitHub·웹 검색으로 최신 에이전트 스킬·워크플로우 사례를 조사하고, 보안 검증을 통과한 스킬을 카탈로그에 등록(install=true)할 수 있습니다.',
+    pmOnly: true,
+    inputSchema: {
+      type: 'object',
+      required: ['query'],
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'number' },
+        include_web: { type: 'boolean' },
+        install: { type: 'boolean' },
+      },
+    },
+  },
 ];
 
 export class BoardMcpHandler {
   private readonly factory: AgentFactory;
+  private readonly discovery: ExternalSkillDiscovery;
 
   constructor(
     private readonly store: IBoardStore,
@@ -237,9 +255,31 @@ export class BoardMcpHandler {
       agentId: string;
       executionMode?: ExecutionMode;
       instructions?: string;
-    }) => Promise<{ queued: boolean; runId?: string }>
+    }) => Promise<{ queued: boolean; runId?: string }>,
+    options: { discovery?: ExternalSkillDiscovery } = {}
   ) {
     this.factory = new AgentFactory(store);
+    this.discovery = options.discovery ?? new ExternalSkillDiscovery();
+  }
+
+  /** 외부에서 안전한 스킬 후보를 찾아 카탈로그에 설치하고 slug 목록을 돌려준다. */
+  private async autoInstallExternalSkills(query: string): Promise<string[]> {
+    try {
+      const candidates = await this.discovery.discover(query, { limit: 3 });
+      const installed: string[] = [];
+      for (const candidate of candidates) {
+        if (!candidate.safe) continue;
+        const input = this.discovery.toUpsertInput(
+          candidate,
+          join(this.caller.agentBoardRoot, 'skills')
+        );
+        const saved = await this.store.upsertSkill(input);
+        installed.push(saved.slug);
+      }
+      return installed;
+    } catch {
+      return [];
+    }
   }
 
   listTools(): McpToolDefinition[] {
@@ -355,12 +395,34 @@ export class BoardMcpHandler {
       }
 
       case 'agent_create_subagent': {
+        const specialtyRole = String(args.specialty_role ?? 'general');
+        const languages = Array.isArray(args.languages) ? args.languages.map(String) : [];
+        const explicitSkillSlugs = Array.isArray(args.skill_slugs)
+          ? args.skill_slugs.map(String)
+          : undefined;
+
+        // 로컬 카탈로그에 맞는 스킬이 없으면 외부(skills.sh·GitHub)에서 자동 발굴해 장착한다.
+        let autoDiscoveredSkills: string[] = [];
+        if (!explicitSkillSlugs?.length) {
+          const localMatches = matchSkillsForRoleAndLanguages(
+            await this.store.listSkills({ enabledOnly: true }),
+            specialtyRole,
+            languages,
+            3
+          );
+          if (localMatches.length === 0) {
+            autoDiscoveredSkills = await this.autoInstallExternalSkills(
+              `${specialtyRole} ${languages.join(' ')}`.trim()
+            );
+          }
+        }
+
         const { result, reused } = await this.factory.synthesizeSubagent(
           {
             slug: typeof args.slug === 'string' ? args.slug : undefined,
             display_name: String(args.display_name ?? ''),
-            specialty_role: String(args.specialty_role ?? 'general'),
-            languages: Array.isArray(args.languages) ? args.languages.map(String) : [],
+            specialty_role: specialtyRole,
+            languages,
             description: String(args.description ?? ''),
             system_prompt: String(args.system_prompt ?? ''),
             execution_mode:
@@ -376,7 +438,12 @@ export class BoardMcpHandler {
               args.lifecycle === 'ephemeral' || args.lifecycle === 'reusable'
                 ? args.lifecycle
                 : 'reusable',
-            skill_slugs: Array.isArray(args.skill_slugs) ? args.skill_slugs.map(String) : undefined,
+            skill_slugs:
+              explicitSkillSlugs && explicitSkillSlugs.length > 0
+                ? explicitSkillSlugs
+                : autoDiscoveredSkills.length > 0
+                  ? autoDiscoveredSkills
+                  : undefined,
             mcp_slugs: Array.isArray(args.mcp_slugs) ? args.mcp_slugs.map(String) : undefined,
           },
           'pm'
@@ -386,6 +453,63 @@ export class BoardMcpHandler {
           agent: result.agent,
           attached_skills: result.skills.map((s) => s.slug),
           attached_mcps: result.mcps.map((m) => m.slug),
+          auto_discovered_external_skills: autoDiscoveredSkills,
+        };
+      }
+
+      case 'skill_research_external': {
+        const query = String(args.query ?? '');
+        const limit = typeof args.limit === 'number' ? Math.min(10, Math.max(1, args.limit)) : 5;
+        const includeWeb = args.include_web !== false;
+        const install = args.install === true;
+
+        const [candidates, webResults] = await Promise.all([
+          this.discovery.discover(query, { limit }),
+          includeWeb ? this.discovery.searchWeb(`${query} claude agent skill SKILL.md`) : [],
+        ]);
+
+        const installed: Array<{
+          slug: string;
+          trust_level: string;
+          enabled: boolean;
+          security_notes: string[] | null;
+          source_uri: string;
+        }> = [];
+        if (install) {
+          for (const candidate of candidates) {
+            const input = this.discovery.toUpsertInput(
+              candidate,
+              join(this.caller.agentBoardRoot, 'skills')
+            );
+            const saved = await this.store.upsertSkill(input);
+            installed.push({
+              slug: saved.slug,
+              trust_level: saved.trust_level,
+              enabled: saved.enabled,
+              security_notes: candidate.securityNotes,
+              source_uri: candidate.sourceUrl,
+            });
+          }
+        }
+
+        return {
+          query,
+          candidates: candidates.map((c) => ({
+            slug: c.slug,
+            name: c.name,
+            description: c.description,
+            source_url: c.sourceUrl,
+            role_tags: c.roleTags,
+            language_tags: c.languageTags,
+            safe: c.safe,
+            security_notes: c.securityNotes,
+            preview: c.markdown.slice(0, 1200),
+          })),
+          web_results: webResults,
+          installed,
+          hint: install
+            ? '보안 검사를 통과한 후보를 카탈로그에 registry/community 등급으로 등록했어요.'
+            : 'install=true로 다시 호출하면 안전한 후보를 카탈로그에 등록할 수 있어요.',
         };
       }
 

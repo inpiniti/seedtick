@@ -29,13 +29,13 @@ try {
 
 if (Test-Path -LiteralPath $WatchdogLogPath) {
     Write-Host '--- watchdog.log (last 5 lines) ---'
-    Get-Content -LiteralPath $WatchdogLogPath -Tail 5
+    Get-Content -LiteralPath $WatchdogLogPath -Encoding UTF8 -Tail 5
 }
 if (Test-Path -LiteralPath $OutLogPath) {
     Write-Host '--- daemon.out.log (last 15 lines) ---'
-    Get-Content -LiteralPath $OutLogPath -Tail 15
+    Get-Content -LiteralPath $OutLogPath -Encoding UTF8 -Tail 15
 }
 if ((Test-Path -LiteralPath $ErrLogPath) -and ((Get-Item -LiteralPath $ErrLogPath).Length -gt 0)) {
     Write-Host '--- daemon.err.log (last 10 lines) ---'
-    Get-Content -LiteralPath $ErrLogPath -Tail 10
+    Get-Content -LiteralPath $ErrLogPath -Encoding UTF8 -Tail 10
 }

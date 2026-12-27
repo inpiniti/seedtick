@@ -19,6 +19,7 @@ interface StreamEventParsed {
   outputTokens?: number;
   costUsd?: number;
   finalText?: string;
+  errorDetail?: string;
   raw?: Record<string, unknown>;
 }
 
@@ -152,17 +153,28 @@ export function parseClaudeStreamLine(line: string): StreamEventParsed | null {
     const usage = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
     const costUsd = typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : undefined;
     const resultText = typeof obj.result === 'string' ? obj.result : undefined;
-    const isError = obj.is_error === true;
+    const subtype = typeof obj.subtype === 'string' ? obj.subtype : '';
+    const errors = Array.isArray(obj.errors)
+      ? obj.errors.filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0
+        )
+      : [];
+    const isError = obj.is_error === true || subtype.startsWith('error');
+    const errorDetail = isError
+      ? resultText?.trim() ||
+        errors.join(' / ') ||
+        (subtype && subtype !== 'success' ? subtype : '알 수 없는 오류')
+      : undefined;
     return {
       eventType: isError ? 'error' : 'status',
-      message: isError
-        ? `실행 실패: ${resultText ?? '알 수 없는 오류'}`
-        : '실행이 정상적으로 완료되었어요.',
+      message: isError ? `실행 실패: ${errorDetail}` : '실행이 정상적으로 완료되었어요.',
       sessionId,
       inputTokens: usage?.input_tokens ?? 0,
       outputTokens: usage?.output_tokens ?? 0,
       costUsd: costUsd ?? 0,
       finalText: resultText,
+      errorDetail,
+      raw: isError ? { subtype, errors } : undefined,
     };
   }
 
@@ -315,6 +327,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
     let sessionId: string | null = request.resumeSessionId ?? null;
     let modelUsed: string | null = agent.model_id;
     let finalText = '';
+    let resultError: string | null = null;
     let inputTokens = 0;
     let outputTokens = 0;
     let costUsd = 0;
@@ -381,6 +394,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
             if (parsed.outputTokens !== undefined) outputTokens = parsed.outputTokens;
             if (parsed.costUsd !== undefined) costUsd = parsed.costUsd;
             if (parsed.finalText) finalText = parsed.finalText;
+            if (parsed.errorDetail) resultError = parsed.errorDetail;
 
             enqueueEvent({
               eventType: parsed.eventType,
@@ -396,6 +410,7 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
         const parsed = parseClaudeStreamLine(buffer);
         if (parsed) {
           if (parsed.finalText) finalText = parsed.finalText;
+          if (parsed.errorDetail) resultError = parsed.errorDetail;
           enqueueEvent({
             eventType: parsed.eventType,
             message: maskSecrets(parsed.message, extraSecrets),
@@ -435,8 +450,15 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
         };
       }
 
-      if (exitCode !== 0) {
-        const cleanedErr = maskSecrets(stderrText.trim() || `exit code ${exitCode}`, extraSecrets);
+      if (exitCode !== 0 || resultError) {
+        const filteredStderr = stderrText
+          .split(/\r?\n/)
+          .filter((line) => line.trim() && !line.includes('[claude-code:unrecognized_model]'))
+          .join('\n')
+          .trim();
+        const combinedErr =
+          resultError || filteredStderr || stderrText.trim() || `exit code ${exitCode}`;
+        const cleanedErr = maskSecrets(combinedErr, extraSecrets);
         return {
           success: false,
           executionMode: 'claude_direct',

@@ -680,30 +680,77 @@ export class RunnerDaemon {
         last_used_at: new Date().toISOString(),
       });
 
-      // 세션/스레드 링크 갱신 + PM이 MCP로 직접 댓글을 남기지 않았다면 최종 텍스트를 댓글로 보완 기록
+      // 세션/스레드 링크 갱신 + 실패·조기 종료 시 댓글 누락 및 가짜 '작업 중' 방치 차단
       const refreshed = await this.store.getPostDetail(post.id);
       const postPatch: Parameters<IBoardStore['updatePost']>[1] = {};
       if (execResult.sessionId) postPatch.pm_session_id = execResult.sessionId;
       if (execResult.t3ThreadId) postPatch.t3_thread_id = execResult.t3ThreadId;
 
-      if (refreshed && refreshed.comments.length <= expectedCommentsWithoutPmReply) {
-        const fallbackBody = execResult.success
-          ? execResult.finalText.trim() || 'PM이 요청 검토를 마쳤어요.'
-          : `작업 실행 중 오류가 발생했어요.\n\n\`\`\`\n${execResult.errorMessage ?? '알 수 없는 오류'}\n\`\`\``;
-        await this.store.addComment({
-          post_id: post.id,
-          author_type: 'agent',
-          author_name: pm.slug,
-          author_agent_id: pm.id,
-          comment_kind: execResult.success ? 'result' : 'status_update',
-          body_md: maskSecrets(fallbackBody),
-          run_id: activeRunId,
-        });
+      if (refreshed) {
+        const newCommentsThisRun = refreshed.comments.slice(commentCountBefore);
+        const hasClosingComment = newCommentsThisRun.some(
+          (c) =>
+            c.author_type === 'agent' &&
+            (c.comment_kind === 'result' || c.comment_kind === 'question')
+        );
+        const hasOpenSubtasks = refreshed.tasks.some(
+          (t) => t.status === 'todo' || t.status === 'running'
+        );
+        const stillMarkedWorking =
+          refreshed.post.status === 'triaging' || refreshed.post.status === 'in_progress';
+
+        if (!execResult.success) {
+          // 초반 계획 댓글 유무와 관계없이 실패/중단 사유를 반드시 보고하고 가짜 '작업 중' 상태를 해제한다.
+          const errDetail = execResult.errorMessage ?? '알 수 없는 오류';
+          const tailNote = execResult.finalText.trim()
+            ? `\n\n마지막 응답 요약:\n${execResult.finalText.trim().slice(0, 800)}`
+            : '';
+          await this.store.addComment({
+            post_id: post.id,
+            author_type: 'agent',
+            author_name: pm.slug,
+            author_agent_id: pm.id,
+            comment_kind: 'status_update',
+            body_md: maskSecrets(
+              `작업 실행 중 오류가 발생해 중단되었어요.\n\n\`\`\`\n${errDetail}\n\`\`\`${tailNote}`
+            ),
+            run_id: activeRunId,
+          });
+          if (stillMarkedWorking && !hasOpenSubtasks) {
+            postPatch.status = 'blocked';
+          }
+        } else if (refreshed.comments.length <= expectedCommentsWithoutPmReply) {
+          const fallbackBody = execResult.finalText.trim() || 'PM이 요청 검토를 마쳤어요.';
+          await this.store.addComment({
+            post_id: post.id,
+            author_type: 'agent',
+            author_name: pm.slug,
+            author_agent_id: pm.id,
+            comment_kind: 'result',
+            body_md: maskSecrets(fallbackBody),
+            run_id: activeRunId,
+          });
+          if (stillMarkedWorking && !hasOpenSubtasks) {
+            postPatch.status = 'blocked';
+          }
+        } else if (stillMarkedWorking && !hasClosingComment && !hasOpenSubtasks) {
+          // 초반 계획 댓글만 남기고 완료/질문 보고나 서브태스크 없이 세션이 끝난 경우
+          const closingBody =
+            execResult.finalText.trim() ||
+            'PM 세션이 완료 보고 전에 종료되어 작업을 잠시 멈췄어요. 이어서 진행하려면 댓글을 남기거나 실행 요청을 눌러 주세요.';
+          await this.store.addComment({
+            post_id: post.id,
+            author_type: 'agent',
+            author_name: pm.slug,
+            author_agent_id: pm.id,
+            comment_kind: 'question',
+            body_md: maskSecrets(closingBody),
+            run_id: activeRunId,
+          });
+          postPatch.status = 'blocked';
+        }
       }
 
-      if (!execResult.success && refreshed?.post.status === 'triaging') {
-        postPatch.status = 'blocked';
-      }
       if (Object.keys(postPatch).length > 0) {
         await this.store.updatePost(post.id, postPatch);
       }

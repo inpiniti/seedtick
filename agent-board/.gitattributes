@@ -1,3 +1,9 @@
+# Windows 환경에서도 Biome(LF) 포맷 검증이 깨지지 않도록 소스 파일 줄바꿈을 LF로 고정한다.
 *.ts text eol=lf
 *.tsx text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
 *.json text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.sql text eol=lf
