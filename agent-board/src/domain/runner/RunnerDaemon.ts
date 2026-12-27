@@ -10,6 +10,7 @@ import {
 import { type RealtimeBoardEvent, SupabaseStore } from '../db/SupabaseStore.ts';
 import { GatewayModelClient } from '../gateway/GatewayModelClient.ts';
 import { type Logger, createLogger } from '../logger.ts';
+import { describeAttachments } from '../media/attachments.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type {
   AgentProfile,
@@ -36,7 +37,7 @@ export interface RunnerDaemonOptions {
 
 /** 게시글 전체 컨텍스트(본문·댓글·태스크)를 PM 실행용 프롬프트로 구성한다. */
 export function buildPmPrompt(detail: PostDetailBundle): string {
-  const { post, comments, tasks } = detail;
+  const { post, comments, tasks, attachments } = detail;
   const lines: string[] = [
     '당신은 Agent Board의 완전 자율 PM(pm-chief)입니다.',
     '아래 게시판 글과 최신 대화를 확인하고, 승인 대기 없이 계획 수립 → 필요한 서브에이전트 매칭/생성 → 실행 → 검증 → 완료 보고까지 자율적으로 처리해 주세요.',
@@ -50,6 +51,11 @@ export function buildPmPrompt(detail: PostDetailBundle): string {
     '### 본문',
     post.body_md || '(본문 없음)',
   ];
+
+  if (attachments.length > 0) {
+    lines.push('', '### 첨부 미디어', ...describeAttachments(attachments));
+    lines.push('첨부 파일은 `board_read_post` 응답의 attachments 메타데이터로 확인하고, 모델이 처리 가능한 이미지·영상·오디오는 내용을 함께 고려해 주세요.');
+  }
 
   if (tasks.length > 0) {
     lines.push('', '### 현재 서브태스크');
@@ -94,6 +100,9 @@ export function buildSubtaskPrompt(
     `- Post ID: ${detail.post.id} (#${detail.post.post_number})`,
     `- 제목: ${detail.post.title}`,
     detail.post.body_md,
+    ...(detail.attachments.length > 0
+      ? ['', '## 첨부 미디어', ...describeAttachments(detail.attachments)]
+      : []),
     '',
     '## 담당 서브태스크',
     `- Task ID: ${taskId}`,

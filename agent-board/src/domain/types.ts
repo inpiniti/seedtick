@@ -331,11 +331,44 @@ export interface UpgradeCheckRecord {
   created_at: string;
 }
 
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
+
+export interface BoardAttachment {
+  id: string;
+  post_id: string;
+  comment_id: string | null;
+  kind: AttachmentKind;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  storage_bucket: string;
+  storage_path: string;
+  width: number | null;
+  height: number | null;
+  duration_seconds: number | null;
+  created_at: string;
+}
+
+export interface CreateAttachmentInput {
+  post_id: string;
+  comment_id?: string | null;
+  kind: AttachmentKind;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  storage_bucket?: string;
+  storage_path: string;
+  width?: number | null;
+  height?: number | null;
+  duration_seconds?: number | null;
+}
+
 export interface PostDetailBundle {
   post: BoardPost;
   comments: BoardComment[];
   tasks: BoardTask[];
   runs: AgentRun[];
+  attachments: BoardAttachment[];
 }
 
 export interface CreatePostInput {
@@ -462,6 +495,8 @@ export interface IBoardStore {
   >;
   listPendingDispatchPosts(): Promise<BoardPost[]>;
   getPostDetail(postId: string): Promise<PostDetailBundle | null>;
+  listAttachments(postId: string): Promise<BoardAttachment[]>;
+  addAttachment(input: CreateAttachmentInput): Promise<BoardAttachment>;
   createPost(input: CreatePostInput): Promise<BoardPost>;
   updatePost(
     postId: string,

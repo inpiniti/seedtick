@@ -46,6 +46,7 @@ import {
 import type {
   AgentProfile,
   AgentRun,
+  BoardAttachment,
   BoardComment,
   BoardPost,
   BoardStateSnapshot,
@@ -81,6 +82,7 @@ export function App() {
     tasks: BoardTask[];
     runs: AgentRun[];
     events: RunEvent[];
+    attachments: BoardAttachment[];
   } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -145,6 +147,7 @@ export function App() {
           tasks: demoTasksRef.current[postId] ?? [],
           runs,
           events,
+          attachments: [],
         });
         return;
       }
@@ -307,6 +310,7 @@ export function App() {
     priority: Priority;
     tags: string[];
     auto_dispatch_pm: boolean;
+    files?: File[];
   }) => {
     if (!isSupabaseConfigured) {
       const nextNum = (data.posts[0]?.post_number ?? 0) + 1;
@@ -343,7 +347,7 @@ export function App() {
     setSelectedPostId(created.id);
   };
 
-  const handleAddComment = async (postId: string, bodyMd: string, mentions: string[]) => {
+  const handleAddComment = async (postId: string, bodyMd: string, mentions: string[], files: File[] = []) => {
     if (!isSupabaseConfigured) {
       const next: BoardComment = {
         id: `c-${Date.now()}`,
@@ -362,7 +366,7 @@ export function App() {
       showToast('댓글을 남겼어요 (데모).');
       return;
     }
-    await addHumanComment(postId, bodyMd, mentions);
+    await addHumanComment(postId, bodyMd, mentions, files);
     showToast('댓글을 보냈어요. PM이 이어서 확인할게요.');
     await refreshPostDetail(postId);
   };

@@ -6,6 +6,7 @@ import type {
   AgentRoleType,
   AgentRun,
   AgentWithCapabilities,
+  BoardAttachment,
   BoardCommand,
   BoardComment,
   BoardPost,
@@ -13,6 +14,7 @@ import type {
   ConcreteExecutionMode,
   ConfigSnapshot,
   ConfigSnapshotPayload,
+  CreateAttachmentInput,
   CreateCommentInput,
   CreatePostInput,
   CreateTaskInput,
@@ -67,6 +69,7 @@ export class InMemoryBoardStore implements IBoardStore {
   commands = new Map<string, BoardCommand>();
   snapshots = new Map<string, ConfigSnapshot>();
   upgradeChecks: UpgradeCheckRecord[] = [];
+  attachments: BoardAttachment[] = [];
   private postCounter = 0;
   private eventCounter = 0;
 
@@ -162,7 +165,32 @@ export class InMemoryBoardStore implements IBoardStore {
       comments: this.comments.filter((c) => c.post_id === postId),
       tasks: [...this.tasks.values()].filter((t) => t.post_id === postId),
       runs: [...this.runs.values()].filter((r) => r.post_id === postId),
+      attachments: this.attachments.filter((a) => a.post_id === postId),
     };
+  }
+
+  async listAttachments(postId: string): Promise<BoardAttachment[]> {
+    return this.attachments.filter((a) => a.post_id === postId);
+  }
+
+  async addAttachment(input: CreateAttachmentInput): Promise<BoardAttachment> {
+    const attachment: BoardAttachment = {
+      id: randomUUID(),
+      post_id: input.post_id,
+      comment_id: input.comment_id ?? null,
+      kind: input.kind,
+      file_name: input.file_name,
+      mime_type: input.mime_type,
+      size_bytes: input.size_bytes,
+      storage_bucket: input.storage_bucket ?? 'agent-board-media',
+      storage_path: input.storage_path,
+      width: input.width ?? null,
+      height: input.height ?? null,
+      duration_seconds: input.duration_seconds ?? null,
+      created_at: new Date().toISOString(),
+    };
+    this.attachments.push(attachment);
+    return attachment;
   }
 
   async createPost(input: CreatePostInput): Promise<BoardPost> {

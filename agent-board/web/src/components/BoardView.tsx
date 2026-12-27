@@ -22,6 +22,7 @@ import { TONES } from '../theme';
 import type {
   AgentProfile,
   AgentRun,
+  BoardAttachment,
   BoardComment,
   BoardPost,
   BoardTask,
@@ -54,6 +55,7 @@ interface BoardViewProps {
     tasks: BoardTask[];
     runs: AgentRun[];
     events: RunEvent[];
+    attachments: BoardAttachment[];
   } | null;
   detailLoading: boolean;
   onCreatePost: (input: {
@@ -63,8 +65,9 @@ interface BoardViewProps {
     priority: Priority;
     tags: string[];
     auto_dispatch_pm: boolean;
+    files?: File[];
   }) => Promise<void>;
-  onAddComment: (postId: string, bodyMd: string, mentions: string[]) => Promise<void>;
+  onAddComment: (postId: string, bodyMd: string, mentions: string[], files?: File[]) => Promise<void>;
   onUpdateStatus: (postId: string, status: PostStatus) => Promise<void>;
   onToggleAutoDispatch: (postId: string, nextValue: boolean) => Promise<void>;
   onDispatchPm: (postId: string) => Promise<void>;
@@ -112,6 +115,8 @@ export function BoardView({
   const [autoDispatch, setAutoDispatch] = useState(true);
   const [submittingPost, setSubmittingPost] = useState(false);
 
+  const [newFiles, setNewFiles] = useState<File[]>([]);
+  const [commentFiles, setCommentFiles] = useState<File[]>([]);
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
@@ -134,6 +139,7 @@ export function BoardView({
 
   useEffect(() => {
     setCommentText('');
+    setCommentFiles([]);
   }, [selectedPostId]);
 
   const latestEventId = postDetail?.events[postDetail.events.length - 1]?.id ?? null;
@@ -160,10 +166,12 @@ export function BoardView({
         priority: newPriority,
         tags,
         auto_dispatch_pm: autoDispatch,
+        files: newFiles,
       });
       setNewTitle('');
       setNewBody('');
       setNewTags('');
+      setNewFiles([]);
       setNewType('request');
       setNewPriority('normal');
       setAutoDispatch(true);
@@ -181,8 +189,9 @@ export function BoardView({
       const mentions = [...commentText.matchAll(/@([a-zA-Z0-9_-]+)/g)]
         .map((m) => m[1])
         .filter((slug): slug is string => Boolean(slug));
-      await onAddComment(selectedPost.id, commentText.trim(), mentions);
+      await onAddComment(selectedPost.id, commentText.trim(), mentions, commentFiles);
       setCommentText('');
+      setCommentFiles([]);
     } finally {
       setSubmittingComment(false);
     }
@@ -260,6 +269,34 @@ export function BoardView({
               <div className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed text-[#c9c9d1]">
                 {selectedPost.body_md || '작성된 본문이 없어요.'}
               </div>
+
+              {(postDetail?.attachments ?? []).filter((a) => !a.comment_id).length > 0 ? (
+                <div className="mt-4 flex flex-wrap gap-3 border-t border-[#26262b] pt-4">
+                  {(postDetail?.attachments ?? [])
+                    .filter((a) => !a.comment_id)
+                    .map((a) => (
+                      <a
+                        key={a.id}
+                        href={a.signed_url ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block w-40 overflow-hidden rounded-xl border border-[#26262b] bg-[#151518]"
+                        title={`${a.file_name} (${a.mime_type})`}
+                      >
+                        {a.kind === 'image' && a.signed_url ? (
+                          <img src={a.signed_url} alt={a.file_name} className="h-28 w-full object-cover" />
+                        ) : a.kind === 'video' && a.signed_url ? (
+                          <video src={a.signed_url} controls className="h-28 w-full object-cover" />
+                        ) : a.kind === 'audio' && a.signed_url ? (
+                          <audio src={a.signed_url} controls className="w-full px-2 py-3" />
+                        ) : (
+                          <div className="flex h-28 items-center justify-center text-xs text-[#9a9aa3]">첨부 파일</div>
+                        )}
+                        <div className="truncate px-2 py-1.5 text-[11px] text-[#9a9aa3]">{a.file_name}</div>
+                      </a>
+                    ))}
+                </div>
+              ) : null}
 
               {selectedPost.tags.length > 0 ? (
                 <div className="mt-5 flex flex-wrap gap-1.5 border-t border-[#26262b] pt-4">
@@ -399,6 +436,24 @@ export function BoardView({
                         <div className="mt-2.5 whitespace-pre-wrap pl-9 text-sm leading-relaxed text-[#c9c9d1]">
                           {comment.body_md}
                         </div>
+                        {(postDetail?.attachments ?? []).filter((a) => a.comment_id === comment.id).length > 0 ? (
+                          <div className="mt-2 flex flex-wrap gap-2 pl-9">
+                            {(postDetail?.attachments ?? [])
+                              .filter((a) => a.comment_id === comment.id)
+                              .map((a) => (
+                                <a
+                                  key={a.id}
+                                  href={a.signed_url ?? undefined}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] underline"
+                                >
+                                  {a.kind === 'image' ? '🖼 ' : a.kind === 'video' ? '🎬 ' : a.kind === 'audio' ? '🎧 ' : '📎 '}
+                                  {a.file_name}
+                                </a>
+                              ))}
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })
@@ -430,10 +485,25 @@ export function BoardView({
                   placeholder="PM에게 추가 지시나 피드백을 남겨 주세요..."
                   className="ab-input resize-y"
                 />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#9a9aa3] hover:text-[#ececf1]">
+                    📎 이미지·영상·오디오 첨부
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,video/*,audio/*"
+                      className="hidden"
+                      onChange={(e) => setCommentFiles(Array.from(e.target.files ?? []))}
+                    />
+                  </label>
+                  {commentFiles.length > 0 ? (
+                    <span className="text-xs text-[#6ea8ff]">{commentFiles.map((f) => f.name).join(', ')}</span>
+                  ) : null}
+                </div>
                 <div className="mt-3 flex justify-end">
                   <button
                     type="submit"
-                    disabled={submittingComment || !commentText.trim()}
+                    disabled={submittingComment || (!commentText.trim() && commentFiles.length === 0)}
                     className="ab-btn-primary inline-flex items-center gap-2 text-sm"
                   >
                     {submittingComment ? (
@@ -893,6 +963,23 @@ export function BoardView({
                   placeholder="css, security, typescript"
                   className="ab-input"
                 />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-files">
+                  첨부 미디어 (여러 장 가능 · 이미지·영상·오디오)
+                </label>
+                <input
+                  id="post-files"
+                  type="file"
+                  multiple
+                  accept="image/*,video/*,audio/*"
+                  onChange={(e) => setNewFiles(Array.from(e.target.files ?? []))}
+                  className="block w-full text-xs text-[#9a9aa3]"
+                />
+                {newFiles.length > 0 ? (
+                  <p className="mt-1.5 text-xs text-[#6ea8ff]">{newFiles.map((f) => f.name).join(', ')}</p>
+                ) : null}
               </div>
 
               <label className="flex items-center gap-2.5 text-sm text-[#ececf1]">

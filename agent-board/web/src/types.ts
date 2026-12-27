@@ -157,6 +157,25 @@ export interface BoardComment {
   created_at: string;
 }
 
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
+
+export interface BoardAttachment {
+  id: string;
+  post_id: string;
+  comment_id: string | null;
+  kind: AttachmentKind;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  storage_bucket: string;
+  storage_path: string;
+  width: number | null;
+  height: number | null;
+  duration_seconds: number | null;
+  created_at: string;
+  signed_url?: string | null;
+}
+
 export interface BoardTask {
   id: string;
   post_id: string;

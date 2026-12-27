@@ -4,6 +4,7 @@ import { type Session, type SupabaseClient, createClient } from '@supabase/supab
 import type {
   AgentProfile,
   AgentRun,
+  BoardAttachment,
   BoardComment,
   BoardPost,
   BoardStateSnapshot,
@@ -129,14 +130,99 @@ export async function fetchBoardSnapshot(): Promise<BoardStateSnapshot> {
   };
 }
 
+export const MEDIA_BUCKET = 'agent-board-media';
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+export const ALLOWED_ATTACHMENT_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/webm',
+  'audio/flac',
+];
+
+export function classifyAttachmentMime(mimeType: string): BoardAttachment['kind'] {
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+export function validateAttachmentFile(file: File): string | null {
+  if (!ALLOWED_ATTACHMENT_MIME_TYPES.includes(file.type)) {
+    return `'${file.name}'은(는) 지원하지 않는 형식이에요. (이미지·영상·오디오만 첨부할 수 있어요)`;
+  }
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return `'${file.name}'이(가) ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)}MB 한도를 넘어요.`;
+  }
+  return null;
+}
+
+async function withSignedUrls(attachments: BoardAttachment[]): Promise<BoardAttachment[]> {
+  const client = requireClient();
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      const { data } = await client.storage
+        .from(attachment.storage_bucket || MEDIA_BUCKET)
+        .createSignedUrl(attachment.storage_path, 3600);
+      return { ...attachment, signed_url: data?.signedUrl ?? null };
+    })
+  );
+}
+
+export async function uploadAttachments(
+  postId: string,
+  files: File[],
+  commentId: string | null = null
+): Promise<BoardAttachment[]> {
+  const client = requireClient();
+  const created: BoardAttachment[] = [];
+  for (const file of files) {
+    const problem = validateAttachmentFile(file);
+    if (problem) throw new Error(problem);
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'file';
+    const path = `${postId}/${commentId ?? 'post'}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
+    const uploadRes = await client.storage.from(MEDIA_BUCKET).upload(path, file, {
+      contentType: file.type,
+      upsert: false,
+    });
+    if (uploadRes.error) throw new Error(`'${file.name}' 업로드 실패: ${uploadRes.error.message}`);
+    const insertRes = await client
+      .from('ab_attachments')
+      .insert({
+        post_id: postId,
+        comment_id: commentId,
+        kind: classifyAttachmentMime(file.type),
+        file_name: file.name,
+        mime_type: file.type,
+        size_bytes: file.size,
+        storage_bucket: MEDIA_BUCKET,
+        storage_path: path,
+      })
+      .select('*')
+      .single();
+    if (insertRes.error) throw new Error(insertRes.error.message);
+    created.push(insertRes.data as BoardAttachment);
+  }
+  return created;
+}
+
 export async function fetchPostDetails(postId: string): Promise<{
   comments: BoardComment[];
   tasks: BoardTask[];
   runs: AgentRun[];
   events: RunEvent[];
+  attachments: BoardAttachment[];
 }> {
   const client = requireClient();
-  const [commentsRes, tasksRes, runsRes] = await Promise.all([
+  const [commentsRes, tasksRes, runsRes, attachmentsRes] = await Promise.all([
     client
       .from('ab_comments')
       .select('*')
@@ -153,11 +239,17 @@ export async function fetchPostDetails(postId: string): Promise<{
       .eq('post_id', postId)
       .order('created_at', { ascending: false })
       .limit(15),
+    client
+      .from('ab_attachments')
+      .select('*')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true }),
   ]);
 
   if (commentsRes.error) throw new Error(commentsRes.error.message);
   if (tasksRes.error) throw new Error(tasksRes.error.message);
   if (runsRes.error) throw new Error(runsRes.error.message);
+  if (attachmentsRes.error) throw new Error(attachmentsRes.error.message);
 
   const runs = (runsRes.data as AgentRun[]) ?? [];
   const latestRun = runs.find((r) => r.status === 'running') ?? runs[0];
@@ -174,11 +266,20 @@ export async function fetchPostDetails(postId: string): Promise<{
     events = ((evRes.data as RunEvent[]) ?? []).reverse();
   }
 
+  const rawAttachments = (attachmentsRes.data as BoardAttachment[]) ?? [];
+  let attachments: BoardAttachment[] = [];
+  try {
+    attachments = await withSignedUrls(rawAttachments);
+  } catch {
+    attachments = rawAttachments;
+  }
+
   return {
     comments: (commentsRes.data as BoardComment[]) ?? [],
     tasks: (tasksRes.data as BoardTask[]) ?? [],
     runs,
     events,
+    attachments,
   };
 }
 
@@ -189,13 +290,15 @@ export async function createBoardPost(input: {
   priority: Priority;
   tags: string[];
   auto_dispatch_pm: boolean;
+  files?: File[];
 }): Promise<BoardPost> {
   const client = requireClient();
   const now = new Date().toISOString();
+  const { files, ...postInput } = input;
   const { data, error } = await client
     .from('ab_posts')
     .insert({
-      ...input,
+      ...postInput,
       status: 'inbox',
       author_type: 'human',
       author_name: '나',
@@ -205,6 +308,9 @@ export async function createBoardPost(input: {
     .select('*')
     .single();
   if (error) throw new Error(error.message);
+  if (files && files.length > 0) {
+    await uploadAttachments((data as BoardPost).id, files);
+  }
   return data as BoardPost;
 }
 
@@ -225,7 +331,12 @@ export async function updatePostAutoDispatch(postId: string, autoDispatch: boole
   if (error) throw new Error(error.message);
 }
 
-export async function addHumanComment(postId: string, bodyMd: string, mentions: string[]): Promise<BoardComment> {
+export async function addHumanComment(
+  postId: string,
+  bodyMd: string,
+  mentions: string[],
+  files: File[] = []
+): Promise<BoardComment> {
   const client = requireClient();
   const now = new Date().toISOString();
   const { data, error } = await client
@@ -241,6 +352,10 @@ export async function addHumanComment(postId: string, bodyMd: string, mentions: 
     .select('*')
     .single();
   if (error) throw new Error(error.message);
+
+  if (files.length > 0) {
+    await uploadAttachments(postId, files, (data as BoardComment).id);
+  }
 
   // 인간 댓글 작성 시 last_human_activity_at 갱신 + 자동 실행 보장 + 연속 자동 턴 카운트 초기화
   await client
@@ -397,6 +512,7 @@ export function subscribeRealtime(onChange: () => void): () => void {
     'ab_runs',
     'ab_run_events',
     'ab_upgrade_checks',
+    'ab_attachments',
   ];
   let channel = supabase.channel('agent-board-web-live');
   for (const table of tables) {

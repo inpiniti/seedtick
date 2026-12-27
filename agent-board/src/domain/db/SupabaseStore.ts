@@ -6,6 +6,7 @@ import type {
   AgentRoleType,
   AgentRun,
   AgentWithCapabilities,
+  BoardAttachment,
   BoardCommand,
   BoardComment,
   BoardPost,
@@ -13,6 +14,7 @@ import type {
   ConcreteExecutionMode,
   ConfigSnapshot,
   ConfigSnapshotPayload,
+  CreateAttachmentInput,
   CreateCommentInput,
   CreatePostInput,
   CreateTaskInput,
@@ -236,7 +238,7 @@ export class SupabaseStore implements IBoardStore {
     throwIfError(postRes.error, 'getPostDetail.post');
     if (!postRes.data) return null;
 
-    const [commentsRes, tasksRes, runsRes] = await Promise.all([
+    const [commentsRes, tasksRes, runsRes, attachmentsRes] = await Promise.all([
       this.client
         .from('ab_comments')
         .select('*')
@@ -254,17 +256,56 @@ export class SupabaseStore implements IBoardStore {
         .eq('post_id', postId)
         .order('created_at', { ascending: false })
         .limit(30),
+      this.client
+        .from('ab_attachments')
+        .select('*')
+        .eq('post_id', postId)
+        .order('created_at', { ascending: true }),
     ]);
     throwIfError(commentsRes.error, 'getPostDetail.comments');
     throwIfError(tasksRes.error, 'getPostDetail.tasks');
     throwIfError(runsRes.error, 'getPostDetail.runs');
+    throwIfError(attachmentsRes.error, 'getPostDetail.attachments');
 
     return {
       post: postRes.data as BoardPost,
       comments: (commentsRes.data as BoardComment[]) ?? [],
       tasks: (tasksRes.data as BoardTask[]) ?? [],
       runs: (runsRes.data as AgentRun[]) ?? [],
+      attachments: (attachmentsRes.data as BoardAttachment[]) ?? [],
     };
+  }
+
+  async listAttachments(postId: string): Promise<BoardAttachment[]> {
+    const { data, error } = await this.client
+      .from('ab_attachments')
+      .select('*')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true });
+    throwIfError(error, 'listAttachments');
+    return (data as BoardAttachment[]) ?? [];
+  }
+
+  async addAttachment(input: CreateAttachmentInput): Promise<BoardAttachment> {
+    const { data, error } = await this.client
+      .from('ab_attachments')
+      .insert({
+        post_id: input.post_id,
+        comment_id: input.comment_id ?? null,
+        kind: input.kind,
+        file_name: input.file_name,
+        mime_type: input.mime_type,
+        size_bytes: input.size_bytes,
+        storage_bucket: input.storage_bucket ?? 'agent-board-media',
+        storage_path: input.storage_path,
+        width: input.width ?? null,
+        height: input.height ?? null,
+        duration_seconds: input.duration_seconds ?? null,
+      })
+      .select('*')
+      .single();
+    throwIfError(error, 'addAttachment');
+    return data as BoardAttachment;
   }
 
   async createPost(input: CreatePostInput): Promise<BoardPost> {
