@@ -26,6 +26,7 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'moonmath',
   'naga',
   'xkiro',
+  'huggingface',
 ];
 
 export interface KeyStoreOptions {

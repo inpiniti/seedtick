@@ -20,6 +20,7 @@ const PROVIDERS: LLMProvider[] = [
   'moonmath',
   'naga',
   'xkiro',
+  'huggingface',
 ];
 
 type KeyMatrixCell = {
@@ -61,6 +62,7 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
     value === 'moonmath' ||
     value === 'naga' ||
     value === 'xkiro' ||
+    value === 'huggingface' ||
     value === 'gemini'
     ? value
     : 'all';

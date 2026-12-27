@@ -1,7 +1,13 @@
 // audio.ts - POST /v1/audio/speech, POST /v1/audio/transcriptions (OpenAI 표준)
+// + POST /v1/audio/music (Hugging Face ZeroGPU 음악 생성, 음성 합성과 같은 응답 형태)
 
 import { Elysia, t } from 'elysia';
 import { modelService } from '../domain/models/ModelService.ts';
+import {
+  HUGGINGFACE_MUSIC_DEFAULT_SECONDS,
+  HUGGINGFACE_MUSIC_MAX_SECONDS,
+  HUGGINGFACE_MUSIC_MIN_SECONDS,
+} from '../domain/music/HuggingFaceMusic.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import type { TranscriptionResponse } from '../domain/types.ts';
 
@@ -122,6 +128,65 @@ export const audioRoute = new Elysia()
         summary: 'Speech (TTS)',
         description:
           'OpenAI 표준 음성 합성 엔드포인트. 기본값은 mp3 오디오 바이트를 반환하며 model이 없으면 무료 TTS 모델을 자동 선택합니다.',
+        tags: ['Audio'],
+      },
+    }
+  )
+  .post(
+    '/v1/audio/music',
+    async ({ body, set }) => {
+      const result = await proxyService.generateMusic({
+        model: body.model,
+        prompt: body.prompt,
+        lyrics: body.lyrics,
+        seconds: body.seconds,
+        seed: body.seed,
+      });
+
+      if ('error' in result) {
+        set.status = result.error.code === 'GATEWAY_MODEL_NOT_SUPPORTED' ? 400 : 503;
+        return openAiError(result.error.message, 'server_error', null, result.error.code);
+      }
+
+      const responseFormat = body.response_format ?? 'mp3';
+      if (responseFormat === 'json') {
+        const base64 = Buffer.from(result.body).toString('base64');
+        return {
+          object: 'audio.music',
+          created: Math.floor(Date.now() / 1000),
+          model: result.model,
+          seconds: result.seconds,
+          content_type: result.contentType,
+          data: [{ url: `data:${result.contentType};base64,${base64}` }],
+        };
+      }
+
+      return new Response(result.body, {
+        headers: {
+          'Content-Type': result.contentType,
+          'X-Music-Model': result.model,
+          'X-Music-Seconds': String(result.seconds),
+          ...(result.generationId ? { 'X-Generation-Id': result.generationId } : {}),
+        },
+      });
+    },
+    {
+      body: t.Object({
+        model: t.Optional(t.String()),
+        prompt: t.String({ minLength: 1 }),
+        lyrics: t.Optional(t.String()),
+        seconds: t.Optional(
+          t.Number({
+            minimum: HUGGINGFACE_MUSIC_MIN_SECONDS,
+            maximum: HUGGINGFACE_MUSIC_MAX_SECONDS,
+          })
+        ),
+        seed: t.Optional(t.Number()),
+        response_format: t.Optional(t.Union([t.Literal('mp3'), t.Literal('json')])),
+      }),
+      detail: {
+        summary: 'Music Generation',
+        description: `Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 생성합니다. 기본값은 mp3 오디오 바이트(${HUGGINGFACE_MUSIC_DEFAULT_SECONDS}초, 최대 ${HUGGINGFACE_MUSIC_MAX_SECONDS}초)를 반환하며 response_format=json이면 data URL JSON을 반환합니다.`,
         tags: ['Audio'],
       },
     }

@@ -17,6 +17,12 @@ import {
   toTokenharborUpstreamModelId,
   toXkiroUpstreamModelId,
 } from '../models/ModelService.ts';
+import {
+  HUGGINGFACE_MUSIC_MODEL_ID,
+  callHuggingFaceMusic,
+  normalizeHuggingFaceMusicModel,
+  validateMusicInput,
+} from '../music/HuggingFaceMusic.ts';
 import { requestLogService } from '../request-log/RequestLogService.ts';
 import type {
   ChatMessage,
@@ -32,6 +38,8 @@ import type {
   LLMProvider,
   MessageContentPart,
   ModelConfig,
+  MusicGenerationRequest,
+  MusicGenerationResult,
   SpeechGenerationRequest,
   SpeechGenerationResult,
   TranscriptionRequest,
@@ -173,6 +181,7 @@ export class ProxyService {
       { provider: 'moonmath', keys: this.keyStore.getKeys('moonmath') },
       { provider: 'naga', keys: this.keyStore.getKeys('naga') },
       { provider: 'xkiro', keys: this.keyStore.getKeys('xkiro') },
+      { provider: 'huggingface', keys: this.keyStore.getKeys('huggingface') },
     ]);
     // SandBase 목록 조회는 인증이 필요해 ModelService가 단독으로는 카탈로그를 만들 수 없다.
     // 이 스토어의 첫 SandBase 키를 해석기로 등록해 getFreeModels가 /v1/models에 합치게 한다.
@@ -3170,6 +3179,165 @@ export class ProxyService {
   }
 
   /**
+   * 음악 생성 (Hugging Face ZeroGPU Space, ACE-Music V1 Flash).
+   * 키마다 ZeroGPU 무료 쿼터(하루 5분 GPU)가 따로 있으므로 여러 HF 키를 순환해 사용한다.
+   * 실패한 키는 상태에 따라 쿨다운(쿼터 소진은 일일 소진)으로 막고 다음 키로 넘어간다.
+   */
+  async generateMusic(
+    request: MusicGenerationRequest
+  ): Promise<MusicGenerationResult | GatewayError> {
+    const attempts: GatewayAttempt[] = [];
+    const model = normalizeHuggingFaceMusicModel(request.model);
+    if (!model) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: `지원하지 않는 음악 모델이에요. '${HUGGINGFACE_MUSIC_MODEL_ID}'만 사용할 수 있어요.`,
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+    const validation = validateMusicInput(request.prompt, request.lyrics, request.seconds);
+    if (!validation.ok) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message: validation.message,
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    const provider: LLMProvider = 'huggingface';
+    const keys = this.keyStore.getKeys(provider);
+    if (keys.length === 0) {
+      return {
+        error: {
+          code: 'GATEWAY_MODEL_NOT_SUPPORTED',
+          message:
+            '음악 생성을 위한 Hugging Face API 키가 등록되지 않았어요. 테스트 화면에서 Hugging Face 키를 추가해 주세요.',
+          type: 'gateway_error',
+          attempts,
+        },
+      } as GatewayError;
+    }
+
+    const cursor = this.directCursors.get(provider) ?? 0;
+    for (const { key, index } of this.orderKeysForUse(provider, keys, cursor)) {
+      if (this.cooldown.isCoolingDown(provider, model, key)) continue;
+      if (this.quota.isExhaustedLocal(provider, model, key)) continue;
+      this.rotator.acquireKey(provider, key);
+      try {
+        const attemptStartedAt = Date.now();
+        const result = await callHuggingFaceMusic(key, {
+          prompt: request.prompt.trim(),
+          lyrics: request.lyrics,
+          seconds: validation.seconds,
+          seed: request.seed,
+        });
+        if (result.ok && result.audio) {
+          this.logSuccess('music', provider, model, key, Date.now() - attemptStartedAt);
+          this.rehabilitate(provider, model, key);
+          this.directCursors.set(provider, (index + 1) % keys.length);
+          return {
+            contentType: result.contentType ?? 'audio/mpeg',
+            body: result.audio,
+            model,
+            seconds: validation.seconds,
+            generationId: result.generationId,
+          };
+        }
+        const quotaHit =
+          result.status === 429 ||
+          /ZeroGPU runs limit|ZeroGPU quota|quota exceeded/i.test(result.errorBody);
+        const category = quotaHit
+          ? 'daily_exhausted'
+          : this.classifier.classify(result.status, result.errorBody);
+        this.logAttempt(
+          'music',
+          provider,
+          model,
+          key,
+          result.status,
+          category,
+          Date.now() - attemptStartedAt,
+          result.errorBody
+        );
+        attempts.push({
+          provider,
+          modelId: model,
+          apiKeyHash: key.slice(-8),
+          httpStatus: result.status,
+          errorCategory: category,
+          errorSnippet: result.errorBody.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+        await this.applyMusicFailureCooldown(provider, model, key, result.status, result.errorBody);
+        // 400은 요청 자체(설명·가사·길이) 문제라 다른 키로 바꿔도 결과가 같다.
+        if (result.status === 400) break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logAttempt('music', provider, model, key, 0, 'network_error', null, msg);
+        attempts.push({
+          provider,
+          modelId: model,
+          apiKeyHash: key.slice(-8),
+          httpStatus: 0,
+          errorCategory: 'network_error',
+          errorSnippet: msg.slice(0, 200),
+          attemptedAt: new Date().toISOString(),
+        });
+      } finally {
+        this.rotator.releaseKey(provider, key);
+      }
+    }
+
+    const lastAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : undefined;
+    const lastSnippet = lastAttempt?.errorSnippet ?? '';
+    const rejectedRequest = lastAttempt?.httpStatus === 400;
+    const quotaExhausted =
+      attempts.some((attempt) => attempt.httpStatus === 429) ||
+      attempts.some((attempt) => /ZeroGPU|quota/i.test(attempt.errorSnippet));
+    return {
+      error: {
+        code: 'GATEWAY_ALL_EXHAUSTED',
+        message:
+          rejectedRequest && lastSnippet
+            ? `음악 생성 요청이 Space에서 거부됐어요: ${lastSnippet}`
+            : quotaExhausted
+              ? 'Hugging Face ZeroGPU 무료 쿼터(계정당 하루 5분 GPU)를 다 썼거나 대기 중이에요. 다른 Hugging Face 키를 추가하거나 쿼터가 초기화된 뒤 다시 시도해 주세요.'
+              : lastSnippet
+                ? `사용 가능한 음악 생성 키가 없어요. 마지막 오류: ${lastSnippet}`
+                : '사용 가능한 음악 생성 키가 없어요. 잠시 후 다시 시도해 주세요.',
+        type: 'gateway_error',
+        attempts,
+      },
+    } as GatewayError;
+  }
+
+  private async applyMusicFailureCooldown(
+    provider: LLMProvider,
+    model: string,
+    apiKey: string,
+    status: number,
+    errorBody: string
+  ): Promise<void> {
+    if (status === 429 || /ZeroGPU runs limit|ZeroGPU quota|quota exceeded/i.test(errorBody)) {
+      // ZeroGPU 무료 GPU 쿼터는 계정(키) 단위 일일 한도라 소진 시각까지 키를 쉬게 한다.
+      await this.quota.markExhausted(provider, model, apiKey, { errorBody });
+      this.cooldown.setCooldown(provider, model, apiKey, 60_000, 'daily_exhausted');
+    } else if (status === 401 || status === 403) {
+      this.cooldown.setProviderKeyCooldown(provider, apiKey, 1_800_000, 'unauthorized');
+    } else if (status === 408) {
+      this.cooldown.setCooldown(provider, model, apiKey, 30_000, 'timeout');
+    } else if (status !== 400) {
+      this.cooldown.setCooldown(provider, model, apiKey, 30_000, 'server_overloaded');
+    }
+  }
+
+  /**
    * 음성 전사 (OpenRouter /api/v1/audio/transcriptions).
    * OpenAI 호환 multipart로 업스트림에 전달하고 JSON 응답을 그대로 돌려준다.
    */
@@ -4082,6 +4250,11 @@ export class ProxyService {
         resolvedModel = resolvedModel
           ? toXkiroUpstreamModelId(resolvedModel)
           : 'deepseek/deepseek-v4.1-flash-free';
+        break;
+      case 'huggingface':
+        // Hugging Face Inference Providers 라우터(OpenAI 호환). 음악 생성은 generateMusic 전용 경로를 쓴다.
+        baseUrl = baseUrl || 'https://router.huggingface.co/v1/chat/completions';
+        resolvedModel = resolvedModel || 'meta-llama/Llama-3.3-70B-Instruct';
         break;
       case 'deepseek':
         baseUrl = baseUrl || 'https://api.deepseek.com/chat/completions';

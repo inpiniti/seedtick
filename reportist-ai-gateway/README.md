@@ -48,7 +48,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro)는 env로 넣지 않습니다. 키의 유일한 출처는
+제공자 API 키(OpenRouter/Cline/Kilo/Gemini/OpenCode/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro/Hugging Face)는 env로 넣지 않습니다. 키의 유일한 출처는
 Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트
@@ -83,6 +83,7 @@ bun run typecheck
   - 기본 이미지 모델은 카탈로그에 없으므로 `model`을 명시해야 하며, 없으면 503 `GATEWAY_MODEL_NOT_SUPPORTED`를 반환합니다.
 - `POST /v1/images`: 레거시(OpenRouter 스타일) 이미지 생성 껍데기 엔드포인트. 결과는 data URL로 반환합니다.
 - `POST /v1/audio/speech`: OpenAI 규격 음성 합성(TTS) 엔드포인트. OpenRouter Speech API로 전달하고 오디오 바이트를 반환합니다. `model`이 없으면 무료 TTS 모델을 자동 선택합니다. `gemini-*-tts` 모델을 명시하면 Gemini 직통 키로 `generateContent` 음성 응답(WAV 등)을 반환합니다.
+- `POST /v1/audio/music`: Hugging Face ZeroGPU Space(`ACE-Music/ACE-Music-V1-Flash`)로 음악을 생성하는 엔드포인트입니다. `prompt`(곡 설명)와 선택 `lyrics`·`seconds`(10~240초, 기본 60초)·`seed`를 받고, 기본은 음성 합성과 같은 `audio/mpeg` 바이트를 반환합니다(`response_format: "json"`이면 data URL JSON). `huggingface` 제공자 키(관리 UI `/gateway`에서 등록, `supabase/migration_huggingface_provider.sql` 적용 필요)를 사용하며, 키마다 ZeroGPU 무료 쿼터가 따로 있어 여러 키를 로테이션하고 쿼터 소진(429) 키는 일일 소진으로 막습니다. 테스트 화면에서 Hugging Face 키를 고르면 `ACE-Music V1 Flash (음악 생성)` 모델이 뜨고, 길이·가사를 입력해 바로 생성·재생할 수 있습니다.
 - `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 엔드포인트. `multipart/form-data`의 `file`을 받아 OpenRouter Transcriptions API로 전달합니다. `model`이 없으면 무료 전사 모델을 자동 선택하고, `response_format: "text"|"srt"|"vtt"`는 게이트웨이가 변환해 반환합니다. `gemini-transcribe-1`을 명시하면 Gemini 직통으로 전사합니다.
 - Gemini 직통 모델(`gemini-*`)은 명시 선택 전용입니다. 채팅에서는 이미지·오디오 입력(`input_audio`) 파트를 변환해 보내며, 음성 합성/전사 무료 티어 모델(`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-transcribe-1`)도 카탈로그에 포함됩니다.
 - 모델 카탈로그(`GET /v1/models`, `GET /v1/models/status?scope=all`)는 OpenRouter의 speech/transcription/image 출력 카탈로그도 함께 조회해 무료 전용 모델(TTS/STT/이미지)을 포함합니다. 관리 UI의 모델 테스트 목록도 같은 기준으로 텍스트 외 출력 모델을 보여주며, 음성 합성/전사 모델은 전용 API로 테스트합니다.

@@ -36,7 +36,14 @@
 //   (ModelService.isFreeNagaModel과 공유).
 // - xKiro: 공개 목록(api.xkiro.com/v1/models)에서 access_tier='free'인 채팅 모델만
 //   추린다(ModelService.isFreeXkiroModel과 공유).
+// - Hugging Face: ZeroGPU Space(ACE-Music V1 Flash) 기반 음악 생성 전용 제공사라
+//   모델 목록을 네트워크 조회 없이 고정 목록(ACE-Music V1 Flash)으로 반환한다.
 
+import {
+  HUGGINGFACE_MUSIC_DEFAULT_SECONDS,
+  HUGGINGFACE_MUSIC_MAX_SECONDS,
+  HUGGINGFACE_MUSIC_MODEL_ID,
+} from '../music/HuggingFaceMusic.ts';
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
 import {
@@ -63,7 +70,8 @@ export type CatalogProvider =
   | 'tokenharbor'
   | 'moonmath'
   | 'naga'
-  | 'xkiro';
+  | 'xkiro'
+  | 'huggingface';
 
 export interface CatalogModel {
   id: string;
@@ -83,6 +91,8 @@ export interface CatalogModel {
   isImageGenerationModel?: boolean;
   isSpeechGenerationModel?: boolean;
   isTranscriptionModel?: boolean;
+  /** 텍스트 설명으로 음악을 생성하는 전용 모델 여부 */
+  isMusicGenerationModel?: boolean;
 }
 
 interface CatalogOptions {
@@ -156,7 +166,7 @@ function isToolcallOnlyModel(id: string, name: string): boolean {
  * text는 채팅, image/speech/transcription은 게이트웨이 테스트의 전용 경로가 있다.
  * decisions/embeddings/rerank 등은 전용 엔드포인트가 필요해 채팅으로 보내면 400을 반환한다.
  */
-const UI_TESTABLE_OUTPUTS = new Set(['text', 'image', 'speech', 'transcription']);
+const UI_TESTABLE_OUTPUTS = new Set(['text', 'image', 'speech', 'transcription', 'music']);
 
 function isUiTestableModel(model: CatalogModel): boolean {
   if (isToolcallOnlyModel(model.id, model.name)) return false;
@@ -253,6 +263,8 @@ export class ProviderModelCatalog {
     } else if (provider === 'xkiro') {
       const apiKey = options.resolveKey ? await options.resolveKey('xkiro', options.keyHash) : null;
       models = await this.listXkiro(apiKey);
+    } else if (provider === 'huggingface') {
+      models = this.listHuggingFaceMusic();
     } else {
       const apiKey = options.resolveKey
         ? await options.resolveKey('opencode', options.keyHash)
@@ -750,6 +762,26 @@ export class ProviderModelCatalog {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Hugging Face는 ZeroGPU Space(ACE-Music V1 Flash) 1곳만 연동하므로
+   * 모델 목록을 네트워크 조회 없이 고정 목록으로 반환한다.
+   */
+  private listHuggingFaceMusic(): CatalogModel[] {
+    return [
+      {
+        id: HUGGINGFACE_MUSIC_MODEL_ID,
+        name: 'ACE-Music V1 Flash (음악 생성)',
+        inputModalities: ['text'],
+        outputModalities: ['music'],
+        contextLengthFormatted: `최대 ${HUGGINGFACE_MUSIC_MAX_SECONDS}초 · 기본 ${HUGGINGFACE_MUSIC_DEFAULT_SECONDS}초`,
+        speedTokensPerSecond: null,
+        supportsTools: false,
+        supportsReasoning: false,
+        isMusicGenerationModel: true,
+      },
+    ];
   }
 
   private async listXkiro(apiKey: string | null): Promise<CatalogModel[]> {

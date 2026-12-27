@@ -11,6 +11,12 @@ import {
   type CatalogProvider,
   providerModelCatalog,
 } from '../domain/models/ProviderModelCatalog.ts';
+import {
+  HUGGINGFACE_MUSIC_MODEL_ID,
+  callHuggingFaceMusic,
+  normalizeHuggingFaceMusicModel,
+  validateMusicInput,
+} from '../domain/music/HuggingFaceMusic.ts';
 import { proxyService } from '../domain/proxy/ProxyService.ts';
 import { requestLogService } from '../domain/request-log/RequestLogService.ts';
 import type { ChatMessage, LLMProvider } from '../domain/types.ts';
@@ -29,6 +35,7 @@ const UI_PROVIDERS: LLMProvider[] = [
   'moonmath',
   'naga',
   'xkiro',
+  'huggingface',
 ];
 
 function supabaseConfigured(): boolean {
@@ -156,6 +163,23 @@ function pcmSampleRateForModel(model: string): number {
   return model.startsWith('heygen/') ? 44100 : 24000;
 }
 
+/** 음악 생성 설명은 이번 턴의 마지막 user 메시지만 쓴다(이전 곡과의 대화 섞임 방지). */
+function latestUserPrompt(messages: ChatMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message || message.role !== 'user') continue;
+    if (typeof message.content === 'string') return message.content.trim();
+    if (Array.isArray(message.content)) {
+      return (message.content as Array<Record<string, unknown>>)
+        .map((part) => (typeof part.text === 'string' ? part.text : ''))
+        .join(' ')
+        .trim();
+    }
+    return '';
+  }
+  return '';
+}
+
 interface TestBody {
   provider?: string;
   keyId?: string;
@@ -169,6 +193,11 @@ interface TestBody {
   language?: string;
   speechFormat?: string;
   transcriptionOutput?: boolean;
+  /** Hugging Face 음악 생성 테스트 여부 (선택). 길이·가사를 함께 보낸다. */
+  musicOutput?: boolean;
+  musicLyrics?: string;
+  musicSeconds?: number;
+  musicSeed?: number;
   audio?: { dataUrl?: string; format?: string; name?: string };
 }
 
@@ -394,7 +423,8 @@ export const gatewayUiRoute = new Elysia()
       provider !== 'tokenharbor' &&
       provider !== 'moonmath' &&
       provider !== 'naga' &&
-      provider !== 'xkiro'
+      provider !== 'xkiro' &&
+      provider !== 'huggingface'
     ) {
       set.status = 400;
       return { error: { message: '지원하지 않는 제공자예요.' } };
@@ -934,6 +964,85 @@ export const gatewayUiRoute = new Elysia()
       }
     }
 
+    // Hugging Face 음악 생성 모델은 채팅이 아니라 Space /compose API로 보낸다.
+    if (input.musicOutput || provider === 'huggingface') {
+      if (provider !== 'huggingface') {
+        set.status = 400;
+        return {
+          error: {
+            message: '이 모델은 음악을 만드는 모델이에요. Hugging Face 키를 선택해 주세요.',
+          },
+        };
+      }
+      const musicModel = normalizeHuggingFaceMusicModel(model);
+      if (!musicModel) {
+        set.status = 400;
+        return {
+          error: {
+            message: `지원하지 않는 음악 모델이에요. '${HUGGINGFACE_MUSIC_MODEL_ID}'만 사용할 수 있어요.`,
+          },
+        };
+      }
+      const musicPrompt = latestUserPrompt(chatRequest) || promptText;
+      const validated = validateMusicInput(musicPrompt, input.musicLyrics, input.musicSeconds);
+      if (!validated.ok) {
+        set.status = 400;
+        return { error: { message: validated.message } };
+      }
+      const musicStartedAt = Date.now();
+      const musicResult = await callHuggingFaceMusic(resolved.apiKey, {
+        prompt: musicPrompt,
+        lyrics: input.musicLyrics,
+        seconds: validated.seconds,
+        seed: input.musicSeed,
+      });
+      if (!musicResult.ok || !musicResult.audio) {
+        const quotaHit = musicResult.status === 429 || /ZeroGPU|quota/i.test(musicResult.errorBody);
+        const friendly = quotaHit
+          ? 'Hugging Face ZeroGPU 무료 쿼터를 다 썼어요. 다른 Hugging Face 키를 추가하거나 쿼터가 초기화된 뒤 다시 시도해 주세요.'
+          : musicResult.status === 401 || musicResult.status === 403
+            ? `Hugging Face 키가 거부됐어요 (HTTP ${musicResult.status}). 키 값을 확인해 주세요.`
+            : musicResult.status === 400
+              ? `음악 생성 요청이 거부됐어요: ${musicResult.errorBody.slice(0, 300)}`
+              : `음악 생성에 실패했어요 (HTTP ${musicResult.status}): ${musicResult.errorBody.slice(0, 300)}`;
+        logUiTest(
+          provider,
+          musicModel,
+          resolved.apiKey,
+          resolved.alias,
+          'failure',
+          musicResult.status,
+          quotaHit ? 'daily_exhausted' : null,
+          Date.now() - musicStartedAt,
+          musicResult.errorBody
+        );
+        set.status = 502;
+        return { error: { message: friendly } };
+      }
+      const musicContentType = musicResult.contentType ?? 'audio/mpeg';
+      const audio = `data:${musicContentType};base64,${Buffer.from(musicResult.audio).toString('base64')}`;
+      logUiTest(
+        provider,
+        musicModel,
+        resolved.apiKey,
+        resolved.alias,
+        'success',
+        200,
+        null,
+        Date.now() - musicStartedAt
+      );
+      return {
+        audio,
+        model: musicModel,
+        music: {
+          model: musicModel,
+          seconds: validated.seconds,
+          contentType: musicContentType,
+          generationId: musicResult.generationId ?? null,
+        },
+      };
+    }
+
     if (provider === 'opencode') {
       // Zen 목록의 모델 ID는 접두사 없이 오므로 게이트웨이 표기로 맞춘다.
       const modelId = model.startsWith('opencode/') ? model : `opencode/${model}`;
@@ -1315,6 +1424,18 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <span class="lbl" id="langLbl" style="display:none">언어</span>
           <select id="langSelect" class="input" style="display:none;flex:1;max-width:200px;min-width:140px" aria-label="언어 선택"></select>
         </div>
+        <div class="meta-row" id="musicRow" style="display:none">
+          <span class="lbl">음악 길이</span>
+          <select id="musicSeconds" class="input" style="max-width:150px;min-width:110px" aria-label="음악 길이 선택">
+            <option value="30">30초</option>
+            <option value="60" selected>60초</option>
+            <option value="90">90초</option>
+            <option value="120">120초</option>
+            <option value="180">180초</option>
+            <option value="240">240초</option>
+          </select>
+          <input id="musicLyrics" class="input" style="flex:1;max-width:420px;min-width:180px" placeholder="가사 (비워두면 연주곡 · [Verse] 같은 구조 태그도 쓸 수 있어요)" aria-label="가사 입력" />
+        </div>
       </div>
       <div class="chat" id="chatArea">
         <div class="chat-empty" id="chatEmpty">
@@ -1363,6 +1484,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
         <option value="moonmath">MoonMath</option>
         <option value="naga">Naga</option>
         <option value="xkiro">xKiro</option>
+        <option value="huggingface">Hugging Face</option>
       </select>
       <select id="logStatus" class="input">
         <option value="all">결과 전체</option>
@@ -1464,7 +1586,8 @@ var PROVIDERS = [
   { id: 'tokenharbor', label: 'TokenHarbor' },
   { id: 'moonmath', label: 'MoonMath' },
   { id: 'naga', label: 'Naga' },
-  { id: 'xkiro', label: 'xKiro' }
+  { id: 'xkiro', label: 'xKiro' },
+  { id: 'huggingface', label: 'Hugging Face' }
 ];
 var EFFORT_LABELS = { none: '없음', minimal: '최소', low: '낮음', medium: '중간', high: '높음', xhigh: '아주 높음', extra: '엑스트라', max: '최대' };
 // 언어 옵션은 디스커버리가 아직 목록을 발행하지 않아 공통 BCP 47 코드를 쓴다.
@@ -1510,6 +1633,8 @@ var state = {
   voice: '',
   language: '',
   speechFormat: undefined,
+  musicSeconds: 60,
+  musicLyrics: '',
   voiceCatalogModel: null,
   voiceSeq: 0,
   apiVoiceModel: null,
@@ -1874,12 +1999,12 @@ function modalityIcon(kind) {
   var s = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
   if (kind === 'text') return '<svg ' + s + '><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>';
   if (kind === 'image') return '<svg ' + s + '><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
-  if (kind === 'audio' || kind === 'speech' || kind === 'transcription') return '<svg ' + s + '><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  if (kind === 'audio' || kind === 'speech' || kind === 'transcription' || kind === 'music') return '<svg ' + s + '><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
   if (kind === 'video') return '<svg ' + s + '><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>';
   return '<svg ' + s + '><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
 }
 function modalityLabel(kind) {
-  return { text: '텍스트', image: '이미지', audio: '오디오', speech: '음성', transcription: '전사', video: '영상', file: '파일' }[kind] || kind;
+  return { text: '텍스트', image: '이미지', audio: '오디오', speech: '음성', transcription: '전사', music: '음악', video: '영상', file: '파일' }[kind] || kind;
 }
 
 function intelligenceValue(m) {
@@ -1945,6 +2070,7 @@ function renderModels() {
   renderModelMeta();
   renderEffort();
   renderVoice();
+  renderMusicOptions();
   renderAttachState();
 }
 
@@ -1985,6 +2111,7 @@ function pickModel(id) {
   renderModelMeta();
   renderEffort();
   renderVoice();
+  renderMusicOptions();
   renderAttachState();
   closeModelSheet();
 }
@@ -1993,7 +2120,7 @@ function modelOutputType(m) {
   return (m && m.outputModalities && m.outputModalities[0]) || 'text';
 }
 function modelTypes(list) {
-  var preferred = ['text', 'speech', 'transcription', 'image', 'video', 'audio', 'file'];
+  var preferred = ['text', 'speech', 'transcription', 'music', 'image', 'video', 'audio', 'file'];
   var types = [];
   (list || []).forEach(function (m) {
     var t = modelOutputType(m);
@@ -2150,7 +2277,7 @@ function renderModelMeta() {
   inputs.forEach(function (k) { html += '<span class="mod" title="' + modalityLabel(k) + ' 입력">' + modalityIcon(k) + modalityLabel(k) + '</span>'; });
   html += '<span style="margin-left:8px">출력</span>';
   outputs.forEach(function (k) {
-    var cls = k === 'image' || k === 'audio' || k === 'speech' || k === 'transcription' ? 'badge blue' : 'badge secondary';
+    var cls = k === 'image' || k === 'audio' || k === 'speech' || k === 'transcription' || k === 'music' ? 'badge blue' : 'badge secondary';
     html += '<span class="' + cls + '">' + modalityLabel(k) + ' 출력</span>';
   });
   if (m.contextLengthFormatted) html += '<span class="badge meta-extra">' + esc(m.contextLengthFormatted) + '</span>';
@@ -2163,6 +2290,25 @@ function renderModelMeta() {
 function isSpeechModel(m) {
   var outputs = m && m.outputModalities && m.outputModalities.length ? m.outputModalities : ['text'];
   return outputs.length === 1 && outputs[0] === 'speech';
+}
+
+function isMusicModel(m) {
+  var outputs = m && m.outputModalities && m.outputModalities.length ? m.outputModalities : ['text'];
+  return outputs.length === 1 && outputs[0] === 'music';
+}
+
+function renderMusicOptions() {
+  var row = el('musicRow');
+  if (!row) return;
+  var m = currentModel();
+  var isMusic = isMusicModel(m);
+  row.style.display = isMusic ? 'flex' : 'none';
+  var input = el('chatInput');
+  if (input) {
+    input.placeholder = isMusic
+      ? '만들고 싶은 곡의 분위기·스타일·악기를 설명해 주세요 (예: 잔잔한 새벽 카페의 따뜻한 어쿠스틱 피아노)'
+      : '메시지를 입력해 주세요';
+  }
 }
 
 function fetchVoiceCatalog(modelId) {
@@ -2551,6 +2697,7 @@ function sendChat() {
   var outputs = model.outputModalities && model.outputModalities.length ? model.outputModalities : ['text'];
   var isImage = outputs.length === 1 && outputs[0] === 'image';
   var isSpeech = outputs.length === 1 && outputs[0] === 'speech';
+  var isMusic = outputs.length === 1 && outputs[0] === 'music';
   var isTranscription = outputs.length === 1 && outputs[0] === 'transcription';
   var audioAttachment = null;
   if (isTranscription) {
@@ -2559,6 +2706,7 @@ function sendChat() {
     }
     if (!audioAttachment) { toast('전사할 음성을 마이크로 녹음하거나 오디오 파일을 첨부해 주세요.', true); return; }
   }
+  if (isMusic && !text) { toast('만들고 싶은 곡의 분위기나 스타일을 설명해 주세요.', true); return; }
   if (!text && state.attachments.length === 0) { toast('보낼 메시지를 입력해 주세요.', true); return; }
 
   var userContent = buildUserContent(text);
@@ -2571,7 +2719,7 @@ function sendChat() {
   btn.disabled = true;
   el('micBtn').disabled = true;
   btn.innerHTML = '<span class="spin"></span>';
-  var pending = appendMessage('assistant', '답변을 기다리는 중이에요…');
+  var pending = appendMessage('assistant', isMusic ? '음악을 만드는 중이에요. GPU에서 한 곡을 만들면 20~60초 정도 걸려요…' : '답변을 기다리는 중이에요…');
 
   api('/gateway/test', {
     method: 'POST',
@@ -2588,16 +2736,24 @@ function sendChat() {
       language: isSpeech ? (state.language || undefined) : undefined,
       speechFormat: isSpeech ? state.speechFormat : undefined,
       transcriptionOutput: isTranscription,
+      musicOutput: isMusic,
+      musicLyrics: isMusic ? (state.musicLyrics || undefined) : undefined,
+      musicSeconds: isMusic ? (Number(state.musicSeconds) || undefined) : undefined,
       audio: audioAttachment ? { dataUrl: audioAttachment.dataUrl, format: audioAttachment.format, name: audioAttachment.name } : undefined
     }
   }).then(function (res) {
     if (res.audio) {
       pending.textContent = '';
+      if (res.music) {
+        var meta = document.createElement('div');
+        meta.textContent = '음악을 만들었어요 (' + res.music.seconds + '초 · ' + res.music.model + ')';
+        pending.appendChild(meta);
+      }
       var player = document.createElement('audio');
       player.controls = true;
       player.src = res.audio;
       pending.appendChild(player);
-      state.messages.push({ role: 'assistant', content: '(음성을 만들었어요)' });
+      state.messages.push({ role: 'assistant', content: res.music ? '(음악을 만들었어요)' : '(음성을 만들었어요)' });
     } else if (res.images && res.images.length) {
       pending.textContent = '';
       res.images.forEach(function (url) {
@@ -2813,6 +2969,7 @@ var API_ENDPOINTS = [
   { id: 'images', group: 'LLM API', method: 'POST', path: '/v1/images', title: '이미지 생성 (레거시)', desc: '텍스트→이미지 생성 API예요. 결과는 data URL로 반환돼요.', auth: true, params: [], body: { prompt: '파란 배경의 고양이 일러스트', aspect_ratio: '1:1', n: 1 } },
   { id: 'messages', group: 'LLM API', method: 'POST', path: '/v1/messages', title: '메시지 (Anthropic 표준)', desc: 'Claude Messages API 표준이에요. x-api-key 또는 Bearer 인증을 받고 stream도 변환해 줘요.', auth: true, params: [], body: { model: 'gemini-3.5-flash-lite', max_tokens: 1024, messages: [{ role: 'user', content: '안녕이라고 답해줘' }], stream: false } },
   { id: 'audio-speech', group: 'LLM API', method: 'POST', path: '/v1/audio/speech', title: '음성 합성', desc: 'OpenAI 표준 TTS 엔드포인트예요. model이 없으면 무료 TTS 모델을 자동 선택하고 오디오 바이트를 반환해요. 음성은 아래 선택기나 본문 voice로 골라요.', auth: true, params: [], body: { model: 'fish-audio/s3-pro:free', input: '안녕하세요', response_format: 'mp3' } },
+  { id: 'audio-music', group: 'LLM API', method: 'POST', path: '/v1/audio/music', title: '음악 생성', desc: 'Hugging Face ZeroGPU Space(ACE-Music V1 Flash)로 음악을 만들어요. 기본은 mp3 오디오 바이트, response_format=json이면 data URL JSON을 돌려줘요. prompt에 분위기·스타일, lyrics에 가사를 넣어요.', auth: true, params: [], body: { model: 'huggingface/ace-music-v1-flash', prompt: '잔잔한 새벽 카페에서 흐르는 따뜻한 어쿠스틱 피아노', lyrics: '', seconds: 60, response_format: 'mp3' } },
   { id: 'audio-voices', group: 'LLM API', method: 'GET', path: '/v1/audio/speech/models', title: '음성 목록', desc: '모델이 쓸 수 있는 음성(voice)·언어와 응답 형식을 조회해요. model 쿼리가 필요해요.', auth: true, params: [{ name: 'model', kind: 'query', label: 'model', placeholder: 'heygen/heygen-voice-1-turbo:free', def: 'heygen/heygen-voice-1-turbo:free' }] },
   { id: 'audio-transcriptions', group: 'LLM API', method: 'POST', path: '/v1/audio/transcriptions', title: '음성 전사', desc: 'OpenAI 표준 STT 엔드포인트예요. multipart(file, model)로 보내고 model이 없으면 무료 전사 모델을 자동 선택해요.', auth: true, params: [], body: { model: 'fish-audio/transcribe-2-pro:free' } },
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
@@ -3365,6 +3522,8 @@ function init() {
   el('voiceSelect').addEventListener('change', function () { state.voice = this.value; });
   el('langSelect').addEventListener('change', function () { state.language = this.value; });
   el('voiceInput').addEventListener('input', function () { state.voice = this.value.trim(); });
+  el('musicSeconds').addEventListener('change', function () { state.musicSeconds = Number(this.value) || 60; });
+  el('musicLyrics').addEventListener('input', function () { state.musicLyrics = this.value; });
   el('apiVoiceSelect').addEventListener('change', function () { syncApiBodyField({ voice: this.value || null }); });
   el('apiVoiceInput').addEventListener('input', function () { syncApiBodyField({ voice: this.value.trim() || null }); });
   el('apiLangSelect').addEventListener('change', function () { syncApiBodyField({ language: this.value || null }); });

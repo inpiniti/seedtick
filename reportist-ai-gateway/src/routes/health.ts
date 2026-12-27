@@ -20,6 +20,7 @@ export const healthRoute = new Elysia().get(
       moonmath: proxyService.getKeyEntries('moonmath').length > 0,
       naga: proxyService.getKeyEntries('naga').length > 0,
       xkiro: proxyService.getKeyEntries('xkiro').length > 0,
+      huggingface: proxyService.getKeyEntries('huggingface').length > 0,
     },
   }),
   {
@@ -39,6 +40,7 @@ export const healthRoute = new Elysia().get(
           moonmath: t.Boolean(),
           naga: t.Boolean(),
           xkiro: t.Boolean(),
+          huggingface: t.Boolean(),
         }),
       }),
     },

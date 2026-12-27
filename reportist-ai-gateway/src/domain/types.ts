@@ -16,7 +16,8 @@ export type LLMProvider =
   | 'tokenharbor'
   | 'moonmath'
   | 'naga'
-  | 'xkiro';
+  | 'xkiro'
+  | 'huggingface';
 
 export type UserPassThroughProvider =
   | 'openai'
@@ -33,6 +34,7 @@ export type UserPassThroughProvider =
   | 'moonmath'
   | 'naga'
   | 'xkiro'
+  | 'huggingface'
   | 'deepseek'
   | 'grok'
   | 'xai'
@@ -279,6 +281,30 @@ export interface TranscriptionResponse {
   usage?: Record<string, unknown>;
 }
 
+// ─────────────────────────────────────────────
+// 음악 생성 (Hugging Face ZeroGPU Space, ACE-Music)
+// ─────────────────────────────────────────────
+
+export interface MusicGenerationRequest {
+  model?: string;
+  /** 곡의 스타일·분위기·악기 설명 (Space caption) */
+  prompt: string;
+  /** 가사 (선택, 비우면 연주곡) */
+  lyrics?: string;
+  /** 곡 길이(초). 10~240 범위로 보정된다. */
+  seconds?: number;
+  /** 시드 (-1이면 매번 무작위) */
+  seed?: number;
+}
+
+export interface MusicGenerationResult {
+  contentType: string;
+  body: ArrayBuffer;
+  model: string;
+  seconds: number;
+  generationId?: string;
+}
+
 export interface FreeModelMeta {
   id: string;
   name: string;
@@ -299,6 +325,8 @@ export interface FreeModelMeta {
   isSpeechGenerationModel?: boolean;
   /** 오디오를 텍스트로 전사하는 전용 STT 모델 여부 */
   isTranscriptionModel?: boolean;
+  /** 텍스트 설명으로 음악을 생성하는 전용 모델 여부 */
+  isMusicGenerationModel?: boolean;
   intelligenceIndex?: number | null;
   codingIndex?: number | null;
   agenticIndex?: number | null;
