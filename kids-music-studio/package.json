@@ -1,0 +1,36 @@
+{
+  "name": "kids-music-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "만 2세용 키즈 음악·이미지 슬라이드쇼 영상 로컬 스튜디오",
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:api": "bun --hot src/server/index.ts",
+    "dev:web": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.server.json",
+    "test": "bun test",
+    "check": "bun run typecheck && bun test && bun run build"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "ffmpeg-static": "5.3.0",
+    "lucide-react": "^1.61.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^20.8.4",
+    "@testing-library/react": "^16.3.0",
+    "@types/bun": "^1.3.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.4"
+  },
+  "trustedDependencies": [
+    "ffmpeg-static"
+  ]
+}

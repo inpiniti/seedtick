@@ -28,6 +28,7 @@ jobs:
       chat: ${{ steps.filter.outputs.chat }}
       game: ${{ steps.filter.outputs.game }}
       video: ${{ steps.filter.outputs.video }}
+      kids_music: ${{ steps.filter.outputs.kids_music }}
       base_sha: ${{ steps.filter.outputs.base_sha }}
       head_sha: ${{ steps.filter.outputs.head_sha }}
     steps:
@@ -41,7 +42,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TARGET="${{ github.event.inputs.target }}"
-            for svc in admin gateway analyzer chat game video; do
+            for svc in admin gateway analyzer chat game video kids_music; do
               if [ "$TARGET" = "all" ] || [ "$TARGET" = "$svc" ]; then
                 echo "$svc=true" >> "$GITHUB_OUTPUT"
               else
@@ -68,7 +69,7 @@ jobs:
           echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
 
           if [ -z "$BASE_SHA" ]; then
-            for svc in admin gateway analyzer chat game video; do
+            for svc in admin gateway analyzer chat game video kids_music; do
               echo "$svc=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -91,6 +92,7 @@ jobs:
           check_svc chat reportist-chat
           check_svc game reportist-game
           check_svc video reportist-video
+          check_svc kids_music kids-music-studio
 
   ci-admin:
     name: Verify reportist-admin
@@ -261,3 +263,24 @@ jobs:
       - name: Typecheck
         working-directory: reportist-video
         run: npm run typecheck
+
+  ci-kids-music:
+    name: Verify kids-music-studio
+    needs: detect-changes
+    if: needs.detect-changes.outputs.kids_music == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        working-directory: kids-music-studio
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        working-directory: kids-music-studio
+        run: bun run typecheck
+      - name: Unit tests
+        working-directory: kids-music-studio
+        run: bun test
+      - name: Build web
+        working-directory: kids-music-studio
+        run: bun run build

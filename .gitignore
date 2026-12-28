@@ -65,3 +65,6 @@ persistent-lab/.state/
 persistent-lab/.pytest_cache/
 persistent-lab/.ruff_cache/
 persistent-lab/*.egg-info/
+
+# kids-music-studio local data
+kids-music-studio/data/

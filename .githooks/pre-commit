@@ -131,4 +131,10 @@ if has_prefix "reportist-video"; then
   (cd reportist-video && npm run typecheck)
 fi
 
+# 2g. kids-music-studio
+if has_prefix "kids-music-studio"; then
+  echo "[pre-commit] Checking kids-music-studio..."
+  (cd kids-music-studio && bun run typecheck && bun test)
+fi
+
 echo "[pre-commit] All checks passed."
