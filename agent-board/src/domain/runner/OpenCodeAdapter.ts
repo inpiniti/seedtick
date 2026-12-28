@@ -398,11 +398,13 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     private readonly env: DaemonEnv,
     options: OpenCodeAdapterOptions = {}
   ) {
+    // opencode 키 원본은 게이트웨이 프로젝트의 gateway_api_keys 테이블에 있다.
+    // agent-board 전용 프로젝트가 아니라 게이트웨이 Supabase를 읽어야 한다 (미설정 시 폴백).
     this.keyRotator =
       options.keyRotator ??
       new OpenCodeKeyRotator({
-        supabaseUrl: env.supabaseUrl,
-        serviceRoleKey: env.supabaseServiceRoleKey,
+        supabaseUrl: env.gatewaySupabaseUrl || env.supabaseUrl,
+        serviceRoleKey: env.gatewaySupabaseServiceRoleKey || env.supabaseServiceRoleKey,
       });
     this.quotaRetryLimit = options.quotaRetryLimit ?? 5;
   }
@@ -491,7 +493,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
           outputTokens: 0,
           costUsd: 0,
           errorMessage:
-            'OpenCode 직통용 키가 없습니다. Supabase gateway_api_keys에 enabled인 opencode 키를 등록하거나 OPENCODE_API_KEY 환경변수를 설정해 주세요.',
+            'OpenCode 직통용 키가 없습니다. GATEWAY_SUPABASE_URL/GATEWAY_SUPABASE_SERVICE_ROLE_KEY로 게이트웨이 DB의 gateway_api_keys(opencode, enabled)를 읽을 수 있게 하거나 OPENCODE_API_KEY 환경변수를 설정해 주세요.',
         };
       }
 

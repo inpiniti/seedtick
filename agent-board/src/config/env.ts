@@ -5,6 +5,9 @@ import { resolve } from 'node:path';
 export interface DaemonEnv {
   supabaseUrl: string;
   supabaseServiceRoleKey: string;
+  /** 게이트웨이 프로젝트 Supabase (gateway_api_keys 원본 위치, B안 키 로테이션용) */
+  gatewaySupabaseUrl: string;
+  gatewaySupabaseServiceRoleKey: string;
   aiGatewayUrl: string;
   aiGatewaySecret: string;
   port: number;
@@ -50,6 +53,8 @@ export function loadDaemonEnv(
   return {
     supabaseUrl: (source.SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
     supabaseServiceRoleKey: (source.SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
+    gatewaySupabaseUrl: (source.GATEWAY_SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
+    gatewaySupabaseServiceRoleKey: (source.GATEWAY_SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
     aiGatewayUrl: (source.AI_GATEWAY_URL ?? '').trim().replace(/\/+$/, ''),
     aiGatewaySecret: (source.AI_GATEWAY_SECRET ?? '').trim(),
     port: parseIntOrDefault(source.AGENT_BOARD_PORT, 4100, 1024, 65535),

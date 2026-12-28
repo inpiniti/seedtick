@@ -237,5 +237,20 @@ describe('loadDaemonEnv OpenCode 기본값', () => {
     const env = loadDaemonEnv({}, root);
     expect(env.opencodeBin).toBe('opencode');
     expect(env.openCodeDataDir).toContain('opencode-data');
+    expect(env.gatewaySupabaseUrl).toBe('');
+    expect(env.gatewaySupabaseServiceRoleKey).toBe('');
+  });
+
+  test('게이트웨이 Supabase 환경변수를 읽는다 (키 원본 DB)', () => {
+    const root = resolve(import.meta.dir, '..');
+    const env = loadDaemonEnv(
+      {
+        GATEWAY_SUPABASE_URL: 'https://example.supabase.co/',
+        GATEWAY_SUPABASE_SERVICE_ROLE_KEY: 'gateway-service-role',
+      },
+      root
+    );
+    expect(env.gatewaySupabaseUrl).toBe('https://example.supabase.co');
+    expect(env.gatewaySupabaseServiceRoleKey).toBe('gateway-service-role');
   });
 });
