@@ -517,8 +517,7 @@ def test_ai_step_ratio5_buys_and_exposes_model_forecast(monkeypatch):
         "ensure_available",
         lambda: (_ for _ in ()).throw(AssertionError("ratio5는 레거시 모델을 로드하면 안 돼요")),
     )
-    # ratio5 경로는 기존 LLM 감사/RL 게이트를 거치지 않아요.
-    monkeypatch.setenv("TIMING_LLM_GATE", "1")
+    # ratio5 경로는 RL 정책을 거치지 않아요.
     monkeypatch.setenv("TIMING_AI_POLICY", "rl")
     monkeypatch.setattr(
         ai_player,

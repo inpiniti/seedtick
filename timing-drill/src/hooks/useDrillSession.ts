@@ -145,8 +145,7 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.ai_prob_up_5d === next.ai_prob_up_5d &&
     previous.ai_expected_ret_5d_pct === next.ai_expected_ret_5d_pct &&
     previous.ai_prob_win_compound === next.ai_prob_win_compound &&
-    previous.ai_expected_log_ret_pct === next.ai_expected_log_ret_pct &&
-    previous.ai_llm_verdict === next.ai_llm_verdict
+    previous.ai_expected_log_ret_pct === next.ai_expected_log_ret_pct
   );
 }
 

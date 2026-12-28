@@ -19,7 +19,6 @@ from zoneinfo import ZoneInfo
 
 from app.domains.screener.chart_service import ChartService
 from app.domains.timing import ai_player
-from app.domains.timing import llm_gate as game_llm_gate
 from app.domains.timing.errors import (
     GameSessionExpiredError,
     RoundAlreadyEndedError,
@@ -1597,7 +1596,6 @@ class TimingService:
         action: str,
         prob: float | None,
         exp_ret: float | None,
-        llm_info: dict | None = None,
         *,
         model_id: str | None = None,
         expected_ret_5d_pct: float | None = None,
@@ -1619,9 +1617,6 @@ class TimingService:
         resp.ai_expected_log_ret_pct = (
             round(expected_log_ret_pct, 4) if expected_log_ret_pct is not None else None
         )
-        if llm_info is not None:
-            resp.ai_llm_verdict = str(llm_info.get("verdict") or "") or None
-            resp.ai_llm_trace = [str(x) for x in (llm_info.get("trace") or [])][:4]
         return resp
 
     async def ai_step(self, round_id: str, now: float | None = None) -> ViewResponse:
@@ -1764,9 +1759,6 @@ class TimingService:
             )
         detail = await asyncio.to_thread(ai_player.scores_detail_for_bars, bundle, visible, cache_key)
         prob, exp_ret = float(detail["prob"]), float(detail["exp_ret"])
-        profit_protect_due = ai_player.profit_protect_due(
-            prob, exp_ret, pnl_pct=pnl_pct, held_bars=held_bars
-        )
         action = ai_player.policy_action(
             prob,
             exp_ret,
@@ -1798,56 +1790,11 @@ class TimingService:
                 elapsed_bars=elapsed_bars,
                 cache_key=cache_key,
             )
-        profit_protect_sell = rl_bundle is None and holding and action == "SELL" and profit_protect_due
-        # LLM 감사 게이트(TIMING_LLM_GATE=1): BUY/SELL 후보에서 감사+IR을 거쳐 실행을 정한다.
-        # 하드 매도(손절·익절·만료·흐름 꺾임 이익 보호)는 게이트를 거치지 않고, 감사 실패·타임아웃은 퀀트 단독 유지.
-        # 보유 중이고 퀀트가 아직 WAIT이지만 약신호가 연속이면 선제 점검해 SELL_OK일 때만 매도.
-        # 차단된 BUY를 WAIT로 내리면 다음 봉에 신호가 잔존하는 한 재평가되며 (buy_ok 우선),
-        # 신호가 사라지면 기존 결정 창 규칙대로 PASS된다.
-        llm_info: dict | None = None
-        weak_streak = int(detail.get("weak_streak", 0))
-        if game_llm_gate.enabled():
-            hard_sell = action == "SELL" and game_llm_gate.is_hard_sell(
-                pnl_pct, held_bars, profit_protect=profit_protect_sell
-            )
-            proactive = action == "WAIT" and game_llm_gate.proactive_sell_due(
-                holding=holding,
-                weak_streak=weak_streak,
-                held_bars=held_bars,
-                pnl_pct=pnl_pct,
-            )
-            if (action in ("BUY", "SELL") and not hard_sell) or proactive:
-                rs_20d = detail.get("rs_20d")
-                quant = {
-                    "prob": prob,
-                    "exp_ret": exp_ret,
-                    "seg_days": detail.get("seg_days"),
-                    "seg_cum_pct": detail.get("seg_cum_pct"),
-                    "ret_20d": detail.get("ret_20d"),
-                    "rs_20d": rs_20d,
-                    "rs_20d_pct": (float(rs_20d) * 100.0) if rs_20d is not None else None,
-                    "vol_60d": detail.get("vol_60d"),
-                    "weak_streak": weak_streak,
-                    "held_bars": held_bars,
-                    "segments": ai_player.segment_sequence_for_bars(visible),
-                }
-                llm_info = await game_llm_gate.audit_decision(
-                    quant=quant,
-                    held=holding,
-                    pnl_pct=pnl_pct,
-                    buy_threshold=bundle.buy_prob_threshold,
-                    cache_key=cache_key,
-                )
-                verdict = str(llm_info.get("verdict", "ABSTAIN"))
-                if proactive:
-                    action = game_llm_gate.apply_proactive_verdict(action, verdict)
-                else:
-                    action = game_llm_gate.apply_verdict(action, verdict, hard_sell=hard_sell)
         if action in ("BUY", "SELL", "PASS"):
             resp = await self.decide(round_id, action, now=current_now)  # type: ignore[arg-type]
-            return self._attach_ai(resp, action, prob, exp_ret, llm_info, model_id=bundle.model_id)
+            return self._attach_ai(resp, action, prob, exp_ret, model_id=bundle.model_id)
         return self._attach_ai(
-            self._response(state, catchup), "WAIT", prob, exp_ret, llm_info, model_id=bundle.model_id
+            self._response(state, catchup), "WAIT", prob, exp_ret, model_id=bundle.model_id
         )
 
 

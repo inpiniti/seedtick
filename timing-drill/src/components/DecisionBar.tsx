@@ -21,7 +21,6 @@ interface DecisionBarProps {
   aiExpectedRet5dPct?: number | null;
   aiProbWinCompound?: number | null;
   aiExpectedLogRetPct?: number | null;
-  aiLlmVerdict?: string | null;
   onToggleAi?: () => void;
 }
 
@@ -41,7 +40,6 @@ export const DecisionBar = memo(function DecisionBar({
   aiExpectedRet5dPct = null,
   aiProbWinCompound = null,
   aiExpectedLogRetPct = null,
-  aiLlmVerdict = null,
   onToggleAi,
 }: DecisionBarProps) {
   useLocale();
@@ -75,18 +73,6 @@ export const DecisionBar = memo(function DecisionBar({
     spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
   };
 
-  const llmVerdictLabel =
-    aiLlmVerdict === "BUY_OK"
-      ? t("decision.aiLlmBuyOk")
-      : aiLlmVerdict === "BUY_BLOCKED"
-        ? t("decision.aiLlmBuyBlocked")
-        : aiLlmVerdict === "SELL_OK"
-          ? t("decision.aiLlmSellOk")
-          : aiLlmVerdict === "HOLD"
-            ? t("decision.aiLlmHold")
-            : aiLlmVerdict === "ABSTAIN"
-              ? t("decision.aiLlmAbstain")
-              : null;
   const aiCompoundExpText =
     aiExpectedLogRetPct !== null
       ? `${aiExpectedLogRetPct >= 0 ? "+" : ""}${aiExpectedLogRetPct.toFixed(2)}%`
@@ -111,7 +97,7 @@ export const DecisionBar = memo(function DecisionBar({
             exp: `${aiExpectedRet20dNet >= 0 ? "+" : ""}${(aiExpectedRet20dNet * 100).toFixed(1)}%`,
           })
         : t("decision.aiWaiting")
-  }${llmVerdictLabel ? ` · ${llmVerdictLabel}` : ""}`;
+  }`;
   const hint = paused
     ? t("decision.pausedHint")
     : aiEnabled
