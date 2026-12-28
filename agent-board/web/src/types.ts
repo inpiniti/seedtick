@@ -1,7 +1,7 @@
 // types.ts - 웹 UI 도메인 타입 (Supabase 스키마와 1:1 매핑)
 
-export type ExecutionMode = 'claude_direct' | 't3_code' | 'auto';
-export type ProviderRoute = 'ai_gateway' | 'claude_native';
+export type ExecutionMode = 'claude_direct' | 'opencode' | 't3_code' | 'auto';
+export type ProviderRoute = 'ai_gateway' | 'claude_native' | 'opencode_direct';
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type PermissionMode = 'read_only' | 'workspace_write' | 'full_tools';
 export type WorktreePolicy = 'inherit' | 'isolate_on_write' | 'always_worktree';
@@ -196,7 +196,7 @@ export interface AgentRun {
   task_id: string | null;
   agent_id: string;
   trigger_source: string;
-  execution_mode: 'claude_direct' | 't3_code';
+  execution_mode: 'claude_direct' | 'opencode' | 't3_code';
   claude_session_id: string | null;
   t3_thread_id: string | null;
   model_used: string | null;

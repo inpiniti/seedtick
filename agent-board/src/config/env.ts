@@ -23,6 +23,10 @@ export interface DaemonEnv {
   runIdleTimeoutMs: number;
   upgradeIntervalDays: number;
   claudeBin: string;
+  /** OpenCode CLI 실행 파일 (B안: Zen 직통 실행용, 기본 'opencode') */
+  opencodeBin: string;
+  /** OpenCode 세션/데이터 저장 디렉터리 (기본 <agentBoardRoot>/.agent-board/opencode-data) */
+  openCodeDataDir: string;
   t3AcpMcpCall: string;
   t3ProjectId: string;
 }
@@ -75,6 +79,9 @@ export function loadDaemonEnv(
         : parseIntOrDefault(source.RUN_IDLE_TIMEOUT_MS, 480_000, 10_000, 3_600_000),
     upgradeIntervalDays: parseIntOrDefault(source.UPGRADE_INTERVAL_DAYS, 14, 1, 90),
     claudeBin: (source.CLAUDE_BIN ?? 'claude').trim() || 'claude',
+    opencodeBin: (source.OPENCODE_BIN ?? 'opencode').trim() || 'opencode',
+    openCodeDataDir:
+      source.OPENCODE_DATA_DIR?.trim() || resolve(agentBoardRoot, '.agent-board', 'opencode-data'),
     t3AcpMcpCall: (source.T3_ACP_MCP_CALL ?? '').trim(),
     t3ProjectId: (source.T3_PROJECT_ID ?? '').trim(),
   };

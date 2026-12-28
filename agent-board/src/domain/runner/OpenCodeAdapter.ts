@@ -1,0 +1,764 @@
+// OpenCodeAdapter.ts - OpenCode CLI 직접 실행 어댑터 (B안: Zen 직통 + 키 로테이션)
+//
+// 배경: Zen 무료 모델(opencode/*)은 서버가 진짜 OpenCode 클라이언트 요청만 무료로 허용한다.
+// 게이트웨이 경유 시 shim이 텍스트 전용이라 도구 호출이 막히므로, 이 어댑터는
+// `opencode run`을 subprocess로 띄워 Zen에 직접 붙고, 키 로테이션은 어댑터가 담당한다.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { DaemonEnv } from '../../config/env.ts';
+import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
+import { maskSecrets } from '../security/secretMasker.ts';
+import type { AgentProfile, ReasoningEffort } from '../types.ts';
+import { createRunTimeoutGuard, terminateProcessTree } from './ClaudeDirectAdapter.ts';
+import type {
+  ExecutionAdapter,
+  RunExecutionRequest,
+  RunExecutionResult,
+} from './ExecutionAdapter.ts';
+
+/** 직통 기본 모델: 게이트웨이를 거치지 않는 OpenCode Zen 무료 모델 */
+export const DEFAULT_OPENCODE_MODEL = 'opencode/deepseek-v4.1-flash-free';
+
+const KEY_CACHE_TTL_MS = 5 * 60_000;
+const KEY_EXHAUSTED_TTL_MS = 6 * 60 * 60_000;
+
+interface StreamEventParsed {
+  eventType: 'system' | 'assistant' | 'tool_use' | 'tool_result' | 'status' | 'error';
+  message: string;
+  sessionId?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  /** step_finish 이벤트의 토큰은 누적해야 한다 */
+  accumulateTokens?: boolean;
+  finalText?: string;
+  errorDetail?: string;
+  raw?: Record<string, unknown>;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** OpenCode `--format json` NDJSON 1줄을 구조화 이벤트로 해석한다. */
+export function parseOpenCodeStreamLine(line: string): StreamEventParsed | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return { eventType: 'assistant', message: trimmed.slice(0, 1000) };
+  }
+
+  const type = asString(obj.type) ?? '';
+  const part = asRecord(obj.part);
+  const sessionId = asString(obj.sessionID) ?? asString(part.sessionID);
+
+  if (type === 'step_start') {
+    return { eventType: 'system', message: 'OpenCode 세션 시작', sessionId };
+  }
+
+  if (type === 'text') {
+    const text = asString(part.text);
+    if (!text?.trim()) return null;
+    return {
+      eventType: 'assistant',
+      message: text.trim().slice(0, 2000),
+      sessionId,
+      finalText: text,
+    };
+  }
+
+  if (type === 'tool_use') {
+    const tool = asString(part.tool) ?? 'unknown';
+    const state = asRecord(part.state);
+    const title = asString(state.title);
+    return {
+      eventType: 'tool_use',
+      message: title ? `도구 호출: ${tool} (${title})` : `도구 호출: ${tool}`,
+      sessionId,
+      raw: { tool },
+    };
+  }
+
+  if (type === 'step_finish') {
+    const tokens = asRecord(part.tokens);
+    const reason = asString(part.reason);
+    const isError = reason === 'error';
+    return {
+      eventType: isError ? 'error' : 'status',
+      message: isError ? 'OpenCode 실행 중 오류가 보고되었어요.' : '단계가 완료되었어요.',
+      sessionId,
+      inputTokens: asNumber(tokens.input) ?? 0,
+      outputTokens: asNumber(tokens.output) ?? 0,
+      costUsd: asNumber(part.cost) ?? 0,
+      accumulateTokens: true,
+      errorDetail: isError ? (reason ?? 'error') : undefined,
+    };
+  }
+
+  if (type === 'error') {
+    const error = asRecord(obj.error);
+    const data = asRecord(error.data);
+    const detail =
+      asString(data.message) ??
+      asString(error.message) ??
+      asString(error.name) ??
+      '알 수 없는 오류';
+    return { eventType: 'error', message: `실행 실패: ${detail}`, sessionId, errorDetail: detail };
+  }
+
+  return null;
+}
+
+/** 직통 모델 정규화: opencode/*가 아니면 Zen 직통 기본 모델로 교정한다. */
+export function normalizeOpenCodeModelId(modelId: string | null | undefined): string {
+  const trimmed = (modelId ?? '').trim();
+  return trimmed.startsWith('opencode/') ? trimmed : DEFAULT_OPENCODE_MODEL;
+}
+
+const CLAUDE_TO_OPENCODE_ACTION: Record<string, string> = {
+  read: 'read',
+  grep: 'grep',
+  glob: 'glob',
+  ls: 'list',
+  list: 'list',
+  edit: 'edit',
+  write: 'write',
+  bash: 'shell',
+  shell: 'shell',
+  task: 'task',
+  webfetch: 'webfetch',
+  websearch: 'websearch',
+  todowrite: 'todowrite',
+  todoread: 'todoread',
+  skill: 'skill',
+  question: 'question',
+};
+
+const WRITE_ACTIONS = ['edit', 'write', 'shell'] as const;
+
+/** Claude 도구명을 OpenCode 권한 action명으로 변환한다. MCP 도구(mcp__*)는 서버 설정이 담당하므로 제외한다. */
+export function toOpenCodeAction(toolName: string): string | null {
+  const lower = toolName.trim().toLowerCase();
+  if (!lower || lower.startsWith('mcp__') || lower.startsWith('mcp_')) return null;
+  return CLAUDE_TO_OPENCODE_ACTION[lower] ?? lower;
+}
+
+export interface OpenCodePermissionEntry {
+  action: string;
+  resource: '*';
+  effect: 'deny';
+}
+
+/**
+ * 허용목록/차단목록을 OpenCode permissions(deny 목록)로 변환한다.
+ * 기본값은 전체 허용이므로, 쓰기류 도구와 명시 차단만 deny로 선언한다.
+ * MCP 도구는 권한 목록과 무관하게 허용되며(게시판 기록용), read_only에서도 댓글 기록이 가능하다.
+ */
+export function buildOpenCodePermissions(agent: {
+  permission_mode: AgentProfile['permission_mode'];
+  allowed_tools: string[];
+  disallowed_tools: string[];
+}): OpenCodePermissionEntry[] {
+  const denied = new Set<string>();
+  for (const tool of agent.disallowed_tools) {
+    const action = toOpenCodeAction(tool);
+    if (action) denied.add(action);
+  }
+
+  if (agent.permission_mode === 'read_only') {
+    for (const action of WRITE_ACTIONS) denied.add(action);
+  } else if (agent.allowed_tools.length > 0) {
+    const allowed = new Set(
+      agent.allowed_tools
+        .map((tool) => toOpenCodeAction(tool))
+        .filter((action): action is string => action !== null)
+    );
+    for (const action of WRITE_ACTIONS) {
+      if (!allowed.has(action)) denied.add(action);
+    }
+  }
+
+  return [...denied]
+    .sort()
+    .map((action) => ({ action, resource: '*' as const, effect: 'deny' as const }));
+}
+
+/** Claude mcp-config({mcpServers})를 OpenCode V2 mcp.servers 형식으로 변환한다. */
+export function convertClaudeMcpServersToOpenCode(
+  mcpServers: Record<string, unknown>
+): Record<string, unknown> {
+  const servers: Record<string, unknown> = {};
+  for (const [slug, rawEntry] of Object.entries(mcpServers)) {
+    const entry = asRecord(rawEntry);
+    const command = asString(entry.command);
+    const url = asString(entry.url);
+    if (command) {
+      const args = Array.isArray(entry.args)
+        ? entry.args.filter((arg): arg is string => typeof arg === 'string')
+        : [];
+      const env = asRecord(entry.env);
+      servers[slug] = {
+        type: 'local',
+        command: [command, ...args],
+        ...(Object.keys(env).length > 0 ? { environment: env } : {}),
+        enabled: true,
+      };
+    } else if (url) {
+      const headers = asRecord(entry.headers);
+      servers[slug] = {
+        type: 'remote',
+        url,
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        enabled: true,
+      };
+    }
+  }
+  return servers;
+}
+
+/** 런타임 opencode.json 본문을 만든다 (agents.<slug> + mcp.servers). */
+export function buildOpenCodeConfig(params: {
+  modelId: string;
+  agentSlug: string;
+  description: string;
+  systemPrompt: string;
+  permissions: OpenCodePermissionEntry[];
+  mcpServersClaude: Record<string, unknown>;
+}): Record<string, unknown> {
+  const servers = convertClaudeMcpServersToOpenCode(params.mcpServersClaude);
+  return {
+    $schema: 'https://opencode.ai/config.json',
+    model: params.modelId,
+    agents: {
+      [params.agentSlug]: {
+        description: params.description,
+        mode: 'primary',
+        system: params.systemPrompt,
+        ...(params.permissions.length > 0 ? { permissions: params.permissions } : {}),
+      },
+    },
+    ...(Object.keys(servers).length > 0 ? { mcp: { servers } } : {}),
+  };
+}
+
+/** `opencode run` 인자 배열을 조립한다. 설정 디렉터리/agent 정의는 런타임 파일이 담당한다. */
+export function buildOpenCodeArgs(params: {
+  prompt: string;
+  agentSlug: string;
+  modelId: string;
+  reasoningEffort?: ReasoningEffort;
+  permissionMode?: AgentProfile['permission_mode'];
+  resumeSessionId?: string | null;
+  worktreeName?: string | null;
+}): string[] {
+  const args: string[] = [
+    'run',
+    // --standalone: 실행마다 개인 서버를 띄워 런타임 설정을 확실히 반영한다 (백그라운드 서비스 캐시 우회).
+    '--standalone',
+    '--format',
+    'json',
+    '--model',
+    params.modelId,
+    '--agent',
+    params.agentSlug,
+  ];
+  if (params.resumeSessionId?.trim()) {
+    args.push('--session', params.resumeSessionId.trim());
+  }
+  if (params.worktreeName?.trim()) {
+    args.push('--worktree', params.worktreeName.trim());
+  }
+  if (
+    params.reasoningEffort === 'high' ||
+    params.reasoningEffort === 'xhigh' ||
+    params.reasoningEffort === 'max'
+  ) {
+    args.push('--thinking');
+  }
+  if (params.permissionMode !== 'read_only') {
+    args.push('--auto');
+  }
+  args.push(params.prompt);
+  return args;
+}
+
+/** Zen 무료 쿼터 소진 오류인지 판별한다 (키 로테이션 트리거). */
+export function isOpenCodeQuotaError(text: string): boolean {
+  return /FreeUsageLimitError|free usage limit|provider\.free-limit|used today's free|used this period's free allowance|daily (?:limit|quota)/i.test(
+    text
+  );
+}
+
+export interface OpenCodeKeyRotatorOptions {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  cacheTtlMs?: number;
+  exhaustedTtlMs?: number;
+}
+
+/**
+ * Supabase gateway_api_keys의 opencode 키를 로테이션한다.
+ * 게이트웨이를 거치지 않으므로 쿼터 소진 키를 이 클래스에서 직접 쉬게 한다.
+ */
+export class OpenCodeKeyRotator {
+  private cache: string[] = [];
+  private cachedAt = 0;
+  private cursor = 0;
+  private readonly exhaustedUntil = new Map<string, number>();
+  private readonly fetchImpl: typeof fetch;
+  private readonly now: () => number;
+
+  constructor(private readonly options: OpenCodeKeyRotatorOptions) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.now = options.now ?? Date.now;
+  }
+
+  async listKeys(forceRefresh = false): Promise<string[]> {
+    const ttl = this.options.cacheTtlMs ?? KEY_CACHE_TTL_MS;
+    if (!forceRefresh && this.cache.length > 0 && this.now() - this.cachedAt < ttl) {
+      return this.cache;
+    }
+    const baseUrl = this.options.supabaseUrl.trim().replace(/\/+$/, '');
+    const serviceRoleKey = this.options.serviceRoleKey.trim();
+    if (!baseUrl || !serviceRoleKey) return this.cache;
+    try {
+      const url = `${baseUrl}/rest/v1/gateway_api_keys?select=api_key&enabled=eq.true&provider=eq.opencode&order=created_at.asc`;
+      const res = await this.fetchImpl(url, {
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+        },
+      });
+      if (!res.ok) return this.cache;
+      const rows = (await res.json()) as Array<{ api_key?: unknown }>;
+      const keys = rows
+        .map((row) => (typeof row.api_key === 'string' ? row.api_key.trim() : ''))
+        .filter((key) => key.length > 0);
+      if (keys.length > 0) {
+        this.cache = keys;
+        this.cachedAt = this.now();
+      }
+    } catch {
+      // 조회 실패 시 캐시를 그대로 쓴다 (없으면 호출 측이 환경변수 폴백을 시도).
+    }
+    return this.cache;
+  }
+
+  /** 소진 키를 제외하고 커서부터 순환하는 시도 순서를 반환한다. */
+  async pickOrder(): Promise<string[]> {
+    const keys = await this.listKeys();
+    if (keys.length === 0) return [];
+    const now = this.now();
+    const available = keys.filter((key) => (this.exhaustedUntil.get(key) ?? 0) <= now);
+    const pool = available.length > 0 ? available : keys;
+    const start = this.cursor % pool.length;
+    this.cursor = (start + 1) % pool.length;
+    return [...pool.slice(start), ...pool.slice(0, start)];
+  }
+
+  markExhausted(key: string): void {
+    const ttl = this.options.exhaustedTtlMs ?? KEY_EXHAUSTED_TTL_MS;
+    this.exhaustedUntil.set(key, this.now() + ttl);
+  }
+}
+
+export interface OpenCodeAdapterOptions {
+  keyRotator?: OpenCodeKeyRotator;
+  /** 한 실행에서 시도할 최대 키 수 (기본 5) */
+  quotaRetryLimit?: number;
+}
+
+interface AttemptOutcome {
+  result: RunExecutionResult;
+  quotaExhausted: boolean;
+}
+
+export class OpenCodeAdapter implements ExecutionAdapter {
+  readonly mode = 'opencode' as const;
+  private readonly keyRotator: OpenCodeKeyRotator;
+  private readonly quotaRetryLimit: number;
+
+  constructor(
+    private readonly env: DaemonEnv,
+    options: OpenCodeAdapterOptions = {}
+  ) {
+    this.keyRotator =
+      options.keyRotator ??
+      new OpenCodeKeyRotator({
+        supabaseUrl: env.supabaseUrl,
+        serviceRoleKey: env.supabaseServiceRoleKey,
+      });
+    this.quotaRetryLimit = options.quotaRetryLimit ?? 5;
+  }
+
+  async isAvailable(): Promise<boolean> {
+    try {
+      const proc = Bun.spawn([this.env.opencodeBin, '--version'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const exitCode = await proc.exited;
+      return exitCode === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async getVersion(): Promise<string | null> {
+    try {
+      const proc = Bun.spawn([this.env.opencodeBin, '--version'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const out = await new Response(proc.stdout).text();
+      const exitCode = await proc.exited;
+      return exitCode === 0 ? out.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async execute(request: RunExecutionRequest): Promise<RunExecutionResult> {
+    const { agent } = request.bundle;
+    const materialized = materializeAgentRunBundle({
+      agentBoardRoot: this.env.agentBoardRoot,
+      runId: request.runId,
+      bundle: request.bundle,
+      callerRole: agent.role_type,
+      postId: request.postId,
+      taskId: request.taskId,
+      env: process.env,
+    });
+
+    const baseSecrets = [
+      this.env.supabaseServiceRoleKey,
+      this.env.aiGatewaySecret,
+      this.env.apiToken,
+    ].filter(Boolean);
+
+    try {
+      mkdirSync(this.env.openCodeDataDir, { recursive: true });
+
+      const effectiveModelId = normalizeOpenCodeModelId(agent.model_id);
+      const mcpServersClaude = readMcpServers(materialized.mcpConfigPath);
+      const config = buildOpenCodeConfig({
+        modelId: effectiveModelId,
+        agentSlug: materialized.agentSlug,
+        description: agent.description || `${agent.display_name} (${agent.specialty_role})`,
+        systemPrompt: materialized.appendSystemPrompt,
+        permissions: buildOpenCodePermissions(agent),
+        mcpServersClaude,
+      });
+      writeFileSync(
+        join(materialized.runtimeDir, 'opencode.json'),
+        JSON.stringify(config, null, 2),
+        'utf8'
+      );
+
+      const shouldWorktree =
+        Boolean(request.worktreeName) &&
+        (agent.worktree_policy === 'always_worktree' ||
+          (agent.worktree_policy === 'isolate_on_write' && agent.permission_mode !== 'read_only'));
+
+      let keys = await this.keyRotator.pickOrder();
+      if (keys.length === 0) {
+        const envKey = (process.env.OPENCODE_API_KEY ?? '').trim();
+        if (envKey) keys = [envKey];
+      }
+      if (keys.length === 0) {
+        return {
+          success: false,
+          executionMode: 'opencode',
+          modelUsed: effectiveModelId,
+          finalText: '',
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          errorMessage:
+            'OpenCode 직통용 키가 없습니다. Supabase gateway_api_keys에 enabled인 opencode 키를 등록하거나 OPENCODE_API_KEY 환경변수를 설정해 주세요.',
+        };
+      }
+
+      const attempts = keys.slice(0, Math.max(1, this.quotaRetryLimit));
+      let lastFailure: RunExecutionResult | null = null;
+      for (let i = 0; i < attempts.length; i++) {
+        const apiKey = attempts[i] as string;
+        const outcome = await this.runOnce({
+          request,
+          materialized,
+          effectiveModelId,
+          shouldWorktree,
+          apiKey,
+          extraSecrets: [...baseSecrets, apiKey],
+        });
+        if (outcome.result.success) return outcome.result;
+        lastFailure = outcome.result;
+        if (!outcome.quotaExhausted) return outcome.result;
+        this.keyRotator.markExhausted(apiKey);
+        if (i < attempts.length - 1) {
+          try {
+            await request.onEvent({
+              eventType: 'status',
+              message: 'OpenCode 무료 쿼터가 소진된 키라 다음 키로 재시도해요.',
+            });
+          } catch {
+            // 로그 전송 실패는 재시도를 막지 않는다.
+          }
+        }
+      }
+      return (
+        lastFailure ?? {
+          success: false,
+          executionMode: 'opencode',
+          modelUsed: effectiveModelId,
+          finalText: '',
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          errorMessage: 'OpenCode 직통 실행에 실패했어요.',
+        }
+      );
+    } finally {
+      materialized.cleanup();
+    }
+  }
+
+  private async runOnce(params: {
+    request: RunExecutionRequest;
+    materialized: ReturnType<typeof materializeAgentRunBundle>;
+    effectiveModelId: string;
+    shouldWorktree: boolean;
+    apiKey: string;
+    extraSecrets: string[];
+  }): Promise<AttemptOutcome> {
+    const { request, materialized, effectiveModelId, apiKey, extraSecrets } = params;
+    const { agent } = request.bundle;
+
+    const args = buildOpenCodeArgs({
+      prompt: request.prompt,
+      agentSlug: materialized.agentSlug,
+      modelId: effectiveModelId,
+      reasoningEffort: agent.reasoning_effort,
+      permissionMode: agent.permission_mode,
+      resumeSessionId: request.resumeSessionId,
+      worktreeName: params.shouldWorktree ? request.worktreeName : null,
+    });
+
+    const childEnv: Record<string, string | undefined> = {
+      ...process.env,
+      OPENCODE_CONFIG_DIR: materialized.runtimeDir,
+      OPENCODE_API_KEY: apiKey,
+      XDG_DATA_HOME: this.env.openCodeDataDir,
+      // 게이트웨이 강제 라우팅이 섞이지 않도록 Anthropic 직통 변수도 비운다.
+      ANTHROPIC_BASE_URL: undefined,
+      ANTHROPIC_AUTH_TOKEN: undefined,
+      ANTHROPIC_API_KEY: undefined,
+    };
+
+    let sessionId: string | null = request.resumeSessionId ?? null;
+    let modelUsed: string | null = effectiveModelId;
+    let finalText = '';
+    let resultError: string | null = null;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let costUsd = 0;
+    let timeoutGuard: ReturnType<typeof createRunTimeoutGuard> | null = null;
+    let onAbort: (() => void) | null = null;
+
+    const failure = (errorMessage: string, quotaText = ''): AttemptOutcome => ({
+      result: {
+        success: false,
+        executionMode: 'opencode',
+        sessionId,
+        modelUsed,
+        finalText: maskSecrets(finalText, extraSecrets),
+        inputTokens,
+        outputTokens,
+        costUsd,
+        errorMessage: maskSecrets(errorMessage, extraSecrets).slice(0, 1500),
+      },
+      quotaExhausted: isOpenCodeQuotaError(`${errorMessage}\n${quotaText}`),
+    });
+
+    try {
+      const proc = Bun.spawn([this.env.opencodeBin, ...args], {
+        cwd: request.workingDir,
+        env: childEnv,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+      const killProc = (): void => {
+        terminateProcessTree(proc);
+      };
+
+      const guard = createRunTimeoutGuard({
+        hardTimeoutMs: request.timeoutMs,
+        idleTimeoutMs: request.idleTimeoutMs,
+        onTimeout: () => {
+          killProc();
+        },
+      });
+      timeoutGuard = guard;
+
+      onAbort = (): void => {
+        killProc();
+      };
+      request.signal?.addEventListener('abort', onAbort, { once: true });
+
+      const stderrPromise = (async (): Promise<string> => {
+        const chunks: string[] = [];
+        const errReader = proc.stderr.getReader();
+        const errDecoder = new TextDecoder();
+        try {
+          while (true) {
+            const { value, done } = await errReader.read();
+            if (done) break;
+            if (value.byteLength > 0) {
+              guard.touch();
+              chunks.push(errDecoder.decode(value, { stream: true }));
+            }
+          }
+          const tail = errDecoder.decode();
+          if (tail) chunks.push(tail);
+        } catch {
+          // 강제 종료 시 stderr 스트림 중단 무시
+        }
+        return chunks.join('');
+      })();
+
+      const reader = proc.stdout.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let eventQueue: Promise<void> = Promise.resolve();
+      const enqueueEvent = (ev: {
+        eventType: StreamEventParsed['eventType'];
+        message: string;
+        payload?: Record<string, unknown>;
+      }): void => {
+        eventQueue = eventQueue
+          .then(() => request.onEvent(ev))
+          .catch(() => {
+            // 일시적 로그 전송 오류는 본 실행을 중단시키지 않는다.
+          });
+      };
+
+      const handleParsed = (parsed: StreamEventParsed): void => {
+        if (parsed.sessionId) sessionId = parsed.sessionId;
+        if (parsed.model) modelUsed = parsed.model;
+        if (parsed.accumulateTokens) {
+          inputTokens += parsed.inputTokens ?? 0;
+          outputTokens += parsed.outputTokens ?? 0;
+          costUsd += parsed.costUsd ?? 0;
+        }
+        if (parsed.finalText) finalText = parsed.finalText;
+        if (parsed.errorDetail) resultError = parsed.errorDetail;
+        enqueueEvent({
+          eventType: parsed.eventType,
+          message: maskSecrets(parsed.message, extraSecrets),
+          payload: parsed.raw,
+        });
+      };
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value.byteLength > 0) {
+            guard.touch();
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIdx = buffer.indexOf('\n');
+          while (newlineIdx !== -1) {
+            const line = buffer.slice(0, newlineIdx);
+            buffer = buffer.slice(newlineIdx + 1);
+            const parsed = parseOpenCodeStreamLine(line);
+            if (parsed) handleParsed(parsed);
+            newlineIdx = buffer.indexOf('\n');
+          }
+        }
+      } catch {
+        // 강제 종료 시 stdout 스트림 중단 무시
+      }
+
+      if (buffer.trim()) {
+        const parsed = parseOpenCodeStreamLine(buffer);
+        if (parsed) handleParsed(parsed);
+      }
+
+      const [exitCode, stderrText] = await Promise.all([proc.exited, stderrPromise, eventQueue]);
+      const timeoutReason = guard.reason;
+      guard.clear();
+      request.signal?.removeEventListener('abort', onAbort);
+      onAbort = null;
+
+      if (timeoutReason) {
+        const timeoutMsg =
+          timeoutReason === 'idle'
+            ? `무응답 제한 시간(${Math.round((request.idleTimeoutMs ?? 0) / 1000)}초 동안 출력 없음)을 초과해 중단했어요.`
+            : `전체 실행 제한 시간(${Math.round(request.timeoutMs / 1000)}초)을 초과해 중단했어요.`;
+        return failure(timeoutMsg, stderrText);
+      }
+
+      if (request.signal?.aborted) {
+        return failure('사용자 요청 또는 일시정지로 실행을 취소했어요.', stderrText);
+      }
+
+      if (exitCode !== 0 || resultError) {
+        const filteredStderr = stderrText
+          .split(/\r?\n/)
+          .filter((line) => line.trim().length > 0)
+          .join('\n')
+          .trim();
+        const combinedErr =
+          resultError || filteredStderr || stderrText.trim() || `exit code ${exitCode}`;
+        return failure(combinedErr, stderrText);
+      }
+
+      return {
+        result: {
+          success: true,
+          executionMode: 'opencode',
+          sessionId,
+          modelUsed,
+          finalText: maskSecrets(finalText, extraSecrets),
+          inputTokens,
+          outputTokens,
+          costUsd,
+        },
+        quotaExhausted: false,
+      };
+    } finally {
+      timeoutGuard?.clear();
+      if (onAbort) {
+        request.signal?.removeEventListener('abort', onAbort);
+      }
+    }
+  }
+}
+
+function readMcpServers(mcpConfigPath: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(readFileSync(mcpConfigPath, 'utf8')) as Record<string, unknown>;
+    const servers = parsed.mcpServers;
+    return servers && typeof servers === 'object' ? (servers as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}

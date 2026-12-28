@@ -1,8 +1,8 @@
 // types.ts - Agent Board 전체 도메인 타입 및 저장소 인터페이스
 
-export type ExecutionMode = 'claude_direct' | 't3_code' | 'auto';
-export type ConcreteExecutionMode = 'claude_direct' | 't3_code';
-export type ProviderRoute = 'ai_gateway' | 'claude_native';
+export type ExecutionMode = 'claude_direct' | 'opencode' | 't3_code' | 'auto';
+export type ConcreteExecutionMode = 'claude_direct' | 'opencode' | 't3_code';
+export type ProviderRoute = 'ai_gateway' | 'claude_native' | 'opencode_direct';
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type PermissionMode = 'read_only' | 'workspace_write' | 'full_tools';
 export type WorktreePolicy = 'inherit' | 'isolate_on_write' | 'always_worktree';

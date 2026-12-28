@@ -354,7 +354,7 @@ export function createRunTimeoutGuard(params: {
 }
 
 /** Windows에서는 자식 프로세스(bun·vite·bash 등)가 좀비로 남지 않도록 프로세스 트리까지 종료한다. */
-function terminateProcessTree(proc: { pid?: number; kill: () => void }): void {
+export function terminateProcessTree(proc: { pid?: number; kill: () => void }): void {
   if (process.platform === 'win32' && typeof proc.pid === 'number' && proc.pid > 0) {
     try {
       Bun.spawn(['taskkill', '/PID', String(proc.pid), '/T', '/F'], {

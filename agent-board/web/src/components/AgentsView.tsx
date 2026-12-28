@@ -317,9 +317,11 @@ export function AgentsView({
               <p className="mt-1 text-sm font-bold text-[#ececf1]">
                 {pmAgent.execution_mode === 't3_code'
                   ? 'T3 Code 스레드'
-                  : pmAgent.execution_mode === 'auto'
-                    ? '자동 선택'
-                    : 'Claude Code 직접'}
+                  : pmAgent.execution_mode === 'opencode'
+                    ? 'OpenCode 직통'
+                    : pmAgent.execution_mode === 'auto'
+                      ? '자동 선택'
+                      : 'Claude Code 직접'}
               </p>
             </div>
             <div>
@@ -421,7 +423,11 @@ export function AgentsView({
                     <Cpu className="h-3.5 w-3.5 text-[#6ea8ff]" />
                     <span>
                       {agent.model_id} ·{' '}
-                      {agent.execution_mode === 't3_code' ? 'T3 Code' : 'Claude 직접'}
+                      {agent.execution_mode === 't3_code'
+                        ? 'T3 Code'
+                        : agent.execution_mode === 'opencode'
+                          ? 'OpenCode 직통'
+                          : 'Claude 직접'}
                     </span>
                     <span>· 스킬 {(agentSkillMap[agent.id] ?? []).length}개</span>
                   </div>
@@ -536,6 +542,7 @@ export function AgentsView({
                       className="ab-input"
                     >
                       <option value="claude_direct">Claude Code 직접 실행</option>
+                      <option value="opencode">OpenCode 직통 실행</option>
                       <option value="t3_code">T3 Code 스레드 실행</option>
                       <option value="auto">자동 선택</option>
                     </select>

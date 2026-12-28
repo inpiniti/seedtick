@@ -406,7 +406,14 @@ export function BoardView({
                                   {assigned.display_name}
                                 </span>
                               ) : null}
-                              <span>· {task.execution_mode === 't3_code' ? 'T3 Code' : 'Claude 직접'}</span>
+                              <span>
+                                ·{' '}
+                                {task.execution_mode === 't3_code'
+                                  ? 'T3 Code'
+                                  : task.execution_mode === 'opencode'
+                                    ? 'OpenCode 직통'
+                                    : 'Claude 직접'}
+                              </span>
                               {task.worktree_branch ? (
                                 <span className="inline-flex items-center gap-1">
                                   <GitBranch className="h-3 w-3" />

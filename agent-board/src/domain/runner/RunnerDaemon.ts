@@ -27,10 +27,12 @@ import type {
 import { BiweeklyUpgradeService } from '../upgrade/BiweeklyUpgradeService.ts';
 import { ClaudeDirectAdapter } from './ClaudeDirectAdapter.ts';
 import type { ExecutionAdapter } from './ExecutionAdapter.ts';
+import { OpenCodeAdapter } from './OpenCodeAdapter.ts';
 import { T3CodeAdapter } from './T3CodeAdapter.ts';
 
 export interface RunnerDaemonOptions {
   claudeAdapter?: ExecutionAdapter;
+  opencodeAdapter?: ExecutionAdapter;
   t3Adapter?: ExecutionAdapter;
   gatewayClient?: GatewayModelClient;
   upgradeService?: BiweeklyUpgradeService;
@@ -132,6 +134,7 @@ export function buildSubtaskPrompt(
 
 export class RunnerDaemon {
   private readonly claudeAdapter: ExecutionAdapter;
+  private readonly opencodeAdapter: ExecutionAdapter;
   private readonly t3Adapter: ExecutionAdapter;
   private readonly gatewayClient: GatewayModelClient;
   readonly upgradeService: BiweeklyUpgradeService;
@@ -158,6 +161,7 @@ export class RunnerDaemon {
     options: RunnerDaemonOptions = {}
   ) {
     this.claudeAdapter = options.claudeAdapter ?? new ClaudeDirectAdapter(env);
+    this.opencodeAdapter = options.opencodeAdapter ?? new OpenCodeAdapter(env);
     this.t3Adapter = options.t3Adapter ?? new T3CodeAdapter(env);
     this.gatewayClient =
       options.gatewayClient ?? new GatewayModelClient(env.aiGatewayUrl, env.aiGatewaySecret);
@@ -588,7 +592,13 @@ export class RunnerDaemon {
       if (await this.t3Adapter.isAvailable()) return this.t3Adapter;
       return this.claudeAdapter;
     }
+    if (mode === 'opencode') {
+      if (await this.opencodeAdapter.isAvailable()) return this.opencodeAdapter;
+      return this.claudeAdapter;
+    }
     if (mode === 'auto') {
+      // B안 기본값: OpenCode 직통을 우선하고, CLI가 없으면 Claude로 폴백한다.
+      if (await this.opencodeAdapter.isAvailable()) return this.opencodeAdapter;
       return this.claudeAdapter;
     }
     return this.claudeAdapter;

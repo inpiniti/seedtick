@@ -82,21 +82,32 @@ export async function runBootstrap(): Promise<void> {
         '게시판 요청을 완전 자율로 접수·분해하고, 필요한 전문 서브에이전트를 매칭·동적 생성해 완료까지 총괄합니다.',
       system_prompt:
         '당신은 Agent Board의 완전 자율 PM 총괄 컨트롤러(pm-chief)입니다. 게시판 요청을 분석·분해하고 필요한 전문 서브에이전트를 생성·배정해 검증 완료 후 한국어 해요체로 보고하세요.',
-      execution_mode: 'claude_direct',
-      provider_route: 'ai_gateway',
-      model_id: 'sonnet',
-      fallback_model_id: 'opus',
+      execution_mode: 'opencode',
+      provider_route: 'opencode_direct',
+      model_id: 'opencode/deepseek-v4.1-flash-free',
+      fallback_model_id: null,
       reasoning_effort: 'high',
       max_budget_usd: 5.0,
       max_turns: 35,
       permission_mode: 'workspace_write',
-      allowed_tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+      allowed_tools: ['read', 'grep', 'glob', 'edit', 'write', 'bash'],
       disallowed_tools: [],
       worktree_policy: 'inherit',
       lifecycle: 'permanent',
       status: 'active',
       created_by: 'system',
     });
+  } else if (pm.execution_mode === 'claude_direct') {
+    // B안 마이그레이션: 기존 PM을 OpenCode Zen 직통 실행으로 전환한다.
+    pm = await store.updateAgent(pm.id, {
+      execution_mode: 'opencode',
+      provider_route: 'opencode_direct',
+      model_id: pm.model_id.trim().startsWith('opencode/')
+        ? pm.model_id
+        : 'opencode/deepseek-v4.1-flash-free',
+      fallback_model_id: null,
+    });
+    logger.info('pm-chief를 OpenCode 직통 실행으로 마이그레이션했어요');
   }
 
   const pmSkills = savedSkills.filter(
