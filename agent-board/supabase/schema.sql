@@ -31,10 +31,10 @@ create table if not exists public.ab_system_settings (
   max_auto_turns_per_post integer not null default 8 check (max_auto_turns_per_post between 1 and 50),
   upgrade_interval_days integer not null default 14 check (upgrade_interval_days between 1 and 90),
   auto_apply_upgrades boolean not null default true,
-  default_execution_mode text not null default 'claude_direct'
-    check (default_execution_mode in ('claude_direct', 't3_code', 'auto')),
+  default_execution_mode text not null default 'opencode'
+    check (default_execution_mode in ('claude_direct', 'opencode', 't3_code', 'auto')),
   default_provider_route text not null default 'ai_gateway'
-    check (default_provider_route in ('ai_gateway', 'claude_native')),
+    check (default_provider_route in ('ai_gateway', 'claude_native', 'opencode_direct')),
   ai_gateway_url text not null default '',
   updated_at timestamptz not null default now()
 );
@@ -92,9 +92,9 @@ create table if not exists public.ab_agents (
   description text not null default '',
   system_prompt text not null default '',
   execution_mode text not null default 'claude_direct'
-    check (execution_mode in ('claude_direct', 't3_code', 'auto')),
+    check (execution_mode in ('claude_direct', 'opencode', 't3_code', 'auto')),
   provider_route text not null default 'ai_gateway'
-    check (provider_route in ('ai_gateway', 'claude_native')),
+    check (provider_route in ('ai_gateway', 'claude_native', 'opencode_direct')),
   model_id text not null default 'sonnet',
   fallback_model_id text,
   reasoning_effort text not null default 'medium'
@@ -227,7 +227,7 @@ create table if not exists public.ab_tasks (
   assigned_agent_id uuid references public.ab_agents (id) on delete set null,
   depends_on uuid[] not null default '{}',
   execution_mode text not null default 'claude_direct'
-    check (execution_mode in ('claude_direct', 't3_code', 'auto')),
+    check (execution_mode in ('claude_direct', 'opencode', 't3_code', 'auto')),
   worktree_branch text,
   t3_thread_id text,
   result_summary text,
@@ -248,7 +248,7 @@ create table if not exists public.ab_runs (
       'post_created', 'human_comment', 'pm_dispatch', 'manual_test', 'biweekly_upgrade', 'command'
     )),
   execution_mode text not null default 'claude_direct'
-    check (execution_mode in ('claude_direct', 't3_code')),
+    check (execution_mode in ('claude_direct', 'opencode', 't3_code')),
   claude_session_id text,
   t3_thread_id text,
   model_used text,
@@ -560,3 +560,69 @@ create policy "agent-board-media authenticated access" on storage.objects
   for all to authenticated
   using (bucket_id = 'agent-board-media')
   with check (bucket_id = 'agent-board-media');
+
+-- =============================================================================
+-- 마이그레이션: OpenCode 직통 실행 모드 허용 (멱등)
+-- 기존 DB는 create table if not exists라 체크 제약이 남아 execution_mode='opencode'와
+-- provider_route='opencode_direct'를 거부하므로, 정의 기반으로 찾아 교체한다.
+-- 이 파일 전체를 Supabase SQL Editor에서 다시 실행하면 그대로 적용된다.
+-- =============================================================================
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.conname, t.relname as table_name
+    from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public'
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%execution_mode%'
+  loop
+    execute format('alter table public.%I drop constraint %I', r.table_name, r.conname);
+  end loop;
+end $$;
+
+alter table public.ab_agents
+  add constraint ab_agents_execution_mode_check
+  check (execution_mode in ('claude_direct', 'opencode', 't3_code', 'auto'));
+alter table public.ab_tasks
+  add constraint ab_tasks_execution_mode_check
+  check (execution_mode in ('claude_direct', 'opencode', 't3_code', 'auto'));
+alter table public.ab_system_settings
+  add constraint ab_system_settings_default_execution_mode_check
+  check (default_execution_mode in ('claude_direct', 'opencode', 't3_code', 'auto'));
+alter table public.ab_runs
+  add constraint ab_runs_execution_mode_check
+  check (execution_mode in ('claude_direct', 'opencode', 't3_code'));
+
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.conname, t.relname as table_name
+    from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public'
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%provider_route%'
+  loop
+    execute format('alter table public.%I drop constraint %I', r.table_name, r.conname);
+  end loop;
+end $$;
+
+alter table public.ab_agents
+  add constraint ab_agents_provider_route_check
+  check (provider_route in ('ai_gateway', 'claude_native', 'opencode_direct'));
+alter table public.ab_system_settings
+  add constraint ab_system_settings_default_provider_route_check
+  check (default_provider_route in ('ai_gateway', 'claude_native', 'opencode_direct'));
+
+alter table public.ab_system_settings
+  alter column default_execution_mode set default 'opencode';
+update public.ab_system_settings
+  set default_execution_mode = 'opencode'
+  where default_execution_mode = 'claude_direct';
