@@ -27,9 +27,13 @@ LLM이 한 번에 기획하고, Gemini에서 만든 이미지를 박자(BPM)에 
 - [Bun](https://bun.sh) 1.1 이상 (Windows/macOS)
 - FFmpeg는 설치할 필요 없어요 (`bun install` 시 `ffmpeg-static` 번들이 내려받아요)
 
-### 2. 환경 변수
+### 2. 게이트웨이 설정 (화면에서 입력 가능)
 
-`kids-music-studio/.env.example`을 복사해 `kids-music-studio/.env`를 만들고 값을 채워요.
+`.env` 없이 **화면 왼쪽 아래 ⚙ 설정** 버튼에서 게이트웨이 주소와 시크릿을 입력할 수 있어요.
+입력한 값은 이 PC의 `kids-music-studio/data/settings.json`에만 저장되고, 저장 즉시 적용돼요.
+(우선순위: 화면에서 저장한 값 > `.env` 값. 시크릿은 마스킹된 끝 4자리만 화면에 다시 보여요.)
+
+`.env`로도 설정할 수 있어요. `kids-music-studio/.env.example`을 복사해 `kids-music-studio/.env`를 만들어요.
 
 ```dotenv
 REPORTIST_AI_GATEWAY_URL=https://younginpiniti-ai-gateway.hf.space

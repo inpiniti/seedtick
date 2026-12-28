@@ -24,6 +24,7 @@ import { MusicService } from './domain/music/MusicService.ts';
 import { PlannerService } from './domain/planner/PlannerService.ts';
 import { EventBus } from './domain/project/EventBus.ts';
 import { ProjectNotFoundError, ProjectStore, defaultOutput, defaultTimeline, isValidProjectId } from './domain/project/ProjectStore.ts';
+import { SettingsStore } from './domain/settings/SettingsStore.ts';
 import { RenderManager } from './domain/render/RenderManager.ts';
 import { defaultDurationLabel, renderThumbnailPng } from './domain/thumbnail/ThumbnailRenderer.ts';
 import { LoopClipService } from './domain/video/LoopClipService.ts';
@@ -44,6 +45,7 @@ export interface AppServices {
   images: ImageService;
   clips: LoopClipService;
   renders: RenderManager;
+  settings: SettingsStore;
   env: ServerEnv;
 }
 
@@ -52,10 +54,12 @@ const MAX_JSON_BYTES = 2 * 1024 * 1024;
 export function createServices(deps: AppDeps): AppServices {
   const { env } = deps;
   const store = new ProjectStore(env.dataDir);
+  const settings = new SettingsStore(env.dataDir);
+  const effective = settings.resolve(env);
   const bus = new EventBus();
   const gateway = new GatewayClient({
-    baseUrl: env.gatewayUrl,
-    secret: env.gatewaySecret,
+    baseUrl: effective.baseUrl,
+    secret: effective.secret,
     fetcher: deps.fetcher,
   });
   const ffmpeg = new FfmpegRunner(env.ffmpegPath);
@@ -64,7 +68,7 @@ export function createServices(deps: AppDeps): AppServices {
   const images = new ImageService(store, bus);
   const clips = new LoopClipService(store, gateway, images, bus);
   const renders = new RenderManager(store, ffmpeg, bus);
-  return { store, bus, gateway, ffmpeg, planner, music, images, clips, renders, env };
+  return { store, bus, gateway, ffmpeg, planner, music, images, clips, renders, settings, env };
 }
 
 function json(body: unknown, status = 200): Response {
@@ -109,7 +113,7 @@ class HttpError extends Error {
 
 export function createApiHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const services = createServices(deps);
-  const { store, bus, gateway, ffmpeg, planner, music, images, clips, renders, env } = services;
+  const { store, bus, gateway, ffmpeg, planner, music, images, clips, renders, settings, env } = services;
 
   const requireProject = (id: string): Project => {
     if (!isValidProjectId(id)) throw new HttpError('프로젝트 ID가 올바르지 않아요.', 400);
@@ -530,11 +534,65 @@ export function createApiHandler(deps: AppDeps): (request: Request) => Promise<R
         const ffmpegInfo = await ffmpeg.getInfo();
         return json({
           gatewayConfigured: gateway.isConfigured(),
-          gatewayUrl: env.gatewayUrl,
+          gatewayUrl: settings.resolve(env).baseUrl,
           dataDir: env.dataDir,
           ffmpeg: ffmpegInfo,
           platform: process.platform,
+          settings: settings.toPublic(env),
         });
+      }
+
+      // 화면 설정(게이트웨이 주소·시크릿) 조회/저장 — 시크릿은 마스킹해서만 내려준다.
+      if (pathname === '/api/settings' && method === 'GET') {
+        return json({ settings: settings.toPublic(env) });
+      }
+
+      if (pathname === '/api/settings' && method === 'PATCH') {
+        const body = (await readJsonBody<{ gatewayUrl?: string | null; gatewaySecret?: string | null }>(request)) ?? {};
+        if (typeof body.gatewayUrl === 'string' && body.gatewayUrl.trim()) {
+          try {
+            const parsed = new URL(body.gatewayUrl.trim());
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+              return errorResponse('게이트웨이 주소는 http:// 또는 https:// 로 시작해야 해요.', 400);
+            }
+          } catch {
+            return errorResponse('게이트웨이 주소 형식이 올바르지 않아요.', 400);
+          }
+        }
+        if (typeof body.gatewaySecret === 'string' && body.gatewaySecret.trim().length > 512) {
+          return errorResponse('시크릿이 너무 길어요.', 400);
+        }
+        settings.update({
+          gatewayUrl: body.gatewayUrl === null ? null : typeof body.gatewayUrl === 'string' ? body.gatewayUrl : undefined,
+          gatewaySecret: body.gatewaySecret === null ? null : typeof body.gatewaySecret === 'string' ? body.gatewaySecret : undefined,
+        });
+        const effective = settings.resolve(env);
+        gateway.setConfig({ baseUrl: effective.baseUrl, secret: effective.secret });
+        return json({ ok: true, settings: settings.toPublic(env), gatewayConfigured: gateway.isConfigured() });
+      }
+
+      // 저장된 시크릿으로 게이트웨이 연결을 바로 확인한다.
+      if (pathname === '/api/settings/test' && method === 'POST') {
+        if (!gateway.isConfigured()) {
+          return errorResponse('게이트웨이 시크릿이 설정되지 않았어요. 시크릿을 먼저 입력해 주세요.', 400, 'GATEWAY_NOT_CONFIGURED');
+        }
+        try {
+          const quota = await gateway.getMusicQuota(true);
+          return json({
+            ok: true,
+            message: '게이트웨이에 연결됐어요.',
+            quota: {
+              total_remaining_seconds: quota.total_remaining_seconds,
+              available_key_count: quota.available_key_count,
+              key_count: quota.key_count,
+            },
+          });
+        } catch (error) {
+          if (error instanceof GatewayError) {
+            return errorResponse(error.message, error.status >= 400 && error.status < 600 ? error.status : 502, error.code);
+          }
+          throw error;
+        }
       }
 
       if (pathname === '/api/presets' && method === 'GET') {

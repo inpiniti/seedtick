@@ -123,14 +123,24 @@ const VIDEO_TIMEOUT_MS = 300_000;
 const QUOTA_TIMEOUT_MS = 30_000;
 
 export class GatewayClient {
-  private readonly baseUrl: string;
-  private readonly secret: string;
+  private baseUrl: string;
+  private secret: string;
   private readonly fetcher: typeof fetch;
 
   constructor(options: GatewayClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.secret = options.secret;
     this.fetcher = options.fetcher ?? fetch;
+  }
+
+  /** 설정 화면에서 저장한 게이트웨이 주소/시크릿을 즉시 반영한다. */
+  setConfig(config: { baseUrl: string; secret: string }): void {
+    this.baseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.secret = config.secret;
+  }
+
+  getConfig(): { baseUrl: string; secret: string } {
+    return { baseUrl: this.baseUrl, secret: this.secret };
   }
 
   isConfigured(): boolean {
@@ -188,7 +198,7 @@ export class GatewayClient {
   async chat(options: ChatCallOptions): Promise<ChatCallResult> {
     if (!this.isConfigured()) {
       throw new GatewayError(
-        'REPORTIST_AI_GATEWAY_SECRET이 설정되지 않았어요. kids-music-studio/.env를 확인해 주세요.',
+        '게이트웨이 시크릿이 설정되지 않았어요. 화면 오른쪽 위 설정에서 시크릿을 입력하거나 kids-music-studio/.env를 확인해 주세요.',
         503,
         'GATEWAY_NOT_CONFIGURED'
       );
@@ -293,7 +303,7 @@ export class GatewayClient {
   async getMusicQuota(forceRefresh = false): Promise<GatewayQuota> {
     if (!this.isConfigured()) {
       throw new GatewayError(
-        'REPORTIST_AI_GATEWAY_SECRET이 설정되지 않았어요.',
+        '게이트웨이 시크릿이 설정되지 않았어요. 화면 설정에서 시크릿을 입력해 주세요.',
         503,
         'GATEWAY_NOT_CONFIGURED'
       );
@@ -310,7 +320,7 @@ export class GatewayClient {
   async generateMusic(request: MusicCallRequest): Promise<MusicCallResult> {
     if (!this.isConfigured()) {
       throw new GatewayError(
-        'REPORTIST_AI_GATEWAY_SECRET이 설정되지 않았어요.',
+        '게이트웨이 시크릿이 설정되지 않았어요. 화면 설정에서 시크릿을 입력해 주세요.',
         503,
         'GATEWAY_NOT_CONFIGURED'
       );
@@ -351,7 +361,7 @@ export class GatewayClient {
   async generateVideoLoop(request: VideoLoopRequest): Promise<VideoLoopResult> {
     if (!this.isConfigured()) {
       throw new GatewayError(
-        'REPORTIST_AI_GATEWAY_SECRET이 설정되지 않았어요.',
+        '게이트웨이 시크릿이 설정되지 않았어요. 화면 설정에서 시크릿을 입력해 주세요.',
         503,
         'GATEWAY_NOT_CONFIGURED'
       );

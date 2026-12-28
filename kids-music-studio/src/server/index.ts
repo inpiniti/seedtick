@@ -18,5 +18,7 @@ const server = Bun.serve({
 console.log(`[kids-music-studio] API 서버가 http://127.0.0.1:${server.port} 에서 실행 중이에요.`);
 console.log(`[kids-music-studio] 데이터 폴더: ${env.dataDir}`);
 if (!env.gatewaySecret) {
-  console.warn('[kids-music-studio] REPORTIST_AI_GATEWAY_SECRET이 비어 있어요. .env를 확인해 주세요.');
+  console.warn(
+    '[kids-music-studio] REPORTIST_AI_GATEWAY_SECRET이 비어 있어요. 화면 오른쪽 위 ⚙ 설정에서 시크릿을 입력하거나 .env를 확인해 주세요.'
+  );
 }

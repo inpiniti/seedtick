@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatGpuSeconds } from '../shared/format.ts';
-import type { MusicQuota, Project, ProjectSummary, SystemInfo } from '../shared/types.ts';
+import type { MusicQuota, Project, ProjectSummary, PublicSettings, SystemInfo } from '../shared/types.ts';
 import { api, ApiError, subscribeProjectEvents } from './api.ts';
 import { StepExport } from './components/StepExport.tsx';
 import { StepImages } from './components/StepImages.tsx';
@@ -10,6 +10,7 @@ import { StepMusic } from './components/StepMusic.tsx';
 import { StepPlanner } from './components/StepPlanner.tsx';
 import { StepStudio } from './components/StepStudio.tsx';
 import { Button } from './components/ui.tsx';
+import { SettingsModal } from './components/SettingsModal.tsx';
 
 type Step = 1 | 2 | 3 | 4 | 5;
 
@@ -30,6 +31,7 @@ export function App() {
   const [toasts, setToasts] = useState<Array<{ id: number; message: string }>>([]);
   const [bootError, setBootError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const toastId = useRef(0);
   const projectRef = useRef<Project | null>(null);
   projectRef.current = project;
@@ -56,6 +58,20 @@ export function App() {
         // 쿼터 조회 실패는 조용히 무시
       });
   }, []);
+
+  const applySavedSettings = useCallback((next: PublicSettings) => {
+    setSystem((prev) =>
+      prev
+        ? {
+            ...prev,
+            gatewayConfigured: next.secretConfigured,
+            gatewayUrl: next.gatewayUrl,
+            settings: next,
+          }
+        : prev
+    );
+    refreshQuota(true);
+  }, [refreshQuota]);
 
   // 최초 로드
   useEffect(() => {
@@ -199,10 +215,15 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="system-line">
+          <button
+            type="button"
+            className={`settings-trigger${system?.gatewayConfigured ? '' : ' needs-setup'}`}
+            onClick={() => setSettingsOpen(true)}
+          >
             <span className={`dot ${system?.gatewayConfigured ? 'ok' : 'bad'}`} />
-            <span>{system?.gatewayConfigured ? 'AI 게이트웨이 연결됨' : 'AI 게이트웨이 시크릿 없음'}</span>
-          </div>
+            <span>{system?.gatewayConfigured ? 'AI 게이트웨이 연결됨' : '시크릿을 입력해 주세요'}</span>
+            <span className="settings-gear" aria-hidden="true">⚙</span>
+          </button>
           <div className="system-line">
             <span className={`dot ${system?.ffmpeg.available ? 'ok' : 'bad'}`} />
             <span>{system?.ffmpeg.available ? `FFmpeg ${system.ffmpeg.version ?? ''}` : 'FFmpeg를 찾지 못했어요'}</span>
@@ -323,6 +344,14 @@ export function App() {
           </>
         )}
       </main>
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={system?.settings ?? null}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={applySavedSettings}
+        onToast={showToast}
+      />
 
       <div className="toast-host" aria-live="polite">
         {toasts.map((toast) => (

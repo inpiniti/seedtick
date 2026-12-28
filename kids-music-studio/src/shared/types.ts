@@ -199,6 +199,15 @@ export interface MusicQuota {
   keys: MusicQuotaKey[];
 }
 
+export interface PublicSettings {
+  gatewayUrl: string;
+  urlSource: 'settings' | 'env';
+  secretConfigured: boolean;
+  secretSource: 'settings' | 'env' | 'none';
+  /** 마스킹된 시크릿(끝 4자리만) */
+  secretMasked: string;
+}
+
 export interface SystemInfo {
   gatewayConfigured: boolean;
   gatewayUrl: string;
@@ -210,6 +219,7 @@ export interface SystemInfo {
     encoders: string[];
   };
   platform: string;
+  settings?: PublicSettings;
 }
 
 export interface PlanRequest {

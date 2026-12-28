@@ -7,6 +7,7 @@ import type {
   OutputConfig,
   Project,
   ProjectSummary,
+  PublicSettings,
   RenderJob,
   SystemInfo,
   TimelineConfig,
@@ -55,6 +56,14 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 
 export const api = {
   system: () => request<SystemInfo>('/api/system'),
+  getSettings: () => request<{ settings: PublicSettings }>('/api/settings'),
+  saveSettings: (body: { gatewayUrl?: string | null; gatewaySecret?: string | null }) =>
+    request<{ ok: true; settings: PublicSettings; gatewayConfigured: boolean }>('/api/settings', jsonInit('PATCH', body)),
+  testSettings: () =>
+    request<{ ok: true; message: string; quota: { total_remaining_seconds: number; available_key_count: number; key_count: number } }>(
+      '/api/settings/test',
+      jsonInit('POST', {})
+    ),
   presets: () => request<{ themeSuggestions: string[] }>('/api/presets'),
   quota: (refresh = false) => request<MusicQuota>(`/api/music/quota${refresh ? '?refresh=1' : ''}`),
 
