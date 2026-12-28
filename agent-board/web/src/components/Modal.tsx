@@ -24,6 +24,11 @@ interface ModalProps {
 export function Modal({ open, onClose, labelledBy, className = '', children }: ModalProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  // 호출처가 인라인 콜백을 넘겨도 키 입력마다 포커스 초기화 effect가 재실행되지 않도록 최신 onClose를 ref로 참조한다.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   // ESC 닫기 + Tab 포커스 트랩 + 이전 포커스 복원 + body 스크롤 잠금
   useEffect(() => {
@@ -44,7 +49,7 @@ export function Modal({ open, onClose, labelledBy, className = '', children }: M
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !panelRef.current) return;
@@ -77,7 +82,7 @@ export function Modal({ open, onClose, labelledBy, className = '', children }: M
       document.body.style.overflow = previousOverflow;
       previouslyFocusedRef.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
