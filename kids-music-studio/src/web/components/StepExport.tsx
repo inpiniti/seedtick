@@ -7,6 +7,7 @@ import { buildTimeline } from '../../shared/timeline.ts';
 import type { EncoderPreference, OutputConfig, Project, RenderJob, Resolution } from '../../shared/types.ts';
 import { api, ApiError, fileUrl } from '../api.ts';
 import { Button, Card, Field, ProgressBar, SectionTitle, Segmented, StatusPill } from './ui.tsx';
+import { isDesktopApp, openOutputsDir } from '../desktop.ts';
 
 interface Props {
   project: Project;
@@ -265,6 +266,11 @@ function RenderItem({
             <a className="btn btn-primary btn-small" href={mp4Url} download={`${project.name}.mp4`}>
               MP4 다운로드
             </a>
+            {isDesktopApp() && (
+              <Button variant="secondary" small onClick={() => void openOutputsDir(project.id)}>
+                📁 출력 폴더 열기
+              </Button>
+            )}
           </div>
         </>
       )}

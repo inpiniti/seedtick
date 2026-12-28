@@ -1,0 +1,32 @@
+[package]
+name = "kids-music-backend"
+version = "0.1.0"
+edition = "2021"
+description = "키즈 뮤직 스튜디오 로컬 백엔드 (axum + reqwest + FFmpeg)"
+
+[lib]
+name = "kids_music_backend"
+path = "src/lib.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "net", "io-util", "fs", "signal"] }
+axum = { version = "0.8", features = ["multipart"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "default-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+ab_glyph = "0.2"
+fontdb = "0.24"
+chrono = { version = "0.4", features = ["clock"] }
+base64 = "0.23"
+percent-encoding = "2"
+futures-util = "0.3"
+tokio-util = "0.7"
+async-stream = "0.3"
+bytes = "1"
+rand = "0.8"
+rust-embed = "8"
+mime_guess = "2"
+
+[dev-dependencies]
+tempfile = "3"

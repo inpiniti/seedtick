@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kids Music Studio",
+  "version": "0.1.0",
+  "identifier": "kr.seedtick.kids-music-studio",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": ["resources/*"],
+    "shortDescription": "만 2세 키즈 음악·이미지 영상 스튜디오",
+    "longDescription": "한국어 테마 한 줄로 키즈 음악과 이미지 프롬프트를 기획하고, BGM에 맞춰 이미지를 전환하는 슬라이드쇼 영상을 MP4로 만드는 데스크탑 앱"
+  }
+}

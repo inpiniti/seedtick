@@ -11,6 +11,7 @@ import { StepPlanner } from './components/StepPlanner.tsx';
 import { StepStudio } from './components/StepStudio.tsx';
 import { Button } from './components/ui.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
+import { isDesktopApp, openDataDir } from './desktop.ts';
 
 type Step = 1 | 2 | 3 | 4 | 5;
 
@@ -234,6 +235,17 @@ export function App() {
               <span>ZeroGPU {formatGpuSeconds(quota.total_remaining_seconds)} 남음</span>
             </div>
           )}
+          {isDesktopApp() && system?.dataDir && (
+            <button
+              type="button"
+              className="settings-trigger"
+              onClick={() => void openDataDir()}
+              title={system.dataDir}
+            >
+              <span aria-hidden="true">📁</span>
+              <span>데이터 폴더 열기</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -242,7 +254,7 @@ export function App() {
           <div className="card">
             <div className="track-error">{bootError}</div>
             <p className="help-text">
-              터미널에서 <code>bun run dev:api</code>와 <code>bun run dev:web</code>이 실행 중인지 확인해 주세요.
+              앱을 다시 실행하거나, 개발 중이라면 <code>cargo run -p kids-music-backend</code>가 실행 중인지 확인해 주세요.
             </p>
           </div>
         )}

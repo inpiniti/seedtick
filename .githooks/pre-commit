@@ -135,6 +135,11 @@ fi
 if has_prefix "kids-music-studio"; then
   echo "[pre-commit] Checking kids-music-studio..."
   (cd kids-music-studio && bun run typecheck && bun test)
+  if command -v cargo >/dev/null 2>&1; then
+    (cd kids-music-studio && cargo test -p kids-music-backend --quiet)
+  else
+    echo "[pre-commit] Note: 'cargo' not installed locally (skipping Rust tests; CI will run them)."
+  fi
 fi
 
 echo "[pre-commit] All checks passed."

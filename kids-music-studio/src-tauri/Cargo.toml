@@ -1,0 +1,28 @@
+[package]
+name = "kids-music-studio"
+version = "0.1.0"
+edition = "2021"
+description = "만 2세 키즈 음악·이미지 슬라이드쇼 영상 스튜디오"
+authors = ["Seedtick"]
+default-run = "kids-music-studio"
+
+[lib]
+name = "kids_music_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+axum = "0.8"
+kids-music-backend = { path = "../backend" }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

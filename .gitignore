@@ -68,3 +68,8 @@ persistent-lab/*.egg-info/
 
 # kids-music-studio local data
 kids-music-studio/data/
+
+# kids-music-studio Rust/Tauri build artifacts & bundled ffmpeg
+kids-music-studio/src-tauri/resources/ffmpeg*
+kids-music-studio/src-tauri/gen/
+kids-music-studio/target/
