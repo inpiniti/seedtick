@@ -654,8 +654,8 @@ const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
 const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
 const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
 const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
-const NAGA_MODELS_URL = 'https://api.naga.ac/v1/models';
 const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
+const ELECTRONHUB_MODELS_URL = 'https://api.electronhub.ai/v1/models';
 const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
   id: string;
   name: string;
@@ -1539,89 +1539,73 @@ function buildMoonmathModels(now: number, rows: unknown[]): FreeModelMeta[] {
   return models;
 }
 
-/** Naga 모델 id 정규화. `naga/` 접두 명시 요청을 업스트림 id로 벗긴다. */
-export function toNagaUpstreamModelId(modelId: string): string {
+/**
+ * ElectronHub 모델 id 정규화. 명시 요청에서 `electronhub/` 접두를 붙인 경우
+ * 업스트림 원본 id로 벗겨 호출한다 (SandBase/TokenHarbor와 동일 규칙).
+ */
+export function toElectronhubUpstreamModelId(modelId: string): string {
   const trimmed = modelId.trim();
-  return trimmed.startsWith('naga/') ? trimmed.slice('naga/'.length) : trimmed;
+  return trimmed.startsWith('electronhub/') ? trimmed.slice('electronhub/'.length) : trimmed;
 }
 
 /**
- * Naga 무료 채팅 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listNaga)과
+ * ElectronHub 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listElectronhub)과
  * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
- * Naga 목록 행은 kinds(primary_operation)와 availability{status}, 미터별 pricing
- * 배열[{meter, price, max_price?}]을 내려준다. 채팅 모델이면서 현재 서빙 중(served)이고
- * 모든 가격 항목이 0인 행만 무료로 본다. 유료 모델은 카탈로그에 올리지 않는다.
- * price가 0이어도 max_price가 붙어 있으면 실제 호출 때 지갑에서 과금될 수 있는
- * 마켓플레이스 모델이라 무료로 보지 않는다 (gemini-2.5-pro 등이 실측 사례).
+ * ElectronHub 목록은 무료 모델을 `:free` 접미사 id로 내려주고 pricing.type='per_request'
+ * (요청당 Neutrinos 계수)로 표시한다. 유료 모델(`per_million_tokens` 등)은 카탈로그에 올리지
+ * 않는다 (테스트 클릭 과금 방지). `electronhub/` 접두 명시 요청은 직통으로 호출된다.
  */
-export function isFreeNagaModel(row: Record<string, unknown>): boolean {
-  const id = typeof row.id === 'string' ? row.id : '';
-  if (!id.trim()) return false;
-  const kinds = zenStringArray(row.kinds);
-  const isChat = kinds.includes('chat') || row.primary_operation === 'chat';
-  if (!isChat) return false;
-  const availability = zenRecord(row.availability);
-  if (availability.status !== 'served') return false;
-  const pricing = Array.isArray(row.pricing) ? row.pricing : [];
-  if (pricing.length === 0) return false;
-  return pricing.every((entry) => {
-    const record = zenRecord(entry);
-    const price = Number(record.price ?? Number.NaN);
-    if (!Number.isFinite(price) || price !== 0) return false;
-    if (record.max_price === undefined) return true;
-    const maxPrice = Number(record.max_price);
-    return Number.isFinite(maxPrice) && maxPrice === 0;
-  });
+export function isFreeElectronhubModel(row: Record<string, unknown>): boolean {
+  const id = typeof row.id === 'string' ? row.id.trim() : '';
+  if (!id || !id.endsWith(':free')) return false;
+  const pricing = zenRecord(row.pricing);
+  if (pricing.type !== 'per_request') return false;
+  const endpoints = zenStringArray(row.endpoints);
+  if (endpoints.length > 0 && !endpoints.includes('/v1/chat/completions')) return false;
+  return true;
 }
 
 /**
- * Naga 공개 카탈로그(GET /v1/models)를 공개 카탈로그용 메타로 변환한다.
- * operations의 chat 항목에서 컨텍스트 한도와 파라미터 지원 여부를 읽고,
- * architecture가 있으면 모달리티를 쓴다. 출처 구분은 ModelService.nagaIds에 기록한다.
+ * ElectronHub 카탈로그(GET /v1/models, 공개)를 공개 카탈로그용 메타로 변환한다.
+ * 행은 id/name/owned_by/created/context_length/pricing/metadata(vision·function_call·reasoning)
+ * /endpoints를 내려준다. 무료 판정은 isFreeElectronhubModel과 공유한다.
+ * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.electronhubIds에 따로 기록한다.
  */
-function buildNagaFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
+function buildElectronhubFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
   const models: FreeModelMeta[] = [];
   for (const raw of rows) {
     const m = zenRecord(raw);
-    if (!isFreeNagaModel(m)) continue;
-    const id = typeof m.id === 'string' ? m.id : '';
+    if (!isFreeElectronhubModel(m)) continue;
+    const id = typeof m.id === 'string' ? m.id.trim() : '';
     if (!id) continue;
-    const arch = zenRecord(m.architecture);
-    const inputs = [...new Set(zenStringArray(arch.input_modalities).map(normalizeZenModality))];
-    const outputs = [...new Set(zenStringArray(arch.output_modalities).map(normalizeZenModality))];
-    if (outputs.length > 0 && !outputs.includes('text')) continue;
-    const operations = Array.isArray(m.operations) ? m.operations : [];
-    const chatOp = operations
-      .map((op) => zenRecord(op))
-      .find((op) => op.operation === 'chat' || op.kind === 'chat');
-    const chatLimits = zenRecord(chatOp?.limits);
-    const chatParams = zenRecord(chatOp?.parameters);
-    const hasParams = chatOp !== undefined && 'parameters' in chatOp;
-    const contextLength =
-      typeof chatLimits.context_window === 'number'
-        ? chatLimits.context_window
-        : typeof m.context_length === 'number'
-          ? m.context_length
-          : 0;
-    const createdSec =
-      typeof m.created === 'number' && m.created > 0
-        ? Math.floor(m.created)
-        : Math.floor(now / 1000);
+    const meta = zenRecord(m.metadata);
+    const createdMs = typeof m.created === 'number' && m.created > 0 ? m.created * 1000 : now;
+    const createdSec = Math.floor(createdMs / 1000);
     const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
-    const name =
-      typeof m.display_name === 'string' && m.display_name
-        ? m.display_name
-        : typeof m.name === 'string' && m.name
-          ? m.name
-          : id;
-    const inputModalities = inputs.length > 0 ? inputs : ['text'];
-    const outputModalities = outputs.length > 0 ? outputs : ['text'];
-    const paramKeys = Object.keys(chatParams);
+    const contextLength =
+      typeof m.context_length === 'number'
+        ? m.context_length
+        : typeof m.max_input_tokens === 'number'
+          ? m.max_input_tokens
+          : typeof m.tokens === 'number'
+            ? m.tokens
+            : 0;
+    const name = typeof m.name === 'string' && m.name ? m.name : id;
+    const vision = meta.vision === true;
+    const supportsTools = meta.function_call === true;
+    const supportsReasoning = meta.reasoning === true;
+    const efforts = zenStringArray(meta.supported_reasoning_efforts);
+    const supportedParameters = [
+      ...(supportsTools ? ['tools'] : []),
+      ...(supportsReasoning ? ['reasoning'] : []),
+    ];
 
     models.push({
-      id,
+      // TokenHarbor 등 다른 제공사와 upstream id가 겹치지 않도록 opencode/* 처럼
+      // 게이트웨이 카탈로그에서는 `electronhub/` 접두를 붙인다 (호출 전에 접두를 벗긴다).
+      id: `electronhub/${id}`,
       name,
-      providerName: 'Naga',
+      providerName: 'ElectronHub',
       created: createdSec,
       createdDate,
       daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
@@ -1633,27 +1617,19 @@ function buildNagaFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
             ? `${Math.round(contextLength / 1000)}K tokens`
             : `${contextLength} tokens`,
       description: typeof m.description === 'string' ? m.description : '',
-      modality:
-        typeof arch.modality === 'string' && arch.modality
-          ? arch.modality
-          : `${inputModalities.join('+')}->${outputModalities.join('+')}`,
-      inputModalities,
-      outputModalities,
+      modality: vision ? 'text+image->text' : 'text->text',
+      inputModalities: vision ? ['text', 'image'] : ['text'],
+      outputModalities: ['text'],
+      dataPolicy: { training: true },
       intelligenceIndex: null,
       codingIndex: null,
       agenticIndex: null,
-      supportsReasoning: hasParams
-        ? paramKeys.includes('reasoning') || paramKeys.includes('reasoning_effort')
-        : undefined,
-      supportsTools: hasParams
-        ? paramKeys.includes('tools') || paramKeys.includes('tool_choice')
-        : undefined,
-      supportsStructuredOutput: hasParams
-        ? paramKeys.includes('response_format') || paramKeys.includes('structured_outputs')
-        : undefined,
-      intelligenceTier: 'Naga 무료 (명시 선택)',
+      supportsReasoning,
+      supportsTools,
+      supportedEfforts: efforts.length > 0 ? efforts : undefined,
+      intelligenceTier: 'ElectronHub 무료 (명시 선택)',
       parametersSummary: name,
-      supportedParameters: paramKeys,
+      supportedParameters,
     });
   }
   return models;
@@ -1947,15 +1923,15 @@ export class ModelService {
    */
   private sandbaseKeyResolver: (() => string | null) | null = null;
   /**
-   * TokenHarbor/MoonMath/Naga/xKiro 카탈로그에서 새로 합친 모델 id 집합.
+   * TokenHarbor/MoonMath/xKiro/ElectronHub 카탈로그에서 새로 합친 모델 id 집합.
    * SandBase와 같은 이유로 출처를 따로 기록한다 (직통 판정·키 매트릭스·404 가드).
-   * 셋 다 토큰당/예산 과금 제공사라 통합 슬롯 풀이 아니라 명시 선택 전용 직통이며,
+   * 토큰당/예산 과금 제공사라 통합 슬롯 풀이 아니라 명시 선택 전용 직통이며,
    * 자동 선택에서도 제외한다.
    */
   private readonly tokenharborIds = new Set<string>();
   private readonly moonmathIds = new Set<string>();
-  private readonly nagaIds = new Set<string>();
   private readonly xkiroIds = new Set<string>();
+  private readonly electronhubIds = new Set<string>();
   /**
    * TokenHarbor/MoonMath 목록 조회용 키 해석기 (SandBase와 동일 이유: 인증 필수 목록).
    * ProxyService가 자기 키 스토어에서 첫 번째 키를 꺼내 등록한다.
@@ -2087,16 +2063,16 @@ export class ModelService {
     this.moonmathKeyResolver = resolver;
   }
 
-  /** Naga 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
-  noteNagaModels(ids: Iterable<string>): void {
+  /** ElectronHub 카탈로그에서 관측한 id(`electronhub/...`)를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
+  noteElectronhubModels(ids: Iterable<string>): void {
     for (const id of ids) {
       const trimmed = id.trim();
-      if (trimmed) this.nagaIds.add(trimmed);
+      if (trimmed) this.electronhubIds.add(trimmed);
     }
   }
 
-  isNagaModel(modelId: string): boolean {
-    return this.nagaIds.has(modelId.trim());
+  isElectronhubModel(modelId: string): boolean {
+    return this.electronhubIds.has(modelId.trim());
   }
 
   /** xKiro 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
@@ -2146,8 +2122,8 @@ export class ModelService {
     if (this.isSandbaseModel(id)) return;
     if (this.isTokenharborModel(id)) return;
     if (this.isMoonmathModel(id)) return;
-    if (this.isNagaModel(id)) return;
     if (this.isXkiroModel(id)) return;
+    if (this.isElectronhubModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -2265,8 +2241,8 @@ export class ModelService {
         sandbaseLiveModels,
         tokenharborLiveModels,
         moonmathLiveModels,
-        nagaLiveModels,
         xkiroLiveModels,
+        electronhubLiveModels,
       ] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
@@ -2298,9 +2274,9 @@ export class ModelService {
         // TokenHarbor/MoonMath 무료·전 모델도 공개 카탈로그에 합친다 (등록 키 필요).
         this.fetchTokenharborModels(),
         this.fetchMoonmathModels(),
-        // Naga/xKiro 무료 모델도 공개 카탈로그에 합친다 (공개 목록).
-        this.fetchNagaFreeModels(),
+        // xKiro/ElectronHub 무료 모델도 공개 카탈로그에 합친다 (공개 목록).
         this.fetchXkiroFreeModels(),
+        this.fetchElectronhubFreeModels(),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
@@ -2321,8 +2297,8 @@ export class ModelService {
             sandbaseLiveModels,
             tokenharborLiveModels,
             moonmathLiveModels,
-            nagaLiveModels,
-            xkiroLiveModels
+            xkiroLiveModels,
+            electronhubLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -2345,8 +2321,8 @@ export class ModelService {
             sandbaseLiveModels,
             tokenharborLiveModels,
             moonmathLiveModels,
-            nagaLiveModels,
-            xkiroLiveModels
+            xkiroLiveModels,
+            electronhubLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -2511,8 +2487,8 @@ export class ModelService {
             sandbaseLiveModels,
             tokenharborLiveModels,
             moonmathLiveModels,
-            nagaLiveModels,
-            xkiroLiveModels
+            xkiroLiveModels,
+            electronhubLiveModels
           )
         );
         this.lastFetchTime = now;
@@ -2534,8 +2510,8 @@ export class ModelService {
           sandbaseLiveModels,
           tokenharborLiveModels,
           moonmathLiveModels,
-          nagaLiveModels,
-          xkiroLiveModels
+          xkiroLiveModels,
+          electronhubLiveModels
         )
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -2714,11 +2690,11 @@ export class ModelService {
       // SandBase 언어 모델도 명시 선택 전용 — 토큰당 과금 제공사라 모델 미지정 요청이
       // 일 100콜 무료 쿼터와 지갑 잔액을 몰래 소진하지 않게 자동 후보에서 제외한다.
       .filter((model) => !this.sandbaseIds.has(model.id))
-      // TokenHarbor/MoonMath/Naga/xKiro 전용 모델도 명시 선택 전용 (자동 후보 제외).
+      // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델도 명시 선택 전용 (자동 후보 제외).
       .filter((model) => !this.tokenharborIds.has(model.id))
       .filter((model) => !this.moonmathIds.has(model.id))
-      .filter((model) => !this.nagaIds.has(model.id))
       .filter((model) => !this.xkiroIds.has(model.id))
+      .filter((model) => !this.electronhubIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -2921,8 +2897,8 @@ export class ModelService {
     if (this.isSandbaseModel(modelId)) return 'sandbase';
     if (this.isTokenharborModel(modelId)) return 'tokenharbor';
     if (this.isMoonmathModel(modelId)) return 'moonmath';
-    if (this.isNagaModel(modelId)) return 'naga';
     if (this.isXkiroModel(modelId)) return 'xkiro';
+    if (this.isElectronhubModel(modelId)) return 'electronhub';
     if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
@@ -3111,14 +3087,14 @@ export class ModelService {
   }
 
   /**
-   * Naga 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
+   * ElectronHub 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
    * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 목록으로 진행한다.
    */
-  async fetchNagaFreeModels(): Promise<FreeModelMeta[]> {
+  async fetchElectronhubFreeModels(): Promise<FreeModelMeta[]> {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(NAGA_MODELS_URL, {
+      const res = await fetch(ELECTRONHUB_MODELS_URL, {
         headers: { 'User-Agent': 'ReportistGateway/1.0' },
         signal: controller.signal,
       });
@@ -3126,7 +3102,7 @@ export class ModelService {
       if (!res.ok) return [];
       const json = (await res.json()) as { data?: unknown[] };
       const rows = Array.isArray(json.data) ? json.data : [];
-      return buildNagaFreeModels(Date.now(), rows);
+      return buildElectronhubFreeModels(Date.now(), rows);
     } catch {
       return [];
     }
@@ -3222,18 +3198,18 @@ export class ModelService {
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
-  /** Naga 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
-  private mergeNagaFreeModels(
+  /** ElectronHub 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
+  private mergeElectronhubFreeModels(
     models: FreeModelMeta[],
-    nagaModels: FreeModelMeta[]
+    electronhubModels: FreeModelMeta[]
   ): FreeModelMeta[] {
-    if (nagaModels.length === 0) return models;
+    if (electronhubModels.length === 0) return models;
     const byId = new Map<string, FreeModelMeta>();
     for (const model of models) byId.set(model.id, model);
-    for (const model of nagaModels) {
+    for (const model of electronhubModels) {
       if (!byId.has(model.id)) {
         byId.set(model.id, model);
-        this.nagaIds.add(model.id);
+        this.electronhubIds.add(model.id);
       }
     }
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
@@ -3256,7 +3232,7 @@ export class ModelService {
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
-  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
+  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
   private mergeAllProviderFreeModels(
     modelsWithOrca: FreeModelMeta[],
     kiloModels: FreeModelMeta[],
@@ -3264,16 +3240,16 @@ export class ModelService {
     sandbaseModels: FreeModelMeta[],
     tokenharborModels: FreeModelMeta[],
     moonmathModels: FreeModelMeta[],
-    nagaModels: FreeModelMeta[],
-    xkiroModels: FreeModelMeta[]
+    xkiroModels: FreeModelMeta[],
+    electronhubModels: FreeModelMeta[]
   ): FreeModelMeta[] {
     const withKilo = this.mergeKiloFreeModels(modelsWithOrca, kiloModels);
     const withVaaya = this.mergeVaayaFreeModels(withKilo, vaayaModels);
     const withSandbase = this.mergeSandbaseModels(withVaaya, sandbaseModels);
     const withTokenharbor = this.mergeTokenharborFreeModels(withSandbase, tokenharborModels);
     const withMoonmath = this.mergeMoonmathModels(withTokenharbor, moonmathModels);
-    const withNaga = this.mergeNagaFreeModels(withMoonmath, nagaModels);
-    return this.mergeXkiroFreeModels(withNaga, xkiroModels);
+    const withXkiro = this.mergeXkiroFreeModels(withMoonmath, xkiroModels);
+    return this.mergeElectronhubFreeModels(withXkiro, electronhubModels);
   }
 
   /** OpenRouter 조회 실패/폴백 시 카탈로그 멤버십에 폴백 id를 보강한다. */

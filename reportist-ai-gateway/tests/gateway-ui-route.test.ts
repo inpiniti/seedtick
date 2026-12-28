@@ -50,10 +50,12 @@ describe('Gateway UI route', () => {
     expect(html).toContain('키·별칭 수정하기');
     expect(html).toContain('새 API 키 (바꿀 때만 입력해 주세요)');
     expect(html).toContain('function saveKeyEdit(id)');
-    // 제공사 아코디언은 PROVIDERS 배열로 렌더링되므로 gemini/cline도 포함돼 있어야
+    // 제공사 아코디언은 PROVIDERS 배열로 렌더링되므로 gemini/electronhub도 포함돼 있어야
     // 해당 제공사 키를 UI에서 등록할 수 있다 (서버 UI_PROVIDERS와 동일 집합).
     expect(html).toContain("{ id: 'gemini', label: 'Gemini' }");
-    expect(html).toContain("{ id: 'cline', label: 'Cline' }");
+    expect(html).toContain("{ id: 'electronhub', label: 'ElectronHub' }");
+    expect(html).not.toContain("{ id: 'cline', label: 'Cline' }");
+    expect(html).not.toContain("{ id: 'naga', label: 'Naga' }");
     // 세 번째 탭(API 테스트): 엔드포인트 목록·전송·cURL 복사가 페이지에 포함돼야 한다.
     expect(html).toContain('id="tabApi"');
     expect(html).toContain('API 테스트');
@@ -1061,7 +1063,7 @@ describe('Gateway UI route', () => {
     }
   });
 
-  test('GET /gateway/models?provider=cline 은 Cline 무료 모델 목록을 반환한다', async () => {
+  test('GET /gateway/models?provider=electronhub 은 ElectronHub 무료 모델 목록을 반환한다', async () => {
     env.supabaseUrl = 'https://example.supabase.co';
     env.supabaseServiceKey = 'service-role-key';
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
@@ -1070,10 +1072,10 @@ describe('Gateway UI route', () => {
         return new Response(
           JSON.stringify([
             {
-              id: 'key-cline',
-              provider: 'cline',
-              alias: 'Cline 키',
-              api_key: 'sk_cline-test-key-87654321',
+              id: 'key-electronhub',
+              provider: 'electronhub',
+              alias: 'ElectronHub 키',
+              api_key: 'ek_test-key-87654321',
               key_hash: '87654321',
               enabled: true,
             },
@@ -1081,17 +1083,29 @@ describe('Gateway UI route', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      if (url.includes('api.cline.bot/api/v1/models')) {
+      if (url.includes('api.electronhub.ai/v1/models')) {
         return new Response(
           JSON.stringify({
-            object: 'list',
             data: [
-              { id: 'z-ai/glm-5.3:free', object: 'model', created: 1796000000, owned_by: 'z-ai' },
               {
-                id: 'openai/gpt-6.3-astra',
-                object: 'model',
-                created: 1796000001,
-                owned_by: 'openai',
+                id: 'deepseek-v4.1-flash:free',
+                name: 'DeepSeek: DeepSeek V4.1 Flash (free)',
+                owned_by: 'deepseekai',
+                created: 1798443125,
+                context_length: 64000,
+                pricing: { type: 'per_request', coefficient: 3 },
+                endpoints: ['/v1/chat/completions'],
+                metadata: { vision: true, function_call: true, reasoning: true },
+              },
+              {
+                id: 'deepseek-v4.1-flash-1214',
+                name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
+                owned_by: 'deepseekai',
+                created: 1798443125,
+                context_length: 1048576,
+                pricing: { type: 'per_million_tokens', input: 0.55, output: 1.4 },
+                endpoints: ['/v1/chat/completions'],
+                metadata: { vision: true, function_call: true, reasoning: true },
               },
             ],
           }),
@@ -1101,13 +1115,13 @@ describe('Gateway UI route', () => {
       return originalFetch(input as never, init);
     }) as unknown as typeof fetch;
 
-    const res = await req('/gateway/models?provider=cline&keyHash=87654321', {
+    const res = await req('/gateway/models?provider=electronhub&keyHash=87654321', {
       headers: authHeader(),
     });
     expect(res.status).toBe(200);
     const json = (await res.json()) as { provider: string; models: Array<{ id: string }> };
-    expect(json.provider).toBe('cline');
-    expect(json.models.map((m) => m.id)).toEqual(['z-ai/glm-5.3:free']);
+    expect(json.provider).toBe('electronhub');
+    expect(json.models.map((m) => m.id)).toEqual(['electronhub/deepseek-v4.1-flash:free']);
   });
 
   test('GET /v1/models/live 는 새 관리 UI(/gateway)로 리다이렉트한다', async () => {

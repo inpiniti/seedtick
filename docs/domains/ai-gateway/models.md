@@ -6,7 +6,7 @@
 
 | 모델 ID | 특징 | 제공사 폴백 순서 |
 |:---|:---|:---|
-| `inclusionai/ling-3.0-flash-fin:free` | 금융·재무 특화 무료 LLM | 1. OpenRouter → 2. Cline → 3. Kilo |
+| `inclusionai/ling-3.0-flash-fin:free` | 금융·재무 특화 무료 LLM | 1. OpenRouter → 2. Kilo |
 
 **OpenRouter 필수 헤더**:
 ```http

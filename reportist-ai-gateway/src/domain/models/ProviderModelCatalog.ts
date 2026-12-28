@@ -13,9 +13,6 @@
 //   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
 //   텍스트 모델 허용 목록(GeminiModels)에 있는 것만 추린다.
-// - Cline: 공개 목록(api.cline.bot/api/v1/models)은 OpenRouter 카탈로그 미러라 목록에
-//   있어도 Cline 채팅 엔드포인트가 404(model not found)를 반환하는 모델이 대부분이다.
-//   실제 키로 호출해 검증된 모델만 allowlist로 노출한다.
 // - OrcaRouter: OpenRouter 호환 공개 목록(www.orcarouter.ai/api/v1/models)을 조회하되
 //   Kilo와 같은 기준(pricing이 0인 무료 모델)으로 추린다. 유료 모델은 키 잔액이
 //   있어도 목록에서 제외해 테스트 클릭만으로 과금이 나지 않게 한다. 이미지 모델은
@@ -32,8 +29,9 @@
 //   있어 ModelService.isFreeTokenharborModel과 같은 기준으로 무료만 추린다.
 // - MoonMath(Zro): 인증 필수 목록(zro.moonmath.ai/v1/models)에 무료 모델이 없어
 //   전 모델을 노출한다(플랜 예산 과금). zro/ 접두 별칭은 원본 id가 있을 때 제외한다.
-// - Naga: 공개 목록(api.naga.ac/v1/models)에서 채팅+서빙 중+전 가격 0인 행만 추린다
-//   (ModelService.isFreeNagaModel과 공유).
+// - ElectronHub: 공개 목록(api.electronhub.ai/v1/models)에서 `:free` 접미사이면서
+//   pricing.type='per_request'(요청당 Neutrinos 계수)인 무료 모델만 추린다
+//   (ModelService.isFreeElectronhubModel과 공유). 유료 모델은 테스트 클릭 과금 방지를 위해 제외한다.
 // - xKiro: 공개 목록(api.xkiro.com/v1/models)에서 access_tier='free'인 채팅 모델만
 //   추린다(ModelService.isFreeXkiroModel과 공유).
 // - Hugging Face: ZeroGPU Space 기반 음악(ACE-Music V1 Flash)·영상(LTX-2.3 Distilled 22B) 생성 전용 제공사라
@@ -53,8 +51,8 @@ import {
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
 import {
+  isFreeElectronhubModel,
   isFreeKiloModel,
-  isFreeNagaModel,
   isFreeOrcaRouterModel,
   isFreeSandbaseModel,
   isFreeTokenharborModel,
@@ -69,14 +67,13 @@ export type CatalogProvider =
   | 'kilo'
   | 'opencode'
   | 'gemini'
-  | 'cline'
   | 'orcarouter'
   | 'vaaya'
   | 'sandbase'
   | 'tokenharbor'
   | 'moonmath'
-  | 'naga'
   | 'xkiro'
+  | 'electronhub'
   | 'huggingface';
 
 export interface CatalogModel {
@@ -113,26 +110,13 @@ const CACHE_TTL_MS = 2 * 60 * 1000;
 const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
-const CLINE_MODELS_URL = 'https://api.cline.bot/api/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
 const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
 const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
 const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
-const NAGA_MODELS_URL = 'https://api.naga.ac/v1/models';
 const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
-
-// 실제 Cline 키(younginpiniti)로 chat/completions를 호출해 검증된 무료 모델만 노출한다.
-// - nvidia/nemotron-3.5-lightning: 호출 성공
-// - z-ai/glm-5.3:free: 모델은 실재하나 RPM 초과(공유 무료 쿼터 제한) 응답
-// 공개 목록에 있어도 404(model not found/not supported)를 반환해 제외한 것들:
-// openrouter/free(가상 라우터), reflection/beam-1.0-501b-a23b,
-// google/gemma-4-26b-a4b-it:free, google/gemma-4-31b-it:free.
-// 새 모델은 실제 키 호출로 검증한 뒤에만 여기에 추가한다.
-const CLINE_CALLABLE_FREE_MODELS: ReadonlyArray<{ id: string; name: string }> = [
-  { id: 'nvidia/nemotron-3.5-lightning', name: 'Nemotron 3.5 Lightning Free' },
-  { id: 'z-ai/glm-5.3:free', name: 'z-ai/glm-5.3:free' },
-];
+const ELECTRONHUB_MODELS_URL = 'https://api.electronhub.ai/v1/models';
 
 function formatContext(length: number): string | null {
   if (!length || length <= 0) return null;
@@ -239,9 +223,6 @@ export class ProviderModelCatalog {
         ? await options.resolveKey('gemini', options.keyHash)
         : null;
       models = await this.listGemini(apiKey);
-    } else if (provider === 'cline') {
-      const apiKey = options.resolveKey ? await options.resolveKey('cline', options.keyHash) : null;
-      models = await this.listCline(apiKey);
     } else if (provider === 'orcarouter') {
       const apiKey = options.resolveKey
         ? await options.resolveKey('orcarouter', options.keyHash)
@@ -265,12 +246,11 @@ export class ProviderModelCatalog {
         ? await options.resolveKey('moonmath', options.keyHash)
         : null;
       models = await this.listMoonmath(apiKey);
-    } else if (provider === 'naga') {
-      const apiKey = options.resolveKey ? await options.resolveKey('naga', options.keyHash) : null;
-      models = await this.listNaga(apiKey);
     } else if (provider === 'xkiro') {
       const apiKey = options.resolveKey ? await options.resolveKey('xkiro', options.keyHash) : null;
       models = await this.listXkiro(apiKey);
+    } else if (provider === 'electronhub') {
+      models = await this.listElectronhub();
     } else if (provider === 'huggingface') {
       models = this.listHuggingFaceModels();
     } else {
@@ -303,11 +283,11 @@ export class ProviderModelCatalog {
           !modelService.isVaayaFreeModel(model.id) &&
           // SandBase 언어 모델도 SandBase 목록 소속이라 OpenRouter 목록에서는 제외한다.
           !modelService.isSandbaseModel(model.id) &&
-          // TokenHarbor/MoonMath/Naga/xKiro 전용 모델도 각 목록 소속이라 제외한다.
+          // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델도 각 목록 소속이라 제외한다.
           !modelService.isTokenharborModel(model.id) &&
           !modelService.isMoonmathModel(model.id) &&
-          !modelService.isNagaModel(model.id) &&
-          !modelService.isXkiroModel(model.id)
+          !modelService.isXkiroModel(model.id) &&
+          !modelService.isElectronhubModel(model.id)
       )
       .map((model) => ({
         id: model.id,
@@ -707,11 +687,11 @@ export class ProviderModelCatalog {
     }
   }
 
-  private async listNaga(apiKey: string | null): Promise<CatalogModel[]> {
+  private async listElectronhub(): Promise<CatalogModel[]> {
     try {
-      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
-      const res = await this.doFetch(NAGA_MODELS_URL, {
-        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      // 공개 목록이라 키 없이도 조회된다. 무료 판정은 ModelService.isFreeElectronhubModel과 공유한다.
+      const res = await this.doFetch(ELECTRONHUB_MODELS_URL, {
+        headers: { 'User-Agent': 'ReportistGateway/1.0' },
       });
       if (!res.ok) return [];
       const json = (await res.json()) as { data?: unknown[] };
@@ -719,52 +699,37 @@ export class ProviderModelCatalog {
       const models: CatalogModel[] = [];
       for (const raw of rows) {
         const m = asRecord(raw);
-        // 무료 채팅 판정은 ModelService.isFreeNagaModel과 공유한다.
-        if (!isFreeNagaModel(m)) continue;
-        const id = typeof m.id === 'string' ? m.id : '';
+        if (!isFreeElectronhubModel(m)) continue;
+        const id = typeof m.id === 'string' ? m.id.trim() : '';
         if (!id) continue;
-        const arch = asRecord(m.architecture);
-        const inputs = dedupe(
-          (asStringArray(arch.input_modalities).length
-            ? asStringArray(arch.input_modalities)
-            : ['text']
-          ).map(normalizeModality)
-        );
-        const outputs = dedupe(asStringArray(arch.output_modalities).map(normalizeModality));
-        if (outputs.length > 0 && !outputs.includes('text')) continue;
-        const operations = Array.isArray(m.operations) ? m.operations : [];
-        const chatOp = operations
-          .map((op) => asRecord(op))
-          .find((op) => op.operation === 'chat' || op.kind === 'chat');
-        const chatParams = asRecord(chatOp?.parameters);
-        const paramKeys = Object.keys(chatParams);
+        const meta = asRecord(m.metadata);
+        const vision = meta.vision === true;
+        const efforts = asStringArray(meta.supported_reasoning_efforts);
         const contextLength =
-          typeof asRecord(chatOp?.limits).context_window === 'number'
-            ? (asRecord(chatOp?.limits).context_window as number)
-            : typeof m.context_length === 'number'
-              ? m.context_length
-              : 0;
-        const name =
-          typeof m.display_name === 'string' && m.display_name
-            ? m.display_name
-            : typeof m.name === 'string' && m.name
-              ? m.name
-              : id;
+          typeof m.context_length === 'number'
+            ? m.context_length
+            : typeof m.max_input_tokens === 'number'
+              ? m.max_input_tokens
+              : typeof m.tokens === 'number'
+                ? m.tokens
+                : 0;
+        const name = typeof m.name === 'string' && m.name ? m.name : id;
         models.push({
-          id,
+          // 공개 카탈로그와 같이 `electronhub/` 접두를 붙인다 (호출 시 접두를 벗긴다).
+          id: `electronhub/${id}`,
           name,
-          inputModalities: inputs,
-          outputModalities: outputs.length > 0 ? outputs : ['text'],
+          inputModalities: vision ? ['text', 'image'] : ['text'],
+          outputModalities: ['text'],
           contextLengthFormatted: formatContext(contextLength),
           speedTokensPerSecond: null,
           ...this.benchmarkFields(id, name),
-          supportsTools: paramKeys.includes('tools') || paramKeys.includes('tool_choice'),
-          supportsReasoning:
-            paramKeys.includes('reasoning') || paramKeys.includes('reasoning_effort'),
+          supportsTools: meta.function_call === true,
+          supportsReasoning: meta.reasoning === true,
+          supportedEfforts: efforts.length ? efforts : undefined,
         });
       }
       if (models.length > 0) {
-        modelService.noteNagaModels(models.map((model) => model.id));
+        modelService.noteElectronhubModels(models.map((model) => model.id));
       }
       return models;
     } catch {
@@ -900,48 +865,6 @@ export class ProviderModelCatalog {
           supportsReasoning: !isSpeech && !isTranscription,
           isSpeechGenerationModel: isSpeech || undefined,
           isTranscriptionModel: isTranscription || undefined,
-        });
-      }
-      return models;
-    } catch {
-      return [];
-    }
-  }
-
-  private async listCline(apiKey: string | null): Promise<CatalogModel[]> {
-    try {
-      // 공개 목록이라 키 없이도 조회되지만, 선택한 키를 실으면 계정 기준 목록을 받을 수 있다.
-      const res = await this.doFetch(CLINE_MODELS_URL, {
-        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-      });
-      if (!res.ok) return [];
-      const json = (await res.json()) as { data?: unknown[] };
-      const rows = Array.isArray(json.data) ? json.data : [];
-      const liveIds = new Set<string>();
-      for (const raw of rows) {
-        const id = asRecord(raw).id;
-        if (typeof id === 'string' && id) liveIds.add(id);
-      }
-      const base = {
-        // 공개 목록에 모달리티/추론 메타가 없어 텍스트 채팅으로만 노출한다.
-        // supportsReasoning=false로 두면 UI가 reasoning_effort를 보내지 않는다.
-        inputModalities: ['text'],
-        outputModalities: ['text'],
-        contextLengthFormatted: null,
-        speedTokensPerSecond: null,
-        supportsTools: false,
-        supportsReasoning: false,
-      };
-      const models: CatalogModel[] = [];
-      // 공개 목록은 OpenRouter 미러라 :free 접미사로 추리면 404 모델이 대거 섞인다.
-      // 실제 호출 검증된 allowlist만, 공개 목록에 실재할 때 노출한다.
-      for (const model of CLINE_CALLABLE_FREE_MODELS) {
-        if (!liveIds.has(model.id)) continue;
-        models.push({
-          id: model.id,
-          name: model.name,
-          ...base,
-          ...this.benchmarkFields(model.id, model.name),
         });
       }
       return models;

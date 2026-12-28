@@ -16,7 +16,6 @@ export interface StoredKeyEntry {
 const ALL_PROVIDERS: LLMProvider[] = [
   'openrouter',
   'kilo',
-  'cline',
   'gemini',
   'opencode',
   'orcarouter',
@@ -24,8 +23,8 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'sandbase',
   'tokenharbor',
   'moonmath',
-  'naga',
   'xkiro',
+  'electronhub',
   'huggingface',
 ];
 

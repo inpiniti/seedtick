@@ -127,8 +127,8 @@ describe('OpenAICompatAdapter', () => {
     }
   });
 
-  it('Cline이 500으로 감싼 중첩 429 에러를 읽을 수 있는 메시지와 429 상태로 복원한다', async () => {
-    // 회귀 테스트: Cline은 OpenRouter 무료 모델의 429를 이스케이프된 JSON 문자열로 감싸
+  it('제공사가 500으로 감싼 중첩 429 에러를 읽을 수 있는 메시지와 429 상태로 복원한다', async () => {
+    // 회귀 테스트: 일부 제공사는 OpenRouter 무료 모델의 429를 이스케이프된 JSON 문자열로 감싸
     // HTTP 500을 반환한다. 관리 UI에 원본이 그대로 노출되면 읽을 수 없으므로 풀어낸다.
     const inner = JSON.stringify({
       error: {
@@ -148,7 +148,7 @@ describe('OpenAICompatAdapter', () => {
 
     try {
       const adapter = new OpenAICompatAdapter({
-        baseUrl: 'https://api.cline.bot/api/v1/chat/completions',
+        baseUrl: 'https://api.example-provider.test/api/v1/chat/completions',
         apiKeys: ['test-key'],
       });
       const result = await adapter.call(

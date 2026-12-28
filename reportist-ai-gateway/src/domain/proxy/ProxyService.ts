@@ -11,8 +11,8 @@ import {
   isPublicModelAlias,
   modelService,
   speechLanguageOptionForModel,
+  toElectronhubUpstreamModelId,
   toMoonmathUpstreamModelId,
-  toNagaUpstreamModelId,
   toSandbaseUpstreamModelId,
   toTokenharborUpstreamModelId,
   toXkiroUpstreamModelId,
@@ -226,7 +226,6 @@ export class ProxyService {
     this.rotator = new KeyRotator([
       { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
       { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
-      { provider: 'cline', keys: this.keyStore.getKeys('cline') },
       { provider: 'gemini', keys: this.keyStore.getKeys('gemini') },
       { provider: 'opencode', keys: this.getOpenCodeKeys() },
       { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
@@ -234,7 +233,7 @@ export class ProxyService {
       { provider: 'sandbase', keys: this.keyStore.getKeys('sandbase') },
       { provider: 'tokenharbor', keys: this.keyStore.getKeys('tokenharbor') },
       { provider: 'moonmath', keys: this.keyStore.getKeys('moonmath') },
-      { provider: 'naga', keys: this.keyStore.getKeys('naga') },
+      { provider: 'electronhub', keys: this.keyStore.getKeys('electronhub') },
       { provider: 'xkiro', keys: this.keyStore.getKeys('xkiro') },
       { provider: 'huggingface', keys: this.keyStore.getKeys('huggingface') },
     ]);
@@ -253,8 +252,8 @@ export class ProxyService {
     this.adapters = new Map();
     this.initializeAdapters();
 
-    // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성 (Cline은 스트리밍 불안정으로 제외)
-    // Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro는 선불 지갑·예산 과금 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
+    // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성
+    // Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub는 선불 지갑·예산 과금 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
     // 라우팅할 수 있어 자동 선택/일반 요청이 지갑 잔액을 몰래 소진할 수 있다. 명시 선택만 직통한다.
     this.slots = this.buildInterleavedSlots(customProviders);
   }
@@ -390,10 +389,10 @@ export class ProxyService {
           ? 'tokenharbor'
           : this.isMoonmathDirectModel(modelId)
             ? 'moonmath'
-            : this.isNagaDirectModel(modelId)
-              ? 'naga'
-              : this.isXkiroDirectModel(modelId)
-                ? 'xkiro'
+            : this.isXkiroDirectModel(modelId)
+              ? 'xkiro'
+              : this.isElectronhubDirectModel(modelId)
+                ? 'electronhub'
                 : modelId.startsWith('gemini')
                   ? 'gemini'
                   : null;
@@ -649,14 +648,6 @@ export class ProxyService {
     );
 
     this.adapters.set(
-      'cline',
-      new OpenAICompatAdapter({
-        baseUrl: 'https://api.cline.bot/api/v1/chat/completions',
-        apiKeys: this.keyStore.getKeys('cline'),
-      })
-    );
-
-    this.adapters.set(
       'kilo',
       new OpenAICompatAdapter({
         baseUrl: 'https://api.kilo.ai/api/gateway/chat/completions',
@@ -712,12 +703,13 @@ export class ProxyService {
       })
     );
 
-    // Naga(선불 잔액 라우터, OpenAI 호환): https://api.naga.ac/v1/chat/completions
+    // ElectronHub(무료 :free 모델 라우터, OpenAI 호환): https://api.electronhub.ai/v1/chat/completions
+    // 통합 슬롯 풀이 아니라 명시 선택 전용 직통(chatElectronhubDirect)으로만 호출한다.
     this.adapters.set(
-      'naga',
+      'electronhub',
       new OpenAICompatAdapter({
-        baseUrl: 'https://api.naga.ac/v1/chat/completions',
-        apiKeys: this.keyStore.getKeys('naga'),
+        baseUrl: 'https://api.electronhub.ai/v1/chat/completions',
+        apiKeys: this.keyStore.getKeys('electronhub'),
       })
     );
 
@@ -1392,7 +1384,7 @@ export class ProxyService {
   }
 
   /**
-   * 명시 선택 전용 직통 공용 경로(Vaaya/SandBase/TokenHarbor/MoonMath/Naga/xKiro).
+   * 명시 선택 전용 직통 공용 경로(Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub).
    * 등록된 해당 제공사 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다.
    * 통합 슬롯 풀에는 넣지 않는다: 임의의 모델 슬러그를 유료로 라우팅할 수 있어
    * 자동 선택/일반 요청이 잔액·예산을 몰래 소진할 수 있기 때문이다.
@@ -1666,15 +1658,15 @@ export class ProxyService {
   }
 
   /**
-   * Naga 직통 대상 여부. `naga/` 접두 명시 요청이거나 Naga 무료 카탈로그에서
-   * 새로 합친 전용 모델일 때만 직통한다.
+   * ElectronHub 직통 대상 여부. `electronhub/` 접두 명시 요청이거나
+   * ElectronHub 무료 카탈로그에서 새로 합친 전용 모델일 때만 직통한다.
    */
-  private isNagaDirectModel(modelId: string): boolean {
+  private isElectronhubDirectModel(modelId: string): boolean {
     const trimmed = modelId.trim();
-    return trimmed.startsWith('naga/') || modelService.isNagaModel(trimmed);
+    return trimmed.startsWith('electronhub/') || modelService.isElectronhubModel(trimmed);
   }
 
-  private async chatNagaDirect(
+  private async chatElectronhubDirect(
     request: ChatRequest,
     targetModel: string,
     attempts: GatewayAttempt[],
@@ -1682,16 +1674,24 @@ export class ProxyService {
     deadlineMs?: number,
     sticky?: StickyRoutingInfo
   ): Promise<ChatResponse | null> {
-    return this.chatDirect('naga', request, targetModel, attempts, signal, deadlineMs, sticky);
+    return this.chatDirect(
+      'electronhub',
+      request,
+      targetModel,
+      attempts,
+      signal,
+      deadlineMs,
+      sticky
+    );
   }
 
-  private async chatStreamNagaDirect(
+  private async chatStreamElectronhubDirect(
     request: ChatRequest,
     targetModel: string,
     attempts: GatewayAttempt[],
     sticky?: StickyRoutingInfo
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('naga', request, targetModel, attempts, sticky);
+    return this.chatStreamDirect('electronhub', request, targetModel, attempts, sticky);
   }
 
   /**
@@ -2026,21 +2026,24 @@ export class ProxyService {
         continue;
       }
 
-      // Naga 전용 무료 모델과 naga/ 접두 명시 요청은 Naga 직통으로만 호출한다.
-      if (this.isNagaDirectModel(targetModel)) {
-        const nagaResult = await this.chatNagaDirect(
+      // ElectronHub 무료 모델과 electronhub/ 접두 명시 요청은 ElectronHub 직통으로만 호출한다.
+      if (this.isElectronhubDirectModel(targetModel)) {
+        const electronhubResult = await this.chatElectronhubDirect(
           modelRequest,
-          toNagaUpstreamModelId(targetModel),
+          toElectronhubUpstreamModelId(targetModel),
           attempts,
           signal,
           deadlineMs,
           sticky
         );
-        if (nagaResult) {
-          if (!enforceLanguageGuard || isExpectedLanguageOutput(nagaResult, outputLanguage)) {
-            return nagaResult;
+        if (electronhubResult) {
+          if (
+            !enforceLanguageGuard ||
+            isExpectedLanguageOutput(electronhubResult, outputLanguage)
+          ) {
+            return electronhubResult;
           }
-          this.recordLanguageRejection(attempts, 'naga', targetModel, '', nagaResult);
+          this.recordLanguageRejection(attempts, 'electronhub', targetModel, '', electronhubResult);
         }
         continue;
       }
@@ -2066,7 +2069,7 @@ export class ProxyService {
 
       const isGeminiDirect = targetModel.startsWith('gemini');
 
-      // 1. OpenRouter / Kilo / Cline 통합 슬롯 풀 (교차 라운드빈 로테이션)
+      // 1. OpenRouter / Kilo / OrcaRouter 통합 슬롯 풀 (교차 라운드빈 로테이션)
       if (!isGeminiDirect && this.slots.length > 0) {
         // 시간 예산이 있는 요청(동물 대화 등)은 모델당 키 시도 상한을 둬 다음 모델로 빨리 넘어간다.
         const maxAttempts = options?.deadlineMs
@@ -2461,7 +2464,7 @@ export class ProxyService {
         if (sandbaseResult) return sandbaseResult;
         continue;
       }
-      // TokenHarbor/MoonMath/Naga/xKiro 전용 모델·접두 명시 요청도 각 직통 스트리밍으로만 호출한다.
+      // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델·접두 명시 요청도 각 직통 스트리밍으로만 호출한다.
       if (this.isTokenharborDirectModel(targetModel)) {
         const tokenharborResult = await this.chatStreamTokenharborDirect(
           modelRequest,
@@ -2482,14 +2485,14 @@ export class ProxyService {
         if (moonmathResult) return moonmathResult;
         continue;
       }
-      if (this.isNagaDirectModel(targetModel)) {
-        const nagaResult = await this.chatStreamNagaDirect(
+      if (this.isElectronhubDirectModel(targetModel)) {
+        const electronhubResult = await this.chatStreamElectronhubDirect(
           modelRequest,
-          toNagaUpstreamModelId(targetModel),
+          toElectronhubUpstreamModelId(targetModel),
           attempts,
           sticky
         );
-        if (nagaResult) return nagaResult;
+        if (electronhubResult) return electronhubResult;
         continue;
       }
       if (this.isXkiroDirectModel(targetModel)) {
@@ -2504,7 +2507,7 @@ export class ProxyService {
       }
       const isGeminiDirect = targetModel.startsWith('gemini');
 
-      // 1. OpenRouter / Kilo / Cline 통합 슬롯 풀 (교차 라운드로빈 로테이션)
+      // 1. OpenRouter / Kilo / OrcaRouter 통합 슬롯 풀 (교차 라운드로빈 로테이션)
       if (!isGeminiDirect && this.slots.length > 0) {
         // 실패한 키는 즉시 쿨다운되므로 같은 키를 두 번 시도할 이유가 없다.
         const maxAttempts = this.slots.length;
@@ -4454,7 +4457,7 @@ export class ProxyService {
         // OpenCode 브리지가 502로 감싼 provider.no-route는 일시적인 라우팅 실패다.
         // 여기서 모델을 영구 제외하면 릴레이 다음 단계부터 후보가 사라지므로
         // 키만 짧게 쉬게 하고 카탈로그는 유지한다.
-        if (provider === 'openrouter' || provider === 'cline' || provider === 'kilo') {
+        if (provider === 'openrouter' || provider === 'kilo') {
           modelService.markModelUnavailable(modelId);
         }
         this.cooldown.setCooldown(provider, modelId, apiKey, 60_000, category);
@@ -4587,8 +4590,8 @@ export class ProxyService {
       if (provider !== 'sandbase' && modelService.isSandbaseModel(modelId)) return false;
       if (provider !== 'tokenharbor' && modelService.isTokenharborModel(modelId)) return false;
       if (provider !== 'moonmath' && modelService.isMoonmathModel(modelId)) return false;
-      if (provider !== 'naga' && modelService.isNagaModel(modelId)) return false;
       if (provider !== 'xkiro' && modelService.isXkiroModel(modelId)) return false;
+      if (provider !== 'electronhub' && modelService.isElectronhubModel(modelId)) return false;
     }
     // 다음 모델로 이동해야 하는 케이스
     // timeout, network_error는 다음 키로 재시도하도록 break하지 않음
@@ -4662,10 +4665,10 @@ export class ProxyService {
         return toTokenharborUpstreamModelId(modelId);
       case 'moonmath':
         return toMoonmathUpstreamModelId(modelId);
-      case 'naga':
-        return toNagaUpstreamModelId(modelId);
       case 'xkiro':
         return toXkiroUpstreamModelId(modelId);
+      case 'electronhub':
+        return toElectronhubUpstreamModelId(modelId);
       default:
         return modelId;
     }
@@ -4732,14 +4735,6 @@ export class ProxyService {
         baseUrl = baseUrl || 'https://api.kilo.ai/api/gateway/chat/completions';
         resolvedModel = resolvedModel || 'inclusionai/ling-3.0-flash-fin:free';
         break;
-      case 'cline':
-        // UI 테스트 채팅의 Cline 키 직접 호출용 (BYOK 패스스루).
-        // 누락 시 default(OpenAI 엔드포인트)로 빠져 Cline 키가 401을 맞는다.
-        // 기본 모델은 실제 키로 호출 성공이 검증된 Nemotron Lightning이다
-        // (gemma-4-31b-it:free는 공개 목록에만 있고 Cline 채팅은 404를 반환한다).
-        baseUrl = baseUrl || 'https://api.cline.bot/api/v1/chat/completions';
-        resolvedModel = resolvedModel || 'nvidia/nemotron-3.5-lightning';
-        break;
       case 'orcarouter':
         // UI 테스트 채팅의 OrcaRouter 키 직접 호출용 (BYOK 패스스루, OpenRouter 호환).
         baseUrl = baseUrl || 'https://www.orcarouter.ai/api/v1/chat/completions';
@@ -4771,10 +4766,12 @@ export class ProxyService {
           ? toMoonmathUpstreamModelId(resolvedModel)
           : 'deepseek-v4.1-flash';
         break;
-      case 'naga':
-        // UI 테스트 채팅의 Naga 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
-        baseUrl = baseUrl || 'https://api.naga.ac/v1/chat/completions';
-        resolvedModel = resolvedModel ? toNagaUpstreamModelId(resolvedModel) : 'z-ai/glm-5.3:free';
+      case 'electronhub':
+        // UI 테스트 채팅의 ElectronHub 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
+        baseUrl = baseUrl || 'https://api.electronhub.ai/v1/chat/completions';
+        resolvedModel = resolvedModel
+          ? toElectronhubUpstreamModelId(resolvedModel)
+          : 'deepseek-v4.1-flash:free';
         break;
       case 'xkiro':
         // UI 테스트 채팅의 xKiro 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).

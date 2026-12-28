@@ -5,7 +5,6 @@
 // ─────────────────────────────────────────────
 
 export type LLMProvider =
-  | 'cline'
   | 'kilo'
   | 'openrouter'
   | 'gemini'
@@ -15,8 +14,8 @@ export type LLMProvider =
   | 'sandbase'
   | 'tokenharbor'
   | 'moonmath'
-  | 'naga'
   | 'xkiro'
+  | 'electronhub'
   | 'huggingface';
 
 export type UserPassThroughProvider =
@@ -24,7 +23,6 @@ export type UserPassThroughProvider =
   | 'claude'
   | 'anthropic'
   | 'gemini'
-  | 'cline'
   | 'kilo'
   | 'openrouter'
   | 'orcarouter'
@@ -32,8 +30,8 @@ export type UserPassThroughProvider =
   | 'sandbase'
   | 'tokenharbor'
   | 'moonmath'
-  | 'naga'
   | 'xkiro'
+  | 'electronhub'
   | 'huggingface'
   | 'deepseek'
   | 'grok'
@@ -68,11 +66,6 @@ export const FALLBACK_CHAIN: ModelConfig[] = [
     displayName: 'OpenRouter/Ling-3.0-Flash-Fin',
   },
   {
-    provider: 'cline',
-    modelId: 'inclusionai/ling-3.0-flash-fin:free',
-    displayName: 'Cline/Ling-3.0-Flash-Fin',
-  },
-  {
     provider: 'kilo',
     modelId: 'inclusionai/ling-3.0-flash-fin:free',
     displayName: 'Kilo/Ling-3.0-Flash-Fin',
@@ -84,11 +77,6 @@ export const FALLBACK_CHAIN: ModelConfig[] = [
     displayName: 'OpenRouter/Nemotron-3-Super-120B',
   },
   {
-    provider: 'cline',
-    modelId: 'nvidia/nemotron-3-super-120b-a12b:free',
-    displayName: 'Cline/Nemotron-3-Super-120B',
-  },
-  {
     provider: 'kilo',
     modelId: 'nvidia/nemotron-3-super-120b-a12b:free',
     displayName: 'Kilo/Nemotron-3-Super-120B',
@@ -98,11 +86,6 @@ export const FALLBACK_CHAIN: ModelConfig[] = [
     provider: 'openrouter',
     modelId: 'dots-studio/dots-3-note-preview:free',
     displayName: 'OpenRouter/Dots3-Note-Preview',
-  },
-  {
-    provider: 'cline',
-    modelId: 'dots-studio/dots-3-note-preview:free',
-    displayName: 'Cline/Dots3-Note-Preview',
   },
   {
     provider: 'kilo',

@@ -32,7 +32,7 @@ describe('loadEnv - 제공사 키 env 제거', () => {
     const config = loadEnv() as unknown as Record<string, unknown>;
     expect(config.kiloKeys).toBeUndefined();
     expect(config.openrouterKeys).toBeUndefined();
-    expect(config.clineKeys).toBeUndefined();
+    expect(config.electronhubKeys).toBeUndefined();
     expect(config.geminiKeys).toBeUndefined();
     expect(config.opencodeKeys).toBeUndefined();
   });

@@ -55,7 +55,7 @@ describe('ProxyService', () => {
   beforeEach(() => {
     mockCooldown = new CooldownManager();
     mockClassifier = new ErrorClassifier();
-    _mockRotator = new KeyRotator([{ provider: 'cline', keys: ['key1', 'key2'] }]);
+    _mockRotator = new KeyRotator([{ provider: 'kilo', keys: ['key1', 'key2'] }]);
     _mockQuota = {
       isExhaustedLocal: vi.fn(() => false),
       markExhausted: vi.fn(),

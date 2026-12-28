@@ -1,4 +1,4 @@
-// OpenAICompatAdapter.ts - OpenAI 호환 제공사 어댑터 (Cline, Kilo, OpenRouter)
+// OpenAICompatAdapter.ts - OpenAI 호환 제공사 어댑터 (OpenRouter/Kilo/직통 라우터 공용)
 
 import { readResetAtHeader } from '../../key-rotator/ResetAtParser.ts';
 import type {
@@ -30,7 +30,7 @@ function parseEmbeddedJsonObject(text: string): Record<string, unknown> | null {
 
 /**
  * 중첩 JSON 에러 본문에서 가장 읽을 수 있는 메시지를 꺼낸다.
- * Cline은 OpenRouter 에러를 문자열로 감싸 500으로 돌려주므로 원본 그대로는
+ * 일부 제공사는 OpenRouter 에러를 문자열로 감싸 500으로 돌려주므로 원본 그대로는
  * 이스케이프된 JSON 덩어리가 돼 "Provider returned error" 같은 무의미한 문구만 남는다.
  * error.metadata.raw가 있으면 그 실제 업스트림 메시지를 우선한다.
  */
@@ -349,7 +349,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
         responseText = await attemptResponse.text();
 
         if (!attemptResponse.ok) {
-          // Cline처럼 업스트림 429를 500으로 감싸는 제공사는 중첩 에러를 풀어 상태를 복원한다.
+          // 업스트림 429를 500으로 감싸는 제공사는 중첩 에러를 풀어 상태를 복원한다.
           const summarized = summarizeProviderError(responseText, attemptResponse.status);
           if (
             includeReasoning &&
@@ -387,7 +387,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
           };
         }
 
-        // 0) Cline 등 일부 제공자가 {"data": {"choices": [...]}} 형태로 감싸서 반환한 경우 언래핑
+        // 0) 일부 제공자가 {"data": {"choices": [...]}} 형태로 감싸서 반환한 경우 언래핑
         if (
           rawData.data &&
           typeof rawData.data === 'object' &&

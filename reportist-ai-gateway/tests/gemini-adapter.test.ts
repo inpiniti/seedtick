@@ -125,9 +125,9 @@ describe('GeminiAdapter.callStream', () => {
     }
   });
 
-  it('chatPassThrough cline 경로는 Cline 엔드포인트로 호출하고 OpenAI 기본값으로 빠지지 않는다', async () => {
-    // 회귀 테스트: cline 케이스가 없어 default(OpenAI) 엔드포인트로 가던 문제를 막는다.
-    // 관리 UI는 Cline에 zdr/data_collection을 실지 않으므로 본문에도 없어야 한다.
+  it('chatPassThrough electronhub 경로는 ElectronHub 엔드포인트로 호출하고 OpenAI 기본값으로 빠지지 않는다', async () => {
+    // 회귀 테스트: electronhub 케이스가 없어 default(OpenAI) 엔드포인트로 가던 문제를 막는다.
+    // 관리 UI는 ElectronHub에 zdr/data_collection을 실지 않으므로 본문에도 없어야 한다.
     let requestedUrl = '';
     let capturedBody: Record<string, unknown> = {};
     fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
@@ -138,7 +138,7 @@ describe('GeminiAdapter.callStream', () => {
       capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       return new Response(
         JSON.stringify({
-          id: 'chatcmpl-cline-test',
+          id: 'chatcmpl-electronhub-test',
           choices: [
             {
               index: 0,
@@ -155,14 +155,18 @@ describe('GeminiAdapter.callStream', () => {
     const service = new ProxyService();
     const result = await service.chatPassThrough(
       {
-        model: 'z-ai/glm-5.3:free',
+        model: 'deepseek-v4.1-flash:free',
         messages: [{ role: 'user', content: '안녕' }],
       },
-      { provider: 'cline', apiKey: 'sk_cline-passthrough-key', model: 'z-ai/glm-5.3:free' }
+      {
+        provider: 'electronhub',
+        apiKey: 'ek_electronhub-passthrough-key',
+        model: 'deepseek-v4.1-flash:free',
+      }
     );
 
-    expect(requestedUrl).toBe('https://api.cline.bot/api/v1/chat/completions');
-    expect(capturedBody.model).toBe('z-ai/glm-5.3:free');
+    expect(requestedUrl).toBe('https://api.electronhub.ai/v1/chat/completions');
+    expect(capturedBody.model).toBe('deepseek-v4.1-flash:free');
     const bodyText = JSON.stringify(capturedBody);
     expect(bodyText).not.toContain('data_collection');
     expect(bodyText).not.toContain('"zdr"');

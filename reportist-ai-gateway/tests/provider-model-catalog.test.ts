@@ -285,64 +285,6 @@ describe('ProviderModelCatalog - OpenRouter', () => {
   });
 });
 
-describe('ProviderModelCatalog - Cline', () => {
-  const clineFixture = [
-    { id: 'z-ai/glm-5.3:free', object: 'model', created: 1796000000, owned_by: 'z-ai' },
-    { id: 'google/gemma-4-31b-it:free', object: 'model', created: 1796000001, owned_by: 'google' },
-    // tools 배열 필수 가드레일 모델은 UI 테스트에서 제외한다.
-    { id: 'scaledown/toolcall:free', object: 'model', created: 1796000002, owned_by: 'scaledown' },
-    // 공개 목록(OpenRouter 미러)에 있어도 Cline 채팅이 404를 반환해 제외하는 모델들:
-    // openrouter/free(가상 라우터), beam, gemma :free.
-    { id: 'openrouter/free', object: 'model', created: 1796000003, owned_by: 'openrouter' },
-    {
-      id: 'reflection/beam-1.0-501b-a23b',
-      object: 'model',
-      created: 1796000006,
-      owned_by: 'reflection',
-    },
-    {
-      id: 'nvidia/nemotron-3.5-lightning',
-      object: 'model',
-      created: 1796000007,
-      owned_by: 'nvidia',
-    },
-    // ~ 별칭은 실모델(z-ai/glm-5.3:free)과 중복이라 제외한다.
-    { id: '~z-ai/glm-latest:free', object: 'model', created: 1796000008, owned_by: '~z-ai' },
-    { id: 'openai/gpt-6.3-astra', object: 'model', created: 1796000004, owned_by: 'openai' },
-    { id: '', object: 'model', created: 1796000005, owned_by: 'unknown' },
-  ];
-
-  test('실제 호출 검증된 allowlist만 노출하고 미러 목록의 나머지 모델은 제외한다', async () => {
-    let seenAuth: string | undefined;
-    const catalog = new ProviderModelCatalog((async (_url: unknown, init?: RequestInit) => {
-      seenAuth = (init?.headers as Record<string, string>)?.Authorization;
-      return new Response(JSON.stringify({ data: clineFixture }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }) as unknown as typeof fetch);
-    const models = await catalog.listModels('cline', {
-      keyHash: 'cl123456',
-      resolveKey: async () => 'sk_cline-test-key',
-    });
-    expect(seenAuth).toBe('Bearer sk_cline-test-key');
-    // 검증된 allowlist(Nemotron Lightning/GLM 5.3 free)만 노출한다.
-    // beam/gemma/router는 공개 목록에 있어도 결과에 없어야 한다.
-    expect(models.map((m) => m.id)).toEqual(['nvidia/nemotron-3.5-lightning', 'z-ai/glm-5.3:free']);
-    expect(models[0]?.name).toBe('Nemotron 3.5 Lightning Free');
-    expect(models[0]?.supportsReasoning).toBe(false);
-    expect(models[0]?.outputModalities).toEqual(['text']);
-  });
-
-  test('조회 실패 시 빈 목록을 반환한다', async () => {
-    const catalog = new ProviderModelCatalog(
-      (async () => new Response('boom', { status: 502 })) as unknown as typeof fetch
-    );
-    const models = await catalog.listModels('cline');
-    expect(models).toEqual([]);
-  });
-});
-
 describe('ProviderModelCatalog - OrcaRouter', () => {
   const orcaFixture = [
     {

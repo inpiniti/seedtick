@@ -9,7 +9,6 @@ import type { FreeModelMeta, LLMProvider } from '../domain/types.ts';
 
 const PROVIDERS: LLMProvider[] = [
   'openrouter',
-  'cline',
   'kilo',
   'opencode',
   'gemini',
@@ -18,8 +17,8 @@ const PROVIDERS: LLMProvider[] = [
   'sandbase',
   'tokenharbor',
   'moonmath',
-  'naga',
   'xkiro',
+  'electronhub',
   'huggingface',
 ];
 
@@ -52,7 +51,6 @@ function toModelLimit(raw: unknown): number {
 function toProvider(raw: unknown): LLMProvider | 'all' {
   const value = typeof raw === 'string' ? raw.toLowerCase() : 'all';
   return value === 'openrouter' ||
-    value === 'cline' ||
     value === 'kilo' ||
     value === 'opencode' ||
     value === 'orcarouter' ||
@@ -60,8 +58,8 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
     value === 'sandbase' ||
     value === 'tokenharbor' ||
     value === 'moonmath' ||
-    value === 'naga' ||
     value === 'xkiro' ||
+    value === 'electronhub' ||
     value === 'huggingface' ||
     value === 'gemini'
     ? value
@@ -81,19 +79,19 @@ function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   // SandBase 언어 모델도 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isSandbaseModel(modelId)) return provider === 'sandbase';
   if (provider === 'sandbase') return false;
-  // TokenHarbor/MoonMath/Naga/xKiro 전용 모델도 같은 방식으로 출처 집합으로 구분한다.
+  // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델도 같은 방식으로 출처 집합으로 구분한다.
   if (modelService.isTokenharborModel(modelId)) return provider === 'tokenharbor';
   if (provider === 'tokenharbor') return false;
   if (modelService.isMoonmathModel(modelId)) return provider === 'moonmath';
   if (provider === 'moonmath') return false;
-  if (modelService.isNagaModel(modelId)) return provider === 'naga';
-  if (provider === 'naga') return false;
   if (modelService.isXkiroModel(modelId)) return provider === 'xkiro';
   if (provider === 'xkiro') return false;
+  if (modelService.isElectronhubModel(modelId)) return provider === 'electronhub';
+  if (provider === 'electronhub') return false;
   // OrcaRouter 무료 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isOrcaRouterFreeModel(modelId)) return provider === 'orcarouter';
   if (provider === 'orcarouter') return false;
-  if (provider === 'openrouter' || provider === 'cline' || provider === 'kilo') {
+  if (provider === 'openrouter' || provider === 'kilo') {
     return !modelId.startsWith('opencode/') && !modelId.startsWith('gemini-');
   }
   return false;
@@ -142,10 +140,10 @@ export const modelsRoute = new Elysia()
                   ? 'tokenharbor'
                   : modelService.isMoonmathModel(model.id)
                     ? 'moonmath'
-                    : modelService.isNagaModel(model.id)
-                      ? 'naga'
-                      : modelService.isXkiroModel(model.id)
-                        ? 'xkiro'
+                    : modelService.isXkiroModel(model.id)
+                      ? 'xkiro'
+                      : modelService.isElectronhubModel(model.id)
+                        ? 'electronhub'
                         : model.id.startsWith('opencode/')
                           ? 'opencode'
                           : model.id.startsWith('gemini-')
