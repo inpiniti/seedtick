@@ -584,7 +584,7 @@ export function App() {
     <div className="min-h-screen bg-[#0a0a0b]">
       {/* 상단 고정 네비게이션: 데스크톱 1줄, 모바일은 브랜드+상태 1줄 / 탭 1줄로 압축 */}
       <header className="sticky top-0 z-30 border-b border-[#26262b] bg-[#101012]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-4 sm:py-3 md:gap-x-6">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-4 sm:py-3 md:gap-x-6 lg:px-6">
           <div className="flex min-w-0 items-center gap-2 md:gap-6">
             <button
               type="button"
@@ -702,7 +702,7 @@ export function App() {
       ) : null}
 
       {/* 메인 콘텐츠 */}
-      <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-7">
+      <main className="mx-auto max-w-[1600px] px-3 py-4 sm:px-4 sm:py-7 lg:px-6">
         {loading ? (
           <BoardSkeleton />
         ) : isSupabaseConfigured && !snapshot && loadError ? (

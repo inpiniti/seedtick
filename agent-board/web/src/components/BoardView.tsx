@@ -134,6 +134,7 @@ export function BoardView({
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
+  const threadScrollRef = useRef<HTMLDivElement | null>(null);
 
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
@@ -163,6 +164,19 @@ export function BoardView({
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [latestEventId, showLiveLogs]);
+
+  // 게시글을 열거나 새 댓글이 도착하면 대화 스레드를 가장 최근(맨 아래)으로 스크롤한다.
+  const commentCount = postDetail?.comments.length ?? 0;
+  useEffect(() => {
+    if (!selectedPostId) return;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [selectedPostId]);
+  useEffect(() => {
+    if (!selectedPostId || detailLoading) return;
+    const el = threadScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [selectedPostId, detailLoading, commentCount]);
 
   const handleSubmitPost = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,8 +273,8 @@ export function BoardView({
     const doneCount = tasks.filter((t) => t.status === 'done').length;
 
     return (
-      <div className="space-y-4 sm:space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div className="space-y-4 sm:space-y-5 lg:flex lg:h-[calc(100vh-7.5rem)] lg:flex-col lg:gap-4 lg:space-y-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 lg:shrink-0">
           <button
             type="button"
             onClick={() => onSelectPost(null)}
@@ -297,10 +311,10 @@ export function BoardView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
-          {/* 좌측 메인 컬럼: 본문 + 서브태스크 + 댓글 */}
-          <div className="space-y-4 sm:space-y-5 lg:col-span-8">
-            <article className="ab-card p-4 sm:p-6">
+        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(400px,460px)] lg:overflow-hidden xl:grid-cols-[minmax(0,1fr)_500px]">
+          {/* 좌측: 본문 + 서브태스크 + 실행 상태/로그 (모바일에서는 각각 그리드 항목으로 펼쳐짐) */}
+          <div className="contents lg:flex lg:min-h-0 lg:flex-col lg:gap-4 lg:overflow-y-auto lg:pr-2">
+            <article className="ab-card order-1 min-w-0 p-4 sm:p-6 lg:order-none">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#6d6d76]">
                 <span className="font-semibold text-[#9a9aa3]">#{selectedPost.post_number}</span>
                 <span>·</span>
@@ -373,7 +387,7 @@ export function BoardView({
             </article>
 
             {/* PM이 분해한 서브태스크 체크리스트 */}
-            <section className="ab-card p-4 sm:p-6">
+            <section className="ab-card order-2 min-w-0 p-4 sm:p-6 lg:order-none">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold text-[#ececf1]">PM 작업 분해 및 진행률</h2>
@@ -459,167 +473,7 @@ export function BoardView({
               )}
             </section>
 
-            {/* 댓글 스레드 */}
-            <section className="ab-card p-4 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-[#ececf1]">
-                  대화 스레드 ({comments.length})
-                </h2>
-                <span className="hidden text-xs text-[#6d6d76] sm:inline">
-                  댓글을 남기면 PM이 이어서 자동 처리해요
-                </span>
-              </div>
-
-              <div className="mt-4 divide-y divide-[#26262b]">
-                {comments.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-[#6d6d76]">
-                    아직 대화가 없어요. 추가 지시나 의견을 아래에 남겨 보세요.
-                  </p>
-                ) : (
-                  comments.map((comment) => {
-                    const isHuman = comment.author_type === 'human';
-                    return (
-                      <div key={comment.id} className="py-4">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
-                              style={{
-                                backgroundColor: isHuman ? '#232329' : 'rgba(47,111,237,0.13)',
-                                color: isHuman ? '#ececf1' : '#6ea8ff',
-                              }}
-                            >
-                              {isHuman ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
-                            </span>
-                            <span className="text-sm font-bold text-[#ececf1]">
-                              {isHuman ? '나' : comment.author_name}
-                            </span>
-                            {comment.comment_kind !== 'normal' ? (
-                              <CommentKindBadge kind={comment.comment_kind} />
-                            ) : null}
-                          </div>
-                          <span className="text-xs text-[#6d6d76]">
-                            {formatRelativeTime(comment.created_at)}
-                          </span>
-                        </div>
-                        <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#c9c9d1] sm:mt-2.5 sm:pl-9">
-                          {comment.body_md}
-                        </div>
-                        {(postDetail?.attachments ?? []).filter((a) => a.comment_id === comment.id).length > 0 ? (
-                          <div className="mt-2 flex flex-wrap gap-2 sm:pl-9">
-                            {(postDetail?.attachments ?? [])
-                              .filter((a) => a.comment_id === comment.id)
-                              .map((a) => {
-                                const KindIcon = attachmentKindIcon(a.kind);
-                                return (
-                                  <a
-                                    key={a.id}
-                                    href={a.signed_url ?? undefined}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] transition hover:border-[#32323a]"
-                                  >
-                                    <KindIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span className="truncate">{a.file_name}</span>
-                                  </a>
-                                );
-                              })}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* 빠른 멘션 칩 + 댓글 입력 */}
-              <form onSubmit={handleSubmitComment} className="mt-4 border-t border-[#26262b] pt-4">
-                <div className="ab-hscroll mb-2 flex items-center gap-1.5 pb-1 sm:flex-wrap sm:pb-0">
-                  <span className="shrink-0 text-xs text-[#6d6d76]">빠른 호출:</span>
-                  {agents
-                    .filter((a) => a.status !== 'archived')
-                    .slice(0, 6)
-                    .map((agent) => (
-                      <button
-                        key={agent.id}
-                        type="button"
-                        onClick={() => appendMention(agent.slug)}
-                        className="shrink-0 whitespace-nowrap rounded-full bg-[#1c1c20] px-2.5 py-1 text-xs font-medium text-[#9a9aa3] transition hover:bg-[#26262b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
-                      >
-                        @{agent.slug}
-                      </button>
-                    ))}
-                </div>
-                <textarea
-                  rows={3}
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="PM에게 추가 지시나 피드백을 남겨 주세요..."
-                  className="ab-input resize-y"
-                />
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#9a9aa3] hover:text-[#ececf1]">
-                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
-                    이미지·영상·오디오 첨부 (최대 {MAX_ATTACHMENTS_PER_TARGET}개)
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/*,video/*,audio/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const input = e.currentTarget;
-                        pickFiles(Array.from(input.files ?? []), setCommentFiles, input);
-                      }}
-                    />
-                  </label>
-                  {commentFiles.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setCommentFiles([])}
-                      className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
-                    >
-                      첨부 비우기
-                    </button>
-                  ) : null}
-                </div>
-                {commentFiles.length > 0 ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {commentFiles.map((f) => (
-                      <span
-                        key={`${f.name}-${f.size}-${f.lastModified}`}
-                        className="max-w-[240px] truncate rounded-lg border border-[#26262b] bg-[#151518] px-2 py-1 text-xs text-[#6ea8ff]"
-                        title={`${f.name} (${(f.size / 1024).toFixed(1)}KB)`}
-                      >
-                        {f.name}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                {attachmentError ? (
-                  <p className="mt-2 text-xs font-medium text-[#ff8a8a]" role="alert">
-                    {attachmentError}
-                  </p>
-                ) : null}
-                <div className="mt-3 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={submittingComment || (!commentText.trim() && commentFiles.length === 0)}
-                    className="ab-btn-primary inline-flex items-center gap-2 text-sm"
-                  >
-                    {submittingComment ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4" />
-                    )}
-                    댓글 보내기
-                  </button>
-                </div>
-              </form>
-            </section>
-          </div>
-
-          {/* 우측 사이드 컬럼: 실행 정보 + 실시간 스트림 로그 */}
-          <aside className="space-y-4 sm:space-y-5 lg:col-span-4">
+            <aside className="order-4 min-w-0 space-y-4 sm:space-y-5 lg:order-none lg:space-y-5">
             <div className="ab-card p-4 sm:p-5">
               <h3 className="text-sm font-bold text-[#ececf1]">실행 상태</h3>
               <dl className="mt-3 space-y-2.5 text-sm">
@@ -753,6 +607,179 @@ export function BoardView({
               ) : null}
             </div>
           </aside>
+          </div>
+
+          {/* 대화 스레드: 데스크톱에서는 오른쪽 패널 전체 높이, 입력창은 패널 하단 고정 */}
+          <section className="ab-card order-3 flex min-h-0 min-w-0 flex-col overflow-hidden lg:order-none lg:h-full">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#26262b] px-4 py-3 sm:px-5">
+              <h2 className="text-base font-bold text-[#ececf1]">
+                대화 스레드 ({comments.length})
+              </h2>
+              <span className="hidden text-xs text-[#6d6d76] xl:inline">
+                댓글을 남기면 PM이 이어서 자동 처리해요
+              </span>
+            </div>
+
+            <div
+              ref={threadScrollRef}
+              className="max-h-[60vh] min-h-0 flex-1 divide-y divide-[#26262b] overflow-y-auto px-4 sm:px-5 lg:max-h-none"
+            >
+              {comments.length === 0 ? (
+                  <p className="flex min-h-[140px] items-center justify-center py-8 text-center text-sm text-[#6d6d76]">
+                    아직 대화가 없어요. 추가 지시나 의견을 아래에 남겨 보세요.
+                  </p>
+                ) : (
+                  comments.map((comment) => {
+                    const isHuman = comment.author_type === 'human';
+                    return (
+                      <div key={comment.id} className="py-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
+                              style={{
+                                backgroundColor: isHuman ? '#232329' : 'rgba(47,111,237,0.13)',
+                                color: isHuman ? '#ececf1' : '#6ea8ff',
+                              }}
+                            >
+                              {isHuman ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+                            </span>
+                            <span className="text-sm font-bold text-[#ececf1]">
+                              {isHuman ? '나' : comment.author_name}
+                            </span>
+                            {comment.comment_kind !== 'normal' ? (
+                              <CommentKindBadge kind={comment.comment_kind} />
+                            ) : null}
+                          </div>
+                          <span className="text-xs text-[#6d6d76]">
+                            {formatRelativeTime(comment.created_at)}
+                          </span>
+                        </div>
+                        <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#c9c9d1] sm:mt-2.5 sm:pl-9">
+                          {comment.body_md}
+                        </div>
+                        {(postDetail?.attachments ?? []).filter((a) => a.comment_id === comment.id).length > 0 ? (
+                          <div className="mt-2 flex flex-wrap gap-2 sm:pl-9">
+                            {(postDetail?.attachments ?? [])
+                              .filter((a) => a.comment_id === comment.id)
+                              .map((a) => {
+                                const KindIcon = attachmentKindIcon(a.kind);
+                                return (
+                                  <a
+                                    key={a.id}
+                                    href={a.signed_url ?? undefined}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] transition hover:border-[#32323a]"
+                                  >
+                                    <KindIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">{a.file_name}</span>
+                                  </a>
+                                );
+                              })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+            {/* 댓글 입력: 패널 하단 고정 */}
+            <form
+              onSubmit={handleSubmitComment}
+              className="shrink-0 border-t border-[#26262b] bg-[#0f0f11] p-3 sm:p-4"
+            >
+              <div className="ab-hscroll mb-2 flex items-center gap-1.5 pb-1 sm:flex-wrap sm:pb-0">
+                <span className="shrink-0 text-xs text-[#6d6d76]">빠른 호출:</span>
+                {agents
+                  .filter((a) => a.status !== 'archived')
+                  .slice(0, 6)
+                  .map((agent) => (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      onClick={() => appendMention(agent.slug)}
+                      className="shrink-0 whitespace-nowrap rounded-full bg-[#1c1c20] px-2.5 py-1 text-xs font-medium text-[#9a9aa3] transition hover:bg-[#26262b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
+                    >
+                      @{agent.slug}
+                    </button>
+                  ))}
+              </div>
+              <textarea
+                rows={2}
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                placeholder="PM에게 추가 지시나 피드백을 남겨 주세요..."
+                className="ab-input resize-none"
+              />
+              {commentFiles.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {commentFiles.map((f) => (
+                    <span
+                      key={`${f.name}-${f.size}-${f.lastModified}`}
+                      className="max-w-[240px] truncate rounded-lg border border-[#26262b] bg-[#151518] px-2 py-1 text-xs text-[#6ea8ff]"
+                      title={`${f.name} (${(f.size / 1024).toFixed(1)}KB)`}
+                    >
+                      {f.name}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {attachmentError ? (
+                <p className="mt-2 text-xs font-medium text-[#ff8a8a]" role="alert">
+                  {attachmentError}
+                </p>
+              ) : null}
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-[#9a9aa3] hover:bg-[#1c1c20] hover:text-[#ececf1]">
+                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">
+                      첨부 (최대 {MAX_ATTACHMENTS_PER_TARGET}개)
+                    </span>
+                    <span className="sm:hidden">첨부</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,video/*,audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const input = e.currentTarget;
+                        pickFiles(Array.from(input.files ?? []), setCommentFiles, input);
+                      }}
+                    />
+                  </label>
+                  {commentFiles.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setCommentFiles([])}
+                      className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
+                    >
+                      첨부 비우기
+                    </button>
+                  ) : null}
+                </div>
+                <button
+                  type="submit"
+                  disabled={
+                    submittingComment || (!commentText.trim() && commentFiles.length === 0)
+                  }
+                  className="ab-btn-primary inline-flex shrink-0 items-center gap-1.5 text-sm"
+                >
+                  {submittingComment ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  <span className="hidden sm:inline">댓글 보내기</span>
+                  <span className="sm:hidden">보내기</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* 좌측 하단: 실행 정보 + 실시간 스트림 로그 */}
         </div>
       </div>
     );
