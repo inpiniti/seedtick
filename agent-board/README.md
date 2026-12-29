@@ -35,6 +35,7 @@
 2. 환경변수 2개만 설정합니다 (`service_role` 키는 절대 브라우저/Vercel에 넣지 마세요):
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
+   - Vercel에서 Sensitive(민감) 환경변수로 지정해도 클라우드 빌드에는 정상 주입됩니다. 단, 로컬 `vercel pull`은 값을 `[SENSITIVE]` placeholder로 내려받으므로 prebuilt 빌드에 그대로 쓰지 마세요.
 3. 배포 완료 후 1단계에서 만든 본인 계정으로 로그인합니다.
 4. CI 배포: `main`에 `agent-board/web/**` 변경이 푸시되면 GitHub Actions(`.github/workflows/deploy-vercel.yml`의 `deploy-recent` 매트릭스)가 자동 배포합니다.
    - Vercel API에서 프로젝트 이름 `web`으로 ID를 조회하므로 별도 시크릿 등록이 필요 없습니다.

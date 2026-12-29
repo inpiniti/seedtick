@@ -182,37 +182,31 @@ jobs:
             project: service-hub
             path: service-hub/
             targets: hub service-hub
-            prebuilt: false
           - id: partners
             label: partners
             project: seedtick
             path: partners/
             targets: partners seedtick
-            prebuilt: false
           - id: timing-drill
             label: timing-drill
             project: timing-drill
             path: timing-drill/
             targets: timing timing-drill
-            prebuilt: false
           - id: hype-archive
             label: hype-archive
             project: hype-archive
             path: hype-archive/
             targets: hype hype-archive
-            prebuilt: false
           - id: reportist-vault
             label: reportist-vault
             project: reportist-vault
             path: reportist-vault/
             targets: vault reportist-vault
-            prebuilt: false
           - id: agent-board-web
             label: agent-board web
             project: web
             path: agent-board/web/
             targets: web agent-board agent-board-web
-            prebuilt: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -266,10 +260,4 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ env.VERCEL_PROJECT_ID }}
         run: |
-          if [ "${{ matrix.prebuilt }}" = "true" ]; then
-            npx --yes vercel@latest pull --yes --environment=production --token=$VERCEL_TOKEN
-            npx --yes vercel@latest build --prod --token=$VERCEL_TOKEN
-            npx --yes vercel@latest deploy --prebuilt --prod --yes --token=$VERCEL_TOKEN
-          else
-            npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
-          fi
+          npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN

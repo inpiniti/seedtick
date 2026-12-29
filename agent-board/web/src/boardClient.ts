@@ -6,6 +6,7 @@ import {
   normalizeOpenCodeFallbackModelId,
   normalizeOpenCodeModelId,
 } from './opencodeModels';
+import { parseSupabaseConfig } from './supabaseConfig';
 import type {
   AgentProfile,
   AgentRun,
@@ -27,13 +28,15 @@ import type {
   UpgradeCheckRecord,
 } from './types';
 
-const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
-const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? '';
+const supabaseConfig = parseSupabaseConfig(
+  import.meta.env.VITE_SUPABASE_URL as string | undefined,
+  import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+);
 
-export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+export const isSupabaseConfigured = Boolean(supabaseConfig);
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+export const supabase: SupabaseClient | null = supabaseConfig
+  ? createClient(supabaseConfig.url, supabaseConfig.anonKey, {
       auth: { persistSession: true, autoRefreshToken: true },
     })
   : null;
