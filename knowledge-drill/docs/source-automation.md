@@ -290,4 +290,4 @@ jobs:
 | 소스 API | `server/src/app.ts` |
 | 큐레이션 시드 | `server/src/seed/atoms-*.ts`, `server/src/seed/index.ts` |
 | 기준선 스냅샷 | `kb/sources-state.json` (export 시 생성) |
-| 화면 | `web/src/pages/SettingsPage.tsx`, `web/src/pages/ReadPage.tsx`, `web/src/pages/ArticlePage.tsx` |
+| 화면 | `web/src/pages/SettingsPage.tsx`, `web/src/pages/KnowledgePage.tsx` |

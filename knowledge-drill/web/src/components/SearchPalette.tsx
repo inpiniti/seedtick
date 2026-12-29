@@ -70,7 +70,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
       }
       if (event.key === 'Enter' && results[active]) {
         event.preventDefault();
-        navigate(`/read/${encodeURIComponent(results[active].atomId)}`);
+        navigate(`/kb/${encodeURIComponent(results[active].atomId)}`);
         onClose();
       }
     };
@@ -120,7 +120,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
               className={`palette-item ${index === active ? 'is-active' : ''}`}
               onMouseEnter={() => setActive(index)}
               onClick={() => {
-                navigate(`/read/${encodeURIComponent(result.atomId)}`);
+                navigate(`/kb/${encodeURIComponent(result.atomId)}`);
                 onClose();
               }}
             >

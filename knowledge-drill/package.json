@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "CS·개발 지식 완전 정리 + FSRS 능동 인출 + 이해할 때까지 AI 튜터 (local-first)",
+  "description": "원문 근거가 붙은 CS·개발 지식 백과 (local-first)",
   "scripts": {
     "dev": "bun scripts/dev.ts",
     "server": "bun --watch server/src/index.ts",

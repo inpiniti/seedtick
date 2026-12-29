@@ -2,16 +2,9 @@ import type { AtomDetail, AtomSummary, DomainNode, SearchResult } from '@shared/
 import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../api';
 import { EmptyState, ErrorBanner, SectionHeader, Skeleton } from '../components/Common';
-import {
-  ArrowRightIcon,
-  BookIcon,
-  ExternalIcon,
-  LayersIcon,
-  SearchIcon,
-  SparkIcon,
-} from '../components/Icons';
+import { BookIcon, ExternalIcon, LayersIcon, SearchIcon } from '../components/Icons';
 import { Markdown } from '../components/Markdown';
-import { DOMAIN_LABELS, difficultyLabel, navigate, nextDueLabel, percent } from '../utils';
+import { DOMAIN_LABELS, difficultyLabel, navigate } from '../utils';
 
 export function KnowledgePage({ atomId }: { atomId?: string }) {
   const [domains, setDomains] = useState<DomainNode[]>([]);
@@ -228,14 +221,10 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                       >
                         <div className="atom-list-title">
                           <strong>{atom.title}</strong>
-                          {atom.isLeech && <span className="dot dot-danger" />}
                           {atom.quality === 'curated' && <span className="tag">큐레이션</span>}
                         </div>
                         <span>{atom.elevatorPitch}</span>
-                        <em>
-                          {atom.masteryStage > 1 ? `Stage ${atom.masteryStage}` : '새 개념'} ·
-                          기억력 {percent(atom.retrievability)}
-                        </em>
+                        <em>{DOMAIN_LABELS[atom.domain] ?? atom.domain}</em>
                       </button>
                     </li>
                   ))}
@@ -271,25 +260,11 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                   <h1>{detail.title}</h1>
                   {detail.englishTerm && <p className="english-term">{detail.englishTerm}</p>}
                 </div>
-                <div className="detail-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => navigate(`/read/${encodeURIComponent(detail.id)}`)}
-                  >
-                    블로그로 보기 <ArrowRightIcon width={16} height={16} />
-                  </button>
-                </div>
               </div>
 
               <div className="detail-meta">
                 <span>{difficultyLabel(detail.difficulty)}</span>
                 <span>빈출 {detail.frequency}/5</span>
-                <span>기억력 {percent(detail.retrievability)}</span>
-                <span>다음 복습 {nextDueLabel(detail.dueAt)}</span>
-                <span className={detail.isLeech ? 'warn' : ''}>
-                  {detail.isLeech ? '취약 개념' : `Stage ${detail.masteryStage}`}
-                </span>
                 <span className="tag">
                   {detail.quality === 'curated' ? '큐레이션' : '원문 수집'}
                 </span>
@@ -379,7 +354,7 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                             className="graph-node"
                             onClick={() => navigate(`/kb/${encodeURIComponent(item.id)}`)}
                           >
-                            {item.title} · {percent(item.retrievability)}
+                            {item.title}
                           </button>
                         ))}
                       </div>
@@ -394,7 +369,7 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                             className="graph-node"
                             onClick={() => navigate(`/kb/${encodeURIComponent(item.id)}`)}
                           >
-                            {item.title} · {percent(item.retrievability)}
+                            {item.title}
                           </button>
                         ))}
                       </div>
@@ -425,21 +400,6 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                   대조할 수 있어요.
                 </p>
               </section>
-
-              <div className="detail-foot">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => navigate(`/drill?atomId=${encodeURIComponent(detail.id)}`)}
-                >
-                  <SparkIcon width={18} height={18} /> 이 개념만 바로 훈련하기
-                </button>
-                <span className="muted">
-                  정답률{' '}
-                  {detail.correctRate == null ? '—' : `${Math.round(detail.correctRate * 100)}%`} ·
-                  복습 {detail.reviewLogsCount}회
-                </span>
-              </div>
             </div>
           )}
         </article>

@@ -1,39 +1,22 @@
-import type { DashboardData } from '@shared/types';
 import { useEffect, useState } from 'react';
-import { api } from './api';
 import {
   BookIcon,
   FlameIcon,
   MenuIcon,
   MoonIcon,
-  PulseIcon,
-  ReadIcon,
   SearchIcon,
   SettingsIcon,
   SunIcon,
-  TargetIcon,
 } from './components/Icons';
 import { SearchPalette } from './components/SearchPalette';
 import { ToastProvider } from './components/Toast';
-import { ArticlePage } from './pages/ArticlePage';
-import { ClinicPage } from './pages/ClinicPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DrillPage } from './pages/DrillPage';
 import { KnowledgePage } from './pages/KnowledgePage';
-import { ReadPage } from './pages/ReadPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { TutorPage } from './pages/TutorPage';
 import { navigate, useRoute } from './utils';
 
 type ThemeChoice = 'auto' | 'light' | 'dark';
 
-const NAV = [
-  { path: '/', label: '읽기', icon: ReadIcon },
-  { path: '/kb', label: '지식 백과', icon: BookIcon, shortcut: 'Ctrl K' },
-  { path: '/drill', label: '훈련', icon: TargetIcon },
-  { path: '/clinic', label: '취약 클리닉', icon: PulseIcon },
-  { path: '/settings', label: '설정', icon: SettingsIcon },
-];
+const NAV = [{ path: '/kb', label: '지식 백과', icon: BookIcon, shortcut: 'Ctrl K' }];
 
 function resolveTheme(choice: ThemeChoice): 'light' | 'dark' {
   if (choice === 'light' || choice === 'dark') return choice;
@@ -47,7 +30,6 @@ export function App() {
   const [theme, setTheme] = useState<ThemeChoice>(
     () => (window.localStorage.getItem('kd-theme') as ThemeChoice | null) ?? 'auto'
   );
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
 
   useEffect(() => {
     const apply = () => {
@@ -92,13 +74,16 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [route.path]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 화면 이동 시 대시보드 요약을 새로 가져온다.
+  // 예전 경로(/drill, /clinic, /dashboard, /tutor, /read/:id 등)는 지식 백과로 보낸다.
   useEffect(() => {
-    api
-      .dashboard()
-      .then(setDashboard)
-      .catch(() => setDashboard(null));
-  }, [route.path]);
+    const [first, second] = route.parts;
+    if (!first || first === 'kb' || first === 'settings') return;
+    if (first === 'read' && second) {
+      navigate(`/kb/${second}`);
+      return;
+    }
+    navigate('/kb');
+  }, [route]);
 
   const cycleTheme = () => {
     const next: ThemeChoice = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto';
@@ -107,23 +92,19 @@ export function App() {
   };
 
   const isActive = (path: string) =>
-    path === '/'
-      ? route.path === '/' || route.path.startsWith('/read')
+    path === '/kb'
+      ? route.path === '/' ||
+        route.path === '/kb' ||
+        route.path.startsWith('/kb/') ||
+        route.path.startsWith('/read/')
       : route.path === path || route.path.startsWith(`${path}/`);
 
   const parts = route.parts;
   let content: React.ReactNode;
-  if (parts.length === 0 || parts[0] === 'read') {
-    content = parts[1] ? <ArticlePage atomId={decodeURIComponent(parts[1])} /> : <ReadPage />;
-  } else if (parts[0] === 'dashboard') content = <DashboardPage />;
-  else if (parts[0] === 'drill') content = <DrillPage search={route.query.toString()} />;
-  else if (parts[0] === 'tutor' && parts[1])
-    content = <TutorPage sessionId={decodeURIComponent(parts[1])} />;
-  else if (parts[0] === 'kb')
+  if (parts[0] === 'settings') content = <SettingsPage />;
+  else if (parts[0] === 'kb' || parts[0] === 'read')
     content = <KnowledgePage atomId={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
-  else if (parts[0] === 'clinic') content = <ClinicPage />;
-  else if (parts[0] === 'settings') content = <SettingsPage />;
-  else content = <ReadPage />;
+  else content = <KnowledgePage />;
 
   const ThemeIcon = theme === 'dark' ? MoonIcon : theme === 'light' ? SunIcon : FlameIcon;
 
@@ -141,7 +122,7 @@ export function App() {
               <span className="brand-mark">K</span>
               <span className="brand-text">
                 Knowledge Drill
-                <em>블로그처럼 읽는 개발 지식</em>
+                <em>원문 근거가 붙은 개발 지식 백과</em>
               </span>
             </button>
 
@@ -158,9 +139,6 @@ export function App() {
                   >
                     <Icon width={17} height={17} />
                     <span>{item.label}</span>
-                    {item.path === '/clinic' && dashboard && dashboard.leechCount > 0 && (
-                      <span className="nav-badge">{dashboard.leechCount}</span>
-                    )}
                     {item.path === '/kb' && <kbd>{item.shortcut}</kbd>}
                   </button>
                 );
@@ -185,6 +163,15 @@ export function App() {
                 title={`테마: ${theme === 'auto' ? '시스템' : theme === 'light' ? '라이트' : '다크'}`}
               >
                 <ThemeIcon />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => navigate('/settings')}
+                aria-label="설정"
+                title="설정"
+              >
+                <SettingsIcon />
               </button>
               <button
                 type="button"
@@ -221,7 +208,7 @@ export function App() {
 
         <footer className="site-footer">
           <span>Knowledge Drill · local-first · 10개 GitHub 지식 레포 원문 근거</span>
-          <span>읽기만 해도 돼요. 확인하고 싶을 때만 연습 문제로 점검해 보세요.</span>
+          <span>지식 백과에서 개념을 찾고 원문 근거까지 한 번에 확인해요.</span>
         </footer>
       </div>
 

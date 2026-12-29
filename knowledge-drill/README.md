@@ -1,6 +1,6 @@
-# Knowledge Drill — 블로그처럼 읽는 CS·개발 지식 백과 + FSRS 능동 인출 + AI 튜터
+# Knowledge Drill — 원문 근거가 붙은 CS·개발 지식 백과
 
-> **목표**: 10개의 핵심 GitHub 오픈소스 지식 저장소를 수집·정제해 **"탁 치면 억 하고 나오는"** 지식 베이스로 만들고, **블로그처럼 읽는 홈**에서 원문 근거가 붙은 글을 자유롭게 읽은 뒤, 원할 때만 **FSRS 간격 반복 + 4단계 능동 인출 + 소크라테스식 AI 튜터**로 확인하는 로컬 퍼스트 학습 시스템.
+> **목표**: 10개의 핵심 GitHub 오픈소스 지식 저장소를 수집·정제해 **"탁 치면 억 하고 나오는"** 지식 베이스로 만들고, **지식 백과 홈**에서 원문 근거가 붙은 개념 카드를 바로 찾아 읽는 로컬 퍼스트 지식 백과. FSRS 학습 엔진과 문제·튜터 API는 서버에 유지해 두었다가 필요할 때 화면에 다시 붙일 수 있다.
 
 ---
 
@@ -15,7 +15,7 @@
 | 4단계 숙달 사다리 | ✅ 5지선다 → 단답/빈칸 → 주관식(루브릭) → 설계·디버깅 시나리오 |
 | AI 튜터 | ✅ 오답 시 자동 세션 생성, 멀티턴 대화, Micro-Check 통과까지 교정 |
 | 취약 클리닉 | ✅ Leech + 오개념 + 선수 개념 병목 역추적 |
-| 웹 UI | ✅ 블로그형 읽기 홈(`/`) / 글 보기(`/read/:id`) / 지식 백과(`/kb`) / 훈련(`/drill`) / 튜터 / 취약 클리닉 / 설정 / 소스 관리 / 대시보드(`/dashboard`) |
+| 웹 UI | ✅ 지식 백과 홈(`/`) / 개념 상세(`/kb/:id`) / 검색 팔레트(`Ctrl K`) / 설정(`/settings`, 소스 동기화·LLM) — 지식 백과 중심으로 단순화(예전 `/read`, `/drill`, `/clinic`, `/dashboard`, `/tutor` 경로는 지식 백과로 리다이렉트) |
 | 원천 자동 동기화 | ✅ `kb/sources-state.json` 기준선 + 24시간마다 head SHA 확인 → 바뀐 소스만 재수집 (`docs/source-automation.md`) |
 | LLM 연동 | ✅ `ILLMProvider` 어댑터(키 없으면 규칙 기반 fallback으로 전체 기능 동작) |
 | 품질 게이트 | ✅ `typecheck` · `test` · `lint`(경고 0) · `build` · `smoke` 통과 |
@@ -47,7 +47,7 @@ bun install
 bun run dev          # API :4100 + Vite :4101
 ```
 
-- 웹 UI: <http://localhost:4101> — 첫 화면(`/`)이 **블로그형 읽기 피드**이고, 글은 `/read/:atomId`에서 읽는다. 퀴즈는 글 하단의 "연습 문제로 확인" 또는 상단 `훈련` 메뉴에서 선택적으로 들어간다.
+- 웹 UI: <http://localhost:4101> — 첫 화면(`/`)이 **지식 백과**이고, 개념 상세는 `/kb/:atomId`에서 본다. 상단에는 `지식 백과` 메뉴만 두고, 소스 동기화·LLM 설정은 헤더의 톱니바퀴(`/settings`)로 들어간다.
 - API: <http://localhost:4100/api/health>
 - 첫 실행 시 `kb/atoms.jsonl.gz`에서 1,775개 카드를 자동으로 시드한다. 별도 DB 설치 불필요(`bun:sqlite`).
 
@@ -85,7 +85,7 @@ bun run typecheck
 bun test
 bun run lint
 bun run build
-bun run smoke        # 임시 DB로 서버를 띄워 27개 API/UI 시나리오 검증
+bun run smoke        # 임시 DB로 서버를 띄워 32개 API/UI 시나리오 검증
 ```
 
 ---
@@ -125,7 +125,9 @@ KD_LLM_SMART_MODEL=qwen2.5:14b
 
 ---
 
-## 4. 학습 루프
+## 4. 학습 루프 (백엔드 유지)
+
+> 현재 웹 UI는 지식 백과만 노출한다. 아래 FSRS·문제·튜터 루프는 서버 API(`/api/drill/*`, `/api/tutor/*`, `/api/clinic`, `/api/dashboard`)와 스모크 테스트로 유지되고 있다.
 
 ```text
 [새 개념]  정의 → 메커니즘 → 왜 필요한가 → 오개념 → 예시/엣지케이스
@@ -227,7 +229,7 @@ knowledge-drill/
 │   ├── llm/               # ILLMProvider (OpenAI 호환·Anthropic)
 │   └── seed/              # 도메인별 큐레이션 카드 94개
 ├── web/src/
-│   ├── pages/             # Read / Article / Dashboard / Drill / Tutor / Knowledge / Clinic / Settings
+│   ├── pages/             # Knowledge / Settings
 │   └── components/        # Markdown, SearchPalette, Toast, Icons
 ├── shared/types.ts        # 서버·웹 공용 타입
 ├── scripts/               # dev 러너, smoke 테스트
