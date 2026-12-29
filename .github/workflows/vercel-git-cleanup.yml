@@ -42,10 +42,13 @@ jobs:
 
           for (const project of projects) {
             const repo = project.link?.repo ?? '';
+            const org = project.link?.org ?? '';
             console.log(
-              `${project.name} (${project.id}) link=${project.link?.type ?? 'none'} repo=${repo || '-'}`,
+              `${project.name} (${project.id}) link=${project.link?.type ?? 'none'} repo=${repo || '-'} org=${org || '-'}`,
             );
-            if (!/^inpiniti\/seedtick$/i.test(repo)) continue;
+            const isSeedtickRepo =
+              /^(?:inpiniti\/)?seedtick$/i.test(repo) && (!org || /^inpiniti$/i.test(org));
+            if (!isSeedtickRepo) continue;
 
             const unlinkRes = await fetch(
               `https://api.vercel.com/v9/projects/${encodeURIComponent(project.id)}/link?teamId=${teamId}`,
