@@ -403,6 +403,63 @@ describe('hype scheduler', () => {
     expect(calls).toBe(1);
   });
 
+  test('retries after failure and does not rerun the same day after success', async () => {
+    let calls = 0;
+    const errorLogs: string[] = [];
+    const scheduler = createHypeScheduler({
+      enabled: true,
+      now: () => new Date('2026-12-17T14:55:00Z'), // 12-17 23:55 KST
+      collect: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('temporary failure');
+        return { ok: true };
+      },
+      retryBaseDelayMs: 5,
+      retryMaxDelayMs: 20,
+      maxRetries: 3,
+      log: () => {},
+      logError: (message) => {
+        errorLogs.push(message);
+      },
+    });
+    scheduler.start();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(calls).toBe(2);
+    expect(errorLogs.some((message) => message.includes('collect failed'))).toBe(true);
+
+    // 성공으로 확정된 뒤에는 같은 날 다시 시도하지 않는다.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(calls).toBe(2);
+  });
+
+  test('gives up after exceeding the retry limit', async () => {
+    let calls = 0;
+    const errorLogs: string[] = [];
+    const scheduler = createHypeScheduler({
+      enabled: true,
+      now: () => new Date('2026-12-17T14:55:00Z'),
+      collect: async () => {
+        calls += 1;
+        throw new Error('persistent failure');
+      },
+      retryBaseDelayMs: 5,
+      retryMaxDelayMs: 10,
+      maxRetries: 2,
+      log: () => {},
+      logError: (message) => {
+        errorLogs.push(message);
+      },
+    });
+    scheduler.start();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    // 첫 시도 + 재시도 2회 = 총 3회에서 멈춘다.
+    expect(calls).toBe(3);
+    expect(errorLogs.some((message) => message.includes('gave up'))).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(calls).toBe(3);
+  });
+
   test('disabled scheduler does nothing', async () => {
     let calls = 0;
     const scheduler = createHypeScheduler({
