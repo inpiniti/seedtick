@@ -12,7 +12,50 @@ import { optBoolean, optEnum, optInteger, optString, reqString } from '../valida
 //  일반 GET으로 얻을 수 있었다. 렌더링 방식이 바뀌면 여기서만 파서를 고치면 된다.)
 
 const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// 요청당 기본 타임아웃(20~30초)과 재시도 지연(초기 1회 + 최대 2회 재시도).
+const PAGE_TIMEOUT_MS = 25_000;
+const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+const RETRYABLE_ERROR_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EAI_AGAIN',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+]);
+const NON_RETRYABLE_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_NONAME', 'ERR_INVALID_URL']);
+const RETRYABLE_ERROR_PATTERN =
+  /ECONNRESET|socket connection was closed|socket hang up|fetch failed|other side closed|connection (?:closed|reset|timed out)|timed? ?out/i;
+
+// 브라우저에 가까운 요청 헤더. 동의 쿠키(SOCS=CAI)로 동의 페이지 리다이렉트를 피한다.
+const PAGE_HEADERS: Record<string, string> = {
+  'user-agent': USER_AGENT,
+  accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+  'accept-language': 'ko-KR,ko;q=0.9,en;q=0.8',
+  'sec-ch-ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+  'sec-ch-ua-mobile': '?0',
+  'sec-ch-ua-platform': '"Windows"',
+  'sec-fetch-dest': 'document',
+  'sec-fetch-mode': 'navigate',
+  'sec-fetch-site': 'none',
+  'sec-fetch-user': '?1',
+  'upgrade-insecure-requests': '1',
+  cookie: 'SOCS=CAI',
+};
+
+// 하이프 피드 HTML 1차 수집이 실패했을 때 쓰는 InnerTube browse API 대체 경로.
+// 응답 JSON은 ytInitialData와 같은 구조(contents.twoColumnBrowseResultsRenderer 등)라 기존 파서를 그대로 쓴다.
+const HYPE_BROWSE_ID = 'FEhype_leaderboard';
+const INNERTUBE_BROWSE_URL = 'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false';
+const INNERTUBE_CLIENT_VERSION = '2.20241202.01.00';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -297,28 +340,130 @@ function parseCaptionJson3(body: string): string {
   }
 }
 
-async function fetchPageText(
+export interface FetchTextOptions {
+  /** 재시도 전 대기 시간 목록. 길이 = 최대 재시도 횟수 (기본 [1000, 3000] → 총 3회 시도). */
+  retryDelaysMs?: number[];
+  /** 요청 1회당 타임아웃 (기본 25초). */
+  timeoutMs?: number;
+  /** 기본 페이지 헤더를 덮어쓸 헤더. */
+  headers?: Record<string, string>;
+  /** 기본 GET 외의 메서드(POST 등). */
+  method?: string;
+  /** 요청 본문. */
+  body?: string;
+}
+
+/** 호출자 signal 과 요청 타임아웃을 합친 취소 신호를 만든다. */
+function withRequestTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeout;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeout]);
+  // AbortSignal.any 미지원 런타임 폴백
+  const controller = new AbortController();
+  const forward = (source: AbortSignal) => {
+    if (source.aborted) controller.abort(source.reason);
+    else source.addEventListener('abort', () => controller.abort(source.reason), { once: true });
+  };
+  forward(signal);
+  forward(timeout);
+  return controller.signal;
+}
+
+/** 일시적 네트워크 오류(ECONNRESET, fetch failed, 소켓 종료, 타임아웃 등)인지 판별한다. */
+function isRetryableFetchError(error: unknown, depth = 0): boolean {
+  if (depth > 4 || !error) return false;
+  if (typeof error === 'string') return RETRYABLE_ERROR_PATTERN.test(error);
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string' && code) {
+    if (RETRYABLE_ERROR_CODES.has(code)) return true;
+    if (NON_RETRYABLE_ERROR_CODES.has(code)) return false;
+  }
+  if (error.name === 'TimeoutError') return true;
+  if (RETRYABLE_ERROR_PATTERN.test(error.message)) return true;
+  if (error.cause && isRetryableFetchError(error.cause, depth + 1)) return true;
+  return false;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('aborted'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function abortedFetchError(url: string, attempts: number): JobError {
+  return JobError.upstream(`YouTube fetch aborted: ${url}`, undefined, {
+    attempts,
+    cancelled: true,
+  });
+}
+
+/**
+ * 페이지/JSON 텍스트를 가져온다. 일시적 오류·재시도 가능한 상태 코드는 지수 백오프로 재시도하고,
+ * 호출자 취소(AbortSignal)는 재시도 없이 즉시 중단한다.
+ */
+export async function fetchPageText(
   fetchImpl: typeof fetch,
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: FetchTextOptions = {}
 ): Promise<string> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      headers: {
-        'user-agent': USER_AGENT,
-        'accept-language': 'ko-KR,ko;q=0.9,en;q=0.8',
-        accept: 'text/html',
-      },
-      signal,
-    });
-  } catch (cause) {
-    throw JobError.upstream(`YouTube fetch failed: ${url}`, undefined, String(cause));
+  const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  const timeoutMs = options.timeoutMs ?? PAGE_TIMEOUT_MS;
+  const headers = options.headers ?? PAGE_HEADERS;
+  const maxAttempts = retryDelays.length + 1;
+  let attempts = 0;
+  let lastStatus: number | undefined;
+  let lastReason = 'unknown error';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (signal?.aborted) throw abortedFetchError(url, attempts);
+    attempts = attempt;
+    let retryable = false;
+    try {
+      const response = await fetchImpl(url, {
+        method: options.method ?? 'GET',
+        headers,
+        body: options.body,
+        signal: withRequestTimeout(signal, timeoutMs),
+      });
+      if (response.ok) return await response.text();
+      lastStatus = response.status;
+      lastReason = `HTTP ${response.status}`;
+      retryable = RETRYABLE_STATUS_CODES.has(response.status);
+    } catch (cause) {
+      if (signal?.aborted) throw abortedFetchError(url, attempts);
+      lastStatus = undefined;
+      lastReason = String(cause);
+      retryable = isRetryableFetchError(cause);
+    }
+
+    if (!retryable || attempt >= maxAttempts) break;
+    try {
+      await sleep(retryDelays[attempt - 1] ?? 0, signal);
+    } catch {
+      throw abortedFetchError(url, attempts);
+    }
   }
-  if (!response.ok) {
-    throw JobError.upstream(`YouTube fetch failed (${response.status}): ${url}`, response.status);
-  }
-  return response.text();
+
+  throw JobError.upstream(
+    `YouTube fetch failed after ${attempts} attempt(s): ${url} (last: ${lastReason})`,
+    lastStatus,
+    { attempts, reason: lastReason }
+  );
 }
 
 export interface HypeLeaderboardResult {
@@ -354,6 +499,63 @@ export function kstDateString(from: Date = new Date()): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+const INNERTUBE_HEADERS: Record<string, string> = {
+  'user-agent': USER_AGENT,
+  accept: 'application/json',
+  'content-type': 'application/json',
+  'accept-language': 'ko-KR,ko;q=0.9,en;q=0.8',
+  origin: 'https://www.youtube.com',
+  referer: 'https://www.youtube.com/feed/hype',
+  cookie: 'SOCS=CAI',
+};
+
+/**
+ * 하이프 피드 `ytInitialData`를 가져온다. 1차 HTML 페이지 fetch가 재시도 후에도 실패하면
+ * InnerTube browse API(FEhype_leaderboard) JSON으로 폴백한다. 응답 JSON 구조가 동일해
+ * parseHypeFeedShelves를 그대로 쓴다.
+ */
+async function fetchHypeFeedData(
+  fetchImpl: typeof fetch,
+  options: { country: string; locale: string; sourceUrl: string },
+  signal?: AbortSignal,
+  fetchOptions: FetchTextOptions = {}
+): Promise<JsonRecord> {
+  const { country, locale, sourceUrl } = options;
+  try {
+    const feedHtml = await fetchPageText(fetchImpl, sourceUrl, signal, fetchOptions);
+    return extractJsonVar(feedHtml, 'ytInitialData');
+  } catch (htmlError) {
+    if (signal?.aborted) throw htmlError;
+    try {
+      const body = JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: INNERTUBE_CLIENT_VERSION,
+            hl: locale,
+            gl: country,
+          },
+        },
+        browseId: HYPE_BROWSE_ID,
+      });
+      const raw = await fetchPageText(fetchImpl, INNERTUBE_BROWSE_URL, signal, {
+        ...fetchOptions,
+        method: 'POST',
+        body,
+        headers: INNERTUBE_HEADERS,
+      });
+      return JSON.parse(raw) as JsonRecord;
+    } catch (browseError) {
+      if (signal?.aborted) throw browseError;
+      throw JobError.upstream(
+        `YouTube hype feed fetch failed (html + innertube fallback): ${sourceUrl}`,
+        undefined,
+        { html: String(htmlError), innertube: String(browseError) }
+      );
+    }
+  }
+}
+
 export async function collectHypeLeaderboard(
   fetchImpl: typeof fetch,
   options: {
@@ -362,12 +564,18 @@ export async function collectHypeLeaderboard(
     scope: 'overall' | 'topics' | 'all';
     includePlaylists: boolean;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fetchOptions: FetchTextOptions = {}
 ): Promise<HypeLeaderboardResult> {
   const { country, locale, scope, includePlaylists } = options;
   const sourceUrl = `https://www.youtube.com/feed/hype?gl=${country}&hl=${locale}`;
-  const feedHtml = await fetchPageText(fetchImpl, sourceUrl, signal);
-  const shelves = parseHypeFeedShelves(extractJsonVar(feedHtml, 'ytInitialData'));
+  const feedData = await fetchHypeFeedData(
+    fetchImpl,
+    { country, locale, sourceUrl },
+    signal,
+    fetchOptions
+  );
+  const shelves = parseHypeFeedShelves(feedData);
 
   const boards: HypeBoard[] = [];
   for (const shelf of shelves) {
@@ -377,7 +585,7 @@ export async function collectHypeLeaderboard(
     if (includePlaylists && shelf.playlistId) {
       try {
         const playlistUrl = `https://www.youtube.com/playlist?list=${shelf.playlistId}&gl=${country}&hl=${locale}`;
-        const playlistHtml = await fetchPageText(fetchImpl, playlistUrl, signal);
+        const playlistHtml = await fetchPageText(fetchImpl, playlistUrl, signal, fetchOptions);
         const entries = parsePlaylistEntries(extractJsonVar(playlistHtml, 'ytInitialData'));
         if (entries.length > 0) board = { ...shelf, source: 'playlist', entries };
       } catch {
@@ -400,11 +608,12 @@ export async function collectHypeLeaderboard(
 export async function fetchVideoTranscript(
   fetchImpl: typeof fetch,
   options: { videoId: string; locale: string; maxCaptionChars: number },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fetchOptions: FetchTextOptions = {}
 ): Promise<VideoTranscriptResult> {
   const { videoId, locale, maxCaptionChars } = options;
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}&gl=KR&hl=${locale}`;
-  const html = await fetchPageText(fetchImpl, watchUrl, signal);
+  const html = await fetchPageText(fetchImpl, watchUrl, signal, fetchOptions);
   const player = extractJsonVar(html, 'ytInitialPlayerResponse');
   const details = asRecord(player.videoDetails) ?? {};
 
