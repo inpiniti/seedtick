@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
-  AiModelStatus,
   GuruReportRow,
   HealthStatus,
   StockCandidate,
@@ -12,13 +11,11 @@ import {
   OutcomesOverview,
 } from "@/types/api";
 import {
-  fetchAiModelStatus,
   fetchHealth,
   fetchRomaScreener,
   fetchScreener,
   fetchStockChart,
   fetchTickerLogos,
-  resetAiModelRotation,
   triggerPipeline,
 } from "@/lib/api-client";
 import {
@@ -33,7 +30,6 @@ import {
 } from "@/lib/supabase";
 import { usePipelineProgress } from "@/hooks/usePipelineProgress";
 import { LiveStatusBar } from "@/components/header/LiveStatusBar";
-import { AiModelWidget } from "@/components/header/AiModelWidget";
 import {
   ResearchSidebar,
   SidebarSectionId,
@@ -268,9 +264,6 @@ export function DashboardView({
       cancelled = true;
     };
   }, []);
-
-  const [aiModel, setAiModel] = useState<AiModelStatus | null>(null);
-  const [isResettingModel, setIsResettingModel] = useState(false);
 
   // 4. 리포트 & 로그 데이터
   // SSR 전달값(공개 리포트)이 있으면 우선 사용하여 초기 HTML에 목록이 포함되게 한다.
@@ -575,13 +568,9 @@ export function DashboardView({
     if (isAdminRef.current) {
       void (async () => {
         try {
-          const [logsRes, aiModelRes] = await Promise.allSettled([
-            withTimeout(fetchSystemLogs(60), []),
-            withTimeout(fetchAiModelStatus(), null),
-          ]);
+          const logsRes = await withTimeout(fetchSystemLogs(60), []);
           if (mySeq !== dashboardSeqRef.current) return;
-          if (logsRes.status === "fulfilled" && logsRes.value) setSystemLogs(logsRes.value);
-          if (aiModelRes.status === "fulfilled" && aiModelRes.value) setAiModel(aiModelRes.value);
+          if (logsRes) setSystemLogs(logsRes);
         } catch {}
       })();
     }
@@ -732,20 +721,6 @@ export function DashboardView({
     const logs = await fetchSystemLogs(60, level);
     setSystemLogs(logs);
   }, []);
-
-  const handleResetAiModel = async () => {
-    if (!isAdminRef.current) return;
-    setIsResettingModel(true);
-    try {
-      await resetAiModelRotation();
-      const status = await fetchAiModelStatus();
-      setAiModel(status);
-    } catch (err) {
-      console.error("AI 모델 로테이션 리셋 실패:", err);
-    } finally {
-      setIsResettingModel(false);
-    }
-  };
 
   const loadLiveScreener = useCallback(async (force = false) => {
     const cached = DataCache.getLiveCandidates();
@@ -1249,12 +1224,8 @@ export function DashboardView({
     didAdminBackfillRef.current = true;
     void (async () => {
       try {
-        const [logsRes, aiModelRes] = await Promise.all([
-          withTimeout(fetchSystemLogs(60), []),
-          withTimeout(fetchAiModelStatus(), null),
-        ]);
+        const logsRes = await fetchSystemLogs(60);
         setSystemLogs(logsRes);
-        if (aiModelRes) setAiModel(aiModelRes);
       } catch {
         // 관리자 백필 실패는 조용히 무시 (수동 새로고침으로 복구 가능)
       }
@@ -1572,7 +1543,7 @@ export function DashboardView({
         {/* 4. 메타데이터 & 액션 푸터 */}
         <footer className="mt-auto py-5 border-t border-[#e2e8f0] px-6 lg:px-12 bg-[#fafafa] text-xs font-mono text-[#64748b]">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-            {/* 좌측: 시장 개장 상태 뱃지 및 AI 모델 위젯 */}
+            {/* 좌측: 시장 개장 상태 뱃지 */}
             <div className="flex flex-wrap items-center gap-3">
               {/* 한/미 증시 개장 상태 뱃지 */}
               <div className="inline-flex items-center gap-2 border border-[#e2e8f0] bg-white px-2.5 py-1 rounded-md text-xs font-mono shadow-2xs">
@@ -1598,15 +1569,6 @@ export function DashboardView({
                   </span>
                 </div>
               </div>
-
-              {/* AI 모델 위젯 (관리자 전용) */}
-              {isAdmin && (
-                <AiModelWidget
-                  aiModel={aiModel}
-                  isResetting={isResettingModel}
-                  onReset={handleResetAiModel}
-                />
-              )}
             </div>
 
             {/* 우측: 주요 바로가기 & 콘솔 정보 & 법적 고지 링크 & 공식 소셜 채널 */}

@@ -6,11 +6,11 @@
 
 ## 1. 기술 스택 선정 (`seedtick` 모노레포 일관성)
 
-`seedtick` 모노레포에 이미 검증된 스택(`reportist-ai-gateway`, `toss-broker`, `timing-drill`)을 그대로 채택해 설치 마찰과 학습 비용을 0으로 만든다.
+`seedtick` 모노레포에 이미 검증된 스택(`reportist-ai-gateway`, `timing-drill`)을 그대로 채택해 설치 마찰과 학습 비용을 0으로 만든다.
 
 | 계층 | 기술 선택 | 선정 이유 |
 | :--- | :--- | :--- |
-| **런타임 & 백엔드 API** | **Bun + Elysia + TypeScript** | `reportist-ai-gateway`, `toss-broker`와 동일 스택. 네이티브 `bun:sqlite` 내장, 초고속 실행, SSE 스트리밍 기본 지원 |
+| **런타임 & 백엔드 API** | **Bun + Elysia + TypeScript** | `reportist-ai-gateway`와 동일 스택. 네이티브 `bun:sqlite` 내장, 초고속 실행, SSE 스트리밍 기본 지원 |
 | **데이터베이스** | **SQLite (`bun:sqlite`, WAL 모드 + FTS5)** | 별도 Postgres/Docker 설치 없이 단일 파일(`data/drill.sqlite`)로 백과 전문검색(FTS5)·FSRS 상태·오답 이력·질문 캐시 모두 해결. 추후 원하면 Supabase 동기화 어댑터만 추가 가능 |
 | **프론트엔드 UI** | **Vite + React 19 + TypeScript** | `timing-drill`과 동일 스택. 빠른 HMR, 깔끔한 SPA, 오프라인/로컬 구동 최적화 |
 | **FSRS 스케줄러** | **`ts-fsrs` (TypeScript 네이티브)** | 공식 FSRS v5 구현체, 순수 함수형으로 단위 테스트 100% 가능 |

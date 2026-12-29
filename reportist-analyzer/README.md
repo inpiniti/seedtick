@@ -24,7 +24,7 @@ pinned: false
    - 최종 마스터 종합 투자 보고서 생성 및 내재가치/안전마진 산출
    - Supabase `guru_reports`, `guru_opinions`, `guru_votes` DB 동기화
 3. **[Scheduler] 자동 배치 및 미국/한국 증시 휴장일 가드 (`MarketCalendarGuard`)**:
-   - 자동 실행: 00:05 커뮤니티·뉴스 큐레이터, 08:00 만료 로그 정리
+   - 자동 실행: 08:00 만료 로그 정리
    - 보고서 생성(미장 09:00 / 국장 16:00)과 성과 추적(08:30)은 자동 스케줄에서 제외되며, 수동 트리거 API로만 실행
    - 토/일 주말 및 미국 증시(NYSE/NASDAQ) 공식 공휴일(신정, MLK, 성금요일, 메모리얼데이, 독립기념일, 노동절, 추수감사절, 크리스마스 등) 자동 판별 및 스킵
 
@@ -49,7 +49,6 @@ pytest -v
 ```
 
 - `GET /health` : 서버 상태 및 오늘 미장 개장 여부
-- `GET /api/ip` : 내 IP 및 서버 공인 IP 확인
 - `GET /api/screener/run` : 토스 공통/해외 200 종목 스크리닝
 - `GET /api/screener/roma` : DataRoma 슈퍼인베스터 그랜드 포트폴리오 스크리닝 (보유자 10명 이상, 두번째 스크리너)
 - `GET /api/report/datapack/{ticker}` : 특정 종목 심층 데이터팩 단독 생성

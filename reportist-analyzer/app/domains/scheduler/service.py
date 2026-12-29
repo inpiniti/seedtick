@@ -3,7 +3,6 @@ SchedulerService: APScheduler 기반 일일 배치 등록 및 수동 트리거 �
 """
 import asyncio
 import logging
-import os
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -11,7 +10,6 @@ from apscheduler.triggers.cron import CronTrigger
 from app.domains.report.pipeline_progress import pipeline_progress
 from app.domains.scheduler.jobs import (
     cleanup_old_logs_job,
-    daily_curator_job,
     daily_outcome_tracking_job,
     daily_pipeline_job,
 )
@@ -26,21 +24,11 @@ class SchedulerService:
         self._background_tasks: set[asyncio.Task] = set()
 
     def start(self):
-        """스케줄러 시작: 00:05 뉴스큐레이터, 08:00 로그정리 잡 등록
+        """스케줄러 시작: 08:00 로그정리 잡 등록
 
         보고서 생성(미장/국장)과 성과 추적은 자동 스케줄에서 제외한다.
         필요 시 수동 트리거 API(/api/scheduler/trigger, /api/scheduler/outcomes)로만 실행한다.
         """
-        # 0-1. 일일 커뮤니티 & 24시간 뉴스 큐레이터 잡: 매일 00:05 KST
-        curator_trigger = CronTrigger(hour=0, minute=5, timezone="Asia/Seoul")
-        self._scheduler.add_job(
-            daily_curator_job,
-            trigger=curator_trigger,
-            id="daily_curator",
-            name="일일 커뮤니티 & 24시간 뉴스 큐레이터 (매일 00:05 KST)",
-            replace_existing=True,
-        )
-
         # 1. 일일 시스템 로그 정리 잡: 매일 08:00 KST
         # 24시간 이전의 만료된 INFO 로그만 삭제하여 DB 용량 절약 (WARNING, ERROR, CRITICAL은 보존)
         cleanup_logs_trigger = CronTrigger(
@@ -54,25 +42,9 @@ class SchedulerService:
             replace_existing=True,
         )
 
-        # 실전 데이터 섀도 모의투자: LIVE_PAPER_ENABLED=1 일 때만 등록 (미국 마감 30분 전 = 15:00 ET)
-        if os.environ.get("LIVE_PAPER_ENABLED", "").strip() == "1":
-            from app.domains.livepaper.service import livepaper_daily_job
-
-            livepaper_trigger = CronTrigger(
-                hour=15, minute=0, day_of_week="mon-fri", timezone="America/New_York"
-            )
-            self._scheduler.add_job(
-                livepaper_daily_job,
-                trigger=livepaper_trigger,
-                id="livepaper_daily",
-                name="섀도 모의투자 일일 판단 (평일 15:00 ET)",
-                replace_existing=True,
-            )
-            logger.info("[Scheduler] 라이브페이퍼 잡 등록됨 (평일 15:00 ET)")
-
         self._scheduler.start()
         logger.info(
-            "[Scheduler] APScheduler 시작 완료 (00:05 뉴스큐레이터, 08:00 로그정리)"
+            "[Scheduler] APScheduler 시작 완료 (08:00 로그정리)"
         )
 
     def shutdown(self):

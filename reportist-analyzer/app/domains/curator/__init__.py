@@ -1,3 +1,0 @@
-"""
-Community & News Curator Domain
-"""

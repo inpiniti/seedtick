@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
 import {
   advanceRound,
-  aiStep,
   ApiError,
   createRound,
   decide,
@@ -77,11 +76,6 @@ const FALLBACK_BENCHMARKS: Record<ChallengeYears, BenchmarkInfo> = {
 
 const POLL_ERROR = "새 봉을 불러오지 못했어요. 다시 연결할게요.";
 
-// AI 플레이 중 라운드가 공개된 뒤 다음 라운드로 자동 전환하기까지의 대기 시간.
-// 즉시(0ms) 전환하되 타이머를 한 번 거치게 해 정산 이펙트(누적 일수·기록 반영)가
-// 먼저 커밋된 뒤 시작 요청이 나가도록 한다.
-const AI_AUTO_NEXT_MS = 0;
-
 export function signedPct(value: number): string {
   return formatSignedPct(value);
 }
@@ -137,15 +131,7 @@ function isSameView(previous: ViewResponse | null, next: ViewResponse): boolean 
     previous.game?.cumulative_days === next.game?.cumulative_days &&
     previous.game?.rounds_played === next.game?.rounds_played &&
     previous.game?.trades_count === next.game?.trades_count &&
-    previous.game?.win_trades_count === next.game?.win_trades_count &&
-    previous.ai_action === next.ai_action &&
-    previous.ai_model === next.ai_model &&
-    previous.ai_prob_profit_20d === next.ai_prob_profit_20d &&
-    previous.ai_expected_ret_20d_net === next.ai_expected_ret_20d_net &&
-    previous.ai_prob_up_5d === next.ai_prob_up_5d &&
-    previous.ai_expected_ret_5d_pct === next.ai_expected_ret_5d_pct &&
-    previous.ai_prob_win_compound === next.ai_prob_win_compound &&
-    previous.ai_expected_log_ret_pct === next.ai_expected_log_ret_pct
+    previous.game?.win_trades_count === next.game?.win_trades_count
   );
 }
 
@@ -224,10 +210,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const [busy, setBusy] = useState(false);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [aiEnabled, setAiEnabled] = useState(false);
-  const aiEnabledRef = useRef(false);
-  aiEnabledRef.current = aiEnabled;
-  const toggleAi = useCallback(() => setAiEnabled((value) => !value), []);
   const [error, setError] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<Recovery>(null);
 
@@ -293,8 +275,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const [capitalDelta, setCapitalDelta] = useState<{ id: number; amount: number } | null>(null);
 
   const settledRoundsRef = useRef<Set<string>>(new Set());
-  // AI 자동 다음 라운드가 이미 예약된 라운드. 타이머 중복 실행을 막는다.
-  const autoNextRoundsRef = useRef<Set<string>>(new Set());
   const decisionSeqRef = useRef(0);
   const recordingRef = useRef<Set<string>>(new Set());
   const awayPauseRef = useRef(false);
@@ -455,7 +435,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     try {
       const session = await startGame(selectedYears, selectedMode, await getClientId());
       settledRoundsRef.current.clear();
-      autoNextRoundsRef.current.clear();
       recordingRef.current.clear();
       setHistory([]);
       setRecord(null);
@@ -540,14 +519,10 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       }
       // 다음 전송을 먼저 예약해 응답 속도와 무관하게 주기를 고정한다.
       schedule(currentDelay());
-      // AI 모드의 ai-step은 후보 봉에서 LLM 감사가 걸려 수 초~수십 초 걸릴 수 있어 겹쳐 보내지 않는다.
-      // (일반 폴링은 싸므로 기존 파이프라이닝 유지)
-      const maxInFlight = aiEnabledRef.current ? 1 : MAX_IN_FLIGHT;
-      if (inFlight >= maxInFlight) return;
+      if (inFlight >= MAX_IN_FLIGHT) return;
       inFlight += 1;
       const seq = decisionSeqRef.current;
-      // AI 모드에서는 폴링 대신 서버 AI의 한 걸음을 같은 주기로 요청한다.
-      void (aiEnabledRef.current ? aiStep(roundId) : viewRound(roundId))
+      void viewRound(roundId)
         .then((res) => {
           if (stopped) return;
           if (cancelled || decisionSeqRef.current !== seq) {
@@ -569,13 +544,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
         })
         .catch((err: unknown) => {
           if (cancelled || stopped || decisionSeqRef.current !== seq) return;
-          if (aiEnabledRef.current && err instanceof ApiError && err.status === 503) {
-            // 서버에 모델이 없으면 AI를 끄고 사유를 보여준다. 폴링은 일반 모드로 복귀한다.
-            stopped = true;
-            setAiEnabled(false);
-            setError(messageOf(err));
-            return;
-          }
           if (isRoundLost(err)) {
             stopped = true;
             setRecovery("round-lost");
@@ -627,42 +595,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
       window.clearTimeout(timer);
     };
   }, [phase, recovery, paused, round?.round_id, round?.mode, round?.speed_ms, activePage, applyView]);
-
-  // 수동 모드는 폴링이 없어 AI가 직접 봉을 넘기며 플레이한다 (서버 ai-step이 1봉 전진 후 판단).
-  useEffect(() => {
-    if (!aiEnabled || !round || round.mode !== "manual") return;
-    if (phase !== "playing" && phase !== "long") return;
-    if (paused || recovery !== null || activePage !== "game") return;
-    const roundId = round.round_id;
-    let cancelled = false;
-    let inFlight = false;
-    const step = async () => {
-      if (cancelled || inFlight) return;
-      inFlight = true;
-      try {
-        const res = await aiStep(roundId);
-        if (cancelled) return;
-        if (res.new_bars.length > 0) {
-          setBars((previous) => mergeBars(previous, res.new_bars));
-        }
-        applyView(res);
-      } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 503) {
-          setAiEnabled(false);
-          setError(messageOf(err));
-        }
-      } finally {
-        inFlight = false;
-      }
-    };
-    void step();
-    const timer = window.setInterval(() => void step(), 1000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [aiEnabled, phase, paused, recovery, activePage, round?.round_id, round?.mode, applyView]);
 
   const result = view?.result ?? null;
   const resultKey = result ? `${round?.round_id ?? ""}:${result.exit_time}:${result.action}` : null;
@@ -762,7 +694,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
 
   const handleDecide = useCallback(
     async (action: UserAction) => {
-      if (!round || busy || paused || aiEnabledRef.current) return;
+      if (!round || busy || paused) return;
       const seq = ++decisionSeqRef.current;
       setBusy(true);
       setError(null);
@@ -893,7 +825,7 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   );
 
   const handleAdvance = useCallback(async () => {
-    if (!round || round.mode !== "manual" || busy || aiEnabledRef.current) return;
+    if (!round || round.mode !== "manual" || busy) return;
     const seq = decisionSeqRef.current;
     setBusy(true);
     setError(null);
@@ -1033,27 +965,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
   const benchmark = benchmarkOf(years);
   const totalReturnPct = ((capitalKrw - INITIAL_CAPITAL_KRW) / INITIAL_CAPITAL_KRW) * 100;
   const gameOver = cumulativeDays >= totalTargetDays;
-
-  // AI에게 맡긴 상태에서는 결과 화면에서 멈추지 않고 다음 라운드로 자동 전환한다.
-  // 챌린지가 끝난(gameOver) 라운드는 최종 결과 화면을 보여주기 위해 자동 전환하지 않는다.
-  // 수동으로 먼저 "다음 라운드"를 누르면 phase가 바뀌어 타이머가 정리되므로 중복 시작이 없다.
-  useEffect(() => {
-    if (!aiEnabled || phase !== "revealed" || !result || !round) return;
-    if (recovery !== null || activePage !== "game") return;
-    // 대기 없이 바로 전환하므로, 누적 일수 상태가 정산 이펙트보다 늦게 갱신돼도
-    // 서버 세션값으로 챌린지 완료 여부를 먼저 판단해 마지막 라운드 뒤에는 멈춘다.
-    const doneDays = view?.game?.cumulative_days ?? cumulativeDays;
-    const doneTarget = view?.game?.target_days ?? totalTargetDays;
-    if (doneDays >= doneTarget) return;
-    const roundId = round.round_id;
-    if (autoNextRoundsRef.current.has(roundId)) return;
-    const timer = window.setTimeout(() => {
-      if (autoNextRoundsRef.current.has(roundId)) return;
-      autoNextRoundsRef.current.add(roundId);
-      void startRound();
-    }, AI_AUTO_NEXT_MS);
-    return () => window.clearTimeout(timer);
-  }, [aiEnabled, phase, result, round, view?.game, cumulativeDays, totalTargetDays, recovery, activePage, startRound]);
 
   const gameId = gameSession?.game_id ?? null;
   const gameHistory = useMemo(
@@ -1225,8 +1136,6 @@ export function useDrillSession({ activePage, rootRef, chartBridgeRef }: UseDril
     goHome,
     handleDecide,
     handleAdvance,
-    aiEnabled,
-    onToggleAi: toggleAi,
     handleTogglePause,
     handlePatchNickname,
     retrySaveRecord: () => {

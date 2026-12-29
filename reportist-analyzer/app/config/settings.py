@@ -55,8 +55,6 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     # 관리자 JWT 검증용 anon 키 (Auth /auth/v1/user 호출 시 apikey 헤더에 사용)
     SUPABASE_ANON_KEY: str = ""
-    # 로컬 toss-broker가 일일 배치 스냅샷을 호출할 때 쓰는 서비스 토큰
-    SWING_BATCH_TOKEN: str = ""
     # 타이밍 드릴 무로그인 게임 세션 HMAC 서명 키 (미설정 시 개발용 기본값)
     TIMING_GAME_SECRET: str = ""
 
@@ -70,13 +68,6 @@ class Settings(BaseSettings):
     TIMING_FEEDBACK_TO_EMAIL: str = "younginpiniti@gmail.com"
     TIMING_FEEDBACK_FROM_EMAIL: str = "onboarding@resend.dev"
 
-    # X (Twitter) API 연동
-    TWITTER_API_KEY: str = ""
-    TWITTER_API_SECRET: str = ""
-    TWITTER_ACCESS_TOKEN: str = ""
-    TWITTER_ACCESS_TOKEN_SECRET: str = ""
-    TWITTER_CLIENT_ID: str = ""
-    TWITTER_CLIENT_SECRET: str = ""
 
 
 settings = Settings()

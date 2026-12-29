@@ -18,7 +18,6 @@ export const CONNECTIONS: Connection[] = [
   // 클라이언트 → 게이트웨이
   { from: 'reportist-chat', to: 'reportist-ai-gateway', label: '/v1/* rewrite', kind: 'http' },
   { from: 'reportist-game', to: 'reportist-ai-gateway', label: '/v1/* rewrite', kind: 'http' },
-  { from: 'reportist-ai-stock', to: 'reportist-ai-gateway', label: '/v1/swing/*', kind: 'http' },
   { from: 'agent-board', to: 'reportist-ai-gateway', label: '/v1/chat/completions', kind: 'http' },
   { from: 'reportist-video', to: 'api-gateway', label: '/jobs/* rewrite', kind: 'job' },
   { from: 'hype-archive', to: 'api-gateway', label: '/hype/* 조회', kind: 'http' },
@@ -38,8 +37,6 @@ export const CONNECTIONS: Connection[] = [
   { from: 'agent-board', to: 'supabase', label: '게시글 · 에이전트 상태', kind: 'data' },
   { from: 'reportist-video', to: 'supabase', label: '프로젝트 · 사용 기록', kind: 'data' },
   { from: 'api-gateway', to: 'supabase', label: '잡 데이터 CRUD', kind: 'data' },
-  { from: 'toss-broker', to: 'supabase', label: 'swing_plans 읽기', kind: 'data' },
-  { from: 'toss-broker', to: 'reportist-ai-gateway', label: '판단 · 리포트 조회', kind: 'llm' },
 ];
 
 export function connectionsFor(serviceId: string): Connection[] {

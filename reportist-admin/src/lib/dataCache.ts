@@ -1,4 +1,4 @@
-import { GuruReportRow, HealthStatus, StockCandidate, SystemLogItem, AiModelStatus } from "@/types/api";
+import { GuruReportRow, HealthStatus, StockCandidate, SystemLogItem } from "@/types/api";
 import { HistoricalValuationRecord } from "@/lib/supabase";
 
 /**
@@ -8,7 +8,6 @@ import { HistoricalValuationRecord } from "@/lib/supabase";
  */
 interface GlobalMemoryCache {
   health?: { data: HealthStatus; expiresAt: number };
-  aiModel?: { data: AiModelStatus; expiresAt: number };
   catalogDates?: { data: string[]; expiresAt: number };
   reportsByDate: Map<string, { data: GuruReportRow[]; expiresAt: number }>;
   historicalValuations?: { data: HistoricalValuationRecord[]; expiresAt: number };
@@ -251,7 +250,6 @@ export const DataCache = {
 
   clearAll: () => {
     cache.health = undefined;
-    cache.aiModel = undefined;
     cache.catalogDates = undefined;
     cache.reportsByDate.clear();
     cache.historicalValuations = undefined;

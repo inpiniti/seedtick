@@ -78,7 +78,7 @@
 7. **태그 거버넌스**: 태그 사전에 `aliases`를 두고, LLM이 별칭·공백 변형을 출력해도 서비스 계층에서 공식 태그로 자동 정규화한다. 사전에 없는 태그는 `newTagSuggestions`로만 제안받아 사용자 승인 후 사전에 등록한다. `update.set`에서는 `tags` 직접 수정을 금지하고 `op: "tag"`만 허용한다.
 8. **읽기 경로 이원화 (결정적 뷰 + 온디맨드 AI 렌더)**: 태그 선택 시 매번 LLM을 호출하면 느리고 환각 위험이 있다. 기본 뷰는 결정적 코드 렌더러로 즉시 표시하고, AI 렌더는 온디맨드 + `(태그 + 활성 노드 id:revision 해시)` 캐시로 제공한다.
 9. **동시성 및 저장소 무결성**: `graph.json`은 임시 파일 → `fsync` → `rename` 원자적 쓰기와 파일 락으로 손상을 막는다. 노드별 `revision`과 그래프 전체 `graphRevision`을 함께 검사해 다중 탭·동시 실행의 Lost Update를 차단한다.
-10. **스택 및 모듈 경계**: 모노레포 기준(`reportist-ai-gateway`, `toss-broker`)과 통일해 **Bun + TypeScript + Zod + Biome**을 사용한다. 핵심 로직은 `src/core/`에 순수 모듈로 분리해 M1 CLI와 M2 웹 BFF 서버가 그대로 공유한다.
+10. **스택 및 모듈 경계**: 모노레포 기준(`reportist-ai-gateway`)과 통일해 **Bun + TypeScript + Zod + Biome**을 사용한다. 핵심 로직은 `src/core/`에 순수 모듈로 분리해 M1 CLI와 M2 웹 BFF 서버가 그대로 공유한다.
 
 ## 5. 비기능 목표
 

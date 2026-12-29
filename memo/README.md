@@ -19,7 +19,7 @@
 
 ## 스택 & 구조
 
-모노레포 기준(`reportist-ai-gateway`, `toss-broker`)과 통일해 **Bun + TypeScript + Zod + Biome**을 사용한다. 핵심 로직은 `src/core/`에 분리해 CLI(`src/cli/`)와 웹 BFF(`src/server/`)가 그대로 재사용한다.
+모노레포 기준(`reportist-ai-gateway`)과 통일해 **Bun + TypeScript + Zod + Biome**을 사용한다. 핵심 로직은 `src/core/`에 분리해 CLI(`src/cli/`)와 웹 BFF(`src/server/`)가 그대로 재사용한다.
 
 ```text
 memo/

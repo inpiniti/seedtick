@@ -112,25 +112,6 @@ export const SERVICES: Service[] = [
     diagram: true,
     tier: 2,
   },
-  {
-    id: 'reportist-ai-model',
-    name: 'AI Model Server',
-    role: '모델 카탈로그 · 예측 API',
-    description:
-      '저장된 AI 모델 카탈로그를 보여주고 입력 데이터로 예측을 수행하는 별도 모델 서비스예요. 모델 학습은 analyzer와 persistent-lab이 맡아요.',
-    category: 'ai',
-    kind: 'service',
-    runtime: 'huggingface',
-    icon: 'flask',
-    accent: '#06b6d4',
-    url: 'https://younginpiniti-ai-model.hf.space',
-    repoPath: 'reportist-ai-model',
-    stack: ['Python', 'FastAPI', 'Gradio'],
-    tags: ['ML', '예측'],
-    diagram: true,
-    tier: 2,
-  },
-
   // ── 도구 · 에이전트 ────────────────────────────────────────────────
   {
     id: 'agent-board',
@@ -280,42 +261,6 @@ export const SERVICES: Service[] = [
     diagram: false,
   },
 
-  // ── 로컬 · 데스크탑 ────────────────────────────────────────────────
-  {
-    id: 'toss-broker',
-    name: 'Toss Broker',
-    role: '로컬 전용 스윙 주문 실행기',
-    description:
-      'AI Swing Research의 스윙 플랜을 읽어 R1~R10 리스크 헌법을 검증한 뒤 토스증권 주문을 실행하는 로컬 PC 전용 패키지예요. 퍼블릭 클라우드에는 배포하지 않아요.',
-    category: 'local',
-    kind: 'service',
-    runtime: 'local',
-    icon: 'shield',
-    accent: '#fbbf24',
-    localDev: 'bun run start (127.0.0.1:3100)',
-    repoPath: 'toss-broker',
-    stack: ['Bun', 'Elysia', 'Toss Securities API'],
-    tags: ['로컬', '실거래', '보안'],
-    diagram: true,
-    tier: 0,
-  },
-  {
-    id: 'persistent-lab',
-    name: 'Persistent Lab',
-    role: '지속 연구 루프 · 시퀀스 모델',
-    description:
-      'AI Gateway를 이용해 가설을 세우고 실험을 반복하는 지속 연구 루프와, 타이밍 시퀀스 모델을 분석·평가하는 파이썬 랩이에요. 배포하지 않는 분석 전용 도구예요.',
-    category: 'local',
-    kind: 'service',
-    runtime: 'local',
-    icon: 'microscope',
-    accent: '#7dd3fc',
-    repoPath: 'persistent-lab',
-    stack: ['Python', 'pytest', 'Ruff'],
-    tags: ['연구', '분석'],
-    diagram: false,
-  },
-
   // ── Reportist 리서치 ────────────────────────────────────────────────
   {
     id: 'reportist-admin',
@@ -380,27 +325,6 @@ export const SERVICES: Service[] = [
     stopped: true,
     note: '현재 서비스가 중지되어 공개 링크를 제공하지 않아요.',
   },
-  {
-    id: 'reportist-ai-stock',
-    name: 'AI Swing Research',
-    role: '19마리 동물 위원회 스윙 분석',
-    description:
-      '24권 스윙 전략서를 학습한 19마리 동물 위원회가 시장 국면과 종목별 스윙 플랜을 제시하는 리서치 앱이에요. `/v1/swing/*` 요청은 AI Gateway로 전달돼요.',
-    category: 'reportist',
-    kind: 'service',
-    runtime: 'vercel',
-    icon: 'chart',
-    accent: '#fb7185',
-    localDev: 'npm run dev (5179)',
-    repoPath: 'reportist-ai-stock',
-    stack: ['Vite', 'React 19', '@seedtick/dialogue-engine'],
-    tags: ['스윙', '포트폴리오'],
-    diagram: true,
-    tier: 0,
-    stopped: true,
-    note: '현재 서비스가 중지되어 공개 링크를 제공하지 않아요.',
-  },
-
   // ── 인프라 (아키텍처 전용) ─────────────────────────────────────────
   {
     id: 'supabase',

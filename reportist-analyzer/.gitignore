@@ -32,39 +32,6 @@ ENV/
 htmlcov/
 .ruff_cache/
 
-# 라이브페이퍼 상태 (로컬 전용)
-data/livepaper/
-
-# Timing model data/model artifacts (대용량, 로컬 전용)
-# 단, 배포용 네이티브 부스터 3종만 커밋한다 (HF Space rsync로 서버에 올라간다).
-data/timing_model/*
-!data/timing_model/model/
-data/timing_model/model/*
-!data/timing_model/model/clf_model.txt
-!data/timing_model/model/reg_model.txt
-!data/timing_model/model/model_meta.json
-!data/timing_model/model/calibration.json
-!data/timing_model/model/rl_policy.npz
-!data/timing_model/model/rl_meta.json
-# ratio5_lgbm (비율 캔들 20피처 5일 상승 확률·수익률) 배포용 네이티브 부스터
-!data/timing_model/model_ratio/
-data/timing_model/model_ratio/*
-!data/timing_model/model_ratio/clf_model.txt
-!data/timing_model/model_ratio/reg_model.txt
-!data/timing_model/model_ratio/model_meta.json
-# compound_lgbm (복리·트레일링 48피처 순승률·기대복리) 배포용 네이티브 부스터
-!data/timing_model/model_compound/
-data/timing_model/model_compound/*
-!data/timing_model/model_compound/clf_model.txt
-!data/timing_model/model_compound/reg_model.txt
-!data/timing_model/model_compound/model_meta.json
-!data/timing_model/model_us_cs/
-data/timing_model/model_us_cs/*
-!data/timing_model/model_us_cs/clf_model.txt
-!data/timing_model/model_us_cs/reg_model.txt
-!data/timing_model/model_us_cs/model_meta.json
-!data/timing_model/model_us_cs/calibration.json
-
 # Token caches
 .*_token_cache*.json
 *.token_cache*.json

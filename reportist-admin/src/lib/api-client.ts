@@ -1,5 +1,4 @@
 import {
-  AiModelStatus,
   HealthStatus,
   PipelineProgress,
   ScreenerResponse,
@@ -249,34 +248,14 @@ export async function fetchStockChart(
   );
 }
 
-/** 5. 현재 활성 AI 모델 및 순위 체인 상태 (관리자 전용) */
-export async function fetchAiModelStatus(): Promise<AiModelStatus> {
-  return request<AiModelStatus>("/debug/ai-model", {
-    headers: await getAdminAuthHeaders(),
-  }, 0);
-}
-
-/** 6. 13인 거장 파이프라인 실시간 진행 상태 (관리자 전용) */
+/** 5. 13인 거장 파이프라인 실시간 진행 상태 (관리자 전용) */
 export async function fetchPipelineProgress(): Promise<PipelineProgress> {
   return request<PipelineProgress>("/api/scheduler/progress", {
     headers: await getAdminAuthHeaders(),
   }, 0);
 }
 
-/** 7. AI 모델 순위 1순위 수동 초기화 (관리자 전용) */
-export async function resetAiModelRotation(): Promise<{
-  ok: boolean;
-  previous_model: string;
-  active_model: string;
-  chain: string[];
-}> {
-  return request("/debug/ai-model/reset", {
-    method: "POST",
-    headers: await getAdminAuthHeaders(),
-  }, 0);
-}
-
-/** 8. 성과 추적 데이터 및 통계 요약 조회 */
+/** 6. 성과 추적 데이터 및 통계 요약 조회 */
 export async function fetchOutcomes(horizon?: number | "all"): Promise<OutcomesOverview> {
   const params = new URLSearchParams();
   if (horizon && horizon !== "all") {

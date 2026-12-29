@@ -55,16 +55,9 @@ promo-penguincut/
 # Local marketing log (contains credential notes — never commit)
 docs/marketing/activity-log.md
 
-# Local-only Toss broker caches & private state
+# Local-only token caches
 */.*_token_cache.json
 */.calendar_cache.json
-toss-broker/data/
-
-# Persistent Lab local state & caches
-persistent-lab/.state/
-persistent-lab/.pytest_cache/
-persistent-lab/.ruff_cache/
-persistent-lab/*.egg-info/
 
 # kids-music-studio local data
 kids-music-studio/data/

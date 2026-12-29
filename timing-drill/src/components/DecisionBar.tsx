@@ -14,14 +14,6 @@ interface DecisionBarProps {
   mode: TimingMode;
   onDecide: (action: UserAction) => void;
   onAdvance: () => void;
-  aiEnabled?: boolean;
-  aiProbProfit20d?: number | null;
-  aiExpectedRet20dNet?: number | null;
-  aiProbUp5d?: number | null;
-  aiExpectedRet5dPct?: number | null;
-  aiProbWinCompound?: number | null;
-  aiExpectedLogRetPct?: number | null;
-  onToggleAi?: () => void;
 }
 
 export const DecisionBar = memo(function DecisionBar({
@@ -33,19 +25,11 @@ export const DecisionBar = memo(function DecisionBar({
   mode,
   onDecide,
   onAdvance,
-  aiEnabled = false,
-  aiProbProfit20d = null,
-  aiExpectedRet20dNet = null,
-  aiProbUp5d = null,
-  aiExpectedRet5dPct = null,
-  aiProbWinCompound = null,
-  aiExpectedLogRetPct = null,
-  onToggleAi,
 }: DecisionBarProps) {
   useLocale();
   const { palette } = useTheme();
   const holding = status === "long";
-  const blocked = busy || disabled || paused || aiEnabled;
+  const blocked = busy || disabled || paused;
   const manual = mode === "manual";
   const sellBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevHoldingRef = useRef(holding);
@@ -73,54 +57,17 @@ export const DecisionBar = memo(function DecisionBar({
     spawnButtonRipple(event.currentTarget, event.clientX, event.clientY);
   };
 
-  const aiCompoundExpText =
-    aiExpectedLogRetPct !== null
-      ? `${aiExpectedLogRetPct >= 0 ? "+" : ""}${aiExpectedLogRetPct.toFixed(2)}%`
-      : null;
-  const aiCompoundProbText =
-    aiProbWinCompound !== null ? `${(aiProbWinCompound * 100).toFixed(1)}%` : null;
-  const aiRet5dText =
-    aiExpectedRet5dPct !== null
-      ? `${aiExpectedRet5dPct >= 0 ? "+" : ""}${aiExpectedRet5dPct.toFixed(2)}%`
-      : null;
-  const aiProb5dText = aiProbUp5d !== null ? `${(aiProbUp5d * 100).toFixed(1)}%` : null;
-  const aiStatusText = `${
-    aiCompoundExpText !== null && aiCompoundProbText !== null
-      ? t("decision.aiHintCompound", { prob: aiCompoundProbText, exp: aiCompoundExpText })
-      : aiRet5dText !== null
-      ? aiProb5dText !== null
-        ? t("decision.aiHintRatio5WithProb", { prob: aiProb5dText, exp: aiRet5dText })
-        : t("decision.aiHintRatio5", { exp: aiRet5dText })
-      : aiProbProfit20d !== null && aiExpectedRet20dNet !== null
-        ? t("decision.aiHint", {
-            prob: `${Math.round(aiProbProfit20d * 100)}%`,
-            exp: `${aiExpectedRet20dNet >= 0 ? "+" : ""}${(aiExpectedRet20dNet * 100).toFixed(1)}%`,
-          })
-        : t("decision.aiWaiting")
-  }`;
   const hint = paused
     ? t("decision.pausedHint")
-    : aiEnabled
-      ? aiStatusText
-      : manual
-        ? t("decision.manualHint", { slippage: slippagePct })
-        : holding
-          ? t("decision.sellHint", { slippage: slippagePct })
-          : t("decision.buyHint", { slippage: slippagePct });
+    : manual
+      ? t("decision.manualHint", { slippage: slippagePct })
+      : holding
+        ? t("decision.sellHint", { slippage: slippagePct })
+        : t("decision.buyHint", { slippage: slippagePct });
 
   return (
     <section className="decision" aria-label={t("decision.aria")}>
       <p className={`decision-hint ${paused ? "paused" : ""}`}>{hint}</p>
-      <div className="ai-toggle-row">
-        <button
-          type="button"
-          className={`action-button ${aiEnabled ? "primary" : "secondary"}`}
-          onClick={onToggleAi}
-          aria-pressed={aiEnabled}
-        >
-          {aiEnabled ? t("decision.aiStop") : t("decision.aiPlay")}
-        </button>
-      </div>
       {manual && (
         <div className="advance-row">
           <button

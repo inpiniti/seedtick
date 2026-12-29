@@ -14,7 +14,6 @@ const TARGETS = {
   'reportist-ai-gateway': 'https://younginpiniti-ai-gateway.hf.space/health',
   'api-gateway': 'https://younginpiniti-api-gateway.hf.space/health',
   'reportist-analyzer': 'https://younginpiniti-coin-bridge.hf.space/health',
-  'reportist-ai-model': 'https://younginpiniti-ai-model.hf.space/health',
 };
 
 async function check(url) {

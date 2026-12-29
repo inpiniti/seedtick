@@ -135,49 +135,6 @@ export interface ViewResponse {
   week52_high?: number | null;
   game?: GameSession | null;
   result: DecisionResult | null;
-  /** AI 플레이어(ai-step)가 방금 내린 판단. 일반 폴링 응답에서는 없을 수 있다. */
-  ai_action?: string | null;
-  /** 판단에 쓴 모델 ID (예: "ratio5_lgbm"). 구 서버 응답에는 없을 수 있다. */
-  ai_model?: string | null;
-  ai_prob_profit_20d?: number | null;
-  ai_expected_ret_20d_net?: number | null;
-  /** ratio5_lgbm의 5일 상승 확률(0~1)과 기대수익률(%). 다른 모델이 판단했거나 구 서버면 없을 수 있다. */
-  ai_prob_up_5d?: number | null;
-  ai_expected_ret_5d_pct?: number | null;
-  /** compound_lgbm의 트레일링 순승률(0~1)과 기대 복리 로그수익률(%). */
-  ai_prob_win_compound?: number | null;
-  ai_expected_log_ret_pct?: number | null;
-}
-
-export interface LivePaperTrade {
-  date: string;
-  symbol: string;
-  action: "BUY" | "SELL";
-  price_usd: number;
-  units: number;
-  prob: number;
-  exp_ret: number;
-  pnl_pct?: number;
-}
-
-export interface LivePaperStatus {
-  running: boolean;
-  progress: string;
-  cash_krw: number;
-  equity_krw: number;
-  total_return_pct: number;
-  position: {
-    symbol: string;
-    entry_price_usd: number;
-    units: number;
-    entry_date: string;
-    entry_prob: number;
-    runs_held: number;
-  } | null;
-  trades_count: number;
-  recent_trades: LivePaperTrade[];
-  last_run_at: string | null;
-  model_available: boolean;
 }
 
 /** 라운드 확정 1건. 처분 효과·자산 곡선·공유 카드가 모두 이 기록에서 계산된다. */

@@ -1,7 +1,7 @@
 """
 관리자 전용 엔드포인트 인증 의존성.
 
-파이프라인(trigger/progress/cleanup-logs) + AI 디버그(/debug/*)는 찐 어드민 기능이므로
+파이프라인(trigger/progress/cleanup-logs/outcomes)은 찐 어드민 기능이므로
 Supabase JWT를 검증하고 user_profiles.is_admin 플래그를 확인한다.
 
 - 토큰 없음/무효 → 401
@@ -11,7 +11,6 @@ Supabase JWT를 검증하고 user_profiles.is_admin 플래그를 확인한다.
 from __future__ import annotations
 
 import logging
-import secrets
 from typing import Annotated
 
 import httpx
@@ -35,11 +34,6 @@ async def get_current_user(
     authorization: str | None = Header(default=None),
 ) -> dict:
     """Bearer Supabase JWT를 검증하고 Supabase user 객체 반환."""
-    # 로컬 toss-broker 전용 서비스 토큰: Supabase Auth 없이 관리 배치만 호출한다.
-    bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
-    if settings.SWING_BATCH_TOKEN and secrets.compare_digest(bearer, settings.SWING_BATCH_TOKEN):
-        return {"id": "swing-batch-service", "is_admin": True, "service": True}
-
     if not _admin_auth_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

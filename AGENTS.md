@@ -13,15 +13,11 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-vault/` | Bun, Elysia, TS, Biome (독립 Vercel 계정 볼트) | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `api-gateway/` | Bun, Elysia, TS, Biome + React Flow/shadcn 웹 (HF Space Docker, 잡 실행 서버) | `bun run typecheck && bun test && bun run build:web` (+ `npx biome check <changed-files>`) |
 | `reportist-analyzer/` | Python 3.11+, FastAPI, pytest, Ruff | `pytest -q` (+ `ruff check <changed-files>`) |
-| `reportist-ai-model/` | Python 3.11+, FastAPI, pytest, Ruff (모델 저장·예측만) | `pytest -q` (+ `ruff check <changed-files>`) |
-| `persistent-lab/` | Python 3.11+, pytest, Ruff (reportist-ai-gateway 지속 연구 루프, 분석 전용) | `python -m pytest -q && ruff check .` |
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |
 | `reportist-video/` | Vite, React 19, TS | `npm run typecheck` |
-| `reportist-ai-stock/` | Vite, React 19, TS | `npm run typecheck && npm run build` |
 | `timing-drill/` | Vite, React 19, TS | `npm run typecheck && npm run build` |
 | `hype-archive/` | Vite, React 19, TS (유튜브 하이프 일별 스냅샷, 수집은 api-gateway 잡) | `npm run typecheck && npm run build` |
-| `toss-broker/` | Bun, Elysia, TS, Biome (로컬 PC 전용·비배포) | `bun run typecheck && bun test` (+ `bun run lint`) |
 | `partners/` | Vite, React 19, TS, Bun API (네이버 쇼핑인사이트 키워드 폴더 트리 × 쿠팡 파트너스 상품, 로컬 전용) | `bun run check` |
 | `kids-music-studio/` | Tauri 2 (Rust 백엔드 axum + React 19/Vite, FFmpeg 번들) (만 2세 키즈 음악·이미지 슬라이드쇼 영상 데스크탑 앱) | `bun run check && cargo test -p kids-music-backend` |
 | `agent-board/` | Bun, Elysia, TS, Biome + Vite/React 19 웹 (PM·동적 서브에이전트 협업 게시판, Board MCP, 로컬 러너 데몬) | `bun run typecheck && bun test && bun run lint && bun run build:web` |
@@ -50,7 +46,7 @@ When the user asks to implement, fix, or modify code (anything other than a read
 
 ## Hard Guardrails
 
-- **Analysis & screening only (Web/Deployed services)**: Keep broker integrations, order execution, and trading logic out of all web/deployed services (`reportist-admin`, `reportist-analyzer`, `reportist-ai-gateway`, `reportist-ai-stock`, etc.). Only the non-deployed local PC package `toss-broker/` is permitted as a private execution exception (`docs/rules/safety-rules.md`), guarded by `BROKER_API_TOKEN`, deterministic Risk Constitution (`R1~R10`), and `AI_SWING_KILL_SWITCH`.
+- **Analysis & screening only**: Keep broker integrations, order execution, and trading logic out of all services (`reportist-admin`, `reportist-analyzer`, `reportist-ai-gateway`, `api-gateway`, etc.). All services are strictly for analysis, reports, and screening (`docs/rules/safety-rules.md`).
 - **Secrets**: Keep `.env*` files, API keys, and private keys out of git commits and client bundles; use environment variables only.
 - **Production branch (`main`)**: Pushing `main` auto-deploys to Vercel and Hugging Face Spaces. Always finish self-verification before committing and running `scripts/worktree-finish.ps1`, using Korean Conventional Commits (`docs/rules/git-convention.md`).
 

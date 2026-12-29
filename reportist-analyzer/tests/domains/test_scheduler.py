@@ -18,7 +18,6 @@ async def test_scheduler_jobs_registration():
     try:
         jobs = {job.id: job for job in service._scheduler.get_jobs()}
         assert set(jobs) == {
-            "daily_curator",
             "cleanup_old_logs",
         }
         # 보고서 생성(미장/국장)과 성과 추적은 자동 스케줄에서 제외됨 (수동 트리거만 지원)
@@ -29,15 +28,6 @@ async def test_scheduler_jobs_registration():
         assert "execute_pending_orders" not in jobs
 
         test_dt = datetime(2026, 9, 30, 0, 0, tzinfo=zoneinfo.ZoneInfo("Asia/Seoul"))
-
-        # 0-1. 뉴스 큐레이터 트리거가 00:05 KST에 실행되는지 검증
-        curator_trigger = jobs["daily_curator"].trigger
-        assert isinstance(curator_trigger, CronTrigger)
-        next_curator = curator_trigger.get_next_fire_time(None, test_dt)
-        assert next_curator is not None
-        next_curator_kst = next_curator.astimezone(zoneinfo.ZoneInfo("Asia/Seoul"))
-        assert next_curator_kst.hour == 0
-        assert next_curator_kst.minute == 5
 
         # 1. 만료 로그 정리 트리거가 08:00 KST에 실행되는지 검증
         cleanup_trigger = jobs["cleanup_old_logs"].trigger

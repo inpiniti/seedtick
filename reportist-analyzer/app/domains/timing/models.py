@@ -119,18 +119,6 @@ class ViewResponse(BaseModel):
     paused: bool = False
     # 유효한 게임 세션 토큰을 넘겼으면 갱신된 상태와 토큰을 함께 돌려준다.
     game: GameSession | None = None
-    # AI 플레이어(ai-step)가 방금 내린 판단. 일반 폴링 응답에서는 비어 있다.
-    ai_action: str | None = None
-    # 판단에 쓴 모델 ID (예: "ratio5_lgbm"). 구 서버 응답에는 없을 수 있다.
-    ai_model: str | None = None
-    ai_prob_profit_20d: float | None = None
-    ai_expected_ret_20d_net: float | None = None
-    # ratio5_lgbm의 5일 상승 확률(0~1)과 기대수익률(%). 다른 모델이 판단했거나 구 서버면 None.
-    ai_prob_up_5d: float | None = None
-    ai_expected_ret_5d_pct: float | None = None
-    # compound_lgbm의 트레일링 순승률(0~1)과 기대 복리 로그수익률(%). 다른 모델이면 None.
-    ai_prob_win_compound: float | None = None
-    ai_expected_log_ret_pct: float | None = None
 
 
 class PauseRequest(BaseModel):
