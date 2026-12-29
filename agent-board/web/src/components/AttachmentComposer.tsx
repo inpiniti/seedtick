@@ -21,6 +21,7 @@ import {
 } from '../attachmentEditor';
 import { validateAttachmentFiles } from '../boardClient';
 import type { AttachmentKind, BoardAttachment } from '../types';
+import { Markdown } from './Markdown';
 
 export interface PendingAttachment {
   id: string;
@@ -535,7 +536,7 @@ function InlineAttachment({ attachment }: { attachment?: BoardAttachment }) {
   );
 }
 
-/** 본문 문자열을 렌더링한다. `[[attach:<id>]]` 토큰은 해당 첨부의 인라인 미디어로 표시한다. */
+/** 본문 문자열을 마크다운으로 렌더링한다. `[[attach:<id>]]` 토큰은 해당 첨부의 인라인 미디어로 표시한다. */
 export function InlineBody({
   body,
   attachments,
@@ -552,13 +553,13 @@ export function InlineBody({
   );
   const hasInlineAttachment = segments.some((segment) => segment.type === 'attachment');
   if (!hasInlineAttachment) {
-    return <div className={`whitespace-pre-wrap ${className ?? ''}`}>{body}</div>;
+    return <Markdown content={body} className={className} />;
   }
   return (
-    <div className={`whitespace-pre-wrap break-words ${className ?? ''}`}>
+    <div className={`min-w-0 break-words ${className ?? ''}`}>
       {segments.map((segment, index) =>
         segment.type === 'text' ? (
-          <span key={`text-${index}`}>{segment.text}</span>
+          <Markdown key={`text-${index}`} content={segment.text ?? ''} />
         ) : (
           <InlineAttachment
             key={`att-${segment.attachmentId ?? index}-${index}`}

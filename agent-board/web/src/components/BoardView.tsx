@@ -52,6 +52,7 @@ import {
   type MediaComposerHandle,
   type PendingAttachment,
 } from './AttachmentComposer';
+import { Markdown } from './Markdown';
 import { Modal, ModalCloseButton } from './Modal';
 import {
   BoardSkeleton,
@@ -400,7 +401,7 @@ export function BoardView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(400px,460px)] lg:overflow-hidden xl:grid-cols-[minmax(0,1fr)_500px]">
+        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           {/* 좌측: 본문 + 서브태스크 + 실행 상태/로그 (모바일에서는 각각 그리드 항목으로 펼쳐짐) */}
           <div className="contents lg:flex lg:min-h-0 lg:flex-col lg:gap-4 lg:overflow-y-auto lg:pr-2">
             <article className="ab-card order-1 min-w-0 p-4 sm:p-6 lg:order-none">
@@ -510,7 +511,7 @@ export function BoardView({
                     const meta = TASK_STATUS_META[task.status];
                     return (
                       <li key={task.id} className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="flex items-start gap-2.5">
+                        <div className="flex min-w-0 items-start gap-2.5">
                           {task.status === 'done' ? (
                             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#3ecf8e]" />
                           ) : task.status === 'running' ? (
@@ -518,12 +519,18 @@ export function BoardView({
                           ) : (
                             <Circle className="mt-0.5 h-5 w-5 shrink-0 text-[#6d6d76]" />
                           )}
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-sm font-semibold text-[#ececf1]">{task.title}</p>
                             {task.result_summary ? (
-                              <p className="mt-1 text-xs text-[#9a9aa3]">{task.result_summary}</p>
+                              <Markdown
+                                content={task.result_summary}
+                                className="mt-1 text-xs leading-relaxed text-[#9a9aa3]"
+                              />
                             ) : task.description_md ? (
-                              <p className="mt-1 text-xs text-[#6d6d76]">{task.description_md}</p>
+                              <Markdown
+                                content={task.description_md}
+                                className="mt-1 text-xs leading-relaxed text-[#6d6d76]"
+                              />
                             ) : null}
                             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#6d6d76]">
                               {assigned ? (
