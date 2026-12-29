@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import type { ApiGatewayEnv } from '../config/env.ts';
 import { JobError } from '../domain/errors.ts';
 import type { JobRegistry } from '../domain/jobs/registry.ts';
+import { isAuthTokenValid, safeEqualSecret } from '../lib/auth-token.ts';
 
 function extractInput(body: unknown): Record<string, unknown> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -16,12 +17,15 @@ function extractInput(body: unknown): Record<string, unknown> {
 }
 
 function isAuthorized(headers: Record<string, string | undefined>, env: ApiGatewayEnv): boolean {
-  if (!env.apiGatewaySecret) {
-    return !env.isProduction;
-  }
   const authorization = headers.authorization ?? '';
   const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
-  return token === env.apiGatewaySecret;
+  // 기존 API_GATEWAY_SECRET Bearer 인증 (timingSafeEqual 비교)
+  if (safeEqualSecret(token, env.apiGatewaySecret)) return true;
+  // AUTH_TOKEN_SECRET이 설정된 경우에만 유효한 seedtick-auth 토큰 Bearer도 허용한다.
+  if (env.authTokenSecret && isAuthTokenValid(token, env.authTokenSecret)) return true;
+  // 기존 동작 유지: 시크릿 미설정 시 프로덕션 외 환경만 허용한다.
+  if (!env.apiGatewaySecret) return !env.isProduction;
+  return false;
 }
 
 function errorBody(code: string, message: string, details?: unknown): Record<string, unknown> {

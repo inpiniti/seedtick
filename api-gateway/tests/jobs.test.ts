@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import { createApp } from '../src/app.ts';
 import { type ApiGatewayEnv, loadEnv } from '../src/config/env.ts';
 
@@ -169,14 +170,22 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
   }) as typeof fetch;
 }
 
-function makeApp(fetchImpl?: typeof fetch) {
+function makeApp(fetchImpl?: typeof fetch, envOverride?: Partial<ApiGatewayEnv>) {
   const calls: RecordedCall[] = [];
   const app = createApp({
-    env: testEnv,
+    env: { ...testEnv, ...envOverride },
     fetchImpl: fetchImpl ?? createFakeFetch(calls),
     webDistDir: 'C:\\nonexistent-api-gateway-dist',
   });
   return { app, calls };
+}
+
+// seedtick-auth v1 토큰을 테스트에서 직접 서명한다.
+function signAuthToken(payload: Record<string, unknown>, secret: string, prefix = 'v1'): string {
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const data = `${prefix}.${payloadB64}`;
+  const signature = createHmac('sha256', secret).update(data).digest('base64url');
+  return `${data}.${signature}`;
 }
 
 async function execute(
@@ -491,6 +500,56 @@ describe('execution guards', () => {
     const { status, body } = await execute(app, 'llm.chatCompletions', { prompt: 'hi' }, null);
     expect(status).toBe(401);
     expect((body.error as Record<string, unknown>).code).toBe('UNAUTHORIZED');
+  });
+
+  test('execute accepts a valid seedtick-auth token when AUTH_TOKEN_SECRET is set', async () => {
+    const authSecret = 'jobs-auth-token-secret';
+    const now = Math.floor(Date.now() / 1000);
+    const token = signAuthToken(
+      { iss: 'seedtick-auth', sub: 'tester', iat: now - 10, exp: now + 3600, ver: 1 },
+      authSecret
+    );
+    const { app } = makeApp(undefined, { authTokenSecret: authSecret });
+    const { status } = await execute(app, 'llm.chatCompletions', { prompt: 'hi' }, token);
+    expect(status).toBe(200);
+    // POST /jobs/execute 경로도 같은 인증을 거친다.
+    const res = await app.handle(
+      new Request('http://localhost/jobs/execute', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jobId: 'llm.chatCompletions', input: { prompt: 'hi' } }),
+      })
+    );
+    expect(res.status).toBe(200);
+  });
+
+  test('execute rejects an invalid or expired auth token with 401', async () => {
+    const authSecret = 'jobs-auth-token-secret';
+    const now = Math.floor(Date.now() / 1000);
+    const { app } = makeApp(undefined, { authTokenSecret: authSecret });
+    const forged = signAuthToken(
+      { iss: 'seedtick-auth', sub: 'tester', iat: now - 10, exp: now + 3600, ver: 1 },
+      'wrong-secret'
+    );
+    expect((await execute(app, 'llm.chatCompletions', { prompt: 'hi' }, forged)).status).toBe(401);
+    const expired = signAuthToken(
+      { iss: 'seedtick-auth', sub: 'tester', iat: now - 100, exp: now - 1, ver: 1 },
+      authSecret
+    );
+    const expiredResult = await execute(app, 'llm.chatCompletions', { prompt: 'hi' }, expired);
+    expect(expiredResult.status).toBe(401);
+    expect((expiredResult.body.error as Record<string, unknown>).code).toBe('UNAUTHORIZED');
+  });
+
+  test('auth token is rejected when AUTH_TOKEN_SECRET is not configured', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const token = signAuthToken(
+      { iss: 'seedtick-auth', sub: 'tester', iat: now - 10, exp: now + 3600, ver: 1 },
+      'some-shared-secret'
+    );
+    const { app } = makeApp();
+    const { status } = await execute(app, 'llm.chatCompletions', { prompt: 'hi' }, token);
+    expect(status).toBe(401);
   });
 
   test('unknown job is 404 and missing prompt/messages is 400', async () => {

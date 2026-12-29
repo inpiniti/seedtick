@@ -235,11 +235,28 @@ interface TestBody {
   audio?: { dataUrl?: string; format?: string; name?: string };
 }
 
+// 환경변수 문자열을 인라인 스크립트에 안전하게 넣기 위해 JSON으로 직렬화하고
+// HTML/스크립트 문맥을 깨뜨릴 수 있는 문자(<, >, &, 줄바꿈 구분자)를 이스케이프한다.
+function escapeJsonForScript(value: string): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function renderGatewayPage(): string {
+  return GATEWAY_PAGE.replace('__AUTH_SERVICE_URL_JSON__', () =>
+    escapeJsonForScript(env.authServiceUrl)
+  );
+}
+
 export const gatewayUiRoute = new Elysia()
   .get(
     '/gateway',
     () =>
-      new Response(GATEWAY_PAGE, {
+      new Response(renderGatewayPage(), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' },
       })
   )
@@ -274,7 +291,11 @@ export const gatewayUiRoute = new Elysia()
     if (!isGatewayAuthenticated(headers)) {
       set.status = 401;
       return {
-        error: { code: 'UNAUTHORIZED', message: '게이트웨이 시크릿이 필요해요.', type: 'auth_error' },
+        error: {
+          code: 'UNAUTHORIZED',
+          message: '게이트웨이 시크릿이 필요해요.',
+          type: 'auth_error',
+        },
       };
     }
     if (!supabaseConfigured()) {
@@ -1443,6 +1464,8 @@ h1{font-size:14px;font-weight:650;margin:0;white-space:nowrap;letter-spacing:-0.
 .top .spacer{flex:1}
 .secret{display:flex;gap:8px;align-items:center}
 .secret .input{width:230px}
+.secret .btn[hidden],.secret .auth-status[hidden]{display:none}
+.auth-status{font-size:12px;font-weight:600;color:var(--green);white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
 input[type="password"]{letter-spacing:1px}
 .input{height:36px;border-radius:8px;border:1px solid var(--border2);background:#17171a;color:var(--text);padding:0 12px;font-size:13.5px;width:100%}
 .input:focus{outline:2px solid var(--blue);outline-offset:1px}
@@ -1666,8 +1689,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .top .spacer{display:none}
   .tabs{margin-left:auto}
   /* 모바일에서는 시크릿 입력을 기본 접어두고 헤더 자물쇠 버튼으로 열고 닫아 대화 공간을 확보한다 */
-  .secret{flex:1 1 100%;padding-top:4px;border-top:1px solid var(--border)}
+  .secret{flex:1 1 100%;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--border)}
   header.top:not(.secret-open) .secret{display:none}
+  .auth-status{max-width:100%;flex:1 1 auto}
   .secret .input{width:auto;flex:1;min-width:0;height:38px}
   .secret .btn{flex-shrink:0;height:38px}
   .layout{flex-direction:column}
@@ -1825,6 +1849,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
     <button id="secretToggleBtn" class="btn secondary icon mobile-only" type="button" aria-expanded="false" aria-label="게이트웨이 시크릿" title="게이트웨이 시크릿"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span class="secret-dot" id="secretDot"></span></button>
     <div class="spacer"></div>
     <div class="secret">
+      <button id="authLoginBtn" class="btn secondary icon-responsive" type="button" aria-label="Auth로 로그인" title="Auth로 로그인"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span class="btn-label">Auth로 로그인</span></button>
+      <span id="authStatus" class="auth-status" hidden></span>
+      <button id="authLogoutBtn" class="btn secondary" type="button" aria-label="Auth 로그아웃" title="Auth 로그아웃" hidden>로그아웃</button>
       <input id="secretInput" class="input" type="password" placeholder="게이트웨이 시크릿" />
       <button id="secretSave" class="btn secondary icon-responsive" type="button" aria-label="저장하기" title="저장하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg><span class="btn-label">저장하기</span></button>
     </div>
@@ -2064,6 +2091,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 <div id="toast" class="toast"></div>
 
 <script>
+// 서버가 AUTH_SERVICE_URL 환경변수를 안전한 JSON으로 주입한다.
+var AUTH_SERVICE_URL = __AUTH_SERVICE_URL_JSON__;
+var AUTH_TOKEN_STORAGE_KEY = 'gw_auth_token';
 var PROVIDERS = [
   { id: 'openrouter', label: 'OpenRouter' },
   { id: 'kilo', label: 'Kilo' },
@@ -2113,6 +2143,7 @@ var CHEV_DOWN_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none
 var API_SEND_HTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span class="btn-label">보내기</span>';
 var state = {
   secret: sessionStorage.getItem('gw_secret') || '',
+  authToken: sessionStorage.getItem('gw_auth_token') || '',
   keys: [],
   models: [],
   modelTypeFilter: 'all',
@@ -2175,6 +2206,80 @@ function setSecretBarOpen(open, shouldFocus) {
   if (open && shouldFocus && input) input.focus();
   if (!open && input && document.activeElement === input) input.blur();
 }
+// 인증 헤더에 쓸 토큰: 팝업으로 받은 Auth 토큰이 있으면 우선, 없으면 기존 게이트웨이 시크릿.
+function currentBearerToken() {
+  return sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || state.secret || '';
+}
+function hasCredential() {
+  return Boolean(currentBearerToken());
+}
+// Auth 토큰 payload에서 sub(아이디)만 꺼내 표시용으로 쓴다. 서명 검증은 서버가 담당한다.
+function authTokenSub(token) {
+  try {
+    var parts = String(token || '').split('.');
+    if (parts.length !== 3) return '';
+    var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var payload = JSON.parse(new TextDecoder().decode(bytes));
+    return payload && typeof payload.sub === 'string' ? payload.sub : '';
+  } catch (e) {
+    return '';
+  }
+}
+function syncAuthUi() {
+  var loggedIn = Boolean(state.authToken);
+  var status = el('authStatus');
+  var loginBtn = el('authLoginBtn');
+  var logoutBtn = el('authLogoutBtn');
+  if (status) {
+    if (loggedIn) {
+      var sub = authTokenSub(state.authToken);
+      status.textContent = sub ? 'Auth 로그인됨 · ' + sub : 'Auth 로그인됨';
+      status.hidden = false;
+    } else {
+      status.textContent = '';
+      status.hidden = true;
+    }
+  }
+  if (loginBtn) loginBtn.hidden = loggedIn;
+  if (logoutBtn) logoutBtn.hidden = !loggedIn;
+}
+function openAuthLogin() {
+  var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
+  if (!base) { toast('Auth 서비스 주소가 설정되지 않았어요.', true); return; }
+  var url = base + '/login?popup=1&origin=' + encodeURIComponent(window.location.origin);
+  var popup = window.open(url, 'seedtick-auth', 'width=480,height=680');
+  if (!popup) toast('팝업이 차단됐어요. 브라우저 팝업을 허용해 주세요.', true);
+}
+function logoutAuth() {
+  state.authToken = '';
+  sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  syncAuthUi();
+  syncSecretToggleState();
+  toast('Auth에서 로그아웃했어요');
+  loadKeys().then(function () { syncSecretToggleState(); });
+}
+function handleAuthMessage(event) {
+  if (!AUTH_SERVICE_URL) return;
+  var authOrigin = '';
+  try { authOrigin = new URL(AUTH_SERVICE_URL).origin; } catch (e) { return; }
+  if (event.origin !== authOrigin) return;
+  var data = event.data;
+  if (!data || data.type !== 'seedtick-auth') return;
+  if (typeof data.token !== 'string' || data.token.indexOf('v1.') !== 0) return;
+  state.authToken = data.token;
+  sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, data.token);
+  syncAuthUi();
+  syncSecretToggleState();
+  toast('Auth로 로그인했어요');
+  loadKeys().then(function (ok) {
+    syncSecretToggleState();
+    if (ok) loadModels(false);
+  });
+}
 function syncSecretToggleState() {
   var dot = el('secretDot');
   var btn = el('secretToggleBtn');
@@ -2183,10 +2288,10 @@ function syncSecretToggleState() {
     dot.className = 'secret-dot bad';
     btn.title = '시크릿을 다시 확인해 주세요';
     btn.setAttribute('aria-label', '시크릿을 다시 확인해 주세요');
-  } else if (state.secret) {
+  } else if (hasCredential()) {
     dot.className = 'secret-dot ok';
-    btn.title = '게이트웨이 시크릿 설정됨';
-    btn.setAttribute('aria-label', '게이트웨이 시크릿 설정됨');
+    btn.title = state.authToken ? 'Auth로 로그인됨' : '게이트웨이 시크릿 설정됨';
+    btn.setAttribute('aria-label', btn.title);
   } else {
     dot.className = 'secret-dot warn';
     btn.title = '게이트웨이 시크릿 입력하기';
@@ -2196,7 +2301,8 @@ function syncSecretToggleState() {
 function api(path, opts) {
   opts = opts || {};
   var headers = {};
-  if (state.secret) headers['Authorization'] = 'Bearer ' + state.secret;
+  var bearer = currentBearerToken();
+  if (bearer) headers['Authorization'] = 'Bearer ' + bearer;
   if (opts.body) headers['Content-Type'] = 'application/json';
   if (opts.headers) for (var k in opts.headers) headers[k] = opts.headers[k];
   return fetch(path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
@@ -2205,8 +2311,10 @@ function api(path, opts) {
         if (!res.ok) {
           var msg = (json.error && json.error.message) || ('HTTP ' + res.status);
           if (res.status === 401) {
-            msg = state.secret ? '시크릿이 맞지 않아요. 상단에 게이트웨이 시크릿을 입력해 주세요.' : '이 작업에는 게이트웨이 시크릿이 필요해요. 상단에 입력하고 저장해 주세요.';
-            if (window.innerWidth <= 900 && (state.secret || (opts.method && opts.method !== 'GET'))) {
+            msg = hasCredential()
+              ? '인증 정보가 맞지 않아요. Auth로 로그인하거나 게이트웨이 시크릿을 확인해 주세요.'
+              : '이 작업에는 인증이 필요해요. Auth로 로그인하거나 게이트웨이 시크릿을 확인해 주세요.';
+            if (window.innerWidth <= 900 && (hasCredential() || (opts.method && opts.method !== 'GET'))) {
               setSecretBarOpen(true, false);
             }
           }
@@ -2314,8 +2422,8 @@ function copyKey(key, btn) {
     toast('복사할 키를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요.', true);
     return;
   }
-  if (!state.secret) {
-    toast('키를 복사하려면 게이트웨이 시크릿을 입력해 주세요.', true);
+  if (!hasCredential()) {
+    toast('키를 복사하려면 Auth로 로그인하거나 게이트웨이 시크릿을 입력해 주세요.', true);
     if (window.innerWidth <= 900) setSecretBarOpen(true, true);
     return;
   }
@@ -2599,8 +2707,8 @@ function renderContext() {
   syncSecretToggleState();
   syncKeyPickerLabel(key);
   if (!key) {
-    var guide = !state.secret
-      ? '키·모델 목록은 시크릿 없이도 볼 수 있어요. 테스트와 키 복사는 시크릿이 필요해요'
+    var guide = !hasCredential()
+      ? '키·모델 목록은 인증 없이도 볼 수 있어요. 테스트와 키 복사는 Auth 로그인이나 시크릿이 필요해요'
       : state.keysLoadFailed
         ? '시크릿이 맞지 않거나 키 목록을 불러오지 못했어요. 시크릿을 확인해 주세요'
         : '키 목록에서 키를 선택해 주세요';
@@ -3015,7 +3123,7 @@ function syncKeyPickerLabel(key) {
   if (dot) dot.className = key ? keyStatusDot(key) : 'dot';
   if (!label) return;
   if (!key) {
-    label.textContent = !state.secret
+    label.textContent = !hasCredential()
       ? '키를 선택해 주세요'
       : state.keysLoadFailed
         ? '키 목록을 불러오지 못했어요'
@@ -3990,7 +4098,7 @@ function loadKeys() {
     renderContext();
     // 시크릿 없는 읽기 전용 조회는 성공하므로, 여기서 401이 오면 저장된 시크릿이 틀린 경우뿐이다.
     // 시크릿이 없을 때의 401은 첫 화면에서 토스트 없이 조용히 넘어간다.
-    if (e.status === 401 && !state.secret) return false;
+    if (e.status === 401 && !hasCredential()) return false;
     toast(e.message, true);
     return false;
   });
@@ -4027,7 +4135,7 @@ function loadModels(forceRefresh) {
   }).catch(function (e) {
     state.models = [];
     renderModels();
-    if (e.status !== 401 || state.secret) toast(e.message || '모델 목록을 불러오지 못했어요.', true);
+    if (e.status !== 401 || hasCredential()) toast(e.message || '모델 목록을 불러오지 못했어요.', true);
   });
 }
 
@@ -4554,14 +4662,14 @@ function selectApiEndpoint(id) {
   updateApiBodyState();
   state.apiVoiceModel = null;
   loadApiVoices(true);
-  el('apiSendHint').textContent = ep.auth && !state.secret ? '인증이 필요한 엔드포인트예요. 상단에 게이트웨이 시크릿을 입력하고 저장한 뒤 보내 주세요.' : '';
+  el('apiSendHint').textContent = ep.auth && !hasCredential() ? '인증이 필요한 엔드포인트예요. Auth로 로그인하거나 상단에 게이트웨이 시크릿을 입력하고 저장한 뒤 보내 주세요.' : '';
   if (endpointChanged) resetApiResponse();
 }
 
 function buildApiCurl(ep) {
   var url = window.location.origin + buildApiPath(ep);
   var lines = ["curl -s -X " + ep.method + " '" + url.replace(/'/g, "'\\''") + "'"];
-  if (ep.auth) lines.push("-H 'Authorization: Bearer " + (state.secret || 'GATEWAY_SECRET') + "'");
+  if (ep.auth) lines.push("-H 'Authorization: Bearer " + (currentBearerToken() || 'GATEWAY_SECRET') + "'");
   if (ep.method === 'POST') {
     lines.push("-H 'Content-Type: application/json'");
     lines.push("-d '" + el('apiBody').value.trim().replace(/'/g, "'\\''") + "'");
@@ -4591,7 +4699,8 @@ function sendApiRequest() {
   clearApiAudio();
   el('apiResponse').textContent = '요청을 보내고 있어요. 모델 호출이 포함된 엔드포인트는 시간이 걸릴 수 있어요.';
   var headers = {};
-  if (state.secret) headers['Authorization'] = 'Bearer ' + state.secret;
+  var bearer = currentBearerToken();
+  if (bearer) headers['Authorization'] = 'Bearer ' + bearer;
   if (ep.method === 'POST') headers['Content-Type'] = 'application/json';
   var startedAt = Date.now();
   fetch(buildApiPath(ep), { method: ep.method, headers: headers, body: ep.method === 'POST' ? bodyText : undefined })
@@ -4760,7 +4869,11 @@ function setTab(tab) {
 
 function init() {
   if (state.secret) el('secretInput').value = state.secret;
+  syncAuthUi();
   syncSecretToggleState();
+  el('authLoginBtn').addEventListener('click', openAuthLogin);
+  el('authLogoutBtn').addEventListener('click', logoutAuth);
+  window.addEventListener('message', handleAuthMessage);
   el('secretToggleBtn').addEventListener('click', function () {
     var isOpen = el('topHeader').classList.contains('secret-open');
     setSecretBarOpen(!isOpen, !isOpen);

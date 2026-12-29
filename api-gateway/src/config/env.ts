@@ -5,6 +5,8 @@ export interface ApiGatewayEnv {
   isProduction: boolean;
   /** 본 서비스 실행 엔드포인트 인증 시크릿 (API_GATEWAY_SECRET) */
   apiGatewaySecret: string;
+  /** seedtick-auth v1 토큰 서명 검증 시크릿 (선택, 미설정 시 기존 시크릿 인증만 동작) */
+  authTokenSecret?: string;
   /** Reportist AI Gateway 루트 URL (/v1 미포함) */
   upstreamGatewayUrl: string;
   /** 업스트림 게이트웨이 시크릿 (REPORTIST_AI_GATEWAY_SECRET, 폴백 GATEWAY_SECRET) */
@@ -61,6 +63,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     nodeEnv,
     isProduction: nodeEnv === 'production' || Boolean(source.SPACE_ID?.trim()),
     apiGatewaySecret: source.API_GATEWAY_SECRET?.trim() ?? '',
+    authTokenSecret: source.AUTH_TOKEN_SECRET?.trim() || undefined,
     upstreamGatewayUrl:
       source.REPORTIST_AI_GATEWAY_URL?.trim().replace(/\/+$/, '') || DEFAULT_UPSTREAM_GATEWAY_URL,
     upstreamGatewaySecret:

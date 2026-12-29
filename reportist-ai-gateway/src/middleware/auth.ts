@@ -2,6 +2,7 @@
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
+import { isAuthTokenValid, safeEqualSecret } from '../domain/auth/AuthToken.ts';
 import { requestLogService } from '../domain/request-log/RequestLogService.ts';
 
 // 인증 실패도 요청 로그(Supabase gateway_request_logs + 인메모리 링버퍼)에 남긴다.
@@ -27,13 +28,23 @@ function logAuthFailure(pathname: string, detail: string): void {
   }
 }
 
-// 게이트웨이 시크릿(Bearer 또는 x-api-key)으로 인증됐는지 본다.
-// 시크릿이 비어 있으면 절대 인증으로 보지 않아, 미설정 상태가 전체 키 노출로 이어지지 않는다.
+// 토큰 하나가 게이트웨이 시크릿이거나(설정된 경우) 유효한 seedtick-auth 토큰인지 본다.
+// 게이트웨이 시크릿이 비어 있으면 절대 인증으로 보지 않아, 미설정 상태가 전체 키 노출로 이어지지 않는다.
+function isAcceptedToken(token: string): boolean {
+  if (!token) return false;
+  if (safeEqualSecret(token, env.gatewaySecret)) return true;
+  if (env.authTokenSecret && isAuthTokenValid(token, env.authTokenSecret)) return true;
+  return false;
+}
+
+// 게이트웨이 시크릿 또는 auth 토큰(Bearer 또는 x-api-key)으로 인증됐는지 본다.
+// auth 토큰은 AUTH_TOKEN_SECRET이 설정된 경우에만 인정하고, 기존 시크릿 인증은 그대로 유지한다.
 export function isGatewayAuthenticated(headers: Record<string, string | undefined>): boolean {
-  if (!env.gatewaySecret) return false;
-  if (headers['x-api-key'] && headers['x-api-key'] === env.gatewaySecret) return true;
+  const apiKey = headers['x-api-key'];
+  if (apiKey && isAcceptedToken(apiKey)) return true;
   const authHeader = headers.authorization;
-  return Boolean(authHeader?.startsWith('Bearer ') && authHeader.slice(7) === env.gatewaySecret);
+  if (authHeader?.startsWith('Bearer ') && isAcceptedToken(authHeader.slice(7))) return true;
+  return false;
 }
 
 // Elysia 1.4의 훅은 기본값이 'local'이라 플러그인 내부 라우트에만 적용된다.
@@ -80,8 +91,8 @@ export const authMiddleware = new Elysia().onBeforeHandle(
     }
 
     // Anthropic 표준 클라이언트는 Authorization 대신 x-api-key 헤더를 보낸다.
-    const anthropicKey = headers['x-api-key'];
-    if (anthropicKey && anthropicKey === env.gatewaySecret) {
+    // x-api-key에는 게이트웨이 시크릿뿐 아니라 유효한 auth 토큰도 허용한다.
+    if (headers['x-api-key'] && isGatewayAuthenticated(headers)) {
       return;
     }
 
@@ -98,8 +109,7 @@ export const authMiddleware = new Elysia().onBeforeHandle(
       };
     }
 
-    const token = authHeader.slice(7);
-    if (token !== env.gatewaySecret) {
+    if (!isGatewayAuthenticated(headers)) {
       logAuthFailure(url.pathname, 'Invalid gateway secret');
       set.status = 401;
       return {

@@ -343,6 +343,30 @@ describe('Gateway UI route', () => {
     expect(() => new Function(script)).not.toThrow();
   });
 
+  test('GET /gateway 는 Auth 로그인 UI와 주입된 Auth 서비스 URL을 포함한다', async () => {
+    const originalAuthUrl = env.authServiceUrl;
+    env.authServiceUrl = 'https://auth.example.com/';
+    try {
+      const res = await req('/gateway');
+      const html = await res.text();
+      expect(html).toContain('id="authLoginBtn"');
+      expect(html).toContain('Auth로 로그인');
+      expect(html).toContain('id="authStatus"');
+      expect(html).toContain('id="authLogoutBtn"');
+      expect(html).toContain('seedtick-auth');
+      expect(html).toContain("AUTH_TOKEN_STORAGE_KEY = 'gw_auth_token'");
+      expect(html).toContain('var AUTH_SERVICE_URL = "https://auth.example.com/";');
+      expect(html).toContain('Auth로 로그인하거나 게이트웨이 시크릿을 확인해 주세요');
+      // 주입 문자열에 HTML/스크립트를 깨뜨릴 문자가 있어도 이스케이프돼야 한다.
+      env.authServiceUrl = 'https://auth.example.com/"><script>alert(1)</script>';
+      const escapedHtml = await (await req('/gateway')).text();
+      expect(escapedHtml).not.toContain('"><script>alert(1)</script>');
+      expect(escapedHtml).toContain('\\u003cscript\\u003e');
+    } finally {
+      env.authServiceUrl = originalAuthUrl;
+    }
+  });
+
   test('GET /gateway/keys 는 시크릿 없이 마스킹된 목록만 반환한다', async () => {
     env.supabaseUrl = 'https://example.supabase.co';
     env.supabaseServiceKey = 'service-role-key';
