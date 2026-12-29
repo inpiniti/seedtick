@@ -11,6 +11,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-admin/` | Next.js 16, React 19, TS, Vitest | `npm run typecheck && npm test` (+ `npx eslint <changed-files>`) |
 | `reportist-ai-gateway/` | Bun, Elysia, TS, Biome | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `reportist-vault/` | Bun, Elysia, TS, Biome (독립 Vercel 계정 볼트) | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
+| `seedtick-auth/` | Bun, Elysia, TS, Biome (Seedtick 중앙 로그인·토큰 발급 서비스) | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `api-gateway/` | Bun, Elysia, TS, Biome + React Flow/shadcn 웹 + Python 분석 엔진(`engine/`), HF Space Docker | `bun run typecheck && bun test && bun run build:web && (cd engine && pytest -q)` (+ `npx biome check <changed-files>`; engine 변경 시 `cd engine && ruff check <changed-files>`) |
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |

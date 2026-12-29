@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners, timing-drill, hype-archive, vault, web)'
+        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners, timing-drill, hype-archive, vault, auth, web)'
         required: true
         default: 'all'
   push:
@@ -23,6 +23,7 @@ on:
       - 'timing-drill/**'
       - 'hype-archive/**'
       - 'reportist-vault/**'
+      - 'seedtick-auth/**'
       - 'agent-board/web/**'
 
 concurrency:
@@ -202,6 +203,11 @@ jobs:
             project: reportist-vault
             path: reportist-vault/
             targets: vault reportist-vault
+          - id: seedtick-auth
+            label: seedtick-auth
+            project: seedtick-auth
+            path: seedtick-auth/
+            targets: auth seedtick-auth
           - id: agent-board-web
             label: agent-board web
             project: web

@@ -143,6 +143,22 @@ Region: ap-northeast-1 (Tokyo)
 
 ---
 
+## seedtick-auth → Vercel (독립 프로젝트)
+
+Seedtick 서비스들의 중앙 로그인·토큰 발급 서비스예요. `reportist-vault`에서 분리한 별도 Vercel 프로젝트로 배포해요.
+
+- **배포 URL**: https://seedtick-auth.vercel.app
+- **Vercel 프로젝트 이름**: `seedtick-auth` (Root Directory `seedtick-auth`)
+- **런타임**: Bun (`vercel.json`의 `bunVersion: "1.4.x"`), Elysia
+- **서버리스 함수**: `api/index.js` — `src/index.ts`를 bun build한 번들 산출물을 커밋해요.
+- **환경변수 (Vercel Dashboard)**: `AUTH_LOGIN_ID`, `AUTH_LOGIN_PASSWORD`, `AUTH_TOKEN_SECRET`, (선택) `AUTH_TOKEN_TTL_DAYS`, (선택) `AUTH_ALLOWED_ORIGINS`
+- **공유 키**: 토큰을 검증하는 다른 서비스에는 `AUTH_TOKEN_SECRET`을 같은 값으로 설정해요. 값은 문서·로그·커밋에 남기지 않아요.
+- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-recent` 매트릭스 잡. Vercel API에서 프로젝트 이름 `seedtick-auth`으로 ID를 조회하므로 별도 시크릿 등록이 필요 없어요. 수동 배포는 `gh workflow run deploy-vercel.yml -f target=auth`.
+
+자세한 설정·엔드포인트는 `seedtick-auth/README.md`를 참고해요.
+
+---
+
 ## Vercel 서비스 공통 배포 규칙
 
 Vercel Hobby 플랜은 하루 100회 배포 한도(`api-deployments-free-per-day`)가 있어요. 커밋마다 Vercel Git 연동이 프리뷰·프로덕션 배포를 만들면 금방 한도가 차므로, 모든 Vercel 프로젝트는 Git 연동을 해제하고 GitHub Actions에서만 배포해요.
@@ -158,6 +174,7 @@ Vercel Hobby 플랜은 하루 100회 배포 한도(`api-deployments-free-per-day
 | timing-drill | `timing-drill` | `timing-drill/` | `timing`, `timing-drill` |
 | hype-archive | `hype-archive` | `hype-archive/` | `hype`, `hype-archive` |
 | reportist-vault | `reportist-vault` | `reportist-vault/` | `vault`, `reportist-vault` |
+| seedtick-auth | `seedtick-auth` | `seedtick-auth/` | `auth`, `seedtick-auth` |
 | agent-board web | `web` | `agent-board/web/` | `web`, `agent-board` |
 
 기존 프로젝트(`reportist-video`, `reportist-ai-gateway`, `reportist-chat`, `reportist-game`)는 `VERCEL_PROJECT_ID_*` 시크릿으로 프로젝트 ID를 지정해요.
