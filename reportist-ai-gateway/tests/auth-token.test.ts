@@ -186,7 +186,7 @@ describe('AUTH_TOKEN_SECRET env', () => {
     process.env.AUTH_SERVICE_URL = '';
     const config = loadEnv();
     expect(config.authTokenSecret).toBe('');
-    expect(config.authServiceUrl).toBe('https://reportist-vault-sigma.vercel.app');
+    expect(config.authServiceUrl).toBe('https://seedtick-auth.vercel.app');
   });
 
   it('AUTH_TOKEN_SECRET은 필수 검증 대상이 아니다', () => {
