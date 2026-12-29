@@ -15,11 +15,46 @@ interface Props {
   onNext: () => void;
 }
 
+const CLIPBOARD_IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+};
+
+function extensionForImageType(type: string): string {
+  return CLIPBOARD_IMAGE_EXTENSIONS[type.toLowerCase()] ?? 'png';
+}
+
+// DataTransfer.files와 items를 모두 확인해 드롭된 이미지 파일을 빠짐없이 모은다.
+function filesFromDataTransfer(dataTransfer: DataTransfer | null): File[] {
+  if (!dataTransfer) return [];
+  const candidates: File[] = Array.from(dataTransfer.files ?? []);
+  if (dataTransfer.items) {
+    for (const item of Array.from(dataTransfer.items)) {
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (file) candidates.push(file);
+    }
+  }
+  const seen = new Set<string>();
+  return candidates.filter((file) => {
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function StepImages({ project, onProject, onToast, onNext }: Props) {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [clipboardReading, setClipboardReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef(0);
+  const clipboardSeqRef = useRef(0);
 
   const plan = project.plan;
   const images = project.images;
@@ -69,6 +104,53 @@ export function StepImages({ project, onProject, onToast, onNext }: Props) {
     return () => window.removeEventListener('paste', onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
+
+  // 드롭존 밖에 파일을 떨어뜨렸을 때 WebView가 파일 경로로 이동하지 않도록 막는다.
+  useEffect(() => {
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    };
+    window.addEventListener('dragover', preventFileNavigation);
+    window.addEventListener('drop', preventFileNavigation);
+    return () => {
+      window.removeEventListener('dragover', preventFileNavigation);
+      window.removeEventListener('drop', preventFileNavigation);
+    };
+  }, []);
+
+  // Ctrl+V가 막히는 환경에서도 클립보드 이미지를 붙여넣을 수 있는 버튼 폴백
+  const pasteFromClipboard = async () => {
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      onToast('이 환경에서는 클립보드 읽기를 지원하지 않아요. Ctrl+V로 붙여넣어 주세요.');
+      return;
+    }
+    setClipboardReading(true);
+    try {
+      const items = await navigator.clipboard.read();
+      const files: File[] = [];
+      for (const item of items) {
+        const imageType = item.types.find((type) => type.startsWith('image/'));
+        if (!imageType) continue;
+        const blob = await item.getType(imageType);
+        clipboardSeqRef.current += 1;
+        const extension = extensionForImageType(imageType);
+        files.push(new File([blob], `clipboard-${clipboardSeqRef.current}.${extension}`, { type: imageType }));
+      }
+      if (files.length === 0) {
+        onToast('클립보드에 이미지가 없어요. 이미지를 복사한 뒤 다시 눌러 주세요.');
+        return;
+      }
+      await uploadFiles(files);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        onToast('클립보드 읽기가 허용되지 않았어요. Ctrl+V로 붙여넣거나 이미지 파일을 선택해 주세요.');
+      } else {
+        onToast('클립보드에서 이미지를 읽지 못했어요. Ctrl+V로 붙여넣어 주세요.');
+      }
+    } finally {
+      setClipboardReading(false);
+    }
+  };
 
   const geminiGuidePrompt = plan?.images.geminiGuidePrompt ?? '';
   const openGeminiWithPrompt = async () => {
@@ -152,18 +234,38 @@ export function StepImages({ project, onProject, onToast, onNext }: Props) {
           }
         />
 
+        <div className="dropzone-toolbar">
+          <Button variant="secondary" loading={clipboardReading} disabled={uploading} onClick={() => void pasteFromClipboard()}>
+            클립보드에서 붙여넣기
+          </Button>
+          <small>Gemini에서 이미지를 복사한 뒤 버튼을 누르거나 Ctrl+V로 붙여넣어도 돼요</small>
+        </div>
         <div
           className={`dropzone${dragging ? ' dragging' : ''}`}
-          onDragOver={(event) => {
+          onDragEnter={(event) => {
             event.preventDefault();
+            event.stopPropagation();
+            dragDepthRef.current += 1;
             setDragging(true);
           }}
-          onDragLeave={() => setDragging(false)}
+          onDragOver={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+            setDragging(true);
+          }}
+          onDragLeave={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) setDragging(false);
+          }}
           onDrop={(event) => {
             event.preventDefault();
+            event.stopPropagation();
+            dragDepthRef.current = 0;
             setDragging(false);
-            const files = Array.from(event.dataTransfer.files);
-            void uploadFiles(files);
+            void uploadFiles(filesFromDataTransfer(event.dataTransfer));
           }}
           onClick={() => fileInputRef.current?.click()}
           role="button"

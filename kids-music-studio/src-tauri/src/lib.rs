@@ -139,6 +139,10 @@ pub fn run() {
             .inner_size(1440.0, 960.0)
             .min_inner_size(1024.0, 680.0)
             .center()
+            // Windows WebView2에서 HTML5 drop 이벤트를 쓰려면 Tauri 기본 드래그드롭 핸들러를 꺼야 한다.
+            .disable_drag_drop_handler()
+            // navigator.clipboard.read()(Ctrl+V 붙여넣기·클립보드 버튼)에 필요한 WebView2 클립보드 권한을 허용한다.
+            .enable_clipboard_access()
             .build()?;
             let _ = window;
             Ok(())

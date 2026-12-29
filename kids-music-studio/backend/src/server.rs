@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{FromRequest, Multipart, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
@@ -17,8 +17,9 @@ use serde_json::{json, Value};
 use crate::format::format_gpu_seconds;
 use crate::gateway::GatewayError;
 use crate::presets::{
-    DEFAULT_THEME_KO, MUSIC_SECONDS_DEFAULT, SCENE_COUNT_DEFAULT, SCENE_COUNT_MAX, SCENE_COUNT_MIN,
-    THEME_SUGGESTIONS, TRACK_COUNT_DEFAULT, TRACK_COUNT_MAX, TRACK_COUNT_MIN,
+    DEFAULT_THEME_KO, MAX_IMAGE_UPLOAD_BYTES, MUSIC_SECONDS_DEFAULT, SCENE_COUNT_DEFAULT,
+    SCENE_COUNT_MAX, SCENE_COUNT_MIN, THEME_SUGGESTIONS, TRACK_COUNT_DEFAULT, TRACK_COUNT_MAX,
+    TRACK_COUNT_MIN,
 };
 use crate::services::{
     add_image, apply_plan, build_thumbnail, content_type_for, delete_render, reorder_images,
@@ -31,9 +32,21 @@ use crate::types::{AlbumPlan, OutputConfig, Project, TimelineConfig};
 
 pub type SharedState = Arc<AppState>;
 
+/// 멀티파트 한 번에 올릴 수 있는 이미지 최대 장수(프론트 안내 기준 5~10장 + 여유).
+const IMAGE_UPLOAD_BATCH_MAX: usize = 12;
+/// 이미지 멀티파트 본문 최대 크기 — 파일당 20MB × 12장 + 멀티파트 헤더/필드 여유.
+/// axum Multipart 기본 한도(2MB)에 걸려 큰 이미지 업로드가 연결 끊김으로 실패하던 문제를 막는다.
+const IMAGE_UPLOAD_BODY_LIMIT_BYTES: usize = MAX_IMAGE_UPLOAD_BYTES * IMAGE_UPLOAD_BATCH_MAX + 1024 * 1024;
+/// JSON(dataUrl/bytesBase64) 이미지 업로드 본문 최대 크기 — base64(약 1.33배) + JSON 여유 포함.
+const IMAGE_UPLOAD_JSON_LIMIT_BYTES: usize = MAX_IMAGE_UPLOAD_BYTES * 2;
+/// 일반 JSON 요청 본문 한도.
+const DEFAULT_JSON_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024;
+
 pub fn build_router(state: SharedState) -> Router {
     Router::new()
         .fallback(any(handle_request))
+        // 파일별 20MB 제한은 add_image가 검증하므로, 라우터 본문 한도는 배치 업로드 전체를 받도록 넓힌다.
+        .layer(DefaultBodyLimit::max(IMAGE_UPLOAD_BODY_LIMIT_BYTES))
         .with_state(state)
 }
 
@@ -438,7 +451,8 @@ async fn handle_project_route(
         if content_type.contains("multipart/form-data") {
             return handle_multipart_images(state, project_id, request).await;
         }
-        let body = match read_json_body(request).await {
+        // JSON dataUrl/bytesBase64는 base64 팽창을 감안해 이미지 한도만큼 본문을 허용한다.
+        let body = match read_json_body_with_limit(request, IMAGE_UPLOAD_JSON_LIMIT_BYTES).await {
             Ok(body) => body,
             Err(_) => return error_json(StatusCode::BAD_REQUEST, "JSON 본문을 해석할 수 없어요.", None),
         };
@@ -993,7 +1007,11 @@ async fn serve_static(path: &str) -> Response {
 // ---------------------------------------------------------------------------
 
 async fn read_json_body(request: Request) -> Result<Value, ()> {
-    let bytes = axum::body::to_bytes(request.into_body(), 2 * 1024 * 1024)
+    read_json_body_with_limit(request, DEFAULT_JSON_BODY_LIMIT_BYTES).await
+}
+
+async fn read_json_body_with_limit(request: Request, limit: usize) -> Result<Value, ()> {
+    let bytes = axum::body::to_bytes(request.into_body(), limit)
         .await
         .map_err(|_| ())?;
     if bytes.is_empty() {
