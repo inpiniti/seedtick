@@ -27,12 +27,13 @@ npm install
 npm run dev
 ```
 
-기본값은 배포된 분석기(`https://younginpiniti-coin-bridge.hf.space`)를 바로 사용해요. 로컬 분석기를 쓰고 싶을 때만 `.env.local`에 `VITE_ANALYZER_URL=http://localhost:8000`을 넣으면 됩니다.
+기본값은 배포된 API Gateway(`https://younginpiniti-api-gateway.hf.space`)를 바로 사용해요. 로컬 API Gateway를 쓰고 싶을 때만 `.env.local`에 `VITE_API_GATEWAY_URL=http://localhost:7860`을 넣으면 됩니다.
 
 ```bash
-# 로컬 분석기를 쓸 때만
-cd ../reportist-analyzer
-uvicorn app.main:app --port 8000 --reload
+# 로컬 API Gateway(+ 내장 분석 엔진)를 쓸 때만
+cd ../api-gateway
+bun run dev:engine   # 터미널 1: engine (127.0.0.1:8000)
+bun run dev          # 터미널 2: api-gateway (7860)
 ```
 
 ## 검증
@@ -48,8 +49,8 @@ Yahoo Finance 제한에 따라 5분봉 이하는 과거로 충분히 거슬러 �
 
 ## 기록 테이블 (Supabase)
 
-- **최초 설치**: 분석기 저장소의 [`scripts/migration_timing_records.sql`](../reportist-analyzer/scripts/migration_timing_records.sql)을 Supabase SQL Editor에서 실행하세요.
-- **기존 DB 업그레이드**: [`scripts/migration_timing_insights.sql`](../reportist-analyzer/scripts/migration_timing_insights.sql)을 함께 실행하세요. `timing_records`에 Level A 컬럼을 더하고 라운드 단위 `timing_round_logs`(Level B)를 만듭니다. 두 스크립트 모두 여러 번 실행해도 안전합니다.
+- **최초 설치**: [`api-gateway/engine/scripts/migration_timing_records.sql`](../api-gateway/engine/scripts/migration_timing_records.sql)을 Supabase SQL Editor에서 실행하세요.
+- **기존 DB 업그레이드**: [`scripts/migration_timing_insights.sql`](../api-gateway/engine/scripts/migration_timing_insights.sql)을 함께 실행하세요. `timing_records`에 Level A 컬럼을 더하고 라운드 단위 `timing_round_logs`(Level B)를 만듭니다. 두 스크립트 모두 여러 번 실행해도 안전합니다.
 
 서비스 역할 키(`SUPABASE_SERVICE_ROLE_KEY`)로만 쓰기 가능하고, 조회는 분석기 `/api/timing/leaderboard`·`/api/timing/players/{nickname}` 경유로만 제공됩니다. 게임 세션 서명 키는 분석기 환경변수 `TIMING_GAME_SECRET`으로 교체할 수 있습니다(미설정 시 개발용 기본값). 서명 토큰은 v1/v2 모두 accept하며, 새 게임은 v2로 발급돼 최대 낙폭·손익비·처분 효과·패스 판단·일시정지 횟수까지 서명된 상태로 들고 다닙니다. 익명 기기 ID는 브라우저에 UUID로 저장하고 서버에는 SHA-256 해시만 보냅니다(로그인 아님).
 

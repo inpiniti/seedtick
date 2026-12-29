@@ -1,16 +1,8 @@
----
-title: Coin Bridge
-emoji: 📈
-colorFrom: blue
-colorTo: indigo
-sdk: docker
-app_port: 7860
-pinned: false
----
+# Reportist 분석 엔진 (api-gateway 내장)
 
-# Reportist Analyzer
-
-미국 주식 자동 스크리닝·13인 투자 거장 심층 분석·일일 배치 스케줄러 통합 분석 서버입니다.
+`api-gateway`가 같은 컨테이너 안에서 `127.0.0.1:8000`으로만 띄우는 FastAPI 분석 엔진입니다.
+외부 요청은 `api-gateway`의 `/api/*` 프록시를 거쳐 들어옵니다. (기존 `reportist-analyzer` 프로젝트를 이곳으로 흡수)
+미국 주식 자동 스크리닝·13인 투자 거장 심층 분석·타이밍 드릴 API·일일 배치 스케줄러를 담당합니다.
 
 ## 핵심 기능
 
@@ -39,13 +31,17 @@ AI 출력 토큰 상한은 `AI_GATEWAY_MAX_TOKENS`로 조정할 수 있습니다
 
 ### 로컬 개발 서버 실행
 ```bash
+cd api-gateway/engine
 pip install -r requirements.txt
 uvicorn app.main:app --port 8000 --reload
+# 또는 api-gateway에서: bun run dev:engine
 ```
 
 ### 테스트 실행
 ```bash
+cd api-gateway/engine
 pytest -v
+# 또는 api-gateway에서: bun run test:engine
 ```
 
 - `GET /health` : 서버 상태 및 오늘 미장 개장 여부

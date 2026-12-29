@@ -1,6 +1,7 @@
 import { Elysia } from 'elysia';
 import { type ApiGatewayEnv, loadEnv } from './config/env.ts';
 import { createJobRegistry } from './domain/jobs/registry.ts';
+import { createEngineRoute } from './routes/engine.ts';
 import { createHealthRoute } from './routes/health.ts';
 import { createHypeRoute } from './routes/hype.ts';
 import { createJobsRoute } from './routes/jobs.ts';
@@ -19,7 +20,7 @@ export function createApp(options: CreateAppOptions = {}) {
   return new Elysia()
     .onRequest(({ set }) => {
       set.headers['access-control-allow-origin'] = '*';
-      set.headers['access-control-allow-methods'] = 'GET, POST, OPTIONS';
+      set.headers['access-control-allow-methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
       set.headers['access-control-max-age'] = '600';
       set.headers['access-control-allow-headers'] = 'Content-Type, Authorization';
     })
@@ -27,7 +28,8 @@ export function createApp(options: CreateAppOptions = {}) {
       set.status = 204;
       return '';
     })
-    .use(createHealthRoute(env, registry))
+    .use(createHealthRoute(env, registry, options.fetchImpl))
+    .use(createEngineRoute(env, options.fetchImpl))
     .use(createHypeRoute(env, options.fetchImpl))
     .use(createJobsRoute(env, registry))
     .use(createModelsRoute(registry))

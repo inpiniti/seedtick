@@ -14,9 +14,12 @@ import {
 } from "@/types/api";
 import { supabase } from "@/lib/supabase";
 
+// 분석 API는 api-gateway(내장 분석 엔진)가 /api/* 로 응답해요.
+// 기존 NEXT_PUBLIC_ANALYZER_URL도 계속 지원하되, 새 변수를 우선 사용해요.
 const BASE_URL =
+  process.env.NEXT_PUBLIC_API_GATEWAY_URL?.replace(/\/$/, "") ||
   process.env.NEXT_PUBLIC_ANALYZER_URL?.replace(/\/$/, "") ||
-  "http://localhost:8000";
+  "http://localhost:7860";
 
 async function request<T>(
   endpoint: string,

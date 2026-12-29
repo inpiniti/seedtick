@@ -3,6 +3,15 @@ web/node_modules
 web/dist
 .env*
 !.env.example
+engine/.env*
+!engine/.env.example
 .git
 coverage
 *.log
+engine/.venv
+engine/**/__pycache__
+engine/.pytest_cache
+engine/.ruff_cache
+engine/**/*.pyc
+engine/**/*token_cache*.json
+engine/**/*.json_cache

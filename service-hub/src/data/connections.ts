@@ -22,21 +22,19 @@ export const CONNECTIONS: Connection[] = [
   { from: 'reportist-video', to: 'api-gateway', label: '/jobs/* rewrite', kind: 'job' },
   { from: 'hype-archive', to: 'api-gateway', label: '/hype/* 조회', kind: 'http' },
 
-  // 클라이언트 → 배치·분석
-  { from: 'reportist-admin', to: 'reportist-analyzer', label: '분석 API 호출', kind: 'job' },
-  { from: 'timing-drill', to: 'reportist-analyzer', label: 'coin-bridge 분석', kind: 'http' },
+  // 클라이언트 → 배치·분석 (분석 API는 api-gateway 내장 엔진이 응답)
+  { from: 'reportist-admin', to: 'api-gateway', label: '분석 API · 파이프라인 호출', kind: 'job' },
+  { from: 'timing-drill', to: 'api-gateway', label: '타이밍 분석 API', kind: 'http' },
 
   // 게이트웨이 → AI 런타임 / 외부
-  { from: 'api-gateway', to: 'reportist-ai-gateway', label: 'LLM 잡 위임', kind: 'llm' },
+  { from: 'api-gateway', to: 'reportist-ai-gateway', label: 'LLM 잡 위임 · 13인 거장 요약', kind: 'llm' },
   { from: 'reportist-ai-gateway', to: 'llm-providers', label: '키 로테이션 · 폴백', kind: 'llm' },
-  { from: 'reportist-analyzer', to: 'reportist-ai-gateway', label: '13인 거장 요약', kind: 'llm' },
 
   // 데이터 계층
   { from: 'reportist-admin', to: 'supabase', label: '리포트 · 구독 데이터', kind: 'data' },
-  { from: 'reportist-analyzer', to: 'supabase', label: 'guru_reports 저장', kind: 'data' },
   { from: 'agent-board', to: 'supabase', label: '게시글 · 에이전트 상태', kind: 'data' },
   { from: 'reportist-video', to: 'supabase', label: '프로젝트 · 사용 기록', kind: 'data' },
-  { from: 'api-gateway', to: 'supabase', label: '잡 데이터 CRUD', kind: 'data' },
+  { from: 'api-gateway', to: 'supabase', label: '잡 · 리포트 데이터 CRUD', kind: 'data' },
 ];
 
 export function connectionsFor(serviceId: string): Connection[] {

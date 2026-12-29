@@ -35,7 +35,7 @@ description: 버그, 이상 현상, 기능 개선 요청이 인입되었을 때 
 변경 전 아래 세 항목을 한 줄씩 정리하고 유형(A/B/C)을 확정한다.
 
 - **증상**: 사용자가 보고한 현상 또는 요청
-- **근본 원인 후보 / 대상 서비스**: 예) `reportist-admin`, `reportist-ai-gateway`, `reportist-analyzer`, `reportist-chat` 등
+- **근본 원인 후보 / 대상 서비스**: 예) `reportist-admin`, `reportist-ai-gateway`, `api-gateway/engine`, `reportist-chat` 등
 - **영향 범위**: API 계약, DB/RLS, 스케줄러 파이프라인, UI 상태 영향 여부
 
 ---
@@ -57,7 +57,7 @@ description: 버그, 이상 현상, 기능 개선 요청이 인입되었을 때 
 2. **자가 검증(직접 실행)**: 수정한 서비스의 테스트·타입체크·변경 파일 린트를 모두 실행하고 통과를 확인한다.
    - `reportist-admin`: `npm run typecheck && npm test && npx eslint <변경파일>`
    - `reportist-ai-gateway`: `bun run typecheck && bun test && npx biome check <변경파일>`
-   - `reportist-analyzer`: `pytest -q` (+ `ruff check <변경파일>`)
+   - `api-gateway/engine`: `cd api-gateway/engine && pytest -q` (+ `ruff check <변경파일>`)
    - `reportist-chat` / `game` / `video`: `npm run typecheck` (+ `npm run lint`)
 3. 한글 Conventional Commit으로 커밋한다(예: `fix(report): 데이터팩 누락 시 기본값 폴백 보정`).
 4. 워크트리에서 작업 중이면 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/worktree-finish.ps1`로 `main` 반영·푸시 및 워크트리 정리를 완료한다.

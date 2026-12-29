@@ -33,7 +33,7 @@
 ### scope (프로젝트별)
 **admin**: `admin`, `subscription`, `feedback`, `ui`
 **ai-gateway**: `gateway`, `rotator`, `proxy`, `adapter`, `models`
-**analyzer**: `screener`, `report`, `scheduler`, `error-log`
+**api-gateway**: `jobs`, `hype`, `engine`(내장 분석 엔진: `screener`, `report`, `scheduler`, `error-log`, `timing`)
 **apps**: `chat`, `game`, `video`
 
 ### 예시

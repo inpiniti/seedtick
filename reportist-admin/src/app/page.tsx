@@ -150,7 +150,7 @@ const homeJsonLd = {
           name: "어떠한 기술로 동작하나요?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Python 기반의 금융 분석 엔진(reportist-analyzer)이 Yahoo Finance, SEC 공시(10-K, 10-Q), DART 전자공시에서 팩트 데이터를 수집하고 13인 밸류에이션 모델을 연산합니다. AI 게이트웨이(reportist-ai-gateway)가 멀티 LLM 로테이션을 통해 거장별 심층 리포트를 병렬 생성하며, Next.js 15와 Supabase로 구성된 고성능 웹 아키텍처를 통해 매일 정규장 마감 후 최신 리포트를 실시간 배포합니다.",
+            text: "Python 기반의 금융 분석 엔진(api-gateway 내장 Analysis Engine)이 Yahoo Finance, SEC 공시(10-K, 10-Q), DART 전자공시에서 팩트 데이터를 수집하고 13인 밸류에이션 모델을 연산합니다. AI 게이트웨이(reportist-ai-gateway)가 멀티 LLM 로테이션을 통해 거장별 심층 리포트를 병렬 생성하며, Next.js 15와 Supabase로 구성된 고성능 웹 아키텍처를 통해 매일 정규장 마감 후 최신 리포트를 실시간 배포합니다.",
           },
         },
       ],

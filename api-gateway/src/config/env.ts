@@ -38,6 +38,8 @@ export interface ApiGatewayEnv {
   usdaApiKey?: string;
   /** USDA FoodData Central(FDC) API 키 (fdc.foods 필수, 없으면 usdaApiKey로 폴백) */
   fdcApiKey?: string;
+  /** 내장 분석 엔진(FastAPI, engine/) 주소. /api/* 요청을 여기로 프록시한다. */
+  engineUrl?: string;
 }
 
 /** 하이프 수집/조회용 Supabase 접속 정보 (HYPE_SUPABASE_* 우선, SUPABASE_* 폴백). */
@@ -49,6 +51,7 @@ export function hypeSupabaseConfig(env: ApiGatewayEnv): { url: string; key: stri
 }
 
 export const DEFAULT_UPSTREAM_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
+export const DEFAULT_ENGINE_URL = 'http://127.0.0.1:8000';
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): ApiGatewayEnv {
   const parsedPort = source.PORT ? Number.parseInt(source.PORT, 10) : 7860;
@@ -83,6 +86,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     congressApiKey: source.CONGRESS_API_KEY?.trim() || undefined,
     usdaApiKey: source.USDA_API_KEY?.trim() || undefined,
     fdcApiKey: source.FDC_API_KEY?.trim() || undefined,
+    engineUrl: source.ANALYZER_ENGINE_URL?.trim().replace(/\/+$/, '') || DEFAULT_ENGINE_URL,
   };
 }
 

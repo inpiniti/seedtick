@@ -58,6 +58,13 @@ jobs:
             --exclude='web/dist' \
             --exclude='coverage' \
             --exclude='*.log' \
+            --exclude='engine/.venv' \
+            --exclude='__pycache__' \
+            --exclude='.pytest_cache' \
+            --exclude='.ruff_cache' \
+            --exclude='*.pyc' \
+            --exclude='*token_cache.json' \
+            --exclude='*.json_cache' \
             api-gateway/ hf_space/
 
           # 3. 변경사항 커밋 및 푸시 (스페이스 main에 푸시하면 HF가 Docker를 다시 빌드한다)

@@ -36,10 +36,10 @@ reportist-ai-gateway/
 └── vercel.json
 ```
 
-## reportist-analyzer (FastAPI + Python → HuggingFace)
+## api-gateway/engine (FastAPI + Python → api-gateway 컨테이너에 내장)
 
 ```
-reportist-analyzer/
+api-gateway/engine/
 ├── app/
 │   ├── main.py                    # FastAPI 앱 + APScheduler 수명주기
 │   ├── api/

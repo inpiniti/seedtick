@@ -2,7 +2,7 @@
 
 - post/에 티커 파일이 이미 있으면 스킵 (파일명에 티커 포함 시 스킵)
 - 출력은 plain txt (마크다운 금지), CTA + 면책 포함
-- 키는 reportist-analyzer/.env.local에서만 읽고 절대 출력하지 않음
+- 키는 api-gateway/engine/.env.local에서만 읽고 절대 출력하지 않음
 
 사용:
   python .agents/skills/community-post/scripts/generate_posts.py [--date YYYY-MM-DD] [--tickers TSM,PDD] [--limit N] [--force]
@@ -22,7 +22,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.p
 # .agents/skills/community-post/scripts -> repo root (4 levels up)
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 POST_DIR = os.path.join(REPO_ROOT, "post")
-ENV_PATH = os.path.join(REPO_ROOT, "reportist-analyzer", ".env.local")
+ENV_PATH = os.path.join(REPO_ROOT, "api-gateway", "engine", ".env.local")
+if not os.path.isfile(ENV_PATH):
+    ENV_PATH = os.path.join(REPO_ROOT, "api-gateway", ".env.local")
 
 
 def load_env(path: str) -> dict:

@@ -4,8 +4,9 @@ import { requireAdmin } from "@/lib/subscription/admin";
 import { getOutcomesOverview, buildEmptyOverview } from "@/lib/server/outcomesData";
 
 const ANALYZER_URL =
+  process.env.NEXT_PUBLIC_API_GATEWAY_URL?.replace(/\/$/, "") ||
   process.env.NEXT_PUBLIC_ANALYZER_URL?.replace(/\/$/, "") ||
-  "http://localhost:8000";
+  "http://localhost:7860";
 
 /**
  * 성과 추적 데이터 (공개 정보).

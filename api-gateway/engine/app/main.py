@@ -51,8 +51,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Reportist Analyzer",
-    description="미국 주식 13인 거장 심층 분석 · 일일 배치 스케줄러 · 자체 큐/워커 서버",
+    title="Reportist API Gateway — Analysis Engine",
+    description="api-gateway 내장 분석 엔진: 미국 주식 13인 거장 심층 분석 · 스크리너 · 타이밍 드릴 · 배치 스케줄러",
     version="0.2.0",
     lifespan=lifespan,
 )
@@ -78,7 +78,7 @@ app.include_router(scheduler_router)
 @app.get("/", tags=["root"])
 async def root():
     return {
-        "service": "Reportist Analyzer",
+        "service": "Reportist API Gateway — Analysis Engine",
         "docs": "/docs",
         "health": "/health",
     }

@@ -6,8 +6,11 @@
   "main": "src/index.ts",
   "scripts": {
     "dev": "bun --watch src/index.ts",
+    "dev:engine": "cd engine && python -m uvicorn app.main:app --port 8000 --reload",
     "start": "bun src/index.ts",
     "test": "bun test",
+    "test:engine": "cd engine && python -m pytest -q",
+    "lint:engine": "cd engine && ruff check app tests",
     "lint": "biome check ./src ./tests",
     "lint:fix": "biome check --write ./src ./tests",
     "format": "biome format --write ./src ./tests",

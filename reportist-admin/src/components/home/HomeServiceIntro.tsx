@@ -670,7 +670,7 @@ export function HomeServiceIntro({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1 text-[11px]">
             <div className="space-y-1">
-              <div className="text-blue-400 font-semibold">1. Python Quant Engine (Analyzer)</div>
+              <div className="text-blue-400 font-semibold">1. Python Quant Engine (API Gateway)</div>
               <p className="text-slate-400 leading-relaxed font-sans">
                 {isEn
                   ? "FastAPI, Pandas, automated SEC/DART crawlers, 13-guru quantitative mathematical modeling, Bollinger %B time-series engine"

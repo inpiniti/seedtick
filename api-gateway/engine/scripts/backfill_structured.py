@@ -9,7 +9,7 @@
 을 자동으로 파싱/계산하여 일괄 채워넣습니다.
 
 실행 방법:
-  cd reportist-analyzer
+  cd api-gateway/engine
   python scripts/backfill_structured.py [--date 2026-10-07] [--limit 100] [--dry-run]
 """
 import argparse
@@ -21,16 +21,15 @@ from pathlib import Path
 # 프로젝트 루트 경로 추가
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config.settings import settings
-from app.infrastructure.supabase_repo import supabase_repo
 from app.domains.report.structuring import (
-    build_report_columns,
-    build_opinion_rows,
     build_metrics_row,
+    build_opinion_rows,
+    build_report_columns,
     extract_master_sections,
-    parse_price_range,
     parse_number,
+    parse_price_range,
 )
+from app.infrastructure.supabase_repo import supabase_repo
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("backfill_structured")

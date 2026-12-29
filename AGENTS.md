@@ -11,8 +11,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `reportist-admin/` | Next.js 16, React 19, TS, Vitest | `npm run typecheck && npm test` (+ `npx eslint <changed-files>`) |
 | `reportist-ai-gateway/` | Bun, Elysia, TS, Biome | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
 | `reportist-vault/` | Bun, Elysia, TS, Biome (독립 Vercel 계정 볼트) | `bun run typecheck && bun test` (+ `npx biome check <changed-files>`) |
-| `api-gateway/` | Bun, Elysia, TS, Biome + React Flow/shadcn 웹 (HF Space Docker, 잡 실행 서버) | `bun run typecheck && bun test && bun run build:web` (+ `npx biome check <changed-files>`) |
-| `reportist-analyzer/` | Python 3.11+, FastAPI, pytest, Ruff | `pytest -q` (+ `ruff check <changed-files>`) |
+| `api-gateway/` | Bun, Elysia, TS, Biome + React Flow/shadcn 웹 + Python 분석 엔진(`engine/`), HF Space Docker | `bun run typecheck && bun test && bun run build:web && (cd engine && pytest -q)` (+ `npx biome check <changed-files>`; engine 변경 시 `cd engine && ruff check <changed-files>`) |
 | `reportist-chat/` | Vite, React 19, TS, oxlint | `npm run lint && npm run typecheck` |
 | `reportist-game/` | Vite, React 19, TS | `npm run typecheck` |
 | `reportist-video/` | Vite, React 19, TS | `npm run typecheck` |
@@ -46,7 +45,7 @@ When the user asks to implement, fix, or modify code (anything other than a read
 
 ## Hard Guardrails
 
-- **Analysis & screening only**: Keep broker integrations, order execution, and trading logic out of all services (`reportist-admin`, `reportist-analyzer`, `reportist-ai-gateway`, `api-gateway`, etc.). All services are strictly for analysis, reports, and screening (`docs/rules/safety-rules.md`).
+- **Analysis & screening only**: Keep broker integrations, order execution, and trading logic out of all services (`reportist-admin`, `reportist-ai-gateway`, `api-gateway`(내장 `engine` 포함), etc.). All services are strictly for analysis, reports, and screening (`docs/rules/safety-rules.md`).
 - **Secrets**: Keep `.env*` files, API keys, and private keys out of git commits and client bundles; use environment variables only.
 - **Production branch (`main`)**: Pushing `main` auto-deploys to Vercel and Hugging Face Spaces. Always finish self-verification before committing and running `scripts/worktree-finish.ps1`, using Korean Conventional Commits (`docs/rules/git-convention.md`).
 

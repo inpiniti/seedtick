@@ -52,7 +52,7 @@ app.post('/v1/chat/completions', ({ body }) => ...)
 
 ---
 
-## reportist-analyzer (Python + FastAPI)
+## api-gateway/engine (Python + FastAPI)
 
 ### 파일/폴더 네이밍
 ```

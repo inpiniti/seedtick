@@ -1,7 +1,7 @@
 [project]
-name = "reportist-analyzer"
+name = "api-gateway-engine"
 version = "0.1.0"
-description = "미국 주식 자동 스크리닝·13인 거장 분석·스케줄·자동매매 통합 서버"
+description = "reportist API Gateway 내장 분석 엔진 (스크리너·13인 거장 리포트·타이밍 드릴·스케줄러)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

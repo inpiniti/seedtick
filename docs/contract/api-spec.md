@@ -96,9 +96,10 @@ Cache-Control: public, s-maxage=1800, stale-while-revalidate=3600
 
 ---
 
-## 2. Analyzer 내부 서비스 API
+## 2. 분석 엔진(api-gateway 내장) API
 
-내부 FastAPI 엔드포인트 (외부 노출용이 아님)
+api-gateway 컨테이너 안에서만(`127.0.0.1:8000`) 뜨는 FastAPI 엔드포인트라 외부에는 직접 노출되지 않아요.
+모든 호출은 api-gateway의 `/api/*` 프록시를 거칩니다.
 
 ### GET /health
 ```json

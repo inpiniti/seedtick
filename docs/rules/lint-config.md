@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `reportist-admin` | `npx eslint <files>` | `npm run typecheck` (`tsc --noEmit`) | `npm test` (`vitest run`) | `reportist-admin/eslint.config.mjs` |
 | `reportist-ai-gateway` | `bun run lint` (`biome check ./src ./tests`) | `bun run typecheck` (`tsc --noEmit`) | `bun test` | `reportist-ai-gateway/biome.json` |
-| `reportist-analyzer` | `ruff check app/ tests/` | — | `pytest -q` | `reportist-analyzer/pyproject.toml` |
+| `api-gateway/engine` | `ruff check app/ tests/` (engine 폴더) | — | `pytest -q` (engine 폴더) | `api-gateway/engine/pyproject.toml` |
 | `reportist-chat` | `npm run lint` (`oxlint`) | `npm run typecheck` (`tsc -b --noEmit`) | — | `reportist-chat/package.json` |
 | `reportist-game` | — | `npm run typecheck` (`tsc -b --noEmit`) | — | `reportist-game/package.json` |
 | `reportist-video` | — | `npm run typecheck` (`tsc -b --noEmit`) | — | `reportist-video/package.json` |
@@ -16,7 +16,7 @@
 ### 자동 포맷 / 수정 명령
 
 - `reportist-ai-gateway`: `bun run lint:fix` / `bun run format`
-- `reportist-analyzer`: `ruff check --fix app/ tests/` / `ruff format app/ tests/`
+- `api-gateway/engine`: `ruff check --fix app/ tests/` / `ruff format app/ tests/` (engine 폴더에서 실행)
 
 ---
 
@@ -37,7 +37,7 @@ git config core.hooksPath .githooks
 2. **변경된 서비스별 빠른 검증**:
    - `reportist-admin`: 스테이징 파일 ESLint + `npm run typecheck`
    - `reportist-ai-gateway`: 스테이징 파일 Biome check + `bun run typecheck`
-   - `reportist-analyzer`: 스테이징 `.py` 파일 `python -m py_compile` + (설치 시) `ruff check`
+   - `api-gateway/engine`: 스테이징 `.py` 파일 `python -m py_compile` + (설치 시) `ruff check`
    - `reportist-chat`: `npm run lint` (`oxlint`) + `npm run typecheck`
    - `reportist-game` / `reportist-video`: `npm run typecheck`
 

@@ -14,7 +14,7 @@ Supabase `guru_reports` + `guru_opinions` + `report_metrics`를 읽어 티커별
 3. 한자(CJK) 및 프롬프트 누출 토큰(_DMA 등)은 자동 필터링하며, 어려운 용어(QoQ, YoY, FCF, PER 등)는 알기 쉬운 한국어로 순화한다.
 4. 별도 제목 후보 없이 `{종목명(티커)} 오늘 리포트`로 시작한다.
 5. `post/`에 티커가 이미 있으면 건너뛴다 (파일명에 티커 포함 여부로 판단, 예: `005930.txt`, `TSM.txt`).
-6. 키를 출력·커밋하지 않는다. `reportist-analyzer/.env.local`에서만 읽는다.
+6. 키를 출력·커밋하지 않는다. `api-gateway/engine/.env.local`에서만 읽는다.
 7. 글 끝에는 접속 유도 CTA(적정가 밴드 계산 과정, 전 종목 가치평가 랭킹 안내) + 투자 권유 아님 면책을 항상 넣는다.
 
 ## 실행

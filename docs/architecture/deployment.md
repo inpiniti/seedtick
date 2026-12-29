@@ -36,41 +36,39 @@ CLAUDE_API_KEY_1=
 
 ---
 
-## reportist-analyzer → HuggingFace Docker Space
+## api-gateway → HuggingFace Docker Space (내장 분석 엔진 포함)
+
+구 `reportist-analyzer`(HF Space `coin-bridge`)는 폐기했어요. 분석 엔진(FastAPI)은 `api-gateway/engine/`으로 흡수되어
+같은 Docker 컨테이너 안에서 `127.0.0.1:8000`으로만 뜨고, 외부 요청은 `api-gateway`의 `/api/*` 프록시를 거쳐요.
 
 ### Space 설정
 ```
-Space 이름: reportist-analyzer
+Space 이름: api-gateway
 SDK: Docker
 하드웨어: CPU Basic (무료)
 Persistent Storage: 필요 없음 (Supabase 사용)
 ```
 
-### Dockerfile
-```dockerfile
-FROM python:3.12-slim
+### 이미지 구성
+- `Dockerfile`: `web/`(Vite 뷰어) → Bun 의존성 → Python 3.12 + `engine/requirements.txt` 순서로 합칩니다.
+- `docker-entrypoint.sh`: `engine`(uvicorn, 127.0.0.1:8000)과 `api-gateway`(bun, `PORT`)를 함께 띄웁니다.
+- 자동 배포: `.github/workflows/deploy-api-gateway-hf.yml` (변경 경로 `api-gateway/**`)
 
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY app/ ./app/
-
-EXPOSE 7860
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
+### HuggingFace Secrets (api-gateway Space에 설정)
 ```
-
-### HuggingFace Secrets
-```
+API_GATEWAY_SECRET=
+REPORTIST_AI_GATEWAY_URL=
+REPORTIST_AI_GATEWAY_SECRET=
 SUPABASE_URL=
-SUPABASE_KEY=
-AI_GATEWAY_URL=          # reportist-ai-gateway Vercel URL
-AI_GATEWAY_SECRET=
-TOSS_API_KEY=
-KIS_API_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_ANON_KEY=          # 관리자 JWT 검증
+AI_GATEWAY_SECRET=          # 분석 엔진의 LLM 호출 (REPORTIST_AI_GATEWAY_SECRET과 동일 값)
+TIMING_GAME_SECRET=
 DISCORD_WEBHOOK_URL=
-PAPER_TRADING_MODE=true  # 실거래 전 반드시 false로 변경
+RESEND_API_KEY=
+DRY_RUN=false
 ```
+(그 밖의 잡용 제공자 키는 `api-gateway/.env.example` 참고)
 
 ### 무료 티어 제약
 - **Sleep 정책**: 48시간 유휴 시 슬립
@@ -111,10 +109,8 @@ Region: ap-northeast-1 (Tokyo)
 
 1. `reportist-ai-gateway` Vercel 배포 → URL 확보
 2. Supabase 프로젝트 생성 → 스키마 적용
-3. `reportist-analyzer` HF Space 배포 (PAPER_TRADING_MODE=true)
-4. GitHub Actions warm-up 설정
-5. 최소 1주일 paper-trading 모드로 검증
-6. `PAPER_TRADING_MODE=false` 로 변경 → 실거래 시작
+3. `api-gateway` HF Space 배포 (내장 분석 엔진 포함)
+4. GitHub Actions warm-up 설정 (`/health`로 Space 깨우기)
 
 ---
 

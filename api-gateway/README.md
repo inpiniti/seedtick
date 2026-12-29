@@ -40,6 +40,21 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 실행 엔드포인트는 `Authorization: Bearer <API_GATEWAY_SECRET>` 인증이 필요합니다.
 `NODE_ENV=production`에서 시크릿이 없으면 503으로 차단됩니다 (로컬 개발에서만 무인증 허용).
 
+## 분석 엔진(`engine/`) 내장
+
+기존 `reportist-analyzer`의 활성 기능(스크리너·13인 거장 리포트·타이밍 드릴·배치 스케줄러·에러 로그)을
+`engine/`(Python FastAPI)으로 흡수해 같은 컨테이너에서 함께 띄웁니다.
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| ANY | `/api/*` | 내장 엔진(`127.0.0.1:8000`)으로 그대로 프록시 (스크리너·리포트·타이밍·스케줄러) |
+| GET | `/health` | 게이트웨이 헬스 + 엔진 헬스(`status`, `env`, `dry_run`, `us_market_today`, `kr_market_today`, `engine`) 병합 |
+
+- 로컬 개발: `bun run dev:engine`(엔진, 8000) + `bun run dev`(게이트웨이, 7860)
+- 엔진 테스트: `bun run test:engine` (= `cd engine && pytest -q`)
+- 컨테이너: `docker-entrypoint.sh`가 엔진과 게이트웨이를 함께 실행 (`ANALYZER_ENGINE_URL=http://127.0.0.1:8000`)
+- 엔진 API 문서(Swagger)는 내부 전용이라 로컬에서는 `http://localhost:8000/docs`로만 볼 수 있어요.
+
 ## 잡 목록
 
 | 잡 ID | 업스트림 | 핵심 입력 |

@@ -22,7 +22,7 @@
 
 ---
 
-## Analyzer 에러 코드
+## 분석 엔진(api-gateway 내장) 에러 코드
 
 ### Screener
 | 코드 | 설명 |
@@ -58,7 +58,7 @@
 }
 ```
 
-### Analyzer (FastAPI 기본)
+### 분석 엔진 (FastAPI 기본, api-gateway `/api/*` 경유)
 ```json
 {
   "detail": {

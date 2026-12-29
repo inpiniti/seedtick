@@ -6,7 +6,7 @@
 [매일 12:00 KST 트리거]
         |
         v
-[reportist-analyzer: Scheduler]
+[api-gateway (내장 engine): Scheduler]
         |
         +---> [휴장일 가드] 주말 및 미국 증시(NYSE) 공휴일 스킵 검사
         |
@@ -43,7 +43,7 @@
 - **지원 모델**: OpenRouter 무료 모델 풀 및 상위 LLM
 - **로직**: 에러(429, 500, 503) 발생 시 즉시 다음 키/모델로 전환
 
-### reportist-analyzer (HuggingFace)
+### api-gateway 내장 분석 엔진 (HuggingFace Space: api-gateway)
 - **역할**: 종목 스크리닝 + 13인 거장 심층 분석 보고서 생성 + 일일 배치 스케줄러
 - **내부 서브도메인 & 모듈**:
   - `screener` — 토스 거장 공통 필터 + DataRoma 슈퍼인베스터 포트폴리오 스크리닝

@@ -1,12 +1,12 @@
 # 시스템 운영 및 안전 규칙 🛡️
 
-> **방침**: 모든 서비스(`reportist-admin`, `reportist-analyzer`, `reportist-ai-gateway`, `api-gateway` 등)는 자동매매(주문 발주)를 일체 수행하지 않는 **순수 분석·보고서·스크리닝 전용 시스템**입니다.
+> **방침**: 모든 서비스(`reportist-admin`, `api-gateway/engine`, `reportist-ai-gateway`, `api-gateway` 등)는 자동매매(주문 발주)를 일체 수행하지 않는 **순수 분석·보고서·스크리닝 전용 시스템**입니다.
 
 ---
 
 ## 1. 매매 기능 경계 (Zero-Trading)
 
-- **주문 코드 0%**: `reportist-admin`, `reportist-analyzer`, `reportist-ai-gateway` 및 기타 모든 앱에는 브로커 시크릿 보관, 주문 발주, 그리드 매매 로직을 절대 두지 않습니다.
+- **주문 코드 0%**: `reportist-admin`, `api-gateway/engine`, `reportist-ai-gateway` 및 기타 모든 앱에는 브로커 시크릿 보관, 주문 발주, 그리드 매매 로직을 절대 두지 않습니다.
 - `.env*` 및 개인 계정 토큰/잔고/체결 파일은 커밋을 원천 차단합니다.
 
 ---
