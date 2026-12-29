@@ -2,7 +2,10 @@
 
 import { matchSkillsForRoleAndLanguages } from '../capabilities/SkillScanner.ts';
 import { normalizeToolCapableModelId } from '../runner/ClaudeDirectAdapter.ts';
-import { DEFAULT_OPENCODE_MODEL } from '../runner/OpenCodeAdapter.ts';
+import {
+  normalizeOpenCodeFallbackModelId,
+  normalizeOpenCodeModelId,
+} from '../runner/OpenCodeAdapter.ts';
 import type {
   AgentLifecycle,
   AgentProfile,
@@ -213,6 +216,8 @@ export class AgentFactory {
       worktreePolicy: blueprint.worktree_policy,
     });
 
+    const executionMode = blueprint.execution_mode ?? settings.default_execution_mode;
+    const isOpenCode = executionMode === 'opencode';
     const agent = await this.store.upsertAgent({
       slug: targetSlug,
       display_name: blueprint.display_name.trim() || targetSlug,
@@ -221,25 +226,16 @@ export class AgentFactory {
       languages: normalizedLangs,
       description: blueprint.description.trim(),
       system_prompt: blueprint.system_prompt.trim(),
-      execution_mode: blueprint.execution_mode ?? settings.default_execution_mode,
-      // opencode 모드는 Zen 직통(opencode_direct), 그 외는 기존 게이트웨이 고정 경로를 유지한다.
-      // 게이트웨이 경로에서는 도구 미지원 opencode/* 모델을 허용하지 않는다.
-      provider_route:
-        (blueprint.execution_mode ?? settings.default_execution_mode) === 'opencode'
-          ? 'opencode_direct'
-          : 'ai_gateway',
-      model_id:
-        (blueprint.execution_mode ?? settings.default_execution_mode) === 'opencode'
-          ? blueprint.model_id?.trim().startsWith('opencode/')
-            ? blueprint.model_id.trim()
-            : DEFAULT_OPENCODE_MODEL
-          : (normalizeToolCapableModelId(blueprint.model_id, 'sonnet') ?? 'sonnet'),
-      fallback_model_id:
-        (blueprint.execution_mode ?? settings.default_execution_mode) === 'opencode'
-          ? blueprint.fallback_model_id?.trim().startsWith('opencode/')
-            ? blueprint.fallback_model_id.trim()
-            : null
-          : normalizeToolCapableModelId(blueprint.fallback_model_id, null),
+      execution_mode: executionMode,
+      // opencode 모드는 Zen 직통(opencode_direct) + 무료 모델 허용목록만 사용한다.
+      // 그 외 경로는 기존 게이트웨이 고정 경로를 유지하고 opencode/* 모델을 허용하지 않는다.
+      provider_route: isOpenCode ? 'opencode_direct' : 'ai_gateway',
+      model_id: isOpenCode
+        ? normalizeOpenCodeModelId(blueprint.model_id)
+        : (normalizeToolCapableModelId(blueprint.model_id, 'sonnet') ?? 'sonnet'),
+      fallback_model_id: isOpenCode
+        ? normalizeOpenCodeFallbackModelId(blueprint.fallback_model_id)
+        : normalizeToolCapableModelId(blueprint.fallback_model_id, null),
       reasoning_effort: blueprint.reasoning_effort ?? 'medium',
       max_budget_usd: ceiling.maxBudgetUsd,
       max_turns: ceiling.maxTurns,

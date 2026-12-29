@@ -18,8 +18,18 @@ import type {
   RunExecutionResult,
 } from './ExecutionAdapter.ts';
 
+/**
+ * OpenCode Zen 무료 모델 허용목록.
+ * 유료 모델이나 기타 무료 모델은 사용하지 않고 이 3개 중에서만 고른다.
+ */
+export const OPENCODE_FREE_MODELS = [
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/hy4-flash-free',
+  'opencode/muse-ember-1.1-free',
+] as const;
+
 /** 직통 기본 모델: 게이트웨이를 거치지 않는 OpenCode Zen 무료 모델 */
-export const DEFAULT_OPENCODE_MODEL = 'opencode/deepseek-v4.1-flash-free';
+export const DEFAULT_OPENCODE_MODEL = OPENCODE_FREE_MODELS[0];
 
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const KEY_EXHAUSTED_TTL_MS = 6 * 60 * 60_000;
@@ -167,10 +177,38 @@ export function parseOpenCodeStreamLine(line: string): StreamEventParsed | null 
   return null;
 }
 
-/** 직통 모델 정규화: opencode/*가 아니면 Zen 직통 기본 모델로 교정한다. */
+/** OpenCode Zen 무료 허용목록에 있는 모델인지 판별한다. */
+export function isAllowedOpenCodeModel(modelId: string | null | undefined): boolean {
+  const trimmed = (modelId ?? '').trim();
+  return (OPENCODE_FREE_MODELS as readonly string[]).includes(trimmed);
+}
+
+/** 직통 모델 정규화: 무료 허용목록 밖의 모델(유료·타 제공사 포함)은 기본 무료 모델로 교정한다. */
 export function normalizeOpenCodeModelId(modelId: string | null | undefined): string {
   const trimmed = (modelId ?? '').trim();
-  return trimmed.startsWith('opencode/') ? trimmed : DEFAULT_OPENCODE_MODEL;
+  return isAllowedOpenCodeModel(trimmed) ? trimmed : DEFAULT_OPENCODE_MODEL;
+}
+
+/** 폴백 모델도 무료 허용목록 안에서만 허용하고, 그 외에는 null로 둔다. */
+export function normalizeOpenCodeFallbackModelId(
+  modelId: string | null | undefined
+): string | null {
+  const trimmed = (modelId ?? '').trim();
+  return isAllowedOpenCodeModel(trimmed) ? trimmed : null;
+}
+
+/** 주 모델 → 지정 폴백 → 나머지 무료 허용 모델 순으로 쿼터 소진 시 시도할 후보열을 만든다. */
+export function buildOpenCodeModelCandidates(
+  modelId: string | null | undefined,
+  fallbackModelId?: string | null
+): string[] {
+  const candidates = [normalizeOpenCodeModelId(modelId)];
+  const fallback = normalizeOpenCodeFallbackModelId(fallbackModelId);
+  if (fallback && !candidates.includes(fallback)) candidates.push(fallback);
+  for (const model of OPENCODE_FREE_MODELS) {
+    if (!candidates.includes(model)) candidates.push(model);
+  }
+  return candidates;
 }
 
 const CLAUDE_TO_OPENCODE_ACTION: Record<string, string> = {
@@ -419,27 +457,48 @@ export class OpenCodeKeyRotator {
     return this.cache;
   }
 
+  private static modelExhaustionKey(modelId: string, key: string): string {
+    return `${modelId}\u0000${key}`;
+  }
+
+  private isExhaustedAt(key: string, modelId: string | undefined, now: number): boolean {
+    if ((this.exhaustedUntil.get(key) ?? 0) > now) return true;
+    if (!modelId) return false;
+    return (
+      (this.exhaustedUntil.get(OpenCodeKeyRotator.modelExhaustionKey(modelId, key)) ?? 0) > now
+    );
+  }
+
   /** 소진 키를 제외하고 커서부터 순환하는 시도 순서를 반환한다. */
-  async pickOrder(): Promise<string[]> {
+  async pickOrder(modelId?: string): Promise<string[]> {
     const keys = await this.listKeys();
     if (keys.length === 0) return [];
     const now = this.now();
-    const available = keys.filter((key) => (this.exhaustedUntil.get(key) ?? 0) <= now);
+    const available = keys.filter((key) => !this.isExhaustedAt(key, modelId, now));
     const pool = available.length > 0 ? available : keys;
     const start = this.cursor % pool.length;
     this.cursor = (start + 1) % pool.length;
     return [...pool.slice(start), ...pool.slice(0, start)];
   }
 
-  markExhausted(key: string): void {
+  /** 특정 키(또는 모델 조합)가 TTL 동안 소진 처리됐는지 반환한다. */
+  isExhausted(key: string, modelId?: string): boolean {
+    return this.isExhaustedAt(key, modelId, this.now());
+  }
+
+  markExhausted(key: string, modelId?: string): void {
     const ttl = this.options.exhaustedTtlMs ?? KEY_EXHAUSTED_TTL_MS;
-    this.exhaustedUntil.set(key, this.now() + ttl);
+    const normalizedModel = modelId?.trim();
+    const mapKey = normalizedModel
+      ? OpenCodeKeyRotator.modelExhaustionKey(normalizedModel, key)
+      : key;
+    this.exhaustedUntil.set(mapKey, this.now() + ttl);
   }
 }
 
 export interface OpenCodeAdapterOptions {
   keyRotator?: OpenCodeKeyRotator;
-  /** 한 실행에서 시도할 최대 키 수 (기본 5) */
+  /** 한 실행에서 시도할 최대 (키×무료 모델) 조합 수 (기본 0 = 제한 없음, 모든 조합 시도) */
   quotaRetryLimit?: number;
 }
 
@@ -472,7 +531,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
         supabaseUrl: env.gatewaySupabaseUrl || env.supabaseUrl,
         serviceRoleKey: env.gatewaySupabaseServiceRoleKey || env.supabaseServiceRoleKey,
       });
-    this.quotaRetryLimit = options.quotaRetryLimit ?? 5;
+    this.quotaRetryLimit = options.quotaRetryLimit ?? 0;
   }
 
   async isAvailable(): Promise<boolean> {
@@ -563,45 +622,50 @@ export class OpenCodeAdapter implements ExecutionAdapter {
         };
       }
 
-      const attempts = keys.slice(0, Math.max(1, this.quotaRetryLimit));
+      const modelCandidates = buildOpenCodeModelCandidates(agent.model_id, agent.fallback_model_id);
+      const maxAttempts =
+        this.quotaRetryLimit > 0 ? this.quotaRetryLimit : keys.length * modelCandidates.length;
+      let attempts = 0;
       let lastFailure: RunExecutionResult | null = null;
-      for (let i = 0; i < attempts.length; i++) {
-        const apiKey = attempts[i] as string;
-        const outcome = await this.runOnce({
-          request,
-          materialized,
-          effectiveModelId,
-          shouldWorktree,
-          apiKey,
-          extraSecrets: [...baseSecrets, apiKey],
-        });
-        if (outcome.result.success) return outcome.result;
-        lastFailure = outcome.result;
-        if (!outcome.quotaExhausted) return outcome.result;
-        this.keyRotator.markExhausted(apiKey);
-        if (i < attempts.length - 1) {
+      outer: for (const modelId of modelCandidates) {
+        for (const apiKey of keys) {
+          if (this.keyRotator.isExhausted(apiKey, modelId)) continue;
+          if (attempts >= maxAttempts) break outer;
+          attempts += 1;
+          const outcome = await this.runOnce({
+            request,
+            materialized,
+            effectiveModelId: modelId,
+            shouldWorktree,
+            apiKey,
+            extraSecrets: [...baseSecrets, apiKey],
+          });
+          if (outcome.result.success) return outcome.result;
+          lastFailure = outcome.result;
+          if (!outcome.quotaExhausted) return outcome.result;
+          this.keyRotator.markExhausted(apiKey, modelId);
           try {
             await request.onEvent({
               eventType: 'status',
-              message: 'OpenCode 무료 쿼터가 소진된 키라 다음 키로 재시도해요.',
+              message: `${modelId.replace(/^opencode\//, '')} 무료 쿼터가 소진돼 다음 키 또는 무료 모델로 재시도해요.`,
             });
           } catch {
             // 로그 전송 실패는 재시도를 막지 않는다.
           }
         }
       }
-      return (
-        lastFailure ?? {
-          success: false,
-          executionMode: 'opencode',
-          modelUsed: effectiveModelId,
-          finalText: '',
-          inputTokens: 0,
-          outputTokens: 0,
-          costUsd: 0,
-          errorMessage: 'OpenCode 직통 실행에 실패했어요.',
-        }
-      );
+      if (lastFailure) return lastFailure;
+      return {
+        success: false,
+        executionMode: 'opencode',
+        modelUsed: effectiveModelId,
+        finalText: '',
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        errorMessage:
+          '사용 가능한 OpenCode 무료 모델 쿼터가 모두 소진됐어요. 잠시 후 다시 시도하거나 무료 키를 추가해 주세요.',
+      };
     } finally {
       materialized.cleanup();
     }

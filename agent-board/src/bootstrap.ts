@@ -13,6 +13,10 @@ import {
 import { SupabaseStore } from './domain/db/SupabaseStore.ts';
 import { GatewayModelClient } from './domain/gateway/GatewayModelClient.ts';
 import { createLogger } from './domain/logger.ts';
+import {
+  normalizeOpenCodeFallbackModelId,
+  normalizeOpenCodeModelId,
+} from './domain/runner/OpenCodeAdapter.ts';
 
 /**
  * pm-chief 기본 시스템 프롬프트.
@@ -122,6 +126,17 @@ export async function runBootstrap(): Promise<void> {
         : 'opencode/deepseek-v4.1-flash-free';
       patch.fallback_model_id = null;
       logger.info('pm-chief를 OpenCode 직통 실행으로 마이그레이션했어요');
+    }
+    if (pm.execution_mode === 'opencode') {
+      const safeModel = normalizeOpenCodeModelId(pm.model_id);
+      if (safeModel !== pm.model_id) {
+        patch.model_id = safeModel;
+        logger.info('pm-chief 모델을 OpenCode 무료 허용목록 기본 모델로 교정했어요');
+      }
+      const safeFallback = normalizeOpenCodeFallbackModelId(pm.fallback_model_id);
+      if (safeFallback !== (pm.fallback_model_id ?? null)) {
+        patch.fallback_model_id = safeFallback;
+      }
     }
     if (!pm.system_prompt.includes('agent_dispatch_task')) {
       patch.system_prompt = PM_CHIEF_SYSTEM_PROMPT;

@@ -16,6 +16,12 @@ import type {
   UpgradeCheckRecord,
   WorktreePolicy,
 } from '../types';
+import {
+  DEFAULT_OPENCODE_MODEL,
+  OPENCODE_FREE_MODELS,
+  normalizeOpenCodeFallbackModelId,
+  normalizeOpenCodeModelId,
+} from '../opencodeModels';
 import { Modal, ModalCloseButton } from './Modal';
 import { EmptyState, formatDday, formatRelativeTime } from './StatusBadges';
 
@@ -82,9 +88,9 @@ function toDraft(
       languagesText: 'typescript, css',
       description: '',
       system_prompt: '',
-      execution_mode: 'claude_direct',
-      provider_route: 'ai_gateway',
-      model_id: 'sonnet',
+      execution_mode: 'opencode',
+      provider_route: 'opencode_direct',
+      model_id: DEFAULT_OPENCODE_MODEL,
       fallback_model_id: '',
       reasoning_effort: 'medium',
       max_budget_usd: 2.5,
@@ -111,7 +117,7 @@ function toDraft(
     description: agent.description,
     system_prompt: agent.system_prompt,
     execution_mode: agent.execution_mode,
-    provider_route: 'ai_gateway',
+    provider_route: agent.execution_mode === 'opencode' ? 'opencode_direct' : 'ai_gateway',
     model_id: agent.model_id,
     fallback_model_id: agent.fallback_model_id ?? '',
     reasoning_effort: agent.reasoning_effort,
@@ -154,7 +160,11 @@ export function AgentsView({
     [agents, showArchived]
   );
 
+  const isOpenCodeDraft = draft?.execution_mode === 'opencode';
   const modelChoices = useMemo(() => {
+    if (isOpenCodeDraft) {
+      return [...OPENCODE_FREE_MODELS];
+    }
     const ids = new Set<string>(DEFAULT_MODEL_SUGGESTIONS);
     for (const m of gatewayModels) {
       // opencode/* 는 opencode-shim 텍스트 전용 경로라 도구 호출이 필요한 에이전트 선택지에서 제외한다.
@@ -166,7 +176,7 @@ export function AgentsView({
       ids.add(draft.model_id);
     }
     return [...ids];
-  }, [gatewayModels, draft?.model_id]);
+  }, [gatewayModels, draft?.model_id, isOpenCodeDraft]);
 
   const openEditor = (agent: AgentProfile | null) => {
     if (agent) {
@@ -203,6 +213,19 @@ export function AgentsView({
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const isOpenCode = draft.execution_mode === 'opencode';
+      const modelId = isOpenCode
+        ? normalizeOpenCodeModelId(draft.model_id)
+        : draft.model_id.trim() && !draft.model_id.trim().toLowerCase().startsWith('opencode/')
+          ? draft.model_id.trim()
+          : 'sonnet';
+      const fallbackModelId = isOpenCode
+        ? normalizeOpenCodeFallbackModelId(draft.fallback_model_id)
+        : draft.fallback_model_id.trim() &&
+            !draft.fallback_model_id.trim().toLowerCase().startsWith('opencode/')
+          ? draft.fallback_model_id.trim()
+          : null;
+
       await onSaveAgent(
         {
           id: draft.id,
@@ -215,9 +238,9 @@ export function AgentsView({
           description: draft.description.trim(),
           system_prompt: draft.system_prompt.trim(),
           execution_mode: draft.execution_mode,
-          provider_route: 'ai_gateway',
-          model_id: draft.model_id.trim() || 'sonnet',
-          fallback_model_id: draft.fallback_model_id.trim() || null,
+          provider_route: isOpenCode ? 'opencode_direct' : 'ai_gateway',
+          model_id: modelId,
+          fallback_model_id: fallbackModelId,
           reasoning_effort: draft.reasoning_effort,
           max_budget_usd: Number(draft.max_budget_usd) || 2.5,
           max_turns: Number(draft.max_turns) || 20,
@@ -328,7 +351,11 @@ export function AgentsView({
               <p className="text-xs text-[#6d6d76]">모델 라우팅</p>
               <p className="mt-1 text-sm font-bold text-[#ececf1]">
                 {pmAgent.model_id}{' '}
-                <span className="text-xs font-medium text-[#6d6d76]">(AI Gateway 고정)</span>
+                <span className="text-xs font-medium text-[#6d6d76]">
+                  {pmAgent.execution_mode === 'opencode'
+                    ? '(OpenCode Zen 무료)'
+                    : '(AI Gateway 고정)'}
+                </span>
               </p>
             </div>
             <div>
@@ -536,9 +563,27 @@ export function AgentsView({
                     <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]">실행 하네스</label>
                     <select
                       value={draft.execution_mode}
-                      onChange={(e) =>
-                        setDraft({ ...draft, execution_mode: e.target.value as ExecutionMode })
-                      }
+                      onChange={(e) => {
+                        const nextMode = e.target.value as ExecutionMode;
+                        setDraft({
+                          ...draft,
+                          execution_mode: nextMode,
+                          provider_route:
+                            nextMode === 'opencode' ? 'opencode_direct' : 'ai_gateway',
+                          model_id:
+                            nextMode === 'opencode'
+                              ? normalizeOpenCodeModelId(draft.model_id)
+                              : draft.model_id.toLowerCase().startsWith('opencode/')
+                                ? 'sonnet'
+                                : draft.model_id,
+                          fallback_model_id:
+                            nextMode === 'opencode'
+                              ? (normalizeOpenCodeFallbackModelId(draft.fallback_model_id) ?? '')
+                              : draft.fallback_model_id.toLowerCase().startsWith('opencode/')
+                                ? ''
+                                : draft.fallback_model_id,
+                        });
+                      }}
                       className="ab-input"
                     >
                       <option value="claude_direct">Claude Code 직접 실행</option>
@@ -553,7 +598,11 @@ export function AgentsView({
                     </label>
                     <input
                       readOnly
-                      value="reportist-ai-gateway (항상 고정)"
+                      value={
+                        draft.execution_mode === 'opencode'
+                          ? 'OpenCode 직통 (Zen 무료 모델)'
+                          : 'reportist-ai-gateway'
+                      }
                       className="ab-input cursor-not-allowed opacity-80"
                     />
                   </div>
@@ -599,7 +648,11 @@ export function AgentsView({
                       list="gateway-model-options"
                       value={draft.fallback_model_id}
                       onChange={(e) => setDraft({ ...draft, fallback_model_id: e.target.value })}
-                      placeholder="비워두면 게이트웨이 기본 폴백"
+                      placeholder={
+                        draft.execution_mode === 'opencode'
+                          ? '비워두면 나머지 무료 모델 자동 폴백'
+                          : '비워두면 게이트웨이 기본 폴백'
+                      }
                       className="ab-input font-mono text-sm"
                     />
                   </div>

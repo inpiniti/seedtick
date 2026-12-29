@@ -1,21 +1,30 @@
 // opencode-adapter.test.ts - OpenCode 직통 어댑터(B안) 파싱/설정 변환/키 로테이션 테스트
 
 import { describe, expect, test } from 'bun:test';
-import { resolve } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { loadDaemonEnv } from '../src/config/env.ts';
+import type { RunExecutionResult } from '../src/domain/runner/ExecutionAdapter.ts';
 import {
   DEFAULT_OPENCODE_MODEL,
+  OPENCODE_FREE_MODELS,
+  OpenCodeAdapter,
   OpenCodeKeyRotator,
   buildOpenCodeArgs,
   buildOpenCodeConfig,
+  buildOpenCodeModelCandidates,
   buildOpenCodePermissions,
   convertClaudeMcpServersToOpenCode,
+  isAllowedOpenCodeModel,
   isOpenCodeQuotaError,
+  normalizeOpenCodeFallbackModelId,
   normalizeOpenCodeModelId,
   normalizeOpenCodeResumeSessionId,
   parseOpenCodeStreamLine,
   resolveOpenCodeBinary,
 } from '../src/domain/runner/OpenCodeAdapter.ts';
+import type { AgentWithCapabilities } from '../src/domain/types.ts';
 
 describe('parseOpenCodeStreamLine', () => {
   test('text 이벤트를 최종 텍스트로 해석한다', () => {
@@ -75,13 +84,36 @@ describe('parseOpenCodeStreamLine', () => {
 });
 
 describe('모델/권한/인자 변환', () => {
-  test('opencode/* 모델은 유지하고 그 외는 직통 기본 모델로 교정한다', () => {
+  test('무료 허용목록 모델은 유지하고 그 외(유료 opencode 모델 포함)는 기본 무료 모델로 교정한다', () => {
     expect(normalizeOpenCodeModelId('opencode/deepseek-v4.1-flash-free')).toBe(
       'opencode/deepseek-v4.1-flash-free'
     );
+    expect(normalizeOpenCodeModelId('opencode/hy4-flash-free')).toBe('opencode/hy4-flash-free');
+    expect(normalizeOpenCodeModelId('opencode/muse-ember-1.1-free')).toBe(
+      'opencode/muse-ember-1.1-free'
+    );
+    expect(isAllowedOpenCodeModel('opencode/gpt-6.1-sol')).toBe(false);
+    expect(normalizeOpenCodeModelId('opencode/gpt-6.1-sol')).toBe(DEFAULT_OPENCODE_MODEL);
     expect(normalizeOpenCodeModelId('sonnet')).toBe(DEFAULT_OPENCODE_MODEL);
     expect(normalizeOpenCodeModelId(null)).toBe(DEFAULT_OPENCODE_MODEL);
     expect(normalizeOpenCodeModelId('  ')).toBe(DEFAULT_OPENCODE_MODEL);
+    expect(normalizeOpenCodeFallbackModelId('opencode/muse-ember-1.1-free')).toBe(
+      'opencode/muse-ember-1.1-free'
+    );
+    expect(normalizeOpenCodeFallbackModelId('opencode/gpt-6.1-sol')).toBeNull();
+  });
+
+  test('쿼터 소진 시 시도할 후보는 주 모델 → 지정 폴백 → 나머지 무료 모델 순이다', () => {
+    expect(buildOpenCodeModelCandidates('opencode/deepseek-v4.1-flash-free', null)).toEqual([
+      ...OPENCODE_FREE_MODELS,
+    ]);
+    expect(
+      buildOpenCodeModelCandidates('opencode/muse-ember-1.1-free', 'opencode/hy4-flash-free')
+    ).toEqual([
+      'opencode/muse-ember-1.1-free',
+      'opencode/hy4-flash-free',
+      'opencode/deepseek-v4.1-flash-free',
+    ]);
   });
 
   test('read_only는 쓰기류 도구를 모두 deny한다', () => {
@@ -243,6 +275,142 @@ describe('OpenCodeKeyRotator', () => {
       serviceRoleKey: '',
     });
     expect(await rotator.pickOrder()).toEqual([]);
+  });
+
+  test('모델별 소진 키는 해당 모델의 시도 순서에서만 제외된다', async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify([{ api_key: 'key-a' }, { api_key: 'key-b' }, { api_key: 'key-c' }]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as unknown as typeof fetch;
+    const rotator = new OpenCodeKeyRotator({
+      supabaseUrl: 'https://example.supabase.co',
+      serviceRoleKey: 'service-role',
+      fetchImpl,
+      now: () => 1_000,
+      exhaustedTtlMs: 60_000,
+    });
+
+    rotator.markExhausted('key-a', 'opencode/deepseek-v4.1-flash-free');
+    expect(rotator.isExhausted('key-a', 'opencode/deepseek-v4.1-flash-free')).toBe(true);
+    expect(rotator.isExhausted('key-a', 'opencode/hy4-flash-free')).toBe(false);
+    expect(await rotator.pickOrder('opencode/deepseek-v4.1-flash-free')).not.toContain('key-a');
+    expect(await rotator.pickOrder('opencode/hy4-flash-free')).toContain('key-a');
+  });
+});
+
+describe('OpenCodeAdapter 쿼터 재시도', () => {
+  test('5개 키를 넘어 모든 키와 무료 모델 폴백을 시도한다', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-board-oc-'));
+    try {
+      const env = loadDaemonEnv({}, root);
+      const keys = ['key-1', 'key-2', 'key-3', 'key-4', 'key-5', 'key-6', 'key-7', 'key-8'];
+      const keyRotator = new OpenCodeKeyRotator({
+        supabaseUrl: 'https://example.supabase.co',
+        serviceRoleKey: 'service-role',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify(keys.map((api_key) => ({ api_key }))), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })) as unknown as typeof fetch,
+      });
+      const adapter = new OpenCodeAdapter(env, { keyRotator });
+      const tried: Array<{ modelId: string; apiKey: string }> = [];
+      type Outcome = { result: RunExecutionResult; quotaExhausted: boolean };
+      const patched = adapter as unknown as {
+        runOnce: (params: { effectiveModelId: string; apiKey: string }) => Promise<Outcome>;
+      };
+      patched.runOnce = async ({ effectiveModelId, apiKey }) => {
+        tried.push({ modelId: effectiveModelId, apiKey });
+        if (effectiveModelId === 'opencode/hy4-flash-free') {
+          return {
+            result: {
+              success: true,
+              executionMode: 'opencode',
+              sessionId: 'ses_ok',
+              modelUsed: effectiveModelId,
+              finalText: '완료',
+              inputTokens: 1,
+              outputTokens: 1,
+              costUsd: 0,
+            },
+            quotaExhausted: false,
+          };
+        }
+        return {
+          result: {
+            success: false,
+            executionMode: 'opencode',
+            sessionId: null,
+            modelUsed: effectiveModelId,
+            finalText: '',
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+            errorMessage:
+              'Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.',
+          },
+          quotaExhausted: true,
+        };
+      };
+
+      const bundle = {
+        agent: {
+          id: 'agent-1',
+          slug: 'pm-chief',
+          display_name: 'PM',
+          role_type: 'pm',
+          specialty_role: 'orchestrator',
+          languages: ['typescript'],
+          description: 'PM',
+          system_prompt: 'PM',
+          execution_mode: 'opencode',
+          provider_route: 'opencode_direct',
+          model_id: 'opencode/deepseek-v4.1-flash-free',
+          fallback_model_id: null,
+          reasoning_effort: 'high',
+          max_budget_usd: 0,
+          max_turns: 10,
+          permission_mode: 'workspace_write',
+          allowed_tools: ['read'],
+          disallowed_tools: [],
+          worktree_policy: 'inherit',
+          lifecycle: 'permanent',
+          status: 'active',
+          created_by: 'system',
+          version: 1,
+          usage_count: 0,
+          last_used_at: null,
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+        skills: [],
+        mcps: [],
+      } as unknown as AgentWithCapabilities;
+      const events: string[] = [];
+      const result = await adapter.execute({
+        runId: 'run-retry-test',
+        bundle,
+        prompt: '작업해 주세요',
+        workingDir: root,
+        timeoutMs: 10_000,
+        idleTimeoutMs: 0,
+        onEvent: (ev) => {
+          events.push(ev.message);
+        },
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.modelUsed).toBe('opencode/hy4-flash-free');
+      expect(
+        tried.filter((item) => item.modelId === 'opencode/deepseek-v4.1-flash-free')
+      ).toHaveLength(8);
+      expect(tried.some((item) => item.apiKey === 'key-8')).toBe(true);
+      expect(tried.at(-1)).toEqual({ modelId: 'opencode/hy4-flash-free', apiKey: 'key-1' });
+      expect(events.some((message) => message.includes('다음 키 또는 무료 모델'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

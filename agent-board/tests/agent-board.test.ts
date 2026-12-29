@@ -1243,6 +1243,21 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
     expect(result.agent.model_id).toBe('sonnet');
     expect(result.agent.fallback_model_id).toBeNull();
 
+    // opencode 모드에서는 무료 허용목록 모델만 유지하고 유료 모델은 기본 무료 모델로 교정한다.
+    const openCodeAgent = await factory.synthesizeSubagent({
+      display_name: 'OpenCode 구현가',
+      specialty_role: 'implementation',
+      languages: ['typescript'],
+      description: 'OpenCode 직통 구현 담당',
+      system_prompt: '구현하고 검증하세요.',
+      execution_mode: 'opencode',
+      model_id: 'opencode/gpt-6.1-sol',
+      fallback_model_id: 'opencode/hy4-flash-free',
+    });
+    expect(openCodeAgent.result.agent.provider_route).toBe('opencode_direct');
+    expect(openCodeAgent.result.agent.model_id).toBe('opencode/deepseek-v4.1-flash-free');
+    expect(openCodeAgent.result.agent.fallback_model_id).toBe('opencode/hy4-flash-free');
+
     // missing_env 상태인 선택 MCP는 제외하되 agent-board 코어 MCP는 항상 유지한다.
     const boardMcp = await store.upsertMcpServer({
       slug: 'agent-board',

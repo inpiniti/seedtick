@@ -2,6 +2,10 @@
 
 import { type Session, type SupabaseClient, createClient } from '@supabase/supabase-js';
 import { replaceInlineAttachmentIds } from './attachmentEditor';
+import {
+  normalizeOpenCodeFallbackModelId,
+  normalizeOpenCodeModelId,
+} from './opencodeModels';
 import type {
   AgentProfile,
   AgentRun,
@@ -541,13 +545,16 @@ export async function saveAgentProfile(
   mcpIds: string[]
 ): Promise<AgentProfile> {
   const client = requireClient();
-  const safeModelId =
-    agent.model_id.trim() && !agent.model_id.trim().toLowerCase().startsWith('opencode/')
+  const isOpenCode = agent.execution_mode === 'opencode';
+  const safeModelId = isOpenCode
+    ? normalizeOpenCodeModelId(agent.model_id)
+    : agent.model_id.trim() && !agent.model_id.trim().toLowerCase().startsWith('opencode/')
       ? agent.model_id.trim()
       : 'deepseek-4.1';
-  const safeFallbackModelId =
-    agent.fallback_model_id?.trim() &&
-    !agent.fallback_model_id.trim().toLowerCase().startsWith('opencode/')
+  const safeFallbackModelId = isOpenCode
+    ? normalizeOpenCodeFallbackModelId(agent.fallback_model_id)
+    : agent.fallback_model_id?.trim() &&
+        !agent.fallback_model_id.trim().toLowerCase().startsWith('opencode/')
       ? agent.fallback_model_id.trim()
       : null;
   const payload = {
@@ -559,7 +566,7 @@ export async function saveAgentProfile(
     description: agent.description,
     system_prompt: agent.system_prompt,
     execution_mode: agent.execution_mode,
-    provider_route: 'ai_gateway',
+    provider_route: isOpenCode ? 'opencode_direct' : 'ai_gateway',
     model_id: safeModelId,
     fallback_model_id: safeFallbackModelId,
     reasoning_effort: agent.reasoning_effort,
