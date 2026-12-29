@@ -4,6 +4,7 @@
 // 전체 값은 복사 버튼이 인증된 reveal 엔드포인트를 호출할 때만 가져온다.
 
 import { Elysia, t } from 'elysia';
+import { env } from '../config/env.ts';
 import { type VaultResult, vaultService } from '../domain/vault/VaultService.ts';
 
 function respond<T>(set: { status?: number | string }, result: VaultResult<T>) {
@@ -15,7 +16,7 @@ export const vaultUiRoute = new Elysia()
   .get(
     '/vault',
     () =>
-      new Response(VAULT_PAGE, {
+      new Response(renderVaultPage(), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' },
       })
   )
@@ -98,6 +99,23 @@ export const vaultUiRoute = new Elysia()
     respond(set, await vaultService.deleteProject(params.id))
   );
 
+// 환경변수 문자열을 인라인 스크립트에 안전하게 넣기 위해 JSON으로 직렬화하고
+// HTML/스크립트 문맥을 깨뜨릴 수 있는 문자(<, >, &, 줄바꿈 구분자)를 이스케이프한다.
+function escapeJsonForScript(value: string): string {
+  return JSON.stringify(value)
+    .replace(/</gu, '\\u003c')
+    .replace(/>/gu, '\\u003e')
+    .replace(/&/gu, '\\u0026')
+    .replace(/\u2028/gu, '\\u2028')
+    .replace(/\u2029/gu, '\\u2029');
+}
+
+function renderVaultPage(): string {
+  return VAULT_PAGE.replace('__AUTH_SERVICE_URL_JSON__', () =>
+    escapeJsonForScript(env.authServiceUrl)
+  );
+}
+
 const VAULT_PAGE = `<!doctype html>
 <html lang="ko">
 <head>
@@ -135,6 +153,8 @@ h1{font-size:14px;font-weight:650;margin:0;white-space:nowrap;letter-spacing:-0.
 .top a.navlink:hover{color:var(--text);background:var(--hover)}
 .secret{display:flex;gap:8px;align-items:center}
 .secret .input{width:230px}
+.secret .btn[hidden],.secret .auth-status[hidden]{display:none}
+.auth-status{font-size:12px;font-weight:600;color:var(--green);white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
 input[type="password"]{letter-spacing:1px}
 .input{height:36px;border-radius:8px;border:1px solid var(--border2);background:#17171a;color:var(--text);padding:0 12px;font-size:13.5px;width:100%}
 .input:focus{outline:2px solid var(--blue);outline-offset:1px}
@@ -218,9 +238,10 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 @media (max-width:900px){
   header.top{flex-wrap:wrap;height:auto;min-height:52px;padding:8px 12px;row-gap:8px;column-gap:10px}
   .top .spacer{display:none}
-  .secret{flex:1 1 100%}
+  .secret{flex:1 1 100%;flex-wrap:wrap}
   .secret .input{width:auto;flex:1;min-width:0}
   .secret .btn{flex-shrink:0}
+  .auth-status{max-width:100%;flex:1 1 auto}
   .layout{flex-direction:column}
   aside.side{display:none}
   aside.side.sheet-open{display:flex;position:fixed;left:0;right:0;bottom:0;width:100%;max-height:72dvh;z-index:60;border-right:none;border-top:1px solid var(--border2);border-radius:16px 16px 0 0}
@@ -243,6 +264,9 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
     <h1>계정 볼트</h1>
     <div class="spacer"></div>
     <div class="secret">
+      <button id="authLoginBtn" class="btn secondary icon-responsive" type="button" aria-label="Auth로 로그인" title="Auth로 로그인"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span class="btn-label">Auth로 로그인</span></button>
+      <span id="authStatus" class="auth-status" role="status" aria-live="polite" hidden></span>
+      <button id="authLogoutBtn" class="btn secondary" type="button" aria-label="로그아웃" title="로그아웃" hidden>로그아웃</button>
       <input id="secretInput" class="input" type="password" placeholder="Vault 접속 시크릿" />
       <button id="secretSave" class="btn secondary icon-responsive" type="button" aria-label="저장하기" title="저장하기"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0-1 1h7"/></svg><span class="btn-label">저장하기</span></button>
     </div>
@@ -260,6 +284,9 @@ main.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;bac
 <div class="acc-scrim" id="accSheetScrim"></div>
 <div id="toast" class="toast"></div>
 <script>
+// 서버가 AUTH_SERVICE_URL 환경변수를 안전한 JSON으로 주입한다.
+var AUTH_SERVICE_URL = __AUTH_SERVICE_URL_JSON__;
+var AUTH_TOKEN_STORAGE_KEY = 'vault_auth_token';
 var SERVICES = [
   { id: 'supabase', label: 'Supabase', desc: 'DB·파일 서버', loginUrl: 'https://supabase.com/dashboard' },
   { id: 'vercel', label: 'Vercel', desc: '호스팅', loginUrl: 'https://vercel.com/dashboard' },
@@ -281,6 +308,7 @@ var PLUS_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" str
 var EXTERNAL_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
 var state = {
   secret: sessionStorage.getItem('vault_access_secret') || '',
+  authToken: sessionStorage.getItem('vault_auth_token') || '',
   accounts: [],
   secrets: [],
   projects: [],
@@ -303,10 +331,88 @@ function toast(msg, isErr) {
   clearTimeout(t._hide);
   t._hide = setTimeout(function () { t.className = 'toast'; }, 3200);
 }
+// 인증 헤더에 쓸 토큰: 팝업으로 받은 Auth 토큰이 있으면 우선, 없으면 기존 Vault 접속 시크릿.
+function currentBearerToken() {
+  return sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || state.secret || '';
+}
+function hasCredential() {
+  return Boolean(currentBearerToken());
+}
+// Auth 토큰 payload에서 sub(아이디)만 꺼내 표시용으로 쓴다. 서명 검증은 서버가 담당한다.
+function authTokenSub(token) {
+  try {
+    var parts = String(token || '').split('.');
+    if (parts.length !== 3) return '';
+    var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var payload = JSON.parse(new TextDecoder().decode(bytes));
+    return payload && typeof payload.sub === 'string' ? payload.sub : '';
+  } catch (e) {
+    return '';
+  }
+}
+function syncAuthUi() {
+  var loggedIn = Boolean(state.authToken);
+  var status = el('authStatus');
+  var loginBtn = el('authLoginBtn');
+  var logoutBtn = el('authLogoutBtn');
+  if (status) {
+    if (loggedIn) {
+      var sub = authTokenSub(state.authToken);
+      status.textContent = sub ? 'Auth 로그인됨 · ' + sub : 'Auth 로그인됨';
+      status.hidden = false;
+    } else if (state.secret) {
+      status.textContent = '시크릿 입력됨';
+      status.hidden = false;
+    } else {
+      status.textContent = '';
+      status.hidden = true;
+    }
+  }
+  if (loginBtn) loginBtn.hidden = loggedIn;
+  if (logoutBtn) logoutBtn.hidden = !hasCredential();
+}
+function openAuthLogin() {
+  var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
+  if (!base) { toast('Auth 서비스 주소가 설정되지 않았어요.', true); return; }
+  var url = base + '/login?popup=1&origin=' + encodeURIComponent(window.location.origin);
+  var popup = window.open(url, 'seedtick-auth', 'width=480,height=680');
+  if (!popup) toast('팝업이 차단됐어요. 브라우저 팝업을 허용해 주세요.', true);
+}
+function logoutAuth() {
+  state.authToken = '';
+  state.secret = '';
+  sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  sessionStorage.removeItem('vault_access_secret');
+  var input = el('secretInput');
+  if (input) input.value = '';
+  syncAuthUi();
+  renderAll();
+  toast('로그아웃했어요');
+  loadState();
+}
+function handleAuthMessage(event) {
+  if (!AUTH_SERVICE_URL) return;
+  var authOrigin = '';
+  try { authOrigin = new URL(AUTH_SERVICE_URL).origin; } catch (e) { return; }
+  if (event.origin !== authOrigin) return;
+  var data = event.data;
+  if (!data || data.type !== 'seedtick-auth') return;
+  if (typeof data.token !== 'string' || data.token.indexOf('v1.') !== 0) return;
+  state.authToken = data.token;
+  sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, data.token);
+  syncAuthUi();
+  toast('Auth로 로그인했어요');
+  loadState();
+}
 function api(path, opts) {
   opts = opts || {};
   var headers = {};
-  if (state.secret) headers['Authorization'] = 'Bearer ' + state.secret;
+  var bearer = currentBearerToken();
+  if (bearer) headers['Authorization'] = 'Bearer ' + bearer;
   if (opts.body) headers['Content-Type'] = 'application/json';
   if (opts.headers) for (var k in opts.headers) headers[k] = opts.headers[k];
   return fetch(path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
@@ -314,7 +420,11 @@ function api(path, opts) {
       return res.json().catch(function () { return {}; }).then(function (json) {
         if (!res.ok) {
           var msg = (json.error && json.error.message) || ('HTTP ' + res.status);
-          if (res.status === 401) msg = '시크릿이 맞지 않아요. 상단에 Vault 접속 시크릿을 입력해 주세요.';
+          if (res.status === 401) {
+            msg = hasCredential()
+              ? '인증 정보가 맞지 않아요. Auth로 로그인하거나 Vault 접속 시크릿을 확인해 주세요.'
+              : '이 작업에는 인증이 필요해요. Auth로 로그인하거나 Vault 접속 시크릿을 확인해 주세요.';
+          }
           var err = new Error(msg);
           err.status = res.status;
           err.payload = json;
@@ -464,10 +574,10 @@ function renderDetail() {
   syncPickerLabel();
   var acc = selectedAccount();
   if (!acc) {
-    var guide = !state.secret
-      ? '상단에 Vault 접속 시크릿을 입력하고 저장하면 계정 목록이 나타나요'
+    var guide = !hasCredential()
+      ? '상단에서 Auth로 로그인하거나 Vault 접속 시크릿을 입력하고 저장하면 계정 목록이 나타나요'
       : state.loadFailed
-        ? '시크릿이 맞지 않거나 목록을 불러오지 못했어요. 시크릿을 확인해 주세요'
+        ? '인증 정보가 맞지 않거나 목록을 불러오지 못했어요. Auth로 로그인하거나 Vault 접속 시크릿을 확인해 주세요'
         : '왼쪽에서 계정을 선택하거나, 서비스별로 별칭만 추가해 주세요';
     var html = '<div class="detail-inner">';
     html += '<div class="card"><h2>서비스별 계정 한눈에 보기</h2><div class="desc">' + esc(guide) + '</div>';
@@ -802,9 +912,14 @@ function deleteProject(id) {
   });
 }
 el('secretInput').value = state.secret;
+syncAuthUi();
+el('authLoginBtn').addEventListener('click', openAuthLogin);
+el('authLogoutBtn').addEventListener('click', logoutAuth);
+window.addEventListener('message', handleAuthMessage);
 el('secretSave').addEventListener('click', function () {
   state.secret = el('secretInput').value.trim();
   sessionStorage.setItem('vault_access_secret', state.secret);
+  syncAuthUi();
   toast(state.secret ? '시크릿을 저장했어요' : '시크릿을 지웠어요');
   loadState();
 });

@@ -1,7 +1,8 @@
 // vault-ui-route.test.ts - /vault 페이지 및 계정/비밀값/프로젝트 API 스모크 테스트
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { app } from '../src/app.ts';
-import { env } from '../src/config/env.ts';
+import { DEFAULT_AUTH_SERVICE_URL, env } from '../src/config/env.ts';
+import { signAuthToken } from '../src/domain/auth/AuthToken.ts';
 import { authHeader } from './test-auth.ts';
 
 const originalFetch = globalThis.fetch;
@@ -10,12 +11,20 @@ function req(path: string, init?: RequestInit): Promise<Response> {
   return app.handle(new Request(`http://localhost${path}`, init));
 }
 
+const AUTH_TOKEN_SECRET = 'test-auth-token-secret';
+
 const originalSupabase = {
   url: env.supabaseUrl,
   key: env.supabaseServiceKey,
   vaultEncryptionKey: env.vaultEncryptionKey,
   vaultAccessSecret: env.vaultAccessSecret,
+  authTokenSecret: env.authTokenSecret,
+  authServiceUrl: env.authServiceUrl,
 };
+
+function signedAuthToken(ttlSeconds = 3600, secret = AUTH_TOKEN_SECRET): string {
+  return signAuthToken({ sub: 'owner', ttlSeconds, secret }).token;
+}
 
 function mockVaultFetch() {
   const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
@@ -139,6 +148,8 @@ function mockVaultFetch() {
 describe('Vault UI route', () => {
   beforeEach(() => {
     env.vaultAccessSecret = '';
+    env.authTokenSecret = '';
+    env.authServiceUrl = DEFAULT_AUTH_SERVICE_URL;
     env.supabaseUrl = '';
     env.supabaseServiceKey = '';
     env.vaultEncryptionKey = Buffer.alloc(32, 7).toString('base64');
@@ -147,6 +158,8 @@ describe('Vault UI route', () => {
 
   afterEach(() => {
     env.vaultAccessSecret = originalSupabase.vaultAccessSecret;
+    env.authTokenSecret = originalSupabase.authTokenSecret;
+    env.authServiceUrl = originalSupabase.authServiceUrl;
     env.supabaseUrl = originalSupabase.url;
     env.supabaseServiceKey = originalSupabase.key;
     env.vaultEncryptionKey = originalSupabase.vaultEncryptionKey;
@@ -193,6 +206,80 @@ describe('Vault UI route', () => {
       headers: { authorization: 'Bearer test-gateway-secret' },
     });
     expect(res.status).toBe(401);
+  });
+
+  test('GET /vault/state 는 AUTH_TOKEN_SECRET이 설정되면 유효한 Auth 토큰을 허용한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    env.authTokenSecret = AUTH_TOKEN_SECRET;
+    mockVaultFetch();
+
+    const res = await req('/vault/state', {
+      headers: { authorization: `Bearer ${signedAuthToken()}` },
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { accounts: unknown[] };
+    expect(json.accounts).toHaveLength(1);
+  });
+
+  test('무효·만료·위조 Auth 토큰은 401이고 AUTH_TOKEN_SECRET 미설정 시에도 거부한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    env.authTokenSecret = AUTH_TOKEN_SECRET;
+
+    const malformed = await req('/vault/state', {
+      headers: { authorization: 'Bearer v1.invalid.token' },
+    });
+    expect(malformed.status).toBe(401);
+
+    const expired = await req('/vault/state', {
+      headers: { authorization: `Bearer ${signedAuthToken(-10)}` },
+    });
+    expect(expired.status).toBe(401);
+
+    const wrongSecret = await req('/vault/state', {
+      headers: { authorization: `Bearer ${signedAuthToken(3600, 'wrong-secret')}` },
+    });
+    expect(wrongSecret.status).toBe(401);
+
+    env.authTokenSecret = '';
+    const validButUnconfigured = await req('/vault/state', {
+      headers: { authorization: `Bearer ${signedAuthToken()}` },
+    });
+    expect(validButUnconfigured.status).toBe(401);
+  });
+
+  test('AUTH_TOKEN_SECRET이 설정돼도 VAULT_ACCESS_SECRET 인증은 계속 유효하다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    env.authTokenSecret = AUTH_TOKEN_SECRET;
+    mockVaultFetch();
+
+    const res = await req('/vault/state', { headers: authHeader() });
+    expect(res.status).toBe(200);
+  });
+
+  test('GET /vault 는 Auth로 로그인 버튼과 주입된 Auth 서비스 URL을 포함한다', async () => {
+    env.authServiceUrl = 'https://auth.example.com/';
+    const res = await req('/vault');
+    const html = await res.text();
+    expect(html).toContain('id="authLoginBtn"');
+    expect(html).toContain('Auth로 로그인');
+    expect(html).toContain('id="authStatus"');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('id="authLogoutBtn"');
+    expect(html).toContain('seedtick-auth');
+    expect(html).toContain("AUTH_TOKEN_STORAGE_KEY = 'vault_auth_token'");
+    expect(html).toContain('var AUTH_SERVICE_URL = "https://auth.example.com/";');
+    expect(html).toContain('Auth로 로그인하거나 Vault 접속 시크릿을 확인해 주세요');
+    expect(html).toContain('Auth 로그인됨');
+    expect(html).toContain('시크릿 입력됨');
+
+    // 주입 문자열에 HTML/스크립트를 깨뜨릴 문자가 있어도 이스케이프돼야 한다.
+    env.authServiceUrl = 'https://auth.example.com/"><script>alert(1)</script>';
+    const escapedHtml = await (await req('/vault')).text();
+    expect(escapedHtml).not.toContain('"><script>alert(1)</script>');
+    expect(escapedHtml).toContain('\\u003cscript\\u003e');
   });
 
   test('GET /vault/state 는 목록에서 비밀값을 마스킹만 반환하고 전체 값을 싣지 않는다', async () => {
