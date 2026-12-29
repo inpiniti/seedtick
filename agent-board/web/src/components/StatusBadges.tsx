@@ -1,20 +1,25 @@
 // StatusBadges.tsx - 토스 스타일 상태 배지, 스켈레톤, 빈 상태, 날짜 포맷 유틸
 
-import type { LucideIcon } from 'lucide-react';
+import { UserRound, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { TONES } from '../theme';
 import type { PostStatus, PostType, Priority, RunnerRecord, TaskStatus } from '../types';
 
 export const POST_STATUS_META: Record<
   PostStatus,
-  { label: string; bg: string; color: string }
+  { label: string; bg: string; color: string; border?: string }
 > = {
   inbox: { label: '접수됨', bg: TONES.neutral.bg, color: TONES.neutral.color },
   triaging: { label: 'PM 분석 중', bg: TONES.blue.bg, color: TONES.blue.color },
   in_progress: { label: '작업 중', bg: TONES.blue.bg, color: TONES.blueStrong.color },
   review: { label: '검토 중', bg: TONES.amber.bg, color: TONES.amber.color },
   blocked: { label: '답변 필요', bg: TONES.red.bg, color: TONES.red.color },
-  needs_human: { label: '할 일 있어요', bg: TONES.amber.bg, color: TONES.amber.color },
+  needs_human: {
+    label: '할 일 있어요',
+    bg: TONES.amber.bg,
+    color: TONES.amber.color,
+    border: '1px solid var(--amber-border)',
+  },
   done: { label: '완료됨', bg: TONES.green.bg, color: TONES.green.color },
   cancelled: { label: '취소됨', bg: TONES.neutral.bg, color: TONES.neutral.color },
 };
@@ -87,9 +92,10 @@ export function PostStatusBadge({ status }: { status: PostStatus }) {
   const meta = POST_STATUS_META[status];
   return (
     <span
-      className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold"
-      style={{ backgroundColor: meta.bg, color: meta.color }}
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold"
+      style={{ backgroundColor: meta.bg, color: meta.color, border: meta.border }}
     >
+      {status === 'needs_human' ? <UserRound className="h-3 w-3" aria-hidden="true" /> : null}
       {meta.label}
     </span>
   );

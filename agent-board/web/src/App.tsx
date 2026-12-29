@@ -37,7 +37,12 @@ import {
 import { AgentsView } from './components/AgentsView';
 import { BoardView } from './components/BoardView';
 import { CapabilitiesView } from './components/CapabilitiesView';
-import { BoardSkeleton, formatRelativeTime, isRunnerFresh } from './components/StatusBadges';
+import {
+  BoardSkeleton,
+  POST_STATUS_META,
+  formatRelativeTime,
+  isRunnerFresh,
+} from './components/StatusBadges';
 import {
   DEMO_COMMENTS,
   DEMO_RUNS,
@@ -398,11 +403,19 @@ export function App() {
   };
 
   const handleUpdateStatus = async (postId: string, status: PostStatus) => {
+    const notifyStatusChanged = () => {
+      if (status === 'done') {
+        showToast('완료로 바꿨어요.');
+        return;
+      }
+      showToast(`'${POST_STATUS_META[status].label}' 상태로 바꿨어요.`);
+    };
     if (!isSupabaseConfigured) {
       setSnapshot({
         ...data,
         posts: data.posts.map((p) => (p.id === postId ? { ...p, status } : p)),
       });
+      notifyStatusChanged();
       return;
     }
     try {
@@ -415,6 +428,7 @@ export function App() {
       );
       return;
     }
+    notifyStatusChanged();
     await refreshSnapshot();
   };
 

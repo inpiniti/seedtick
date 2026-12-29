@@ -20,6 +20,7 @@ import {
   Square,
   Terminal,
   User,
+  UserRound,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { collectInlineAttachmentIds } from '../attachmentEditor';
@@ -164,6 +165,7 @@ export function BoardView({
     selectedPostId ? readCommentDraft(draftStorage, selectedPostId) : ''
   );
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
   const threadScrollRef = useRef<HTMLDivElement | null>(null);
@@ -184,6 +186,22 @@ export function BoardView({
       return true;
     });
   }, [posts, statusFilter, typeFilter]);
+
+  const needsHumanCount = useMemo(
+    () => posts.filter((post) => post.status === 'needs_human').length,
+    [posts]
+  );
+
+  // 상태 변경은 중복 요청을 막고, 실패해도 버튼이 잠긴 채 남지 않도록 finally에서 해제한다.
+  const handleStatusChange = async (postId: string, nextStatus: PostStatus) => {
+    if (updatingStatus || selectedPost?.status === nextStatus) return;
+    setUpdatingStatus(true);
+    try {
+      await onUpdateStatus(postId, nextStatus);
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
 
   const releasePendingPreviews = (list: PendingAttachment[]) => {
     for (const item of list) {
@@ -377,18 +395,27 @@ export function BoardView({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="게시글 상태 변경"
-              value={selectedPost.status}
-              onChange={(e) => void onUpdateStatus(selectedPost.id, e.target.value as PostStatus)}
-              className="ab-input !w-auto text-sm font-semibold"
-            >
-              {(Object.keys(POST_STATUS_META) as PostStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  {POST_STATUS_META[st].label}
-                </option>
-              ))}
-            </select>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-[#9a9aa3]">상태</span>
+              <select
+                aria-label="게시글 상태 변경"
+                value={selectedPost.status}
+                disabled={updatingStatus}
+                onChange={(e) =>
+                  void handleStatusChange(selectedPost.id, e.target.value as PostStatus)
+                }
+                className="ab-input !w-auto text-sm font-semibold"
+              >
+                {(Object.keys(POST_STATUS_META) as PostStatus[]).map((st) => (
+                  <option key={st} value={st}>
+                    {POST_STATUS_META[st].label}
+                  </option>
+                ))}
+              </select>
+              {updatingStatus ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#6ea8ff]" aria-hidden="true" />
+              ) : null}
+            </div>
 
             <button
               type="button"
@@ -401,6 +428,41 @@ export function BoardView({
             </button>
           </div>
         </div>
+
+        {selectedPost.status === 'needs_human' ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-3 sm:px-4"
+            style={{ borderColor: 'var(--amber-border)', backgroundColor: TONES.amber.bg }}
+          >
+            <div className="min-w-0">
+              <p
+                className="inline-flex items-center gap-2 text-sm font-bold"
+                style={{ color: TONES.amber.color }}
+              >
+                <UserRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+                사람이 할 일이 남아 있어요
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#c9c9d1]">
+                대화에 남은 할 일을 마쳤다면 완료로 바꿔 주세요.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleStatusChange(selectedPost.id, 'done')}
+              disabled={updatingStatus}
+              className="ab-btn-secondary inline-flex items-center gap-1.5 text-sm"
+              style={{ borderColor: 'var(--amber-border)', color: TONES.amber.color }}
+            >
+              {updatingStatus ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              완료로 바꾸기
+            </button>
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           {/* 좌측: 본문 + 서브태스크 + 실행 상태/로그 (모바일에서는 각각 그리드 항목으로 펼쳐짐) */}
@@ -897,6 +959,33 @@ export function BoardView({
         </button>
       </div>
 
+      {/* 사람이 처리할 일이 남아 있으면 게시글을 열어 보지 않아도 바로 알 수 있게 안내한다 */}
+      {needsHumanCount > 0 && statusFilter !== 'needs_human' ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 sm:px-4"
+          style={{ borderColor: 'var(--amber-border)', backgroundColor: TONES.amber.bg }}
+        >
+          <p
+            className="inline-flex items-center gap-2 text-sm font-semibold"
+            style={{ color: TONES.amber.color }}
+          >
+            <UserRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+            사람이 처리할 일이 {needsHumanCount}건 있어요
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('needs_human');
+              setTypeFilter('all');
+            }}
+            className="ab-btn-secondary inline-flex items-center gap-1.5 text-sm"
+            style={{ borderColor: 'var(--amber-border)', color: TONES.amber.color }}
+          >
+            할 일만 보기
+          </button>
+        </div>
+      ) : null}
+
       {/* 필터 바: 모바일은 상태 칩 가로 스와이프 + 유형/보기 전환 한 줄 */}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
         <div className="ab-hscroll -mx-3 flex items-center gap-1.5 px-3 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
@@ -904,6 +993,7 @@ export function BoardView({
             const active = statusFilter === st;
             const count =
               st === 'all' ? posts.length : posts.filter((post) => post.status === st).length;
+            const emphasizeNeedsHuman = st === 'needs_human' && count > 0;
             return (
               <button
                 key={st}
@@ -912,9 +1002,23 @@ export function BoardView({
                 aria-pressed={active}
                 className="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] sm:px-3.5 sm:py-2"
                 style={{
-                  backgroundColor: active ? '#232329' : '#151518',
-                  color: active ? '#ececf1' : '#9a9aa3',
-                  border: `1px solid ${active ? '#32323a' : '#26262b'}`,
+                  backgroundColor: active
+                    ? '#232329'
+                    : emphasizeNeedsHuman
+                      ? TONES.amber.bg
+                      : '#151518',
+                  color: active
+                    ? '#ececf1'
+                    : emphasizeNeedsHuman
+                      ? TONES.amber.color
+                      : '#9a9aa3',
+                  border: `1px solid ${
+                    emphasizeNeedsHuman
+                      ? 'var(--amber-border)'
+                      : active
+                        ? '#32323a'
+                        : '#26262b'
+                  }`,
                 }}
               >
                 {st === 'all' ? `전체 (${count})` : `${POST_STATUS_META[st].label} (${count})`}
@@ -992,6 +1096,11 @@ export function BoardView({
                 type="button"
                 onClick={() => onSelectPost(post.id)}
                 className="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition hover:bg-[#1c1c20] focus-visible:outline-2 focus-visible:outline-[#2f6fed] sm:px-6 sm:py-4"
+                style={
+                  post.status === 'needs_human'
+                    ? { boxShadow: 'inset 3px 0 0 var(--amber)' }
+                    : undefined
+                }
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1032,13 +1141,20 @@ export function BoardView({
         <div className="flex snap-x gap-4 overflow-x-auto pb-2">
           {KANBAN_COLUMNS.map((col) => {
             const colPosts = filteredPosts.filter((p) => p.status === col.status);
+            const emphasizeNeedsHuman = col.status === 'needs_human' && colPosts.length > 0;
             return (
               <div
                 key={col.status}
                 className="ab-card flex w-64 shrink-0 snap-start flex-col p-4 sm:w-72"
+                style={
+                  emphasizeNeedsHuman ? { borderColor: 'var(--amber-border)' } : undefined
+                }
               >
                 <div className="mb-3 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-sm font-bold text-[#ececf1]">
+                  <span
+                    className="inline-flex items-center gap-2 text-sm font-bold text-[#ececf1]"
+                    style={emphasizeNeedsHuman ? { color: TONES.amber.color } : undefined}
+                  >
                     <span
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: POST_STATUS_META[col.status].color }}
@@ -1046,7 +1162,14 @@ export function BoardView({
                     />
                     {col.label}
                   </span>
-                  <span className="rounded-full bg-[#1c1c20] px-2 py-0.5 text-xs font-semibold text-[#9a9aa3]">
+                  <span
+                    className="rounded-full bg-[#1c1c20] px-2 py-0.5 text-xs font-semibold text-[#9a9aa3]"
+                    style={
+                      emphasizeNeedsHuman
+                        ? { backgroundColor: TONES.amber.bg, color: TONES.amber.color }
+                        : undefined
+                    }
+                  >
                     {colPosts.length}
                   </span>
                 </div>
