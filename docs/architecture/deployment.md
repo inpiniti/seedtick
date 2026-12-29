@@ -122,8 +122,8 @@ Region: ap-northeast-1 (Tokyo)
 - **Framework**: Vite (Output Directory `dist`)
 - **환경변수**: 없음 (비밀값 미사용)
 - **서버리스 함수**: `service-hub/api/status.js` — 고정 허용목록 URL의 상태만 점검
-- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-hub` 잡. GitHub Actions 시크릿 `VERCEL_PROJECT_ID_HUB`가 등록된 경우에만 실행돼요.
-- **수동 배포**: Vercel 대시보드에서 프로젝트를 만들고 Root Directory를 `service-hub`로 설정한 뒤, `main` 브랜치를 연결해요.
+- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-recent` 매트릭스 잡. Vercel API에서 프로젝트 이름 `service-hub`으로 ID를 조회하므로 별도 시크릿 등록이 필요 없어요.
+- **수동 배포**: Vercel 대시보드에서 프로젝트를 만들고 Root Directory를 `service-hub`로 설정한 뒤 Vercel Git 연동은 해제해요. `gh workflow run deploy-vercel.yml -f target=hub`로 배포할 수 있어요.
 
 ---
 
@@ -132,11 +132,32 @@ Region: ap-northeast-1 (Tokyo)
 네이버 키워드 × 쿠팡 파트너스 대시보드 `partners/`도 Vercel에 웹으로 배포할 수 있어요.
 
 - **배포 URL**: https://seedtick.vercel.app/
-- **Root Directory**: `partners` (같은 저장소를 Vercel 프로젝트로 한 번 더 Import해야 해요)
+- **Root Directory**: `partners` (같은 저장소를 Vercel 프로젝트로 한 번 더 Import한 뒤 Git 연동은 해제해요)
 - **Framework**: Vite (Output Directory `dist`)
 - **런타임**: Bun (`vercel.json`의 `bunVersion: "1.4.x"`)
 - **서버리스 함수**: `api/index.js` — `src/server/vercel.ts`를 빌드한 번들이에요. `/api/*` 요청을 공용 `createApiHandler`로 넘겨요.
 - **환경변수 (Vercel Dashboard)**: `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`, (선택) `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
 - **Supabase**: 일일 캐시를 쓰려면 `partners/supabase/migration_partners_keyword_cache.sql` 적용
-- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-partners` 잡. GitHub Actions 시크릿 `VERCEL_PROJECT_ID_PARTNERS`가 등록된 경우에만 실행돼요.
+- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-recent` 매트릭스 잡. Vercel API에서 프로젝트 이름 `seedtick`으로 ID를 조회하므로 별도 시크릿 등록이 필요 없어요. Vercel Git 연동은 해제해 커밋마다 자동 배포되지 않게 해요.
 - **주의**: API 키를 서버 환경변수로 두더라도 공개 URL은 누구나 키 할당량을 소모할 수 있어요. 공개 배포 시에는 접근 제한(Vercel Deployment Protection 등)을 함께 검토해요.
+
+---
+
+## Vercel 서비스 공통 배포 규칙
+
+Vercel Hobby 플랜은 하루 100회 배포 한도(`api-deployments-free-per-day`)가 있어요. 커밋마다 Vercel Git 연동이 프리뷰·프로덕션 배포를 만들면 금방 한도가 차므로, 모든 Vercel 프로젝트는 Git 연동을 해제하고 GitHub Actions에서만 배포해요.
+
+- 배포 워크플로: `.github/workflows/deploy-vercel.yml` — `main` 푸시 시 변경 경로가 있는 서비스만 `vercel --prod` 실행
+- Git 연동 일괄 해제: `.github/workflows/vercel-git-cleanup.yml`을 Actions에서 수동 실행(`inpiniti/seedtick`에 연결된 프로젝트만 해제)
+- 최근 Vercel 프로젝트는 프로젝트 ID 시크릿 없이 이름으로 API 조회:
+
+| 서비스 | Vercel 프로젝트 | 경로 | 수동 target |
+| :--- | :--- | :--- | :--- |
+| service-hub | `service-hub` | `service-hub/` | `hub`, `service-hub` |
+| partners | `seedtick` | `partners/` | `partners`, `seedtick` |
+| timing-drill | `timing-drill` | `timing-drill/` | `timing`, `timing-drill` |
+| hype-archive | `hype-archive` | `hype-archive/` | `hype`, `hype-archive` |
+| reportist-vault | `reportist-vault` | `reportist-vault/` | `vault`, `reportist-vault` |
+| agent-board web | `web` | `agent-board/web/` | `web`, `agent-board` |
+
+기존 프로젝트(`reportist-video`, `reportist-ai-gateway`, `reportist-chat`, `reportist-game`)는 `VERCEL_PROJECT_ID_*` 시크릿으로 프로젝트 ID를 지정해요.

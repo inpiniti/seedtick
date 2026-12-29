@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners, web)'
+        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners, timing-drill, hype-archive, vault, web)'
         required: true
         default: 'all'
   push:
@@ -20,6 +20,9 @@ on:
       - 'reportist-admin/**'
       - 'service-hub/**'
       - 'partners/**'
+      - 'timing-drill/**'
+      - 'hype-archive/**'
+      - 'reportist-vault/**'
       - 'agent-board/web/**'
 
 concurrency:
@@ -163,112 +166,74 @@ jobs:
         run: |
           npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
 
-  # 5. service-hub 배포 (VERCEL_PROJECT_ID_HUB 시크릿이 등록된 경우에만 실행)
-  deploy-hub:
-    name: Deploy service-hub
+  # 5~10. 최근 Vercel 프로젝트 배포
+  #      프로젝트 ID 시크릿 없이 Vercel API에서 프로젝트 이름으로 조회해 배포한다.
+  #      Vercel Git 연동은 해제하고 GitHub Actions에서만 배포한다(deploy-vercel.yml).
+  deploy-recent:
+    name: Deploy ${{ matrix.label }}
     runs-on: ubuntu-latest
     if: "!cancelled()"
-    env:
-      HUB_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_HUB }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: service-hub
+            label: service-hub
+            project: service-hub
+            path: service-hub/
+            targets: hub service-hub
+            prebuilt: false
+          - id: partners
+            label: partners
+            project: seedtick
+            path: partners/
+            targets: partners seedtick
+            prebuilt: false
+          - id: timing-drill
+            label: timing-drill
+            project: timing-drill
+            path: timing-drill/
+            targets: timing timing-drill
+            prebuilt: false
+          - id: hype-archive
+            label: hype-archive
+            project: hype-archive
+            path: hype-archive/
+            targets: hype hype-archive
+            prebuilt: false
+          - id: reportist-vault
+            label: reportist-vault
+            project: reportist-vault
+            path: reportist-vault/
+            targets: vault reportist-vault
+            prebuilt: false
+          - id: agent-board-web
+            label: agent-board web
+            project: web
+            path: agent-board/web/
+            targets: web agent-board agent-board-web
+            prebuilt: true
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Check if service-hub changed
+      - name: Check if ${{ matrix.label }} changed
         id: filter
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ github.event.inputs.target }}" = "all" ] || [ "${{ github.event.inputs.target }}" = "hub" ]; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
-            fi
-          elif git -c core.quotepath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q "^service-hub/"; then
-            echo "changed=true" >> $GITHUB_OUTPUT
+            matched=false
+            for candidate in ${{ matrix.targets }}; do
+              if [ "${{ github.event.inputs.target }}" = "all" ] || [ "${{ github.event.inputs.target }}" = "$candidate" ]; then
+                matched=true
+                break
+              fi
+            done
+            echo "changed=$matched" >> "$GITHUB_OUTPUT"
+          elif git -c core.quotepath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q "^${{ matrix.path }}"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "changed=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Skip notice when project secret is missing
-        if: steps.filter.outputs.changed == 'true' && env.HUB_PROJECT_ID == ''
-        run: echo "::notice::VERCEL_PROJECT_ID_HUB 시크릿이 없어 service-hub 배포를 건너뜁니다."
-
-      - name: Deploy to Vercel
-        if: steps.filter.outputs.changed == 'true' && env.HUB_PROJECT_ID != ''
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ env.HUB_PROJECT_ID }}
-        run: |
-          npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
-
-  # 6. partners 배포 (VERCEL_PROJECT_ID_PARTNERS 시크릿이 등록된 경우에만 실행)
-  deploy-partners:
-    name: Deploy partners
-    runs-on: ubuntu-latest
-    if: "!cancelled()"
-    env:
-      PARTNERS_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PARTNERS }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Check if partners changed
-        id: filter
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ github.event.inputs.target }}" = "all" ] || [ "${{ github.event.inputs.target }}" = "partners" ]; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
-            fi
-          elif git -c core.quotepath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q "^partners/"; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-          else
-            echo "changed=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Skip notice when project secret is missing
-        if: steps.filter.outputs.changed == 'true' && env.PARTNERS_PROJECT_ID == ''
-        run: echo "::notice::VERCEL_PROJECT_ID_PARTNERS 시크릿이 없어 partners 배포를 건너뜁니다."
-
-      - name: Deploy to Vercel
-        if: steps.filter.outputs.changed == 'true' && env.PARTNERS_PROJECT_ID != ''
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ env.PARTNERS_PROJECT_ID }}
-        run: |
-          npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
-
-  # 7. agent-board 웹 배포 (VERCEL_PROJECT_ID_AGENT_BOARD 시크릿이 없으면 name이 web인 프로젝트를 API로 조회)
-  #    프로젝트 Root Directory가 agent-board/web이라 repo 루트에서 pull/build/deploy를 실행한다.
-  deploy-agent-board-web:
-    name: Deploy agent-board web
-    runs-on: ubuntu-latest
-    if: "!cancelled()"
-    env:
-      AGENT_BOARD_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_AGENT_BOARD }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Check if agent-board web changed
-        id: filter
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ github.event.inputs.target }}" = "all" ] || [ "${{ github.event.inputs.target }}" = "web" ] || [ "${{ github.event.inputs.target }}" = "agent-board" ]; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
-            fi
-          elif git -c core.quotepath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q "^agent-board/web/"; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-          else
-            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Resolve Vercel project ID
@@ -276,27 +241,23 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          PROJECT_NAME: ${{ matrix.project }}
         run: |
           set -euo pipefail
-          if [ -n "${AGENT_BOARD_PROJECT_ID:-}" ]; then
-            echo "VERCEL_PROJECT_ID=$AGENT_BOARD_PROJECT_ID" >> "$GITHUB_ENV"
-            echo "Using VERCEL_PROJECT_ID_AGENT_BOARD secret."
-            exit 0
-          fi
           if [ -z "${VERCEL_ORG_ID:-}" ] || [ -z "${VERCEL_TOKEN:-}" ]; then
-            echo "::error::VERCEL_ORG_ID 또는 VERCEL_TOKEN 시크릿이 없어 agent-board web 프로젝트를 조회할 수 없습니다." >&2
+            echo "::error::VERCEL_ORG_ID 또는 VERCEL_TOKEN 시크릿이 없어 ${PROJECT_NAME} 프로젝트를 조회할 수 없습니다." >&2
             exit 1
           fi
           response_file="$(mktemp)"
-          status="$(curl -sS -o "$response_file" -w '%{http_code}' -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/web?teamId=$VERCEL_ORG_ID")"
+          status="$(curl -sS -o "$response_file" -w '%{http_code}' -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/${PROJECT_NAME}?teamId=$VERCEL_ORG_ID")"
           project_id="$(node -e "const fs=require('fs');try{const j=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(j.id||'');}catch{}" "$response_file")"
           rm -f "$response_file"
           if [ "$status" != "200" ] || [ -z "$project_id" ]; then
-            echo "::error::Vercel 프로젝트 name 'web' 조회 실패 (HTTP $status). VERCEL_PROJECT_ID_AGENT_BOARD 시크릿 등록 또는 VERCEL_ORG_ID/VERCEL_TOKEN 권한을 확인하세요." >&2
+            echo "::error::Vercel 프로젝트 '${PROJECT_NAME}' 조회 실패 (HTTP $status). 프로젝트 이름과 VERCEL_ORG_ID/VERCEL_TOKEN 권한을 확인하세요." >&2
             exit 1
           fi
           echo "VERCEL_PROJECT_ID=$project_id" >> "$GITHUB_ENV"
-          echo "Resolved Vercel project 'web' from API."
+          echo "Resolved Vercel project '${PROJECT_NAME}' from API."
 
       - name: Deploy to Vercel
         if: steps.filter.outputs.changed == 'true'
@@ -305,6 +266,10 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ env.VERCEL_PROJECT_ID }}
         run: |
-          npx --yes vercel@latest pull --yes --environment=production --token=$VERCEL_TOKEN
-          npx --yes vercel@latest build --prod --token=$VERCEL_TOKEN
-          npx --yes vercel@latest deploy --prebuilt --prod --yes --token=$VERCEL_TOKEN
+          if [ "${{ matrix.prebuilt }}" = "true" ]; then
+            npx --yes vercel@latest pull --yes --environment=production --token=$VERCEL_TOKEN
+            npx --yes vercel@latest build --prod --token=$VERCEL_TOKEN
+            npx --yes vercel@latest deploy --prebuilt --prod --yes --token=$VERCEL_TOKEN
+          else
+            npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
+          fi

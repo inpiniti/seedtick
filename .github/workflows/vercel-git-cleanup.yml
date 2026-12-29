@@ -1,0 +1,61 @@
+name: Disconnect Vercel Git auto-deploy
+
+on:
+  workflow_dispatch:
+
+jobs:
+  unlink-git:
+    name: Unlink inpiniti/seedtick from Vercel projects
+    runs-on: ubuntu-latest
+    steps:
+      - name: List projects and unlink Git repository
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const token = process.env.VERCEL_TOKEN;
+          const teamId = process.env.VERCEL_ORG_ID;
+
+          if (!token || !teamId) {
+            throw new Error('VERCEL_TOKEN 또는 VERCEL_ORG_ID 시크릿이 없습니다.');
+          }
+
+          const headers = { Authorization: `Bearer ${token}` };
+          const projects = [];
+          let url = `https://api.vercel.com/v9/projects?teamId=${teamId}&limit=100`;
+
+          while (url) {
+            const res = await fetch(url, { headers });
+            if (!res.ok) {
+              throw new Error(`프로젝트 목록 조회 실패: HTTP ${res.status} ${await res.text()}`);
+            }
+            const data = await res.json();
+            projects.push(...(data.projects ?? []));
+            url = data.pagination?.next
+              ? `https://api.vercel.com/v9/projects?teamId=${teamId}&limit=100&next=${encodeURIComponent(data.pagination.next)}`
+              : null;
+          }
+
+          console.log(`Vercel 프로젝트 ${projects.length}개 확인`);
+
+          for (const project of projects) {
+            const repo = project.link?.repo ?? '';
+            console.log(
+              `${project.name} (${project.id}) link=${project.link?.type ?? 'none'} repo=${repo || '-'}`,
+            );
+            if (!/^inpiniti\/seedtick$/i.test(repo)) continue;
+
+            const unlinkRes = await fetch(
+              `https://api.vercel.com/v9/projects/${encodeURIComponent(project.id)}/link?teamId=${teamId}`,
+              { method: 'DELETE', headers },
+            );
+            if (!unlinkRes.ok && unlinkRes.status !== 204) {
+              throw new Error(
+                `${project.name} Git 연동 해제 실패: HTTP ${unlinkRes.status} ${await unlinkRes.text()}`,
+              );
+            }
+            console.log(`- ${project.name}: Git 연동 해제 완료`);
+          }
+          NODE

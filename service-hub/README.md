@@ -32,3 +32,4 @@ npm run preview
 - Framework Preset: Vite (Output Directory `dist`)
 - SPA rewrite는 `vercel.json`, 상태 API는 `api/status.js`(서버리스 함수)로 자동 인식돼요.
 - `NEXT_PUBLIC_`/`VITE_` 환경변수는 필요 없어요. 비밀값은 사용하지 않아요.
+- 자동 배포: `main`에 `service-hub/**` 변경이 푸시되면 `.github/workflows/deploy-vercel.yml`의 `deploy-recent` 잡이 Vercel API에서 프로젝트 이름 `service-hub`으로 ID를 조회해 배포해요. Vercel Git 연동은 해제해 커밋당 자동 배포 한도를 아껴요.

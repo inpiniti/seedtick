@@ -82,14 +82,14 @@
 Vercel 프로젝트를 하나 추가하면 웹으로 배포할 수 있어요.
 
 1. Vercel 대시보드에서 **Add New → Project**로 이 저장소를 Import하고 **Root Directory**를 `partners`로 지정해요.
-   (모노레포 하위 폴더는 자동으로 프로젝트 목록에 나타나지 않아요.)
+   (모노레포 하위 폴더는 자동으로 프로젝트 목록에 나타나지 않아요.) 배포 후에는 Vercel 프로젝트의 Git 연동을 해제해요.
 2. 프로젝트 환경변수에 `.env`와 같은 키를 넣어요.
    `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`,
    그리고 일일 캐시를 쓰려면 `SUPABASE_URL`·`SUPABASE_SERVICE_ROLE_KEY`까지 넣어요.
    `PORT`는 Vercel에서 필요 없어요.
 3. Supabase 캐시를 쓸 때는 `supabase/migration_partners_keyword_cache.sql`을 먼저 적용해요.
-4. 배포가 끝나면 프로젝트 ID를 GitHub Actions 시크릿 `VERCEL_PROJECT_ID_PARTNERS`에 등록해요.
-   그러면 `.github/workflows/deploy-vercel.yml`의 `deploy-partners` 잡이 `main` 푸시마다 자동 배포해요.
+4. `.github/workflows/deploy-vercel.yml`의 `deploy-recent` 잡이 `main` 푸시마다 Vercel API에서 프로젝트 이름 `seedtick`으로 ID를 조회해 자동 배포해요. 별도 시크릿 등록은 필요 없어요.
+   Vercel Git 연동이 남아 있으면 커밋마다 자동 배포가 생기므로 해제해요(`Actions → Disconnect Vercel Git auto-deploy` 또는 `.github/workflows/vercel-git-cleanup.yml`).
 
 참고:
 
