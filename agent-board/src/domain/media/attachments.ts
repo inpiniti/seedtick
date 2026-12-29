@@ -75,7 +75,13 @@ export interface MediaUnderstandingResult {
 export interface MediaUnderstandingOptions {
   gatewayUrl: string;
   gatewaySecret: string;
+  /**
+   * 이미지·오디오 첨부 이해에 명시 지정할 게이트웨이 모델.
+   * 미지정 시 게이트웨이가 비전 후보를 자동 라우팅하며 실패 시도마다 로그가 쌓인다.
+   */
   model?: string;
+  /** 영상 첨부 이해에 명시 지정할 모델(미지정 시 게이트웨이 자동 라우팅) */
+  videoModel?: string;
   fetchImpl?: typeof fetch;
   maxBytes?: number;
   /** 첨부 1건당 게이트웨이 호출 제한 시간(ms, 기본 60초) */
@@ -191,6 +197,9 @@ export async function understandAttachments(
         throw new Error('저장소에서 첨부 파일을 읽지 못했어요.');
       }
       const base64 = Buffer.from(bytes).toString('base64');
+      // 이미지·오디오는 지정 모델로 바로 보내 자동 라우팅 후보 연쇄(실패 로그 도배)를 피한다.
+      // 영상은 지정 모델(영상 미지원 모델일 수 있음)이 없으면 기존처럼 자동 라우팅에 맡긴다.
+      const requestModel = attachment.kind === 'video' ? options.videoModel : options.model;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (options.gatewaySecret) headers.Authorization = `Bearer ${options.gatewaySecret}`;
       const response = await fetchImpl(
@@ -200,7 +209,7 @@ export async function understandAttachments(
           headers,
           signal: controller.signal,
           body: JSON.stringify({
-            ...(options.model ? { model: options.model } : {}),
+            ...(requestModel ? { model: requestModel } : {}),
             messages: [{ role: 'user', content: buildContentParts(attachment, base64) }],
             max_tokens: 1024,
             stream: false,

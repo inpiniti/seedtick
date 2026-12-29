@@ -10,6 +10,8 @@ export interface DaemonEnv {
   gatewaySupabaseServiceRoleKey: string;
   aiGatewayUrl: string;
   aiGatewaySecret: string;
+  /** 첨부 이미지·오디오 이해에 명시 지정할 게이트웨이 모델(기본 gemini-3.5-flash-lite) */
+  aiGatewayMediaModel: string;
   port: number;
   host: string;
   apiToken: string;
@@ -57,6 +59,7 @@ export function loadDaemonEnv(
     gatewaySupabaseServiceRoleKey: (source.GATEWAY_SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
     aiGatewayUrl: (source.AI_GATEWAY_URL ?? '').trim().replace(/\/+$/, ''),
     aiGatewaySecret: (source.AI_GATEWAY_SECRET ?? '').trim(),
+    aiGatewayMediaModel: (source.AI_GATEWAY_MEDIA_MODEL ?? '').trim() || 'gemini-3.5-flash-lite',
     port: parseIntOrDefault(source.AGENT_BOARD_PORT, 4100, 1024, 65535),
     host: (source.AGENT_BOARD_HOST ?? '127.0.0.1').trim() || '127.0.0.1',
     apiToken: (source.AGENT_BOARD_API_TOKEN ?? '').trim(),

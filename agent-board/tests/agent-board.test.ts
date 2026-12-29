@@ -1451,11 +1451,14 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     store.attachmentBytes.set(audio.id, new Uint8Array([5, 6, 7, 8]));
 
     let gatewayCalls = 0;
+    const mediaRequestModels: Array<string | undefined> = [];
     const fakeMediaFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       gatewayCalls += 1;
       const body = JSON.parse(String(init?.body ?? '{}')) as {
+        model?: string;
         messages?: Array<{ content?: Array<{ type?: string }> }>;
       };
+      mediaRequestModels.push(body.model);
       const hasAudio = body.messages?.[0]?.content?.some((p) => p.type === 'input_audio');
       return new Response(
         JSON.stringify({
@@ -1505,6 +1508,8 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     await daemon.dispatchPostToPm(post, 'human_comment');
 
     expect(gatewayCalls).toBe(2);
+    // 이미지·오디오 첨부는 자동 라우팅 대신 명시 지정 모델로 호출한다.
+    expect(mediaRequestModels).toEqual(['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite']);
     expect(capturedPrompts.length).toBe(1);
     const prompt = capturedPrompts[0] ?? '';
     expect(prompt).toContain('### 첨부 미디어');
@@ -1543,6 +1548,52 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     expect(subtaskPrompt).toContain('## 첨부 미디어');
     expect(subtaskPrompt).toContain('error-screen.png 내용 요약: 화면 내용: 오류 배너가 보입니다.');
     expect(subtaskPrompt).toContain('voice.mp3 내용 요약: 음성 내용: 버튼이 안 눌린다고 말합니다.');
+  });
+
+  test('understandAttachments는 지정 모델을 이미지·오디오에만 적용하고 영상은 자동 라우팅을 유지한다', async () => {
+    const urls: Array<{ model?: string; contentType?: string }> = [];
+    const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        model?: string;
+        messages?: Array<{ content?: Array<{ type?: string }> }>;
+      };
+      urls.push({
+        model: body.model,
+        contentType: body.messages?.[0]?.content?.[0]?.type,
+      });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '요약' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    const attachments = [
+      makeAttachment({ id: 'img', kind: 'image', file_name: 'a.png' }),
+      makeAttachment({
+        id: 'aud',
+        kind: 'audio',
+        file_name: 'b.m4a',
+        mime_type: 'audio/mp4',
+      }),
+      makeAttachment({
+        id: 'vid',
+        kind: 'video',
+        file_name: 'c.mp4',
+        mime_type: 'video/mp4',
+      }),
+    ];
+    await understandAttachments(attachments, async () => new Uint8Array([1, 2]), {
+      gatewayUrl: 'https://gateway.example',
+      gatewaySecret: '',
+      model: 'gemini-3.5-flash-lite',
+      fetchImpl: fakeFetch,
+    });
+
+    expect(urls).toEqual([
+      { model: 'gemini-3.5-flash-lite', contentType: 'image_url' },
+      { model: 'gemini-3.5-flash-lite', contentType: 'input_audio' },
+      { model: undefined, contentType: 'video_url' },
+    ]);
   });
 
   test('첨부 이해가 실패해도 메타데이터만으로 실행을 계속하고, 게이트웨이 응답 없음/저장소 오류는 오류 요약으로 남긴다', async () => {

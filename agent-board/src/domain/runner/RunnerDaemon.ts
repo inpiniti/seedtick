@@ -230,6 +230,8 @@ export class RunnerDaemon {
       return await understandAttachments(attachments, loadBytes, {
         gatewayUrl: this.env.aiGatewayUrl,
         gatewaySecret: this.env.aiGatewaySecret,
+        // 이미지·오디오는 지정 모델로 단일 호출해 자동 라우팅 실패 로그 도배를 막는다.
+        model: this.env.aiGatewayMediaModel,
         fetchImpl: this.mediaFetchImpl,
         includeVideo: this.includeVideoUnderstanding,
         includeAudio: this.includeAudioUnderstanding,
