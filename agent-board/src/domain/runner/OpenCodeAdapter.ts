@@ -300,6 +300,19 @@ export function buildOpenCodeConfig(params: {
 }
 
 /**
+ * OpenCode `--session`에 넘길 수 있는 세션 ID만 남긴다.
+ * OpenCode 세션 ID는 `ses_` 접두사 형식이며, Claude Direct 등 다른 어댑터의 UUID 세션을 그대로
+ * 넘기면 CLI가 `Expected a string starting with "ses"` 오류로 즉시 실패한다.
+ */
+export function normalizeOpenCodeResumeSessionId(
+  sessionId: string | null | undefined
+): string | null {
+  const trimmed = (sessionId ?? '').trim();
+  if (!trimmed.startsWith('ses_')) return null;
+  return trimmed;
+}
+
+/**
  * `opencode run` 인자 배열을 조립한다. 설정 디렉터리/agent 정의는 런타임 파일이 담당하고,
  * 프롬프트 본문은 인자가 아닌 stdin으로 전달한다 (Windows .cmd 인자 검증/길이 제한 회피).
  */
@@ -322,8 +335,9 @@ export function buildOpenCodeArgs(params: {
     '--agent',
     params.agentSlug,
   ];
-  if (params.resumeSessionId?.trim()) {
-    args.push('--session', params.resumeSessionId.trim());
+  const resumeSessionId = normalizeOpenCodeResumeSessionId(params.resumeSessionId);
+  if (resumeSessionId) {
+    args.push('--session', resumeSessionId);
   }
   if (params.worktreeName?.trim()) {
     args.push('--worktree', params.worktreeName.trim());
@@ -604,12 +618,13 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     const { request, materialized, effectiveModelId, apiKey, extraSecrets } = params;
     const { agent } = request.bundle;
 
+    const resumeSessionId = normalizeOpenCodeResumeSessionId(request.resumeSessionId);
     const args = buildOpenCodeArgs({
       agentSlug: materialized.agentSlug,
       modelId: effectiveModelId,
       reasoningEffort: agent.reasoning_effort,
       permissionMode: agent.permission_mode,
-      resumeSessionId: request.resumeSessionId,
+      resumeSessionId,
       worktreeName: params.shouldWorktree ? request.worktreeName : null,
     });
 
@@ -624,7 +639,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
       ANTHROPIC_API_KEY: undefined,
     };
 
-    let sessionId: string | null = request.resumeSessionId ?? null;
+    let sessionId: string | null = resumeSessionId;
     let modelUsed: string | null = effectiveModelId;
     let finalText = '';
     let resultError: string | null = null;

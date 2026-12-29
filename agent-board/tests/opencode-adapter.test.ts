@@ -12,6 +12,7 @@ import {
   convertClaudeMcpServersToOpenCode,
   isOpenCodeQuotaError,
   normalizeOpenCodeModelId,
+  normalizeOpenCodeResumeSessionId,
   parseOpenCodeStreamLine,
   resolveOpenCodeBinary,
 } from '../src/domain/runner/OpenCodeAdapter.ts';
@@ -134,6 +135,20 @@ describe('모델/권한/인자 변환', () => {
       permissionMode: 'read_only',
     });
     expect(args).not.toContain('--auto');
+  });
+
+  test('OpenCode가 아닌 세션 ID(Claude UUID 등)는 --session에서 제외한다', () => {
+    expect(normalizeOpenCodeResumeSessionId('ses_9')).toBe('ses_9');
+    expect(normalizeOpenCodeResumeSessionId('  ses_abc  ')).toBe('ses_abc');
+    expect(normalizeOpenCodeResumeSessionId('eb7853d0-796c-4eb0-983d-93fc4f77b581')).toBeNull();
+    expect(normalizeOpenCodeResumeSessionId(null)).toBeNull();
+
+    const args = buildOpenCodeArgs({
+      agentSlug: 'pm-chief',
+      modelId: DEFAULT_OPENCODE_MODEL,
+      resumeSessionId: 'eb7853d0-796c-4eb0-983d-93fc4f77b581',
+    });
+    expect(args).not.toContain('--session');
   });
 });
 

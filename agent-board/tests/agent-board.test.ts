@@ -35,6 +35,7 @@ import {
   buildClaudeArgs,
   buildGatewayChildEnv,
   createRunTimeoutGuard,
+  normalizeClaudeResumeSessionId,
   normalizeToolCapableModelId,
   parseClaudeStreamLine,
 } from '../src/domain/runner/ClaudeDirectAdapter.ts';
@@ -342,6 +343,30 @@ describe('ClaudeDirectAdapter 스트림 파서 및 CLI 인자 조립', () => {
     expect(() => buildGatewayChildEnv({ aiGatewayUrl: '', aiGatewaySecret: '' }, {})).toThrow(
       'AI_GATEWAY_URL'
     );
+  });
+
+  test('OpenCode 세션 ID(ses_*)는 Claude --resume에 전달하지 않는다', () => {
+    expect(normalizeClaudeResumeSessionId('eb7853d0-796c-4eb0-983d-93fc4f77b581')).toBe(
+      'eb7853d0-796c-4eb0-983d-93fc4f77b581'
+    );
+    expect(normalizeClaudeResumeSessionId('ses_d408414fbffeHQ3T1iYzTKIKXD')).toBeNull();
+    expect(normalizeClaudeResumeSessionId('')).toBeNull();
+
+    const args = buildClaudeArgs({
+      prompt: '테스트',
+      agentsJsonPath: '/tmp/agents.json',
+      mcpConfigPath: '/tmp/mcp.json',
+      agentSlug: 'pm-chief',
+      modelId: 'sonnet',
+      fallbackModelId: null,
+      reasoningEffort: 'high',
+      maxBudgetUsd: null,
+      permissionMode: 'workspace_write',
+      allowedTools: [],
+      disallowedTools: [],
+      resumeSessionId: 'ses_d408414fbffeHQ3T1iYzTKIKXD',
+    });
+    expect(args).not.toContain('--resume');
   });
 });
 

@@ -201,6 +201,18 @@ export function normalizeToolCapableModelId(
   return trimmed;
 }
 
+/**
+ * Claude `--resume`에 넘길 수 있는 세션 ID만 남긴다.
+ * OpenCode의 `ses_*` 세션 ID가 섞이면 Claude CLI가 세션을 찾지 못하므로 새 세션으로 시작한다.
+ */
+export function normalizeClaudeResumeSessionId(
+  sessionId: string | null | undefined
+): string | null {
+  const trimmed = (sessionId ?? '').trim();
+  if (!trimmed || /^ses/i.test(trimmed)) return null;
+  return trimmed;
+}
+
 /** 에이전트 프로필에 맞는 Claude Code CLI 인자 배열을 조립한다. */
 export function buildClaudeArgs(params: {
   prompt: string;
@@ -251,8 +263,9 @@ export function buildClaudeArgs(params: {
   if (params.disallowedTools.length > 0) {
     args.push('--disallowedTools', params.disallowedTools.join(','));
   }
-  if (params.resumeSessionId?.trim()) {
-    args.push('--resume', params.resumeSessionId.trim());
+  const resumeSessionId = normalizeClaudeResumeSessionId(params.resumeSessionId);
+  if (resumeSessionId) {
+    args.push('--resume', resumeSessionId);
   }
   if (params.worktreeName?.trim()) {
     args.push('--worktree', params.worktreeName.trim());
@@ -444,13 +457,13 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       permissionMode: agent.permission_mode,
       allowedTools: materialized.effectiveAllowedTools,
       disallowedTools: agent.disallowed_tools,
-      resumeSessionId: request.resumeSessionId,
+      resumeSessionId: normalizeClaudeResumeSessionId(request.resumeSessionId),
       worktreeName: shouldWorktree ? request.worktreeName : null,
     });
 
     const childEnv = buildGatewayChildEnv(this.env, process.env);
 
-    let sessionId: string | null = request.resumeSessionId ?? null;
+    let sessionId: string | null = normalizeClaudeResumeSessionId(request.resumeSessionId);
     let modelUsed: string | null = effectiveModelId;
     let finalText = '';
     let resultError: string | null = null;
