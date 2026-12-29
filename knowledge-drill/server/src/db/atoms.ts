@@ -317,6 +317,21 @@ export function insertRelations(
   }
 }
 
+function estimateReadingMinutes(row: Record<string, unknown>): number {
+  const text = [
+    row.elevator_pitch,
+    row.why_needed,
+    row.mechanism_md,
+    row.comparison_md,
+    row.code_example_md,
+    row.edge_cases_md,
+  ]
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ');
+  // 한국어·영어 혼합 문서를 분당 약 700자로 읽는다고 가정한다.
+  return Math.max(1, Math.ceil(text.length / 700));
+}
+
 export function atomRowToSummary(row: Record<string, unknown>): AtomSummary {
   const sources = parseJson<SourceRef[]>(String(row.sources_json ?? '[]'), []);
   const stability = row.stability == null ? null : Number(row.stability);
@@ -334,6 +349,7 @@ export function atomRowToSummary(row: Record<string, unknown>): AtomSummary {
     quality: row.quality === 'curated' ? 'curated' : 'imported',
     language: String(row.language ?? 'en'),
     sourceCount: new Set(sources.map((source) => source.repo)).size,
+    readingMinutes: estimateReadingMinutes(row),
     masteryStage: Number(row.mastery_stage ?? 1),
     retrievability: retrievability(stability, lastReviewAt),
     stability,

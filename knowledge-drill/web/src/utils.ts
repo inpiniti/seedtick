@@ -1,6 +1,25 @@
 import type { DrillMode, QuestionType } from '@shared/types';
 import { useEffect, useState } from 'react';
 
+export const DOMAIN_LABELS: Record<string, string> = {
+  '01-cs-os-architecture': 'OS & 컴퓨터 구조',
+  '02-network-protocols': '네트워크 & 프로토콜',
+  '03-database-storage': '데이터베이스 & 스토리지',
+  '04-data-structures-algorithms': '자료구조 & 알고리즘',
+  '05-javascript-typescript': 'JavaScript & TypeScript',
+  '06-frontend-browser-web': '브라우저 & 프론트엔드',
+  '07-backend-distributed-systems': '백엔드 & 분산 시스템',
+  '08-security-cryptography': '보안 & 암호학',
+  '09-software-design-patterns': '소프트웨어 공학 & 패턴',
+  '10-linux-shell-devops': '리눅스·셸·컨테이너',
+  '11-classic-cs-papers': '고전 CS 논문',
+};
+
+export function domainLabel(domain: string | null | undefined): string {
+  if (!domain) return '기타';
+  return DOMAIN_LABELS[domain] ?? domain;
+}
+
 export interface Route {
   path: string;
   parts: string[];

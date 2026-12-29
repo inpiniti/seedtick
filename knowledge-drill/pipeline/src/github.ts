@@ -60,7 +60,10 @@ interface GitTreeResponse {
   truncated?: boolean;
 }
 
-async function fetchCommitSha(source: SourceConfig): Promise<string | null> {
+export async function fetchHeadCommitSha(source: {
+  repo: string;
+  defaultBranch: string;
+}): Promise<string | null> {
   try {
     const data = await requestJson<{ sha: string }>(
       `${GITHUB_API}/repos/${source.repo}/commits/${source.defaultBranch}`
@@ -100,7 +103,7 @@ export async function fetchRepoTree(
           type: entry.type === 'tree' ? 'tree' : 'blob',
           size: entry.size,
         })),
-      commitSha: await fetchCommitSha(source),
+      commitSha: await fetchHeadCommitSha(source),
       truncated: Boolean(data.truncated),
       fromCache: false,
       fetchedAt: new Date().toISOString(),

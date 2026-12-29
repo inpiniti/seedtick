@@ -36,6 +36,25 @@ export function BookIcon(props: IconProps) {
   );
 }
 
+export function ReadIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 6.6C10.5 5.4 8.4 4.8 5.6 4.8c-.8 0-1.2.4-1.2 1.1v11.2c0 .8.4 1.2 1.2 1.2 2.8 0 4.9.6 6.4 1.7 1.5-1.1 3.6-1.7 6.4-1.7.8 0 1.2-.4 1.2-1.2V5.9c0-.7-.4-1.1-1.2-1.1-2.8 0-4.9.6-6.4 1.8Z" />
+      <path d="M12 6.6v13.4" />
+    </svg>
+  );
+}
+
+export function TargetIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </svg>
+  );
+}
+
 export function PulseIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

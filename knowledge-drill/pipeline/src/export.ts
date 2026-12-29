@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { config } from '../../server/src/config.ts';
 import { getAllAtomsForExport } from '../../server/src/db/atoms.ts';
-import { parseJson } from '../../server/src/db/index.ts';
+import { getDb, parseJson } from '../../server/src/db/index.ts';
 import { DOMAINS, slugify } from '../../server/src/domain/taxonomy.ts';
 import { getAuditReport } from './audit.ts';
 
@@ -46,6 +46,21 @@ export function exportKnowledgeBase(): ExportResult {
   const lines = rows.map((row) => JSON.stringify(row)).join('\n');
   const gz = gzipSync(Buffer.from(`${lines}\n`, 'utf8'), { level: 9 });
   writeFileSync(config.seedFile, gz);
+
+  // 배포 서버가 시드와 같은 시점의 원천 commit을 기준선(baseline)으로 삼도록 스냅샷을 함께 남긴다.
+  const sourceRows = getDb()
+    .query('SELECT id, last_commit_sha, last_synced_at FROM sources ORDER BY id')
+    .all() as { id: string; last_commit_sha: string | null; last_synced_at: string | null }[];
+  const sourceState = {
+    generatedAt: new Date().toISOString(),
+    sources: Object.fromEntries(
+      sourceRows.map((row) => [
+        row.id,
+        { commitSha: row.last_commit_sha, syncedAt: row.last_synced_at },
+      ])
+    ),
+  };
+  writeFileSync(config.sourceStateFile, `${JSON.stringify(sourceState, null, 2)}\n`);
 
   let domainFiles = 0;
   for (const domain of DOMAINS) {
@@ -194,6 +209,7 @@ export function exportKnowledgeBase(): ExportResult {
     '## 원자 카드 시드',
     '',
     `- \`atoms.jsonl.gz\` — ${rows.length}개 원자 카드 (gzip JSONL)`,
+    '- `sources-state.json` — 시드 시점의 소스별 GitHub commit 기준선',
     '',
   ];
   writeFileSync(join(kbDir, 'README.md'), indexLines.join('\n'));

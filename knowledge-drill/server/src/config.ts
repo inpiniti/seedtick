@@ -11,6 +11,13 @@ function envString(...keys: string[]): string {
   return '';
 }
 
+function envNumber(key: string, fallback: number): number {
+  const value = process.env[key];
+  if (!value?.trim()) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export const config = {
   root,
   port: Number.parseInt(process.env.KD_PORT ?? process.env.PORT ?? '4100', 10),
@@ -18,6 +25,7 @@ export const config = {
   webDist: join(root, 'web', 'dist'),
   kbDir: join(root, 'kb'),
   seedFile: join(root, 'kb', 'atoms.jsonl.gz'),
+  sourceStateFile: join(root, 'kb', 'sources-state.json'),
   dataDir,
   reposDir: join(dataDir, 'repos'),
   auth: {
@@ -35,6 +43,9 @@ export const config = {
     ingestMaxDocs: Number.parseInt(process.env.KD_INGEST_MAX_DOCS ?? '700', 10),
     ingestMaxAtoms: Number.parseInt(process.env.KD_INGEST_MAX_ATOMS ?? '1200', 10),
     ingestUseLlm: process.env.KD_INGEST_USE_LLM === 'true',
+    // 0이면 주기 자동 동기화를 끈다. 기본값은 24시간마다 head SHA만 가볍게 확인한다.
+    autoSyncHours: envNumber('KD_AUTO_SYNC_HOURS', 24),
+    autoSyncBootDelayMs: Math.max(0, envNumber('KD_AUTO_SYNC_BOOT_DELAY_MS', 30_000)),
   },
 };
 

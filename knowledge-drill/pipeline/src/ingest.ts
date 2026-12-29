@@ -15,6 +15,8 @@ import { type SourceConfig, getSourceConfig, selectDocumentPaths } from './regis
 
 export interface IngestOptions {
   force?: boolean;
+  /** 트리 캐시(6시간)를 무시하고 최신 트리·commit SHA를 다시 받는다. 문서 해시 캐시는 유지된다. */
+  refreshTree?: boolean;
   maxDocs?: number;
   maxAtoms?: number;
   onProgress?: (message: string) => void;
@@ -320,7 +322,7 @@ export async function ingestSource(
 
   try {
     onProgress(`[${source.id}] GitHub 트리를 가져오는 중…`);
-    const tree = await fetchRepoTree(source, { force: options.force });
+    const tree = await fetchRepoTree(source, { force: options.force || options.refreshTree });
     const selection = selectDocumentPaths(
       tree.entries.filter((entry) => entry.type === 'blob').map((entry) => entry.path),
       source,

@@ -2,6 +2,7 @@ import type {
   AppSettings,
   AtomDetail,
   AtomSummary,
+  AutoSyncState,
   ClinicData,
   DashboardData,
   DomainNode,
@@ -179,8 +180,11 @@ export const api = {
     request<{
       sources: SourceInfo[];
       jobs: IngestJob[];
+      autoSync: AutoSyncState;
       registry: { id: string; repo: string; note: string; maxDocs: number; extractMode: string }[];
     }>('/api/sources'),
+
+  checkSourceUpdates: () => request<{ started: boolean }>('/api/sources/check-updates', json({})),
 
   jobs: () => request<{ jobs: IngestJob[] }>('/api/sources/jobs'),
 

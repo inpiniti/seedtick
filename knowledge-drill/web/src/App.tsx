@@ -4,20 +4,23 @@ import { api } from './api';
 import {
   BookIcon,
   FlameIcon,
-  HomeIcon,
   MenuIcon,
   MoonIcon,
   PulseIcon,
+  ReadIcon,
   SearchIcon,
   SettingsIcon,
   SunIcon,
+  TargetIcon,
 } from './components/Icons';
 import { SearchPalette } from './components/SearchPalette';
 import { ToastProvider } from './components/Toast';
+import { ArticlePage } from './pages/ArticlePage';
 import { ClinicPage } from './pages/ClinicPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DrillPage } from './pages/DrillPage';
 import { KnowledgePage } from './pages/KnowledgePage';
+import { ReadPage } from './pages/ReadPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TutorPage } from './pages/TutorPage';
 import { navigate, useRoute } from './utils';
@@ -25,8 +28,9 @@ import { navigate, useRoute } from './utils';
 type ThemeChoice = 'auto' | 'light' | 'dark';
 
 const NAV = [
-  { path: '/', label: '홈', icon: HomeIcon },
+  { path: '/', label: '읽기', icon: ReadIcon },
   { path: '/kb', label: '지식 백과', icon: BookIcon, shortcut: 'Ctrl K' },
+  { path: '/drill', label: '훈련', icon: TargetIcon },
   { path: '/clinic', label: '취약 클리닉', icon: PulseIcon },
   { path: '/settings', label: '설정', icon: SettingsIcon },
 ];
@@ -103,11 +107,15 @@ export function App() {
   };
 
   const isActive = (path: string) =>
-    path === '/' ? route.path === '/' : route.path.startsWith(path);
+    path === '/'
+      ? route.path === '/' || route.path.startsWith('/read')
+      : route.path === path || route.path.startsWith(`${path}/`);
 
   const parts = route.parts;
   let content: React.ReactNode;
-  if (parts.length === 0) content = <DashboardPage />;
+  if (parts.length === 0 || parts[0] === 'read') {
+    content = parts[1] ? <ArticlePage atomId={decodeURIComponent(parts[1])} /> : <ReadPage />;
+  } else if (parts[0] === 'dashboard') content = <DashboardPage />;
   else if (parts[0] === 'drill') content = <DrillPage search={route.query.toString()} />;
   else if (parts[0] === 'tutor' && parts[1])
     content = <TutorPage sessionId={decodeURIComponent(parts[1])} />;
@@ -115,7 +123,7 @@ export function App() {
     content = <KnowledgePage atomId={parts[1] ? decodeURIComponent(parts[1]) : undefined} />;
   else if (parts[0] === 'clinic') content = <ClinicPage />;
   else if (parts[0] === 'settings') content = <SettingsPage />;
-  else content = <DashboardPage />;
+  else content = <ReadPage />;
 
   const ThemeIcon = theme === 'dark' ? MoonIcon : theme === 'light' ? SunIcon : FlameIcon;
 
@@ -133,7 +141,7 @@ export function App() {
               <span className="brand-mark">K</span>
               <span className="brand-text">
                 Knowledge Drill
-                <em>이해할 때까지 훈련하는 지식 드릴</em>
+                <em>블로그처럼 읽는 개발 지식</em>
               </span>
             </button>
 
@@ -212,8 +220,8 @@ export function App() {
         <main className="main-content">{content}</main>
 
         <footer className="site-footer">
-          <span>Knowledge Drill · local-first · FSRS v6 · 10개 지식 레포 원문 근거</span>
-          <span>LLM은 선택이에요. 없어도 템플릿 문제와 규칙 기반 채점으로 동작해요.</span>
+          <span>Knowledge Drill · local-first · 10개 GitHub 지식 레포 원문 근거</span>
+          <span>읽기만 해도 돼요. 확인하고 싶을 때만 연습 문제로 점검해 보세요.</span>
         </footer>
       </div>
 

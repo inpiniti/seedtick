@@ -6,6 +6,7 @@ import { countAllQuestions } from './db/questions.ts';
 import { getDueCounts } from './db/reviews.ts';
 import { ensureSources } from './db/sources.ts';
 import { seedAll } from './seed/index.ts';
+import { applySourceStateSnapshot, startAutoSync, stopAutoSync } from './services/source-sync.ts';
 
 function registerSources(): void {
   ensureSources(
@@ -24,6 +25,10 @@ function registerSources(): void {
 
 function bootstrap(): void {
   registerSources();
+  const baselineApplied = applySourceStateSnapshot();
+  if (baselineApplied > 0) {
+    console.log(`시드 스냅샷 기준선 적용 — 소스 ${baselineApplied}개 commit 기록`);
+  }
   const seed = seedAll();
   const counts = getDueCounts();
   if (seed.skipped) {
@@ -46,6 +51,7 @@ function bootstrap(): void {
 bootstrap();
 
 const server = app.listen({ port: config.port, hostname: '0.0.0.0' });
+startAutoSync();
 
 console.log('');
 console.log(`Knowledge Drill API  → http://localhost:${config.port} (0.0.0.0 바인딩)`);
@@ -57,10 +63,18 @@ console.log(
 console.log(
   `LLM                 → ${process.env.KD_LLM_PROVIDER ?? 'seedtick-gateway'} (설정 화면에서 변경 가능)`
 );
+console.log(
+  `자동 동기화         → ${
+    config.env.autoSyncHours > 0
+      ? `${config.env.autoSyncHours}시간마다 원천 변경 확인`
+      : '비활성화 (KD_AUTO_SYNC_HOURS=0)'
+  }`
+);
 console.log('');
 
 const shutdown = () => {
   console.log('\n서버를 정리할게요…');
+  stopAutoSync();
   server.stop();
   process.exit(0);
 };

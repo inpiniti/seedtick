@@ -3,7 +3,6 @@ import { existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Elysia, t } from 'elysia';
 import { getAuditReport } from '../../pipeline/src/audit.ts';
-import { ingestSource } from '../../pipeline/src/ingest.ts';
 import { enabledSources, getSourceConfig } from '../../pipeline/src/registry.ts';
 import type {
   DrillMode,
@@ -34,6 +33,14 @@ import { llmAvailable, pingProvider } from './llm/index.ts';
 import { getClinicData } from './services/clinic.ts';
 import { getDashboard } from './services/dashboard.ts';
 import { nextDrill, overrideCard, submitAnswer } from './services/drill.ts';
+import {
+  checkAndSyncSources,
+  getAutoSyncState,
+  isAutoSyncChecking,
+  isSourceSyncing,
+  syncSourceInBackground,
+  syncSourceNow,
+} from './services/source-sync.ts';
 import {
   type TutorGear,
   getLatestTutorSession,
@@ -196,8 +203,6 @@ function decodeParam(value: string): string {
     return value;
   }
 }
-
-const activeSyncs = new Set<string>();
 
 export const app = new Elysia()
   .onRequest(({ request, set }) => {
@@ -497,6 +502,7 @@ export const app = new Elysia()
   .get('/api/sources', () => ({
     sources: listSources(),
     jobs: listIngestJobs(12),
+    autoSync: getAutoSyncState(),
     registry: enabledSources().map((source) => ({
       id: source.id,
       repo: source.repo,
@@ -505,6 +511,15 @@ export const app = new Elysia()
       extractMode: source.extractMode,
     })),
   }))
+  .post('/api/sources/check-updates', ({ set }) => {
+    if (isAutoSyncChecking()) {
+      return jsonError(set, 409, '이미 원천 업데이트를 확인하고 있어요.');
+    }
+    void checkAndSyncSources().catch((error) => {
+      console.error('[auto-sync]', error);
+    });
+    return { started: true };
+  })
   .get('/api/sources/jobs', () => ({ jobs: listIngestJobs(40) }))
   .get('/api/sources/jobs/:jobId', ({ params, set }) => {
     const job = getIngestJob(params.jobId);
@@ -525,18 +540,14 @@ export const app = new Elysia()
       if (!getSourceConfig(sourceId)) {
         return jsonError(set, 400, '수집 파이프라인에 등록되지 않은 소스예요.');
       }
-      if (activeSyncs.has(sourceId)) {
+      if (
+        !syncSourceInBackground(sourceId, {
+          force: body?.force ?? false,
+          maxDocs: body?.maxDocs,
+        })
+      ) {
         return jsonError(set, 409, '이미 이 소스를 수집하고 있어요.');
       }
-      activeSyncs.add(sourceId);
-      void ingestSource(sourceId, {
-        force: body?.force ?? false,
-        maxDocs: body?.maxDocs,
-      })
-        .catch((error) => {
-          console.error(`[ingest] ${sourceId}`, error);
-        })
-        .finally(() => activeSyncs.delete(sourceId));
       return {
         started: true,
         source: getSource(sourceId),
@@ -555,17 +566,15 @@ export const app = new Elysia()
   .post(
     '/api/sources/sync-all',
     ({ body, set }) => {
-      const alreadyRunning = enabledSources().some((source) => activeSyncs.has(source.id));
+      const alreadyRunning = enabledSources().some((source) => isSourceSyncing(source.id));
       if (alreadyRunning) return jsonError(set, 409, '이미 일부 소스를 수집하고 있어요.');
       void (async () => {
         for (const source of enabledSources()) {
-          activeSyncs.add(source.id);
+          if (isSourceSyncing(source.id)) continue;
           try {
-            await ingestSource(source.id, { force: body?.force ?? false });
+            await syncSourceNow(source.id, { force: body?.force ?? false });
           } catch (error) {
             console.error(`[ingest-all] ${source.id}`, error);
-          } finally {
-            activeSyncs.delete(source.id);
           }
         }
       })();

@@ -11,21 +11,7 @@ import {
   SparkIcon,
 } from '../components/Icons';
 import { Markdown } from '../components/Markdown';
-import { difficultyLabel, navigate, nextDueLabel, percent } from '../utils';
-
-const DOMAIN_LABELS: Record<string, string> = {
-  '01-cs-os-architecture': 'OS & 컴퓨터 구조',
-  '02-network-protocols': '네트워크 & 프로토콜',
-  '03-database-storage': '데이터베이스 & 스토리지',
-  '04-data-structures-algorithms': '자료구조 & 알고리즘',
-  '05-javascript-typescript': 'JavaScript & TypeScript',
-  '06-frontend-browser-web': '브라우저 & 프론트엔드',
-  '07-backend-distributed-systems': '백엔드 & 분산 시스템',
-  '08-security-cryptography': '보안 & 암호학',
-  '09-software-design-patterns': '소프트웨어 공학 & 패턴',
-  '10-linux-shell-devops': '리눅스·셸·컨테이너',
-  '11-classic-cs-papers': '고전 CS 논문',
-};
+import { DOMAIN_LABELS, difficultyLabel, navigate, nextDueLabel, percent } from '../utils';
 
 export function KnowledgePage({ atomId }: { atomId?: string }) {
   const [domains, setDomains] = useState<DomainNode[]>([]);
@@ -289,9 +275,9 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => navigate(`/drill?atomId=${encodeURIComponent(detail.id)}`)}
+                    onClick={() => navigate(`/read/${encodeURIComponent(detail.id)}`)}
                   >
-                    이 개념만 훈련 <ArrowRightIcon width={16} height={16} />
+                    블로그로 보기 <ArrowRightIcon width={16} height={16} />
                   </button>
                 </div>
               </div>
@@ -443,7 +429,7 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
               <div className="detail-foot">
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-ghost"
                   onClick={() => navigate(`/drill?atomId=${encodeURIComponent(detail.id)}`)}
                 >
                   <SparkIcon width={18} height={18} /> 이 개념만 바로 훈련하기

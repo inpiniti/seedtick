@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AutoSyncState,
   DroppedItem,
   IngestJob,
   LLMProviderId,
@@ -11,7 +12,7 @@ import { api, errorMessage } from '../api';
 import { ErrorBanner, SectionHeader, Skeleton } from '../components/Common';
 import { ArrowRightIcon, CheckIcon, RefreshIcon, SparkIcon } from '../components/Icons';
 import { useToast } from '../components/Toast';
-import { navigate, relativeTime } from '../utils';
+import { formatDate, navigate, relativeTime } from '../utils';
 
 const PROVIDERS: {
   id: LLMProviderId;
@@ -123,8 +124,10 @@ export function SettingsPage() {
 
   const [sources, setSources] = useState<SourceInfo[]>([]);
   const [jobs, setJobs] = useState<IngestJob[]>([]);
+  const [autoSync, setAutoSync] = useState<AutoSyncState | null>(null);
   const [polling, setPolling] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [droppedSource, setDroppedSource] = useState('');
   const [dropped, setDropped] = useState<DroppedItem[] | null>(null);
   const [loadingDropped, setLoadingDropped] = useState(false);
@@ -134,6 +137,7 @@ export function SettingsPage() {
       const response = await api.sources();
       setSources(response.sources);
       setJobs(response.jobs);
+      setAutoSync(response.autoSync ?? null);
     } catch (caught) {
       setError(errorMessage(caught));
     }
@@ -154,6 +158,7 @@ export function SettingsPage() {
       setEnabled(settings.llm.enabled);
       setSources(sourceResponse.sources);
       setJobs(sourceResponse.jobs);
+      setAutoSync(sourceResponse.autoSync ?? null);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -175,9 +180,10 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (!polling) return;
-    const active = sources.some((source) => source.status === 'syncing');
+    const active =
+      sources.some((source) => source.status === 'syncing') || Boolean(autoSync?.running);
     if (!active) setPolling(false);
-  }, [sources, polling]);
+  }, [sources, polling, autoSync]);
 
   const chooseProvider = (next: LLMProviderId) => {
     setProvider(next);
@@ -268,6 +274,20 @@ export function SettingsPage() {
       toast.push(errorMessage(caught), 'danger');
     } finally {
       setSyncingAll(false);
+    }
+  };
+
+  const checkUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      await api.checkSourceUpdates();
+      toast.push('원천 업데이트를 확인하기 시작했어요. 바뀐 소스만 다시 수집해요.', 'success');
+      setPolling(true);
+      await refreshSources();
+    } catch (caught) {
+      toast.push(errorMessage(caught), 'danger');
+    } finally {
+      setCheckingUpdates(false);
     }
   };
 
@@ -585,6 +605,41 @@ export function SettingsPage() {
             </div>
           }
         />
+
+        {autoSync && (
+          <div className="autosync-bar">
+            <div className="autosync-info">
+              <strong>
+                {autoSync.enabled
+                  ? `${autoSync.intervalHours}시간마다 원천 변경 확인`
+                  : '주기 자동 확인 꺼짐'}
+              </strong>
+              <span>
+                {autoSync.running
+                  ? '원천 업데이트를 확인하고 있어요…'
+                  : `마지막 확인 ${relativeTime(autoSync.lastCheckAt)}`}
+                {autoSync.enabled && autoSync.nextCheckAt
+                  ? ` · 다음 확인 ${formatDate(autoSync.nextCheckAt, true)}`
+                  : ''}
+                {autoSync.lastCheck.length > 0
+                  ? ` · 최근 결과 변경 반영 ${autoSync.lastCheck.filter((item) => item.state === 'synced').length}개 · 최신 ${autoSync.lastCheck.filter((item) => item.state === 'up-to-date').length}개${
+                      autoSync.lastCheck.some((item) => item.state === 'error')
+                        ? ` · 확인 실패 ${autoSync.lastCheck.filter((item) => item.state === 'error').length}개`
+                        : ''
+                    }`
+                  : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={checkingUpdates || Boolean(autoSync.running)}
+              onClick={() => void checkUpdates()}
+            >
+              {autoSync.running ? '확인 중…' : '원천 업데이트 확인'}
+            </button>
+          </div>
+        )}
 
         <div className="source-table">
           {sources.map((source) => {

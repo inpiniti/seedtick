@@ -1,6 +1,6 @@
-# Knowledge Drill — CS·개발 지식 백과 + FSRS 능동 인출 + AI 튜터
+# Knowledge Drill — 블로그처럼 읽는 CS·개발 지식 백과 + FSRS 능동 인출 + AI 튜터
 
-> **목표**: 10개의 핵심 GitHub 오픈소스 지식 저장소를 수집·정제해 **"탁 치면 억 하고 나오는"** 지식 베이스로 만들고, **FSRS 간격 반복 + 5지선다·단답·주관식 능동 인출 + 이해할 때까지 교정하는 소크라테스식 AI 튜터**를 한 화면에서 돌리는 로컬 퍼스트 학습 시스템.
+> **목표**: 10개의 핵심 GitHub 오픈소스 지식 저장소를 수집·정제해 **"탁 치면 억 하고 나오는"** 지식 베이스로 만들고, **블로그처럼 읽는 홈**에서 원문 근거가 붙은 글을 자유롭게 읽은 뒤, 원할 때만 **FSRS 간격 반복 + 4단계 능동 인출 + 소크라테스식 AI 튜터**로 확인하는 로컬 퍼스트 학습 시스템.
 
 ---
 
@@ -15,9 +15,10 @@
 | 4단계 숙달 사다리 | ✅ 5지선다 → 단답/빈칸 → 주관식(루브릭) → 설계·디버깅 시나리오 |
 | AI 튜터 | ✅ 오답 시 자동 세션 생성, 멀티턴 대화, Micro-Check 통과까지 교정 |
 | 취약 클리닉 | ✅ Leech + 오개념 + 선수 개념 병목 역추적 |
-| 웹 UI | ✅ 대시보드 / 드릴 / 튜터 / 지식 백과 / 취약 클리닉 / 설정 / 소스 관리 |
+| 웹 UI | ✅ 블로그형 읽기 홈(`/`) / 글 보기(`/read/:id`) / 지식 백과(`/kb`) / 훈련(`/drill`) / 튜터 / 취약 클리닉 / 설정 / 소스 관리 / 대시보드(`/dashboard`) |
+| 원천 자동 동기화 | ✅ `kb/sources-state.json` 기준선 + 24시간마다 head SHA 확인 → 바뀐 소스만 재수집 (`docs/source-automation.md`) |
 | LLM 연동 | ✅ `ILLMProvider` 어댑터(키 없으면 규칙 기반 fallback으로 전체 기능 동작) |
-| 품질 게이트 | ✅ `typecheck` · `test`(60) · `lint`(경고 0) · `build` · `smoke`(27) 통과 |
+| 품질 게이트 | ✅ `typecheck` · `test` · `lint`(경고 0) · `build` · `smoke` 통과 |
 
 ### 소스별 수집 결과
 
@@ -46,7 +47,7 @@ bun install
 bun run dev          # API :4100 + Vite :4101
 ```
 
-- 웹 UI: <http://localhost:4101>
+- 웹 UI: <http://localhost:4101> — 첫 화면(`/`)이 **블로그형 읽기 피드**이고, 글은 `/read/:atomId`에서 읽는다. 퀴즈는 글 하단의 "연습 문제로 확인" 또는 상단 `훈련` 메뉴에서 선택적으로 들어간다.
 - API: <http://localhost:4100/api/health>
 - 첫 실행 시 `kb/atoms.jsonl.gz`에서 1,775개 카드를 자동으로 시드한다. 별도 DB 설치 불필요(`bun:sqlite`).
 
@@ -64,11 +65,11 @@ bun run seed         # 큐레이션 카드 + kb/atoms.jsonl.gz 시드 로드
 bun run ingest:all   # 10개 소스 전체 재수집 (GITHUB_TOKEN 권장)
 bun run ingest --source=Chalarangelo/30-seconds-of-code
 bun run audit        # 소스별 문서·섹션·원자·커버리지 리포트
-bun run export       # SQLite → kb/domains/*.md + kb/atoms.jsonl.gz 재생성
+bun run export       # SQLite → kb/domains/*.md + kb/atoms.jsonl.gz + kb/sources-state.json 재생성
 bun run import:file ./my-atoms.jsonl  # JSONL 카드 추가·병합
 ```
 
-새 개념 카드를 직접 쓰거나, 새 저장소를 붙이거나, JSONL로 대량 추가하는 방법은 **[docs/adding-knowledge.md](./docs/adding-knowledge.md)**에 정리되어 있다.
+새 개념 카드를 직접 쓰거나, 새 저장소를 붙이거나, JSONL로 대량 추가하는 방법은 **[docs/adding-knowledge.md](./docs/adding-knowledge.md)**에, 지식 원천 목록과 원천 변경 시 자동 전파 방식은 **[docs/source-automation.md](./docs/source-automation.md)**에 정리되어 있다.
 
 GitHub API는 토큰 없이 시간당 60회 제한이 있으므로 재수집 시 아래를 권장한다.
 
@@ -210,11 +211,12 @@ flowchart LR
 ```text
 knowledge-drill/
 ├── plan/                  # 상세 설계 문서 01 ~ 06
-├── docs/                  # 운영 가이드 (지식 추가·수정)
+├── docs/                  # 운영 가이드 (지식 추가·원천 자동화·배포)
 ├── kb/                    # 정제된 지식 베이스 (커밋 대상)
 │   ├── domains/           # 11개 도메인 백과사전 마크다운
 │   ├── audit/             # 소스별 수집·제외 감사 리포트
 │   ├── atoms.jsonl.gz     # 1,775개 원자 카드 시드 (1.9MB)
+│   ├── sources-state.json # export 시점 소스별 commit 기준선 (export 시 생성)
 │   └── README.md          # KB 인덱스
 ├── pipeline/src/          # 수집·Gatekeeper·추출·감사·export CLI
 ├── server/src/
@@ -225,7 +227,7 @@ knowledge-drill/
 │   ├── llm/               # ILLMProvider (OpenAI 호환·Anthropic)
 │   └── seed/              # 도메인별 큐레이션 카드 94개
 ├── web/src/
-│   ├── pages/             # Dashboard / Drill / Tutor / Knowledge / Clinic / Settings
+│   ├── pages/             # Read / Article / Dashboard / Drill / Tutor / Knowledge / Clinic / Settings
 │   └── components/        # Markdown, SearchPalette, Toast, Icons
 ├── shared/types.ts        # 서버·웹 공용 타입
 ├── scripts/               # dev 러너, smoke 테스트
@@ -246,12 +248,14 @@ knowledge-drill/
 | GET/POST | `/api/tutor/:id/message` | 소크라테스 튜터 대화 |
 | GET/POST | `/api/tutor/:id/micro-check` | 확인 문제 출제·채점 |
 | GET | `/api/kb/domains` | 도메인별 통계 |
-| GET | `/api/kb/atoms` | 카드 목록 (`domain`, `quality`, `limit`, `offset`) |
+| GET | `/api/kb/atoms` | 카드 목록 (`domain`, `quality`, `limit`, `offset`, `orderBy=frequency|title|recent`) |
+| GET | `/api/kb/atoms/:atomId` | 카드 상세(글 본문·근거·선수/관련 개념) |
 | GET | `/api/kb/search?q=` | FTS5 검색 |
 | GET | `/api/clinic` | Leech·오개념·선수 병목 |
 | GET/PUT | `/api/settings`, `/api/settings/llm`, `/api/settings/learning` | LLM·학습 설정 |
-| GET | `/api/sources`, `/api/sources/audit`, `/api/sources/dropped` | 수집 현황·감사 |
+| GET | `/api/sources`, `/api/sources/audit`, `/api/sources/dropped` | 수집 현황·감사 (`autoSync` 상태 포함) |
 | POST | `/api/sources/:id/sync`, `/api/sources/sync-all` | 재수집 |
+| POST | `/api/sources/check-updates` | 원천 head SHA 확인 후 바뀐 소스만 재수집 |
 
 ---
 
@@ -300,6 +304,8 @@ Railway Service (Dockerfile)
 | `KD_AUTH_USER` / `KD_AUTH_PASS` | 선택 — 공개 URL 보호용 Basic Auth |
 | `KD_LLM_*` | 선택 — 없으면 규칙 기반 fallback |
 | `GITHUB_TOKEN` | 선택 — 소스 재수집 API 제한 회피 |
+| `KD_AUTO_SYNC_HOURS` | 선택 — 원천 변경 확인 주기(기본 `24`, `0`이면 끔) |
+| `KD_AUTO_SYNC_BOOT_DELAY_MS` | 선택 — 부팅 후 첫 확인까지 대기(기본 `30000`) |
 
 - `PORT`는 Railway가 주입하므로 직접 설정하지 않는다. 앱은 `KD_PORT` → `PORT` → `4100` 순으로 읽고 `0.0.0.0`에 바인딩한다.
 - `railway.json`에는 **healthcheck를 넣지 않았다.** Free 플랜의 유휴 sleep을 유지하기 위한 의도된 설정이다.

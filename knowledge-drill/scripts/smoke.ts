@@ -70,6 +70,7 @@ const server = Bun.spawn(['bun', 'server/src/index.ts'], {
     KD_PORT: String(port),
     KD_DB_PATH: dbPath,
     KD_LLM_ENABLED: 'false',
+    KD_AUTO_SYNC_HOURS: '0',
   },
   stdout: 'ignore',
   stderr: 'pipe',
@@ -137,13 +138,27 @@ try {
     `${domains.body.length}개`
   );
 
-  const atoms = await api<{ atoms: Array<{ id: string; title: string }>; total: number }>(
-    '/api/kb/atoms?limit=5'
-  );
+  const atoms = await api<{
+    atoms: Array<{ id: string; title: string; readingMinutes?: number }>;
+    total: number;
+  }>('/api/kb/atoms?limit=5');
   check(
     'kb.atoms 페이지',
     atoms.status === 200 && atoms.body.atoms.length === 5,
     `total ${atoms.body.total}`
+  );
+  check(
+    'kb.atoms 읽기 시간(readingMinutes) 포함',
+    atoms.body.atoms.every(
+      (atom) => typeof atom.readingMinutes === 'number' && atom.readingMinutes >= 1
+    )
+  );
+  const atomsByTitle = await api<{ atoms: Array<{ title: string }>; total: number }>(
+    '/api/kb/atoms?limit=5&orderBy=title'
+  );
+  check(
+    'kb.atoms orderBy=title',
+    atomsByTitle.status === 200 && atomsByTitle.body.atoms.length === 5
   );
 
   const search = await api<{ results: Array<{ id: string }> }>('/api/kb/search?q=closure&limit=10');
@@ -264,8 +279,18 @@ try {
   );
 
   // 8. 소스·감사
-  const sources = await api<{ sources: unknown[]; registry: unknown[] }>('/api/sources');
+  const sources = await api<{
+    sources: unknown[];
+    registry: unknown[];
+    autoSync: { enabled: boolean; intervalHours: number };
+  }>('/api/sources');
   check('sources 10개', sources.status === 200 && sources.body.sources.length === 10);
+  check(
+    'sources.autoSync 상태 노출',
+    sources.status === 200 &&
+      typeof sources.body.autoSync?.enabled === 'boolean' &&
+      sources.body.autoSync.enabled === false
+  );
   const audit = await api<{
     totals: { sources: number; atoms: number; documents: number; coveragePct: number };
   }>('/api/sources/audit');
@@ -283,6 +308,10 @@ try {
   check('UI index.html 서빙', index.ok && html.includes('<div id="root">'), `${html.length} bytes`);
   const spa = await fetch(`${base}/drill`);
   check('SPA fallback (/drill)', spa.ok);
+  const articleRoute = await fetch(`${base}/read/${encodeURIComponent(firstAtomId ?? 'sample')}`);
+  check('SPA fallback (/read/:atomId)', articleRoute.ok);
+  const dashboardRoute = await fetch(`${base}/dashboard`);
+  check('SPA fallback (/dashboard)', dashboardRoute.ok);
 
   console.log(`\n결과: ${passed} 통과 · ${failed} 실패\n`);
   shutdown();

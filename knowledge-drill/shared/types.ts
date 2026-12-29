@@ -62,6 +62,7 @@ export interface AtomSummary {
   quality: 'curated' | 'imported';
   language: string;
   sourceCount: number;
+  readingMinutes: number;
   masteryStage: number;
   retrievability: number | null;
   stability: number | null;
@@ -309,6 +310,26 @@ export interface IngestJob {
   message: string;
   startedAt: string;
   finishedAt: string | null;
+}
+
+export type SourceUpdateState = 'up-to-date' | 'baseline' | 'changed' | 'synced' | 'error';
+
+export interface SourceUpdateCheck {
+  id: string;
+  state: SourceUpdateState;
+  headSha: string | null;
+  detail?: string;
+}
+
+export interface AutoSyncState {
+  enabled: boolean;
+  intervalHours: number;
+  running: boolean;
+  lastCheckAt: string | null;
+  nextCheckAt: string | null;
+  lastCheck: SourceUpdateCheck[];
+  lastSyncedAt: string | null;
+  lastError: string | null;
 }
 
 export interface DroppedItem {
