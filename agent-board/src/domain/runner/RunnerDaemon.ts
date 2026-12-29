@@ -135,7 +135,7 @@ export function buildPmPrompt(
     '',
     '## 실행 및 소통 규칙 (무응답 금지)',
     '0. **즉시 소통 우선**: 코드 분석이나 파일 수정에 오래 들어가기 전에, 가장 먼저 `board_add_comment`로 2~3줄짜리 짧은 접수·계획 댓글(`plan` 또는 `normal`)을 남겨 사용자가 기다리지 않게 하세요.',
-    '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`).',
+    '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`). 단, 에이전트 작업은 끝났지만 사람이 추가로 실행해야 할 일(SQL 실행, 서버 재기동, 환경 변수 설정 등)이 남아 있으면 `done` 대신 `needs_human`으로 두고, 댓글에 사람이 할 일을 체크리스트로 적으세요. 사람은 그 일을 마친 뒤 게시글을 `done`으로 바꿉니다.',
     '2. 실제 작업은 위 오케스트레이션 원칙에 따라 서브태스크를 만들고 `agent_dispatch_task`로 서브에이전트에게 배정하세요. 서브태스크 없이 PM이 모든 구현을 직접 처리하지 마세요.',
     '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
     '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.'
@@ -668,8 +668,13 @@ export class RunnerDaemon {
     try {
       const adapter = await this.pickAdapter(pm.execution_mode);
       const nowIso = new Date().toISOString();
+      // needs_human은 사람이 후속 조치를 마치거나 추가 댓글을 남겨 다시 호출된 경우이므로
+      // done/blocked와 동일하게 PM 분석 중(triaging) 상태부터 재시작한다.
       const nextStatus =
-        post.status === 'inbox' || post.status === 'blocked' || post.status === 'done'
+        post.status === 'inbox' ||
+        post.status === 'blocked' ||
+        post.status === 'needs_human' ||
+        post.status === 'done'
           ? 'triaging'
           : post.status;
 
@@ -832,6 +837,8 @@ export class RunnerDaemon {
         const hasActiveSubtaskRuns = refreshed.runs.some(
           (r) => r.id !== activeRunId && (r.status === 'queued' || r.status === 'running')
         );
+        // '작업 중'으로 남은 경우에만 blocked로 되돌린다. needs_human(사람 할 일 대기)·done·blocked는
+        // PM이 의도적으로 지정한 종료/대기 상태이므로 자동으로 덮어쓰지 않는다.
         const stillMarkedWorking =
           refreshed.post.status === 'triaging' || refreshed.post.status === 'in_progress';
 

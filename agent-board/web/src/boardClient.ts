@@ -433,10 +433,29 @@ export async function createBoardPost(input: {
   return savedPost;
 }
 
+/** ab_posts.status check 제약에 `needs_human`이 아직 반영되지 않은 환경의 저장 오류인지 판별한다. */
+export function isNeedsHumanStatusConstraintError(error: {
+  code?: string | null;
+  message?: string | null;
+}): boolean {
+  const code = (error.code ?? '').trim().toUpperCase();
+  const message = (error.message ?? '').toLowerCase();
+  if (!message.includes('ab_posts_status_check')) return false;
+  return code === '23514' || message.includes('check constraint') || message.includes('violates');
+}
+
 export async function updatePostStatus(postId: string, status: PostStatus): Promise<void> {
   const client = requireClient();
   const { error } = await client.from('ab_posts').update({ status }).eq('id', postId);
-  if (error) throw new Error(error.message);
+  if (error) {
+    // 마이그레이션 전 환경에서도 화면이 죽지 않도록 안내 메시지로 바꿔 던진다.
+    if (status === 'needs_human' && isNeedsHumanStatusConstraintError(error)) {
+      throw new Error(
+        '아직 Supabase에 사람 할 일 상태(needs_human) 마이그레이션이 적용되지 않았어요. agent-board/supabase/migrations 의 SQL을 실행한 뒤 다시 시도해 주세요.'
+      );
+    }
+    throw new Error(error.message);
+  }
 }
 
 export async function updatePostAutoDispatch(postId: string, autoDispatch: boolean): Promise<void> {

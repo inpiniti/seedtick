@@ -196,7 +196,7 @@ create table if not exists public.ab_posts (
   post_type text not null default 'request'
     check (post_type in ('request', 'discussion', 'incident', 'upgrade_report', 'report')),
   status text not null default 'inbox'
-    check (status in ('inbox', 'triaging', 'in_progress', 'review', 'done', 'blocked', 'cancelled')),
+    check (status in ('inbox', 'triaging', 'in_progress', 'review', 'blocked', 'needs_human', 'done', 'cancelled')),
   priority text not null default 'normal'
     check (priority in ('low', 'normal', 'high', 'urgent')),
   author_type text not null default 'human' check (author_type in ('human', 'agent', 'system')),

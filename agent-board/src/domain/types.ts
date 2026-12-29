@@ -24,8 +24,9 @@ export type PostStatus =
   | 'triaging'
   | 'in_progress'
   | 'review'
-  | 'done'
   | 'blocked'
+  | 'needs_human'
+  | 'done'
   | 'cancelled';
 export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 export type AuthorType = 'human' | 'agent' | 'system';

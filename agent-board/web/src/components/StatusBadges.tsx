@@ -13,8 +13,9 @@ export const POST_STATUS_META: Record<
   triaging: { label: 'PM 분석 중', bg: TONES.blue.bg, color: TONES.blue.color },
   in_progress: { label: '작업 중', bg: TONES.blue.bg, color: TONES.blueStrong.color },
   review: { label: '검토 중', bg: TONES.amber.bg, color: TONES.amber.color },
-  done: { label: '완료됨', bg: TONES.green.bg, color: TONES.green.color },
   blocked: { label: '답변 필요', bg: TONES.red.bg, color: TONES.red.color },
+  needs_human: { label: '할 일 있어요', bg: TONES.amber.bg, color: TONES.amber.color },
+  done: { label: '완료됨', bg: TONES.green.bg, color: TONES.green.color },
   cancelled: { label: '취소됨', bg: TONES.neutral.bg, color: TONES.neutral.color },
 };
 

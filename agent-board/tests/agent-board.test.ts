@@ -54,7 +54,7 @@ import {
 import { maskSecrets, scanSkillSecurity } from '../src/domain/security/secretMasker.ts';
 import type { BoardAttachment, UpsertSkillInput } from '../src/domain/types.ts';
 import { BiweeklyUpgradeService } from '../src/domain/upgrade/BiweeklyUpgradeService.ts';
-import { BoardMcpHandler } from '../src/mcp/server.ts';
+import { BoardMcpHandler, isNeedsHumanStatusConstraintError } from '../src/mcp/server.ts';
 import { InMemoryBoardStore } from './InMemoryBoardStore.ts';
 
 const AGENT_BOARD_ROOT = resolve(import.meta.dir, '..');
@@ -452,6 +452,8 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
     expect(prompt).toContain('agent_dispatch_task');
     expect(prompt).toContain('ts-implementer');
     expect(prompt).toContain('TypeScript 백엔드 구현 담당');
+    // 사람이 실행해야 할 일이 남으면 done 대신 needs_human으로 두도록 안내한다.
+    expect(prompt).toContain('needs_human');
 
     // 로스터가 비어 있으면 새 서브에이전트 생성 안내를 노출한다.
     const emptyRosterPrompt = buildPmPrompt(detail, [], []);
@@ -600,6 +602,82 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
     expect(overrideQueued.find((r) => r.id === overrideDispatch.runId)?.execution_mode).toBe(
       'opencode'
     );
+  });
+});
+
+describe('게시글 사람 할 일 대기 상태(needs_human)', () => {
+  test('board_update_post_status가 needs_human을 허용하고 스키마 미적용 제약 오류를 안내 메시지로 폴백한다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const post = await store.createPost({ title: '사람 할 일 테스트', body_md: 'SQL 실행 필요' });
+    const handler = new BoardMcpHandler(store, {
+      agentId: pmId,
+      agentSlug: 'pm-chief',
+      role: 'pm',
+      runId: 'run-pm-needs-human',
+      agentBoardRoot: AGENT_BOARD_ROOT,
+    });
+
+    const tool = handler.listTools().find((t) => t.name === 'board_update_post_status');
+    const schema = tool?.inputSchema as {
+      properties?: { status?: { enum?: string[] } };
+    };
+    expect(schema.properties?.status?.enum).toContain('needs_human');
+    expect(tool?.description).toContain('needs_human');
+
+    const updated = (await handler.callTool('board_update_post_status', {
+      post_id: post.id,
+      status: 'needs_human',
+    })) as { status: string };
+    expect(updated.status).toBe('needs_human');
+    // 사람이 후속 조치를 마치고 완료로 되돌릴 수 있다.
+    const completed = (await handler.callTool('board_update_post_status', {
+      post_id: post.id,
+      status: 'done',
+    })) as { status: string };
+    expect(completed.status).toBe('done');
+
+    // 알 수 없는 상태 값은 거부한다.
+    await expect(
+      handler.callTool('board_update_post_status', {
+        post_id: post.id,
+        status: 'unknown_status',
+      })
+    ).rejects.toThrow('알 수 없는 게시글 상태');
+
+    // 스키마 마이그레이션 전 환경(ab_posts_status_check 위반)에서는 안내 메시지로 폴백한다.
+    const constraintMessage =
+      '[SupabaseStore:updatePost] new row for relation "ab_posts" violates check constraint "ab_posts_status_check"';
+    expect(isNeedsHumanStatusConstraintError(new Error(constraintMessage))).toBe(true);
+    expect(isNeedsHumanStatusConstraintError(new Error('duplicate key value'))).toBe(false);
+    expect(isNeedsHumanStatusConstraintError(null)).toBe(false);
+
+    store.updatePost = async () => {
+      throw new Error(constraintMessage);
+    };
+    await expect(
+      handler.callTool('board_update_post_status', { post_id: post.id, status: 'needs_human' })
+    ).rejects.toThrow('needs_human 상태 마이그레이션');
+    await expect(
+      handler.callTool('board_update_post_status', { post_id: post.id, status: 'done' })
+    ).rejects.toThrow('ab_posts_status_check');
+  });
+
+  test('스키마·마이그레이션·PM 스킬 문서에 needs_human이 반영되어 있다', () => {
+    const schema = readFileSync(resolve(AGENT_BOARD_ROOT, 'supabase/schema.sql'), 'utf8');
+    expect(schema).toContain("'needs_human'");
+
+    const migration = readFileSync(
+      resolve(AGENT_BOARD_ROOT, 'supabase/migrations/20261229_add_needs_human_status.sql'),
+      'utf8'
+    );
+    expect(migration).toContain('drop constraint if exists ab_posts_status_check');
+    expect(migration).toContain("'needs_human'");
+
+    const skill = readFileSync(
+      resolve(AGENT_BOARD_ROOT, 'skills/pm-orchestration/SKILL.md'),
+      'utf8'
+    );
+    expect(skill).toContain('needs_human');
   });
 });
 
@@ -1088,6 +1166,72 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     );
     const afterQueuedFail = await store.getPostDetail(queuedPost.id);
     expect(afterQueuedFail?.post.status).toBe('in_progress');
+  });
+
+  test('PM이 needs_human으로 마무리한 글은 blocked로 덮어쓰지 않고, 사람 댓글 후 재디스패치 시 triaging으로 재시작한다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const observedStatuses: string[] = [];
+    const needsHumanAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        if (req.postId) {
+          const current = await store.getPostDetail(req.postId);
+          if (current?.post.status) observedStatuses.push(current.post.status);
+          await store.addComment({
+            post_id: req.postId,
+            author_type: 'agent',
+            author_name: 'pm-chief',
+            author_agent_id: pmId,
+            comment_kind: 'result',
+            body_md: '- [ ] Supabase 마이그레이션 SQL 실행 후 완료로 바꿔 주세요.',
+          });
+          await store.updatePost(req.postId, { status: 'needs_human' });
+        }
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          modelUsed: req.bundle.agent.model_id,
+          finalText: '사람이 할 일을 정리했어요.',
+          inputTokens: 10,
+          outputTokens: 10,
+          costUsd: 0.001,
+        };
+      },
+    };
+    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: needsHumanAdapter,
+      ackFallbackDelayMs: 0,
+    });
+
+    const post = await store.createPost({
+      title: '사람 할 일이 남은 요청',
+      body_md: 'SQL 실행이 필요해요.',
+    });
+    await daemon.dispatchPostToPm(post, 'post_created');
+
+    const afterFirst = await store.getPostDetail(post.id);
+    // PM이 의도적으로 needs_human으로 마무리한 상태를 blocked로 덮어쓰지 않는다.
+    expect(afterFirst?.post.status).toBe('needs_human');
+
+    // 사람이 댓글을 남기면 자동 재디스패치 대상이 되고, needs_human에서도 triaging으로 재시작한다.
+    await new Promise((r) => setTimeout(r, 5));
+    observedStatuses.length = 0;
+    await store.addComment({
+      post_id: post.id,
+      author_type: 'human',
+      author_name: '나',
+      comment_kind: 'normal',
+      body_md: 'SQL 실행했어요. 확인 부탁해요.',
+    });
+    const pending = await store.listPendingDispatchPosts();
+    expect(pending.map((p) => p.id)).toContain(post.id);
+    const refreshed = (await store.getPostDetail(post.id))?.post;
+    expect(refreshed).toBeDefined();
+    await daemon.dispatchPostToPm(refreshed as NonNullable<typeof refreshed>, 'human_comment');
+    expect(observedStatuses[0]).toBe('triaging');
+    expect((await store.getPostDetail(post.id))?.post.status).toBe('needs_human');
   });
 });
 

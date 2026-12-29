@@ -405,7 +405,16 @@ export function App() {
       });
       return;
     }
-    await updatePostStatus(postId, status);
+    try {
+      await updatePostStatus(postId, status);
+    } catch (err) {
+      // 스키마 미적용(제약 위반) 등으로 상태 변경이 실패해도 앱이 죽지 않도록 안내만 띄운다.
+      showToast(
+        err instanceof Error ? err.message : '게시글 상태를 변경하지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+        'error'
+      );
+      return;
+    }
     await refreshSnapshot();
   };
 

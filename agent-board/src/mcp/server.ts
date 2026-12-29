@@ -97,7 +97,8 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: 'board_update_post_status',
-    description: '[PM 전용] 게시글 상태를 전환하고 필요 시 PR URL을 기록합니다.',
+    description:
+      '[PM 전용] 게시글 상태를 전환하고 필요 시 PR URL을 기록합니다. 에이전트 작업은 끝났지만 사람이 추가로 해야 할 일(SQL 실행, 서버 재기동 등)이 남아 있으면 done 대신 needs_human을 사용하고, 댓글에 사람이 할 일을 체크리스트로 남기세요.',
     pmOnly: true,
     inputSchema: {
       type: 'object',
@@ -106,7 +107,16 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
         post_id: { type: 'string' },
         status: {
           type: 'string',
-          enum: ['inbox', 'triaging', 'in_progress', 'review', 'done', 'blocked', 'cancelled'],
+          enum: [
+            'inbox',
+            'triaging',
+            'in_progress',
+            'review',
+            'blocked',
+            'needs_human',
+            'done',
+            'cancelled',
+          ],
         },
         pr_url: { type: 'string' },
       },
@@ -255,6 +265,29 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
 ];
 
+const POST_STATUS_VALUES: readonly PostStatus[] = [
+  'inbox',
+  'triaging',
+  'in_progress',
+  'review',
+  'blocked',
+  'needs_human',
+  'done',
+  'cancelled',
+];
+
+/**
+ * ab_posts.status check 제약에 아직 `needs_human`이 반영되지 않은(마이그레이션 미적용)
+ * 환경에서 상태 저장이 실패한 오류인지 판별한다.
+ */
+export function isNeedsHumanStatusConstraintError(error: unknown): boolean {
+  const message = (
+    error instanceof Error ? error.message : String((error as { message?: unknown })?.message ?? '')
+  ).toLowerCase();
+  if (!message.includes('ab_posts_status_check')) return false;
+  return message.includes('check constraint') || message.includes('violates');
+}
+
 export class BoardMcpHandler {
   private readonly factory: AgentFactory;
   private readonly discovery: ExternalSkillDiscovery;
@@ -360,10 +393,25 @@ export class BoardMcpHandler {
       case 'board_update_post_status': {
         const postId = String(args.post_id ?? '');
         const status = String(args.status ?? 'in_progress') as PostStatus;
-        return this.store.updatePost(postId, {
-          status,
-          ...(typeof args.pr_url === 'string' ? { pr_url: args.pr_url } : {}),
-        });
+        if (!POST_STATUS_VALUES.includes(status)) {
+          throw new Error(
+            `알 수 없는 게시글 상태입니다: ${status} (가능: ${POST_STATUS_VALUES.join(', ')})`
+          );
+        }
+        try {
+          return await this.store.updatePost(postId, {
+            status,
+            ...(typeof args.pr_url === 'string' ? { pr_url: args.pr_url } : {}),
+          });
+        } catch (err) {
+          // 스키마 마이그레이션 전 환경에서도 에이전트가 done으로 안전하게 폴백할 수 있게 안내한다.
+          if (status === 'needs_human' && isNeedsHumanStatusConstraintError(err)) {
+            throw new Error(
+              '아직 Supabase ab_posts에 needs_human 상태 마이그레이션이 적용되지 않았어요. agent-board/supabase/migrations/ 의 사람 할 일 상태 마이그레이션 SQL을 먼저 실행해 주세요. 그 전까지는 done으로 보고하고 댓글에 사람이 할 일을 남기세요.'
+            );
+          }
+          throw err;
+        }
       }
 
       case 'board_create_tasks': {

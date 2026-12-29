@@ -107,6 +107,7 @@ const STATUS_FILTER_ORDER: PostStatus[] = [
   'in_progress',
   'review',
   'blocked',
+  'needs_human',
   'done',
   'cancelled',
 ];
