@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 
-use crate::gateway::{MusicCallRequest, VideoLoopRequest};
+use crate::gateway::{GatewayError, MusicCallRequest, MusicCallResult, VideoLoopRequest};
 use crate::imaging::render_thumbnail_png;
 use crate::presets::{
     LOOP_CLIP_DEFAULT_PROMPT, LOOP_CLIP_MAX_SECONDS, LOOP_CLIP_MIN_SECONDS, LOOP_CLIP_SECONDS,
@@ -230,14 +230,16 @@ async fn generate_one_track(
     }
     state.emit_project(project_id);
 
-    let result = state
-        .gateway
-        .generate_music(MusicCallRequest {
+    let result = generate_music_with_retry(
+        state,
+        MusicCallRequest {
             prompt: prompt_en,
             seconds,
             seed,
-        })
-        .await;
+        },
+        cancel,
+    )
+    .await;
 
     match result {
         Ok(music) => {
@@ -289,8 +291,78 @@ async fn generate_one_track(
     }
 }
 
+/// 게이트웨이 앞단 프록시의 일시적 502/503/504·네트워크 오류 시 곡을 바로 실패 처리하지 않고
+/// 짧은 백오프로 다시 시도한다(첫 대기 2초, 두 번째 6초 → 최대 3회 시도).
+const MUSIC_RETRY_DELAYS_MS: [u64; 2] = [2_000, 6_000];
+
+/// 취소 플래그를 확인하며 대기한다. 대기 중 취소되면 true를 돌려준다.
+async fn sleep_or_cancel(ms: u64, cancel: &Arc<AtomicBool>) -> bool {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let step = (deadline - now).min(std::time::Duration::from_millis(200));
+        tokio::time::sleep(step).await;
+    }
+}
+
+async fn generate_music_with_retry(
+    state: &Arc<AppState>,
+    request: MusicCallRequest,
+    cancel: &Arc<AtomicBool>,
+) -> Result<MusicCallResult, GatewayError> {
+    let mut attempt = 0usize;
+    loop {
+        match state.gateway.generate_music(request.clone()).await {
+            Ok(music) => return Ok(music),
+            Err(error) => {
+                let can_retry = attempt < MUSIC_RETRY_DELAYS_MS.len()
+                    && error.is_transient()
+                    && !cancel.load(Ordering::Relaxed);
+                if !can_retry {
+                    return Err(error);
+                }
+                let delay = MUSIC_RETRY_DELAYS_MS[attempt];
+                attempt += 1;
+                log_line(&format!(
+                    "music generation transient failure (retry {attempt} in {delay}ms): {error}"
+                ));
+                if sleep_or_cancel(delay, cancel).await {
+                    return Err(GatewayError::new("생성을 취소했어요.", 499, "CANCELLED"));
+                }
+            }
+        }
+    }
+}
+
 pub fn log_line(message: &str) {
     eprintln!("[kids-music-studio] {message}");
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retry_wait_returns_immediately_when_cancelled() {
+        let cancel = Arc::new(AtomicBool::new(true));
+        let started = std::time::Instant::now();
+        assert!(sleep_or_cancel(5_000, &cancel).await);
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    }
+
+    #[tokio::test]
+    async fn retry_wait_finishes_after_delay_without_cancel() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let started = std::time::Instant::now();
+        assert!(!sleep_or_cancel(20, &cancel).await);
+        assert!(started.elapsed() >= std::time::Duration::from_millis(15));
+    }
 }
 
 pub fn update_track(

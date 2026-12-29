@@ -33,6 +33,29 @@ impl GatewayError {
             code: code.into(),
         }
     }
+
+    /// 게이트웨이 앞단 프록시의 일시적 장애(502/503/504), 연결 실패, 짧은 요청 거부처럼
+    /// 잠시 후 다시 시도하면 성공할 수 있는 오류인지 판별한다.
+    /// 설정 누락·타임아웃·쿼터 초과는 재시도해도 결과가 같으므로 제외한다.
+    pub fn is_transient(&self) -> bool {
+        if matches!(
+            self.code.as_str(),
+            "GATEWAY_NOT_CONFIGURED" | "TIMEOUT" | "EMPTY_AUDIO" | "EMPTY_VIDEO"
+        ) {
+            return false;
+        }
+        matches!(self.status, 0 | 408 | 425 | 500 | 502 | 503 | 504)
+    }
+}
+
+/// 프록시가 돌려준 HTML 오류 페이지인지 판별한다(사용자 메시지에 HTML을 노출하지 않기 위함).
+fn looks_like_html(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('<') {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("<html") || lower.contains("<!doctype html")
 }
 
 impl std::fmt::Display for GatewayError {
@@ -169,8 +192,13 @@ impl GatewayClient {
                     code = c.to_string();
                 }
             }
-        } else if !text.trim().is_empty() {
-            message = format!("{message}: {}", text.trim().chars().take(200).collect::<String>());
+        } else if !text.trim().is_empty() && !looks_like_html(&text) {
+            let snippet = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            message = format!("{message}: {}", snippet.chars().take(200).collect::<String>());
+        } else if matches!(status, 502 | 503 | 504) {
+            message = format!(
+                "게이트웨이 서버가 잠시 응답하지 않아요 (HTTP {status}). 잠시 후 다시 시도해 주세요."
+            );
         }
         GatewayError::new(message, status, code)
     }
@@ -462,5 +490,35 @@ impl GatewayClient {
             gpu_used_seconds,
             key_hash,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_gateway_errors_are_retryable() {
+        for status in [0u16, 408, 425, 500, 502, 503, 504] {
+            let error = GatewayError::new("err", status, format!("HTTP_{status}"));
+            assert!(error.is_transient(), "status {status} should be transient");
+        }
+    }
+
+    #[test]
+    fn config_timeout_and_quota_errors_are_not_retryable() {
+        assert!(!GatewayError::new("no secret", 503, "GATEWAY_NOT_CONFIGURED").is_transient());
+        assert!(!GatewayError::new("too slow", 504, "TIMEOUT").is_transient());
+        assert!(!GatewayError::new("quota", 429, "HTTP_429").is_transient());
+        assert!(!GatewayError::new("bad request", 400, "HTTP_400").is_transient());
+        assert!(!GatewayError::new("empty", 502, "EMPTY_AUDIO").is_transient());
+    }
+
+    #[test]
+    fn html_error_bodies_are_detected() {
+        assert!(looks_like_html("<html><body>502 Bad Gateway</body></html>"));
+        assert!(looks_like_html("  \n<!DOCTYPE html><p>error</p>"));
+        assert!(!looks_like_html("Upstream request timeout"));
+        assert!(!looks_like_html("{\"error\":{\"message\":\"fail\"}}"));
     }
 }
