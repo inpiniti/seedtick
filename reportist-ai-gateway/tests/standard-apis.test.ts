@@ -513,7 +513,7 @@ describe('POST /v1/messages route', () => {
         { 'x-session-id': '  explicit-session  ' }
       );
       expect(explicit.status).toBe(200);
-      expect((chatSpy.mock.calls[0]?.[2] as { sessionKey?: string } | undefined)?.sessionKey).toBe(
+      expect((chatSpy.mock.calls[0]?.[1] as { sessionKey?: string } | undefined)?.sessionKey).toBe(
         'explicit-session'
       );
 
@@ -537,11 +537,11 @@ describe('POST /v1/messages route', () => {
         messages: [{ role: 'user', content: '다른 질문' }],
       });
 
-      const derivedKey = (chatSpy.mock.calls[1]?.[2] as { sessionKey?: string } | undefined)
+      const derivedKey = (chatSpy.mock.calls[1]?.[1] as { sessionKey?: string } | undefined)
         ?.sessionKey;
-      const appendedKey = (chatSpy.mock.calls[2]?.[2] as { sessionKey?: string } | undefined)
+      const appendedKey = (chatSpy.mock.calls[2]?.[1] as { sessionKey?: string } | undefined)
         ?.sessionKey;
-      const otherKey = (chatSpy.mock.calls[3]?.[2] as { sessionKey?: string } | undefined)
+      const otherKey = (chatSpy.mock.calls[3]?.[1] as { sessionKey?: string } | undefined)
         ?.sessionKey;
 
       expect(derivedKey).toMatch(/^[0-9a-f]{32}$/);

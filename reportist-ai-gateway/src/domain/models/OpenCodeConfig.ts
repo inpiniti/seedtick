@@ -6,8 +6,8 @@
 // 설정을 고칠 필요가 없다.
 //
 // 게이트웨이 라우팅 규칙과 모델 ID를 맞춰야 한다.
-//   - opencode/* : 그대로 게이트웨이로 보내면 브릿지로 전달된다.
-//   - 그 외       : OpenRouter 업스트림 ID를 그대로 보내야 한다.
+//   - 공개 별칭(Gateway 표시 모델): 게이트웨이 ID를 그대로 보낸다.
+//   - 그 외                      : OpenRouter 업스트림 ID를 그대로 보내야 한다.
 // 따라서 OpenCode 표시 ID(models 맵 키)와 실제 전송 ID(modelID)를 분리한다.
 
 import type { FreeModelMeta } from '../types.ts';
@@ -39,7 +39,6 @@ export interface OpenCodeConfigFragment {
   };
 }
 
-const OPENCODE_PREFIX = 'opencode/';
 const OPENCODE_COMPATIBLE_PACKAGE = '@opencode/ai/providers/openai-compatible';
 
 function toModelConfig(model: FreeModelMeta, modelID?: string): OpenCodeModelConfig {
@@ -101,16 +100,10 @@ export function buildOpenCodeConfig(
   const opencodeEntries: Record<string, OpenCodeModelConfig> = {};
   const geminiEntries: Record<string, OpenCodeModelConfig> = {};
   const openrouterEntries: Record<string, OpenCodeModelConfig> = {};
-  const opencodeSelectableIds: string[] = [];
 
   for (const model of chatModels) {
     if (model.providerName === 'Reportist Gateway') {
       opencodeEntries[model.id] = toModelConfig(model, model.id);
-      opencodeSelectableIds.push(`${OPENCODE_PREFIX}${model.id}`);
-    } else if (model.id.startsWith(OPENCODE_PREFIX)) {
-      const modelKey = model.id.slice(OPENCODE_PREFIX.length);
-      opencodeEntries[modelKey] = toModelConfig(model, model.id);
-      opencodeSelectableIds.push(`${OPENCODE_PREFIX}${modelKey}`);
     } else if (model.id.startsWith('gemini-')) {
       // Gemini 직통 모델: 게이트웨이가 gemini-* 요청을 GeminiAdapter로 라우팅한다.
       geminiEntries[model.id] = toModelConfig(model, model.id);
@@ -136,8 +129,9 @@ export function buildOpenCodeConfig(
     );
   }
 
-  if (opencodeSelectableIds.length > 0) {
-    config.model = opencodeSelectableIds[0];
+  const defaultModel = Object.keys(opencodeEntries)[0];
+  if (defaultModel) {
+    config.model = `opencode/${defaultModel}`;
   }
 
   return config;

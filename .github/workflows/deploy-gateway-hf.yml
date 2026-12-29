@@ -25,12 +25,10 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       # 배포 전에 검증한다. 깨진 코드가 스페이스로 나가지 않게 한다.
-      # bun test가 opencode-shim/tests까지 수집하므로 shim 의존성도 설치한다.
       - name: Verify reportist-ai-gateway
         working-directory: reportist-ai-gateway
         run: |
           bun install --frozen-lockfile
-          cd opencode-shim && bun install --frozen-lockfile && cd ..
           bun run typecheck
           # Shared provider test fixtures mutate singleton state; serialize files to avoid races.
           bun test --parallel=1

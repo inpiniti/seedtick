@@ -40,7 +40,7 @@ describe('parseResetAt', () => {
     );
   });
 
-  it('502로 감싼 OpenCode free-limit 메시지에서 리셋까지의 시간을 읽는다', () => {
+  it('502로 감싼 free-limit 메시지에서 리셋까지의 시간을 읽는다', () => {
     const body =
       '{"error":{"message":"provider.free-limit: Free usage limit reached. Try again in 15h 30m"}}';
     expect(parseResetAt(body, NOW)).toBe(NOW + 15 * 3_600_000 + 30 * 60_000);
@@ -97,10 +97,10 @@ describe('QuotaManager 리셋 시각 기록', () => {
     const body =
       '{"error":{"message":"provider.free-limit: Free usage limit reached. Try again in 2h"}}';
     const before = Date.now();
-    await manager.markExhausted('opencode', 'hy4-flash-free', 'oc_sk_abcdefgh', {
+    await manager.markExhausted('kilo', 'test-model', 'kl_sk_abcdefgh', {
       errorBody: body,
     });
-    const resetAt = manager.getExhaustedMap().get('opencode:hy4-flash-free:abcdefgh');
+    const resetAt = manager.getExhaustedMap().get('kilo:test-model:abcdefgh');
 
     expect(resetAt ?? 0).toBeGreaterThanOrEqual(before + 2 * 3_600_000);
     expect(resetAt ?? 0).toBeLessThanOrEqual(Date.now() + 2 * 3_600_000 + 2000);

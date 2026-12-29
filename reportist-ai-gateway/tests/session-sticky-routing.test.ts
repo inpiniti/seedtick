@@ -47,12 +47,10 @@ type StickyProxyInternals = {
   directCursors: Map<LLMProvider, number>;
   chat(
     request: ChatRequest,
-    opencodeKeyOverride?: string,
     options?: { sessionKey?: string }
   ): Promise<ChatResponse | GatewayError>;
   chatStream(
     request: ChatRequest,
-    opencodeKeyOverride?: string,
     options?: { sessionKey?: string }
   ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError>;
 };
@@ -136,7 +134,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
         model: ALIAS,
         messages: [{ role: 'user', content: '프롬프트 본문' }],
       };
-      const first = await service.chat(request, undefined, { sessionKey: 'session-a' });
+      const first = await service.chat(request, { sessionKey: 'session-a' });
       expect('error' in first).toBe(false);
       expect(calls).toEqual([
         { provider: 'vaaya', targetModel: VAAYA_CANDIDATE, apiKey: VAAYA_KEYS[0] },
@@ -152,7 +150,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
           { role: 'user', content: '후속 요청' },
         ],
       };
-      const second = await service.chat(followUp, undefined, { sessionKey: 'session-a' });
+      const second = await service.chat(followUp, { sessionKey: 'session-a' });
       expect('error' in second).toBe(false);
       expect(calls[1]).toEqual({
         provider: 'vaaya',
@@ -163,7 +161,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
       expect(service.directCursors.get('vaaya')).toBe(1);
 
       // 새 세션: 다음 별칭 커서(샌드베이스)와 첫 키로 분산한다.
-      const third = await service.chat(request, undefined, { sessionKey: 'session-b' });
+      const third = await service.chat(request, { sessionKey: 'session-b' });
       expect('error' in third).toBe(false);
       expect(calls[2]).toEqual({
         provider: 'sandbase',
@@ -178,7 +176,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
       });
 
       // 같은 세션 재요청: 업스트림 변환 전 원본 후보 ID로 고정된 샌드베이스 라우트를 재사용한다.
-      const fourth = await service.chat(request, undefined, { sessionKey: 'session-b' });
+      const fourth = await service.chat(request, { sessionKey: 'session-b' });
       expect('error' in fourth).toBe(false);
       expect(calls[3]).toEqual({
         provider: 'sandbase',
@@ -188,7 +186,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
       expect(service.aliasCursors.get(ALIAS)).toBe(0);
 
       // 또 다른 새 세션: 별칭 커서가 바야로 돌아오고 바야 키 커서는 다음 키를 쓴다.
-      const fifth = await service.chat(request, undefined, { sessionKey: 'session-c' });
+      const fifth = await service.chat(request, { sessionKey: 'session-c' });
       expect('error' in fifth).toBe(false);
       expect(calls[4]).toEqual({
         provider: 'vaaya',
@@ -274,7 +272,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
         model: ALIAS,
         messages: [{ role: 'user', content: '페일오버 질문' }],
       };
-      const first = await service.chat(request, undefined, { sessionKey: 'session-failover' });
+      const first = await service.chat(request, { sessionKey: 'session-failover' });
       expect('error' in first).toBe(false);
       expect(calls.map((call) => call.provider)).toEqual(['vaaya', 'sandbase']);
       expect(service.stickyRoutes.get(`${ALIAS}:session-failover`)).toMatchObject({
@@ -283,7 +281,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
         key: SANDBASE_KEYS[0],
       });
 
-      const second = await service.chat(request, undefined, { sessionKey: 'session-failover' });
+      const second = await service.chat(request, { sessionKey: 'session-failover' });
       expect('error' in second).toBe(false);
       expect(calls.map((call) => call.provider)).toEqual(['vaaya', 'sandbase', 'sandbase']);
       expect(service.aliasCursors.get(ALIAS)).toBe(1);
@@ -309,7 +307,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
         model: ALIAS,
         messages: [{ role: 'user', content: '통합 풀 질문' }],
       };
-      const first = await service.chat(request, undefined, { sessionKey: 'pool-session-a' });
+      const first = await service.chat(request, { sessionKey: 'pool-session-a' });
       expect('error' in first).toBe(false);
       expect(calls[0]).toEqual({
         provider: 'openrouter',
@@ -319,7 +317,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
       expect(service.slotIndex).toBe(1);
       expect(service.aliasCursors.get(ALIAS)).toBe(1);
 
-      const second = await service.chat(request, undefined, { sessionKey: 'pool-session-a' });
+      const second = await service.chat(request, { sessionKey: 'pool-session-a' });
       expect('error' in second).toBe(false);
       expect(calls[1]).toEqual({
         provider: 'openrouter',
@@ -329,7 +327,7 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
       expect(service.slotIndex).toBe(1);
       expect(service.aliasCursors.get(ALIAS)).toBe(1);
 
-      const third = await service.chat(request, undefined, { sessionKey: 'pool-session-b' });
+      const third = await service.chat(request, { sessionKey: 'pool-session-b' });
       expect('error' in third).toBe(false);
       expect(calls[2]).toEqual({
         provider: 'openrouter',
@@ -360,19 +358,19 @@ describe('공개 별칭 세션 스티키 라우팅', () => {
         model: ALIAS,
         messages: [{ role: 'user', content: '스트림 질문' }],
       };
-      const first = await service.chatStream(request, undefined, {
+      const first = await service.chatStream(request, {
         sessionKey: 'stream-session-a',
       });
       expect('error' in first).toBe(false);
-      const second = await service.chatStream(request, undefined, {
+      const second = await service.chatStream(request, {
         sessionKey: 'stream-session-a',
       });
       expect('error' in second).toBe(false);
-      const third = await service.chatStream(request, undefined, {
+      const third = await service.chatStream(request, {
         sessionKey: 'stream-session-b',
       });
       expect('error' in third).toBe(false);
-      const fourth = await service.chatStream(request, undefined, {
+      const fourth = await service.chatStream(request, {
         sessionKey: 'stream-session-b',
       });
       expect('error' in fourth).toBe(false);

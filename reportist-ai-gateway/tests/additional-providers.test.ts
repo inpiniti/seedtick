@@ -233,8 +233,7 @@ function catalogFetchImpl(input: Parameters<typeof fetch>[0], init?: RequestInit
     url.includes('vaaya.ai') ||
     url.includes('orcarouter.ai') ||
     url.includes('kilo.ai/api/gateway/models') ||
-    url.includes('api.sandbase.ai') ||
-    url.includes('opencode.ai/zen')
+    url.includes('api.sandbase.ai')
   ) {
     return jsonResponse({ data: [] });
   }

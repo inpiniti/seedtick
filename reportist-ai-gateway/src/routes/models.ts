@@ -10,7 +10,6 @@ import type { FreeModelMeta, LLMProvider } from '../domain/types.ts';
 const PROVIDERS: LLMProvider[] = [
   'openrouter',
   'kilo',
-  'opencode',
   'gemini',
   'orcarouter',
   'vaaya',
@@ -52,7 +51,6 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
   const value = typeof raw === 'string' ? raw.toLowerCase() : 'all';
   return value === 'openrouter' ||
     value === 'kilo' ||
-    value === 'opencode' ||
     value === 'orcarouter' ||
     value === 'vaaya' ||
     value === 'sandbase' ||
@@ -71,7 +69,6 @@ function includeAllOutputs(raw: unknown): boolean {
 }
 
 function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
-  if (provider === 'opencode') return modelId.startsWith('opencode/');
   if (provider === 'gemini') return modelId.startsWith('gemini-');
   // Vaaya 무료 전용 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isVaayaFreeModel(modelId)) return provider === 'vaaya';
@@ -92,7 +89,7 @@ function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   if (modelService.isOrcaRouterFreeModel(modelId)) return provider === 'orcarouter';
   if (provider === 'orcarouter') return false;
   if (provider === 'openrouter' || provider === 'kilo') {
-    return !modelId.startsWith('opencode/') && !modelId.startsWith('gemini-');
+    return !modelId.startsWith('gemini-');
   }
   return false;
 }
@@ -144,11 +141,9 @@ export const modelsRoute = new Elysia()
                       ? 'xkiro'
                       : modelService.isElectronhubModel(model.id)
                         ? 'electronhub'
-                        : model.id.startsWith('opencode/')
-                          ? 'opencode'
-                          : model.id.startsWith('gemini-')
-                            ? 'google'
-                            : model.id.split('/')[0] || 'openrouter',
+                        : model.id.startsWith('gemini-')
+                          ? 'google'
+                          : model.id.split('/')[0] || 'openrouter',
       }));
       return {
         object: 'list',
@@ -159,7 +154,7 @@ export const modelsRoute = new Elysia()
     {
       detail: {
         summary: 'List Free Models',
-        description: 'OpenRouter/OpenCode 무료 모델 목록과 모달리티/정책 메타데이터를 반환합니다.',
+        description: '무료 모델 목록과 모달리티/정책 메타데이터를 반환합니다.',
         tags: ['Models'],
       },
     }

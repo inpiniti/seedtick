@@ -35,7 +35,7 @@ describe('Gateway UI route', () => {
     expect(html).not.toContain('href="/vault"');
     expect(html).toContain('키·모델 테스트');
     expect(html).toContain('요청 로그');
-    expect(html).toContain('OpenCode');
+    expect(html).not.toContain("{ id: 'opencode', label: 'OpenCode' }");
     expect(html).toContain('id="clearChatBtn"');
     expect(html).toContain('대화 초기화하기');
     // 마이크 녹음: 버튼·녹음 바·녹음 토글 함수가 페이지에 포함돼야 한다.
@@ -495,7 +495,7 @@ describe('Gateway UI route', () => {
         patchBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
         return new Response(
           JSON.stringify([
-            { id: 'key-1', alias: '메인 키', api_key: 'oc-new-key-87654321', key_hash: '87654321' },
+            { id: 'key-1', alias: '메인 키', api_key: 'or-new-key-87654321', key_hash: '87654321' },
           ]),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
@@ -505,9 +505,9 @@ describe('Gateway UI route', () => {
           JSON.stringify([
             {
               id: 'key-1',
-              provider: 'opencode',
+              provider: 'openrouter',
               alias: '메인 키',
-              api_key: 'oc_old_key-12345678',
+              api_key: 'or_old_key-12345678',
               key_hash: '12345678',
               enabled: true,
             },
@@ -521,15 +521,15 @@ describe('Gateway UI route', () => {
     const patchRes = await req('/gateway/keys/key-1', {
       method: 'PATCH',
       headers: { ...authHeader(), 'content-type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'oc-new-key-87654321' }),
+      body: JSON.stringify({ apiKey: 'or-new-key-87654321' }),
     });
     expect(patchRes.status).toBe(200);
     const patchJson = (await patchRes.json()) as { alias?: string; masked?: string; hash?: string };
     expect(patchJson.alias).toBe('메인 키');
     expect(patchJson.hash).toBe('87654321');
-    expect(patchJson.masked).toBe('oc-n…4321');
+    expect(patchJson.masked).toBe('or-n…4321');
     expect(patchBodies).toHaveLength(1);
-    expect(patchBodies[0]?.api_key).toBe('oc-new-key-87654321');
+    expect(patchBodies[0]?.api_key).toBe('or-new-key-87654321');
     expect(patchBodies[0]?.key_hash).toBe('87654321');
     expect(patchBodies[0]).not.toHaveProperty('alias');
 
@@ -948,63 +948,9 @@ describe('Gateway UI route', () => {
     expect(wav.readUInt32LE(40)).toBe(8);
   });
 
-  test('GET /gateway/models 는 선택한 OpenCode 키로 Zen 실제 사용 가능 목록을 반환한다', async () => {
-    env.supabaseUrl = 'https://example.supabase.co';
-    env.supabaseServiceKey = 'service-role-key';
-    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes('/rest/v1/gateway_api_keys')) {
-        return new Response(
-          JSON.stringify([
-            {
-              id: 'key-oc',
-              provider: 'opencode',
-              alias: 'OC 키',
-              api_key: 'oc-test-key-87654321',
-              key_hash: '87654321',
-              enabled: true,
-            },
-          ]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      if (url.includes('opencode.ai/zen/v1/models')) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'hy4-flash-free',
-                name: 'Hy4 flash Free',
-                type: 'chat',
-                modalities: { input: ['text', 'image/png'], output: ['text'] },
-                capabilities: {
-                  tools: { supported: true },
-                  reasoning: { supported: true, effort: ['none', 'high'] },
-                },
-                limit: { context: 1048576 },
-                cost: { text: { input: { price: 0 }, output: { price: 0 } } },
-              },
-              {
-                id: 'paid-chat',
-                name: 'Paid Chat',
-                type: 'chat',
-                modalities: { input: ['text'], output: ['text'] },
-                cost: { text: { input: { price: 1 }, output: { price: 2 } } },
-              },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return originalFetch(input as never, init);
-    }) as unknown as typeof fetch;
-
-    const res = await req('/gateway/models?provider=opencode&keyHash=87654321', {
-      headers: authHeader(),
-    });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { models: Array<{ id: string }> };
-    expect(json.models.map((m) => m.id)).toEqual(['hy4-flash-free']);
+  test('GET /gateway/models 는 제거된 opencode 제공자를 400으로 거부한다', async () => {
+    const res = await req('/gateway/models?provider=opencode', { headers: authHeader() });
+    expect(res.status).toBe(400);
 
     const badRes = await req('/gateway/models?provider=unknown', { headers: authHeader() });
     expect(badRes.status).toBe(400);

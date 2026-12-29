@@ -309,9 +309,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     resetAt?: string | null;
   }> {
     const headers: Record<string, string> = {
-      ...(this.config.keyHeaderName
-        ? { [this.config.keyHeaderName]: apiKey }
-        : { Authorization: `Bearer ${apiKey}` }),
+      Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
       ...this.config.defaultHeaders,
     };
@@ -526,9 +524,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
     resetAt?: string | null;
   }> {
     const headers: Record<string, string> = {
-      ...(this.config.keyHeaderName
-        ? { [this.config.keyHeaderName]: apiKey }
-        : { Authorization: `Bearer ${apiKey}` }),
+      Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
       ...this.config.defaultHeaders,
@@ -623,7 +619,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
       }
 
       // 첫 번째 실제 SSE 이벤트 사전 검증 (Peek & Validate)
-      // opencode-shim 등은 콜드 스타트 중 `: ping\n\n` 하트비트 주석을 먼저 보낼 수 있으므로
+      // 일부 업스트림은 콜드 스타트 중 `: ping\n\n` 하트비트 주석을 먼저 보낼 수 있으므로
       // 주석 라인만 온 청크는 건너뛰고 실제 data/에러 이벤트가 올 때까지 남은 타임아웃 예산 안에서 읽는다.
       const reader = response.body.getReader();
       const firstChunkTimeoutMs = 60_000;
@@ -718,7 +714,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
           nonCommentText.includes('rate-limited') ||
           nonCommentText.includes('RateLimit') ||
           nonCommentText.includes('quota') ||
-          // OpenCode/free 티어 한도 에러는 위 키워드에 하나도 걸리지 않아 500으로 오분류됐다.
+          // 무료 티어 한도 에러는 위 키워드에 하나도 걸리지 않아 500으로 오분류됐다.
           nonCommentText.includes('FreeUsageLimitError') ||
           nonCommentText.includes('Free usage limit reached') ||
           nonCommentText.includes('provider.free-limit') ||
@@ -739,7 +735,7 @@ export class OpenAICompatAdapter implements ILLMAdapter {
         } else if (
           /\bprovider\.no-route\b|model (?:is )?unavailable|model_not_found/i.test(nonCommentText)
         ) {
-          // provider.no-route (Model unavailable: opencode/...) 도 모델 비가용으로 분류한다.
+          // provider.no-route (Model unavailable)도 모델 비가용으로 분류한다.
           errorStatus = 502;
         } else if (
           nonCommentText.includes('503') ||

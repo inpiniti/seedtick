@@ -53,11 +53,11 @@ describe('ErrorClassifier', () => {
     [502, 'Model is unavailable', 'model_not_found'],
     [
       502,
-      '{"error":{"message":"provider.no-route (Model unavailable: opencode/hy4-flash-free)"}}',
+      '{"error":{"message":"provider.no-route (Model unavailable: openrouter/hy4-flash-free)"}}',
       'model_not_found',
     ],
-    [400, 'provider.no-route (Model unavailable: opencode/hy4-flash-free)', 'model_not_found'],
-    [503, 'Model unavailable: opencode/hy4-flash-free', 'model_not_found'],
+    [400, 'provider.no-route (Model unavailable: openrouter/hy4-flash-free)', 'model_not_found'],
+    [503, 'Model unavailable: openrouter/hy4-flash-free', 'model_not_found'],
     [
       502,
       '{"error":{"message":"provider.free-limit: Free usage limit reached. Try again in 15h 30m"}}',

@@ -18,8 +18,8 @@ X-Title: Reportist
 
 `GET /v1/models`, `GET /v1/models/status`, OpenCode/VS Code 설정은 제공자별 원본 ID를 그대로 나열하지 않고, 정규화된 모델 ID 코어와 표시명·출력 모달리티가 일치하며 공통 입력 모달리티가 있는 후보만 공개 별칭으로 합칩니다. 별칭 요청은 해당 내부 모델 ID 후보들로 확장되어 가용성·활성 요청 수·라운드로빈 커서에 따라 분산되고, 기존 키 로테이션과 쿨다운/폴백 정책을 따릅니다.
 
-- 예: `meta/muse-ember-1.1:free`, `opencode/muse-ember-1.1-free` → `muse-ember-1.1`
-- DeepSeek V4.1 Flash 계열 변형(`deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`, `opencode/deepseek-v4.1-flash-free` 등)만 `deepseek-4.1` 하나로 노출하며, V4 등 다른 버전 변형(`deepseek-v4-flash-0731`, `deepseek-v4-flash:free`)은 별도로 유지
+- 예: `meta/muse-ember-1.1:free`, `kilo/muse-ember-1.1-free` → `muse-ember-1.1`
+- DeepSeek V4.1 Flash 계열 변형(`deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free` 등)만 `deepseek-4.1` 하나로 노출하며, V4 등 다른 버전 변형(`deepseek-v4-flash-0731`, `deepseek-v4-flash:free`)은 별도로 유지
 - 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)은 제공사 카탈로그 멤버십을 확인해 해당 모델을 제공하지 않는 슬롯은 건너뜀 (예: Kilo 전용 모델은 OpenRouter 슬롯 없이 Kilo로 직행)
 - 명시 모델 요청은 카탈로그의 입력 모달리티도 사전 검증한다. 텍스트 전용 모델에 이미지 입력이 오면 업스트림 400(`does not accept image input`)을 받기 전에 대체 없이 종료한다
 - 공개 별칭 후보 중 Vaaya 후보는 요청 본문이 512KB를 넘으면 건너뛴다 (Vaaya 업스트림 413 `Request body exceeds 512KB` 사전 회피). 다른 후보가 없으면 그대로 시도한다

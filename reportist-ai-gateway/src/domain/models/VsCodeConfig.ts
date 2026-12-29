@@ -1,6 +1,6 @@
 // VsCodeConfig.ts - VS Code Copilot의 chatLanguageModels.json용 프로바이더 설정 생성
 //
-// VS Code는 OpenCode와 달리 `models[].id`를 그대로 chat completions 본문의
+// VS Code는 `models[].id`를 그대로 chat completions 본문의
 // `model`로 보낸다. 따라서 OpenRouter 모델에는 `openrouter/` 접두를 붙이면 안 되고
 // 업스트림 원본 ID를 사용해야 한다. 표시용 `openrouter/...`는 `name`에 넣는다.
 //
@@ -33,11 +33,9 @@ const MAX_OUTPUT_TOKENS = 16_000;
 
 function toModelConfig(model: FreeModelMeta, baseURL: string): VsCodeModelConfig {
   const inputs = model.inputModalities?.length ? model.inputModalities : ['text'];
-  const displayId = model.id.startsWith('opencode/')
-    ? model.id
-    : model.id.startsWith('gemini-')
-      ? `gemini/${model.id}`
-      : `openrouter/${model.id}`;
+  const displayId = model.id.startsWith('gemini-')
+    ? `gemini/${model.id}`
+    : `openrouter/${model.id}`;
 
   return {
     id: model.id,

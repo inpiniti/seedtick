@@ -11,7 +11,7 @@ const DAILY_EXHAUSTED_PATTERN =
 const GUARDRAIL_REJECTED_PATTERN =
   /guardrail|no endpoints .* available|matching your guardrail restrictions/i;
 
-// OpenCode SDK가 라우팅 키 없이 내는 provider.no-route(Model unavailable)도
+// 라우팅 키 없이 오는 provider.no-route(Model unavailable)도
 // unknown으로 새지 않게 모델 비가용과 같은 카테고리로 묶는다.
 const MODEL_UNAVAILABLE_PATTERN =
   /\bprovider\.no-route\b|model (?:is )?unavailable|model_not_found/i;
@@ -60,9 +60,9 @@ export class ErrorClassifier {
       return 'model_not_found';
     }
     if (httpStatus === 502 || httpStatus === 503) {
-      // OpenCode 브리지가 502로 감싼 403/모델 비가용은 키/정책 문제이므로 즉시 차단한다.
+      // 업스트림이 502로 감싼 403/모델 비가용은 키/정책 문제이므로 즉시 차단한다.
       if (/workspace access denied|"status"\s*:\s*403|\b403\b/i.test(errorBody)) return 'forbidden';
-      // 브릿지는 free 할당량 소진도 502로 감싼다. 60초 쿨다운으로 두면 리셋까지
+      // 업스트림이 free 할당량 소진을 502로 감싸는 경우도 60초 쿨다운으로 두면 리셋까지
       // 계속 재공격하므로 일일 소진으로 분류해 리셋 시각까지 키를 쉬게 한다.
       if (DAILY_EXHAUSTED_PATTERN.test(errorBody)) return 'daily_exhausted';
       if (MODEL_UNAVAILABLE_PATTERN.test(errorBody)) return 'model_not_found';

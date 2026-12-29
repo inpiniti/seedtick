@@ -9,8 +9,6 @@
 //   반환하므로 listModels 공통 필터에서 제외한다.
 // - 공통: decisions/embeddings/rerank처럼 전용 엔드포인트가 필요한 출력 모델도
 //   UI 테스트 경로가 없어 채팅으로 보내면 400을 반환하므로 listModels 공통 필터에서 제외한다.
-// - OpenCode: 정적 시드 목록은 낡기 쉬우므로 선택한 키로 Zen 모델 목록을 조회해
-//   채팅 타입 + 텍스트 출력 + 비용 0인 것만 추린다.
 // - Gemini: 선택한 키로 generativelanguage models.list를 조회하되 무료 쿼터가 있는
 //   텍스트 모델 허용 목록(GeminiModels)에 있는 것만 추린다.
 // - OrcaRouter: OpenRouter 호환 공개 목록(www.orcarouter.ai/api/v1/models)을 조회하되
@@ -65,7 +63,6 @@ import {
 export type CatalogProvider =
   | 'openrouter'
   | 'kilo'
-  | 'opencode'
   | 'gemini'
   | 'orcarouter'
   | 'vaaya'
@@ -107,7 +104,6 @@ interface CatalogOptions {
 }
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
-const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
@@ -253,11 +249,6 @@ export class ProviderModelCatalog {
       models = await this.listElectronhub();
     } else if (provider === 'huggingface') {
       models = this.listHuggingFaceModels();
-    } else {
-      const apiKey = options.resolveKey
-        ? await options.resolveKey('opencode', options.keyHash)
-        : null;
-      models = await this.listZen(apiKey);
     }
 
     const chatModels = models.filter((model) => isUiTestableModel(model));
@@ -273,7 +264,6 @@ export class ProviderModelCatalog {
     return all
       .filter(
         (model) =>
-          !model.id.startsWith('opencode/') &&
           !model.id.startsWith('gemini-') &&
           // OrcaRouter 무료 모델은 OpenRouter 테스트 목록이 아니라 OrcaRouter 목록에 속한다.
           !modelService.isOrcaRouterFreeModel(model.id) &&
@@ -865,59 +855,6 @@ export class ProviderModelCatalog {
           supportsReasoning: !isSpeech && !isTranscription,
           isSpeechGenerationModel: isSpeech || undefined,
           isTranscriptionModel: isTranscription || undefined,
-        });
-      }
-      return models;
-    } catch {
-      return [];
-    }
-  }
-
-  private async listZen(apiKey: string | null): Promise<CatalogModel[]> {
-    if (!apiKey || apiKey === 'public') return [];
-    try {
-      const res = await this.doFetch(ZEN_MODELS_URL, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-      if (!res.ok) return [];
-      const json = (await res.json()) as { data?: unknown[] };
-      const rows = Array.isArray(json.data) ? json.data : [];
-      const models: CatalogModel[] = [];
-      for (const raw of rows) {
-        const m = asRecord(raw);
-        const id = typeof m.id === 'string' ? m.id : '';
-        if (!id) continue;
-        if (m.type !== 'chat') continue;
-        const modalities = asRecord(m.modalities);
-        const outputs = dedupe(asStringArray(modalities.output).map(normalizeModality));
-        if (!outputs.includes('text')) continue;
-        const cost = asRecord(asRecord(m.cost).text);
-        const inputPrice = asRecord(cost.input).price;
-        const outputPrice = asRecord(cost.output).price;
-        if (!(inputPrice === 0 && outputPrice === 0)) continue;
-        const capabilities = asRecord(m.capabilities);
-        const reasoning = asRecord(capabilities.reasoning);
-        const efforts = asStringArray(reasoning.effort);
-        const limit = asRecord(m.limit);
-        const name = typeof m.name === 'string' && m.name ? m.name : id;
-        models.push({
-          id,
-          name,
-          inputModalities: dedupe(
-            (asStringArray(modalities.input).length
-              ? asStringArray(modalities.input)
-              : ['text']
-            ).map(normalizeModality)
-          ),
-          outputModalities: outputs,
-          contextLengthFormatted: formatContext(
-            typeof limit.context === 'number' ? limit.context : 0
-          ),
-          speedTokensPerSecond: null,
-          ...this.benchmarkFields(id, name),
-          supportsTools: asRecord(capabilities.tools).supported === true,
-          supportsReasoning: reasoning.supported === true || efforts.length > 0,
-          supportedEfforts: efforts.length ? efforts : undefined,
         });
       }
       return models;

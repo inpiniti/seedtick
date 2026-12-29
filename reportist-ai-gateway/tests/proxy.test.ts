@@ -177,10 +177,13 @@ describe('ProxyService', () => {
     });
 
     try {
-      const result = await service.chat({ ...mockRequest, reasoning_effort: 'none' }, undefined, {
-        textOnlyModels: true,
-        preferFastNonReasoning: true,
-      });
+      const result = await service.chat(
+        { ...mockRequest, reasoning_effort: 'none' },
+        {
+          textOnlyModels: true,
+          preferFastNonReasoning: true,
+        }
+      );
       expect('choices' in result).toBe(true);
       expect(calledModels).toEqual([
         'broken/model-a:free',

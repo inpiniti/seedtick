@@ -104,8 +104,7 @@ function catalogFetchImpl(input: Parameters<typeof fetch>[0], init?: RequestInit
   if (
     url.includes('vaaya.ai') ||
     url.includes('orcarouter.ai') ||
-    url.includes('kilo.ai/api/gateway/models') ||
-    url.includes('opencode.ai/zen')
+    url.includes('kilo.ai/api/gateway/models')
   ) {
     return jsonResponse({ data: [] });
   }

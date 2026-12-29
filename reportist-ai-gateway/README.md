@@ -35,7 +35,7 @@ OpenRouter 기반 고성능 무료 LLM 통합 게이트웨이입니다.
 - **Runtime**: Bun
 - **Framework**: Elysia.js
 - **State**: In-memory (쿨다운/일일 소진)
-- **Deployment**: Hugging Face Space (Docker, `bun run src/index.ts` 롱런 모드 + OpenCode shim 동거 프로세스). Vercel 번들(`api/index.js`)은 레거시 폴백으로 유지
+- **Deployment**: Hugging Face Space (Docker, `bun run src/index.ts` 롱런 모드). Vercel 번들(`api/index.js`)은 레거시 폴백으로 유지
 
 ## 환경 변수 설정 (`.env.local`)
 
@@ -48,7 +48,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-제공자 API 키(OpenRouter/Kilo/Gemini/OpenCode/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub/Hugging Face)는 env로 넣지 않습니다. 키의 유일한 출처는
+제공자 API 키(OpenRouter/Kilo/Gemini/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub/Hugging Face)는 env로 넣지 않습니다. 키의 유일한 출처는
 Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트
@@ -90,7 +90,7 @@ bun run typecheck
 - `POST /v1/audio/transcriptions`: OpenAI 규격 음성 전사(STT) 엔드포인트. `multipart/form-data`의 `file`을 받아 OpenRouter Transcriptions API로 전달합니다. `model`이 없으면 무료 전사 모델을 자동 선택하고, `response_format: "text"|"srt"|"vtt"`는 게이트웨이가 변환해 반환합니다. `gemini-transcribe-1`을 명시하면 Gemini 직통으로 전사합니다.
 - Gemini 직통 모델(`gemini-*`)은 명시 선택 전용입니다. 채팅에서는 이미지·오디오 입력(`input_audio`) 파트를 변환해 보내며, 음성 합성/전사 무료 티어 모델(`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-transcribe-1`)도 카탈로그에 포함됩니다.
 - 모델 카탈로그(`GET /v1/models`, `GET /v1/models/status?scope=all`)는 OpenRouter의 speech/transcription/image 출력 카탈로그도 함께 조회해 무료 전용 모델(TTS/STT/이미지)을 포함합니다. 관리 UI의 모델 테스트 목록도 같은 기준으로 텍스트 외 출력 모델을 보여주며, 음성 합성/전사 모델은 전용 API로 테스트합니다.
-- 공개 모델 목록은 정규화한 모델 ID 코어·표시명·출력 모달리티가 같고 공통 입력 모달리티가 있는 제공자별 복제본만 하나의 공급자 중립 별칭으로 묶습니다(예: Muse Ember 1.1 → `muse-ember-1.1`). DeepSeek V4.1 Flash 계열 변형(예: `deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`, `opencode/deepseek-v4.1-flash-free`)만 `deepseek-4.1` 하나로 노출하며, V4 등 다른 버전 변형(`deepseek-v4-flash-0731`, `deepseek-v4-flash:free`)은 별도 모델로 유지합니다. 별칭 메타데이터는 후보들의 최신성·최대 컨텍스트·지원 기능을 집계해 만듭니다. 별칭 요청은 내부 후보 풀로 확장되어 가용한 후보(키/쿨다운/일일 소진 상태) 우선, 활성 요청 수가 적은 후보 우선, 별칭별 라운드로빈 커서 순서로 로드밸런싱·페일오버됩니다. 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)은 제공사 카탈로그에 실제로 존재하는 모델인지 확인해 지원하지 않는 제공사 슬롯은 건너뜁니다(예: Kilo 전용 모델은 OpenRouter 슬롯 없이 Kilo로 직행). 비슷한 이름이라도 버전·크기·모달리티가 다른 모델은 별도로 남습니다. 관리용 키×모델 매트릭스와 제공자별 키 테스트 모델 목록은 운영 점검을 위해 내부 모델 ID를 유지합니다.
+- 공개 모델 목록은 정규화한 모델 ID 코어·표시명·출력 모달리티가 같고 공통 입력 모달리티가 있는 제공자별 복제본만 하나의 공급자 중립 별칭으로 묶습니다(예: Muse Ember 1.1 → `muse-ember-1.1`). DeepSeek V4.1 Flash 계열 변형(예: `deepseek-v4.1-flash`, `deepseek/deepseek-v4.1-flash:free`)만 `deepseek-4.1` 하나로 노출하며, V4 등 다른 버전 변형(`deepseek-v4-flash-0731`, `deepseek-v4-flash:free`)은 별도 모델로 유지합니다. 별칭 메타데이터는 후보들의 최신성·최대 컨텍스트·지원 기능을 집계해 만듭니다. 별칭 요청은 내부 후보 풀로 확장되어 가용한 후보(키/쿨다운/일일 소진 상태) 우선, 활성 요청 수가 적은 후보 우선, 별칭별 라운드로빈 커서 순서로 로드밸런싱·페일오버됩니다. 통합 슬롯 풀(OpenRouter/Kilo/OrcaRouter)은 제공사 카탈로그에 실제로 존재하는 모델인지 확인해 지원하지 않는 제공사 슬롯은 건너뜁니다(예: Kilo 전용 모델은 OpenRouter 슬롯 없이 Kilo로 직행). 비슷한 이름이라도 버전·크기·모달리티가 다른 모델은 별도로 남습니다. 관리용 키×모델 매트릭스와 제공자별 키 테스트 모델 목록은 운영 점검을 위해 내부 모델 ID를 유지합니다.
 - `GET /health`: 헬스체크
 - `GET /v1/models/status`: 실시간 모델 정책/모달리티/성능 집계(JSON, `?scope=all`로 speech/audio/video 포함 전체 출력)
 - `GET /v1/models/key-matrix`: 키별 모델 사용 가능 여부 매트릭스(JSON, y/n)
@@ -136,10 +136,10 @@ curl -s 'https://<게이트웨이>/v1/models/opencode-config' > gateway-provider
         "apiKey": "{env:GATEWAY_SECRET}"
       },
       "models": {
-        "hy4-flash-free": {
-          "name": "OpenCode: Hy4 flash Free",
-          "modelID": "opencode/hy4-flash-free",
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] }
+        "deepseek-4.1": {
+          "name": "DeepSeek V4.1 Flash",
+          "modelID": "deepseek-4.1",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
         }
       }
     },
@@ -161,7 +161,7 @@ curl -s 'https://<게이트웨이>/v1/models/opencode-config' > gateway-provider
 ```
 
 - `GATEWAY_SECRET` 환경 변수를 OpenCode 서버 프로세스에 설정한다. 시크릿을 설정 파일에 쓰지 않는다.
-- 저장 후 `/models`에서 `opencode/...`, `openrouter/...` 목록을 선택할 수 있다.
+- 저장 후 `/models`에서 공개 별칭(`opencode/deepseek-4.1` 등)과 OpenRouter 업스트림 모델(`openrouter/...`)을 선택할 수 있다.
 - `opencode`, `openrouter`는 OpenCode 내장 provider ID이므로 위 설정이 해당 provider를 덮어쓴다.
   무료 모델은 게이트웨이로 라우팅되고, 카탈로그의 유료 모델까지 함께 보일 수 있다.
   유료 모델을 그대로 쓰려면 다른 provider ID(예: `reportist`)를 사용하자.
@@ -174,9 +174,9 @@ curl -s 'https://<게이트웨이>/v1/models/opencode-config' > gateway-provider
 - 모델 목록: `GET https://<게이트웨이>/v1/models` — 자동 discovery를 지원하는 클라이언트에서 사용한다.
 
 게이트웨이는 `tools` / `tool_choice`와 `tool_calls`를 그대로 전달하므로 에이전트 루프도 동작한다.
-단, 게이트웨이가 기대하는 모델 ID는 업스트림 원본 ID(`opencode/hy4-flash-free`,
-`nvidia/nemotron-3.5-super-vl:free` 등)이므로 클라이언트가 `openrouter/...` 같은 접두를 붙여
-보내면 자동 모델로 대체된다. OpenCode 설정의 `modelID` 매핑이 이 문제를 해결한다.
+단, 게이트웨이가 기대하는 모델 ID는 업스트림 원본 ID(`nvidia/nemotron-3.5-super-vl:free` 등)
+또는 공개 별칭(`deepseek-4.1`)이므로 클라이언트가 `openrouter/...` 같은 접두를 붙여 보내면
+자동 모델로 대체된다. OpenCode 설정의 `modelID` 매핑이 이 문제를 해결한다.
 
 #### VS Code `chatLanguageModels.json` 자동 생성
 
@@ -191,8 +191,8 @@ curl -s 'https://<게이트웨이>/v1/models/vscode-config?apiKeyInput=chat.lm.s
 
 반환되는 배열에는 다음이 들어 있다.
 
-- `id`: 게이트웨이가 기대하는 원본 모델 ID (`opencode/...` 또는 `nvidia/...:free`)
-- `name`: 모델 선택기에 보이는 `opencode/...`, `openrouter/...` 표시 이름
+- `id`: 게이트웨이가 기대하는 모델 ID (`deepseek-4.1`, `nvidia/...:free`, `gemini-...` 등)
+- `name`: 모델 선택기에 보이는 `openrouter/...` 또는 `gemini/...` 표시 이름
 - `url`: `<게이트웨이>/v1/chat/completions`
 - `toolCalling` / `vision`: 카탈로그 메타데이터 기준 실제 지원 여부
 - `maxInputTokens`: 128,000 상한 (Copilot이 너무 큰 컨텍스트를 보내 끊기는 문제 방지)

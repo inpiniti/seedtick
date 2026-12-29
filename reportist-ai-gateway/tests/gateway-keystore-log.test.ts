@@ -14,7 +14,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe('SupabaseKeyStore', () => {
   const initialKeys = [
     { provider: 'openrouter' as const, keys: ['or-seed-key1111'] },
-    { provider: 'opencode' as const, keys: ['oc-seed-key2222'] },
+    { provider: 'gemini' as const, keys: ['gm-seed-key2222'] },
   ];
 
   test('비활성화 시 시드 키만 반환하고 fetch를 호출하지 않는다', async () => {
@@ -38,7 +38,7 @@ describe('SupabaseKeyStore', () => {
     });
     expect(store.getKeys('openrouter')).toEqual([]);
     expect(store.getKeys('kilo')).toEqual([]);
-    expect(store.getProviders()).toContain('opencode');
+    expect(store.getProviders()).toContain('openrouter');
   });
 
   test('Supabase 키를 제공사별로 로드하고 별칭을 해시로 조회한다', async () => {
@@ -61,7 +61,7 @@ describe('SupabaseKeyStore', () => {
     expect(store.getKeys('openrouter')).toEqual(['or-supabase-key1', 'or-supabase-key2']);
     expect(store.getKeys('kilo')).toEqual(['kilo-supabase-key']);
     // DB에 행이 없는 제공사는 시드가 있어도 빈 풀이 된다 (refresh가 DB 행으로 교체).
-    expect(store.getKeys('opencode')).toEqual([]);
+    expect(store.getKeys('gemini')).toEqual([]);
     expect(store.getAlias('openrouter', 'abase-key1'.slice(-8))).toBe('메인 키');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -110,8 +110,8 @@ describe('KeyRotator.setKeys', () => {
 describe('RequestLogService', () => {
   const entry = {
     ts: '2026-12-15T00:00:00.000Z',
-    provider: 'opencode',
-    modelId: 'opencode/hy4-flash-free',
+    provider: 'openrouter',
+    modelId: 'openrouter/hy4-flash-free',
     keyHash: 'key11111',
     keyAlias: '메인 키',
     status: 'failure' as const,
@@ -163,7 +163,7 @@ describe('RequestLogService', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toContain('/rest/v1/gateway_request_logs');
     const body = JSON.parse(calls[0]?.body ?? '{}') as Record<string, unknown>;
-    expect(body.model_id).toBe('opencode/hy4-flash-free');
+    expect(body.model_id).toBe('openrouter/hy4-flash-free');
     expect(body.key_alias).toBe('메인 키');
     expect(body.http_status).toBe(403);
   });

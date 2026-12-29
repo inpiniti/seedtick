@@ -58,11 +58,7 @@ function catalogFetchImpl(input: Parameters<typeof fetch>[0]) {
   if (url.includes('vaaya.ai/api/llm/v1/models')) {
     return jsonResponse({ data: VAAYA_FIXTURE });
   }
-  if (
-    url.includes('orcarouter.ai') ||
-    url.includes('kilo.ai/api/gateway/models') ||
-    url.includes('opencode.ai/zen')
-  ) {
+  if (url.includes('orcarouter.ai') || url.includes('kilo.ai/api/gateway/models')) {
     return jsonResponse({ data: [] });
   }
   return jsonResponse({ data: OPENROUTER_FIXTURE });

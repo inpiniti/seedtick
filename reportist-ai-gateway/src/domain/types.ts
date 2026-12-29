@@ -8,7 +8,6 @@ export type LLMProvider =
   | 'kilo'
   | 'openrouter'
   | 'gemini'
-  | 'opencode'
   | 'orcarouter'
   | 'vaaya'
   | 'sandbase'
@@ -494,7 +493,6 @@ export interface GatewayError {
       | 'GATEWAY_ALL_EXHAUSTED'
       | 'GATEWAY_AUTH_FAILED'
       | 'GATEWAY_MODEL_NOT_SUPPORTED'
-      | 'GATEWAY_OPENCODE_EXHAUSTED'
       | 'GATEWAY_REQUEST_ABORTED'
       | 'GATEWAY_OUTPUT_LANGUAGE_REJECTED';
     message: string;
@@ -507,8 +505,6 @@ export interface ProviderConfig {
   baseUrl: string;
   apiKeys: string[];
   defaultHeaders?: Record<string, string>;
-  /** 키를 Authorization 대신 지정한 헤더로 전달할 때 사용 (브릿지의 X-OpenCode-Api-Key). */
-  keyHeaderName?: string;
   queryAuth?: boolean;
   transformResponse?: (raw: unknown) => ChatResponse;
 }

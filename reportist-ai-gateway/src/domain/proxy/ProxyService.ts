@@ -1,6 +1,3 @@
-// ProxyService.ts - LLM 요청 프록시 핵심 엔진
-
-import { env } from '../../config/env.ts';
 import { type ErrorLogService, errorLogService } from '../error-log/ErrorLogService.ts';
 import { CooldownManager } from '../key-rotator/CooldownManager.ts';
 import { ErrorClassifier } from '../key-rotator/ErrorClassifier.ts';
@@ -79,7 +76,6 @@ import { GeminiAdapter } from './adapters/GeminiAdapter.ts';
 import type { ILLMAdapter } from './adapters/ILLMAdapter.ts';
 import { OpenAICompatAdapter } from './adapters/OpenAICompatAdapter.ts';
 
-const OPENCODE_PUBLIC_KEY = 'public';
 // 공개 별칭 스티키 라우팅 상태 상한과 유휴 만료(프롬프트 캐시 재사용 창).
 const STICKY_ROUTE_MAX_ENTRIES = 5000;
 const STICKY_ROUTE_TTL_MS = 60 * 60_000;
@@ -138,8 +134,6 @@ const AUTH_KEY_COOLDOWN_MS = 30 * 60_000;
 const AUTH_CIRCUIT_MS = 30 * 60_000;
 const DAILY_CIRCUIT_MS = 30 * 60_000;
 const RPM_CIRCUIT_MS = 5 * 60_000;
-// opencode 직접 경로의 요청당 최대 키 시도 수. 회로 차단과 함께 이중으로 막는다.
-const OPENCODE_MAX_KEYS_PER_REQUEST = 6;
 
 interface FailureOutcome {
   distinctKeys: number;
@@ -199,7 +193,6 @@ export class ProxyService {
   // 교차(Interleaving) 통합 슬롯 풀
   private slots: KeySlot[];
   private slotIndex = 0;
-  private opencodeIndex = 0;
   private geminiIndex = 0;
   // 명시 선택 전용 직통 제공사들의 키 라운드로빈 커서 (제공자별).
   private readonly directCursors = new Map<LLMProvider, number>();
@@ -227,7 +220,6 @@ export class ProxyService {
       { provider: 'openrouter', keys: this.keyStore.getKeys('openrouter') },
       { provider: 'kilo', keys: this.keyStore.getKeys('kilo') },
       { provider: 'gemini', keys: this.keyStore.getKeys('gemini') },
-      { provider: 'opencode', keys: this.getOpenCodeKeys() },
       { provider: 'orcarouter', keys: this.keyStore.getKeys('orcarouter') },
       { provider: 'vaaya', keys: this.keyStore.getKeys('vaaya') },
       { provider: 'sandbase', keys: this.keyStore.getKeys('sandbase') },
@@ -378,9 +370,6 @@ export class ProxyService {
     keys: string[];
     usesSlots: boolean;
   } {
-    if (modelId.startsWith('opencode/')) {
-      return { provider: 'opencode', keys: this.getOpenCodeKeys(), usesSlots: false };
-    }
     const directProvider: LLMProvider | null = this.isVaayaDirectModel(modelId)
       ? 'vaaya'
       : this.isSandbaseDirectModel(modelId)
@@ -435,15 +424,13 @@ export class ProxyService {
     }
 
     const circuitOpen = this.cooldown.isModelBlocked(route.provider, modelId);
-    if (circuitOpen && route.provider !== 'opencode') {
+    if (circuitOpen) {
       return { available: false, active: Number.MAX_SAFE_INTEGER };
     }
     const usable = route.keys.filter(
       (key) =>
         !this.quota.isExhaustedLocal(route.provider, modelId, key) &&
-        !this.cooldown.isCoolingDown(route.provider, modelId, key) &&
-        // OpenCode 회로가 열려도 무키(public)는 운명이 달라 마지막 검증 대상으로 남긴다.
-        !(circuitOpen && key !== OPENCODE_PUBLIC_KEY)
+        !this.cooldown.isCoolingDown(route.provider, modelId, key)
     );
     if (usable.length === 0) return { available: false, active: Number.MAX_SAFE_INTEGER };
     return {
@@ -597,26 +584,11 @@ export class ProxyService {
 
   /**
    * 모든 키가 쿨다운/일일 소진으로 막힌 모델은 자동 후보에서 제외한다.
-   * OpenCode는 키를 바꿔도 브리지 전체가 막혀 있으면 호출할 수 있는 키가 없고,
    * 통합 슬롯 풀도 전 슬롯이 막히면 getNextSlot()이 null을 반환해 빈 라운드만 돈다.
    * 미리 걸러내면 의미 없는 critical 로그와 재시도 비용을 줄일 수 있다.
    */
   private isModelFullyBlocked(modelId: string): boolean {
     if (modelService.isModelUnavailable(modelId)) return true;
-
-    if (modelId.startsWith('opencode/')) {
-      const keys = this.getOpenCodeKeys();
-      if (keys.length === 0) return false;
-      // 회로가 열려 있어도 무키(public)는 운명이 다르므로 마지막 검증 대상으로 남긴다.
-      // public까지 막혀 있을 때만 모델이 완전히 차단된 것으로 본다.
-      const circuitOpen = this.cooldown.isModelBlocked('opencode', modelId);
-      return keys.every(
-        (key) =>
-          this.quota.isExhaustedLocal('opencode', modelId, key) ||
-          this.cooldown.isCoolingDown('opencode', modelId, key) ||
-          (circuitOpen && key !== OPENCODE_PUBLIC_KEY)
-      );
-    }
 
     if (this.slots.length === 0) return false;
     const supportedSlots = this.slots.filter((slot) =>
@@ -722,21 +694,6 @@ export class ProxyService {
       })
     );
 
-    // OpenCode 무료 모델 브릿지 (Vercel → Analyzer → Bun 사이드카)
-    // 어댑터는 항상 만들어 둔다: DB 키는 initialize() 이후에야 로드되므로 생성 시점 조건으로 막으면 안 된다.
-    // 실제 호출 여부는 호출 시점의 getOpenCodeKeys()(DB 키 + public 정책)로 판정한다.
-    this.adapters.set(
-      'opencode',
-      new OpenAICompatAdapter({
-        baseUrl: env.opencodeBaseUrl,
-        apiKeys: this.getOpenCodeKeys(),
-        keyHeaderName: 'X-OpenCode-Api-Key',
-        defaultHeaders: env.gatewaySecret
-          ? { Authorization: `Bearer ${env.gatewaySecret}` }
-          : undefined,
-      })
-    );
-
     this.adapters.set(
       'gemini',
       new GeminiAdapter({
@@ -771,31 +728,10 @@ export class ProxyService {
     return chain;
   }
 
-  /** OpenCode 브릿지 호출 가능 여부: DB에 opencode 키가 있거나, 브릿지+public 정책이 켜져 있다. */
-  private hasOpenCodeRoute(): boolean {
-    return (
-      this.keyStore.getKeys('opencode').length > 0 ||
-      (env.opencodeBridgeConfigured && env.opencodeAllowPublic)
-    );
-  }
-
-  private getOpenCodeKeys(keyOverride?: string): string[] {
-    if (keyOverride?.trim()) return [keyOverride.trim()];
-    if (!this.hasOpenCodeRoute()) return [];
-    const keys = [...this.keyStore.getKeys('opencode')];
-    if (env.opencodeAllowPublic && !keys.includes(OPENCODE_PUBLIC_KEY)) {
-      keys.push(OPENCODE_PUBLIC_KEY);
-    }
-    return [...new Set(keys)];
-  }
-
   /** Supabase 키 캐시를 갱신하고 바뀐 제공사의 큐/슬롯 풀을 교체한다. */
   private applyKeyPools(): void {
     for (const provider of this.keyStore.getProviders()) {
-      this.rotator.setKeys(
-        provider,
-        provider === 'opencode' ? this.getOpenCodeKeys() : this.keyStore.getKeys(provider)
-      );
+      this.rotator.setKeys(provider, this.keyStore.getKeys(provider));
     }
     this.slots = this.buildInterleavedSlots();
     this.slotIndex = 0;
@@ -822,24 +758,6 @@ export class ProxyService {
     return this.keyStore.getEntries(provider);
   }
 
-  /** 등록된 sk- 키를 먼저 라운드로빈하고, 무키('public') 폴백은 항상 마지막 슬롯으로 둔다. */
-  private orderOpenCodeKeys(
-    keys: string[],
-    preferredKey?: string
-  ): Array<{ key: string; index: number }> {
-    const hasPublic = keys.includes(OPENCODE_PUBLIC_KEY);
-    const configured = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY);
-    const ordered = this.orderKeysForUse('opencode', configured, this.opencodeIndex, preferredKey);
-    if (hasPublic) {
-      if (preferredKey === OPENCODE_PUBLIC_KEY) {
-        ordered.unshift({ key: OPENCODE_PUBLIC_KEY, index: -1 });
-      } else {
-        ordered.push({ key: OPENCODE_PUBLIC_KEY, index: -1 });
-      }
-    }
-    return ordered;
-  }
-
   private inferRequiredInputs(request: ChatRequest): Array<'text' | 'image' | 'audio' | 'video'> {
     const required = new Set<'text' | 'image' | 'audio' | 'video'>(['text']);
     for (const message of request.messages) {
@@ -853,15 +771,6 @@ export class ProxyService {
       }
     }
     return Array.from(required);
-  }
-
-  /**
-   * opencode-shim 브릿지는 요청의 tools 배열을 전달하지 못하고
-   * 원격 샌드박스(/tmp/oc-shim-*)의 DENY_TOOLS 환경에서만 텍스트 생성을 수행한다.
-   * 따라서 클라이언트 도구 호출(tools)이 필요한 요청은 opencode/* 경로로 보내면 안 된다.
-   */
-  private supportsClientToolCalling(modelId: string): boolean {
-    return !modelId.trim().toLowerCase().startsWith('opencode/');
   }
 
   /**
@@ -898,9 +807,7 @@ export class ProxyService {
         !direct.includes('/') || isPublicModelAlias(direct)
           ? await modelService.resolvePublicModelAliasCandidates(direct)
           : [];
-      const aliasCandidates = requireTools
-        ? rawAliasCandidates.filter((id) => this.supportsClientToolCalling(id))
-        : rawAliasCandidates;
+      const aliasCandidates = rawAliasCandidates;
       if (aliasCandidates.length > 0) {
         return this.orderAliasCandidates(direct, aliasCandidates, routing?.sticky);
       }
@@ -931,9 +838,7 @@ export class ProxyService {
         const rawCompatCandidates = await modelService.resolvePublicModelAliasCandidates(
           DEFAULT_COMPAT_PUBLIC_ALIAS
         );
-        const compatCandidates = requireTools
-          ? rawCompatCandidates.filter((id) => this.supportsClientToolCalling(id))
-          : rawCompatCandidates;
+        const compatCandidates = rawCompatCandidates;
         if (compatCandidates.length > 0) {
           return this.orderAliasCandidates(
             DEFAULT_COMPAT_PUBLIC_ALIAS,
@@ -997,8 +902,7 @@ export class ProxyService {
         routingRole: routing?.routingRole,
         modelFamily: routing?.modelFamily,
         excludeFamilies: pickedFamilies.length ? pickedFamilies : undefined,
-        isModelBlocked: (id) =>
-          this.isModelFullyBlocked(id) || (requireTools && !this.supportsClientToolCalling(id)),
+        isModelBlocked: (id) => this.isModelFullyBlocked(id),
       });
       if (!selected?.id) break;
       candidates.push(selected.id);
@@ -1056,32 +960,6 @@ export class ProxyService {
     return adapted;
   }
 
-  private async openCodeExhausted(
-    attempts: GatewayAttempt[],
-    model: string
-  ): Promise<GatewayError> {
-    // 타임아웃(408), 한도(429), 브릿지 연결 실패를 모두 같은 문구로 뭉개지 말고
-    // 마지막 실제 실패 사유를 함께 노출해 원인을 바로 알 수 있게 한다.
-    const last = attempts.at(-1);
-    const reason = last
-      ? `마지막 실패 HTTP ${last.httpStatus} / ${last.errorCategory} / ${last.errorSnippet.slice(0, 120)}`
-      : '사용 가능한 키가 없거나 모두 쿨다운 상태';
-    await this.errorLogger.critical(
-      'OPENCODE_KEYS_EXHAUSTED',
-      `OpenCode 무료 키가 모두 소진되었거나 응답하지 않습니다 (${reason})`,
-      { attemptsCount: attempts.length, modelRequested: model, lastAttempts: attempts.slice(-5) }
-    );
-    return {
-      error: {
-        code: 'GATEWAY_OPENCODE_EXHAUSTED',
-        message: `OpenCode 무료 키가 모두 소진되었거나 응답하지 않습니다 (${reason}; 다른 제공사로 폴백하지 않습니다)`,
-        type: 'gateway_error',
-        attempts,
-      },
-    } as GatewayError;
-  }
-
-  /** 성공한 키/모델의 쿨다운과 회로 차단을 즉시 해제해 다음 요청이 바로 정상 키를 쓰게 한다. */
   private rehabilitate(provider: LLMProvider, modelId: string, apiKey: string): void {
     this.cooldown.clearKeyCooldown(provider, modelId, apiKey);
     this.cooldown.clearModelBlock(provider, modelId);
@@ -1137,227 +1015,6 @@ export class ProxyService {
       source,
       detail: detail ? detail.replace(/\s+/g, ' ').slice(0, 300) : null,
     });
-  }
-
-  /**
-   * opencode 실패를 다른 제공사 경로와 동일하게 카테고리별로 처리한다.
-   * - 'next-key': 다음 sk- 키를 마저 시도한다 (실패 키만 짧게 차단된 상태).
-   * - 'skip-to-public': 남은 sk- 키는 건드리지 않고 무키(public)만 마지막으로 시도한다.
-   *   서로 다른 키 2개가 같은 사유로 실패하면 브리지/워크스페이스 공유 운명일 확률이
-   *   높으므로, 나머지 키 전부를 순회하며 차단하는 대신 여기서 끊는다. Analyzer의
-   *   AiClient._chat_opencode가 이미 쓰는 방식과 동일하다.
-   * - 'stop': public까지 실패했거나 모델 자체의 문제이므로 순회를 중단한다.
-   */
-  private async handleOpenCodeFailure(
-    category: ErrorCategory,
-    targetModel: string,
-    key: string,
-    keys: string[],
-    errorBody: string
-  ): Promise<'next-key' | 'skip-to-public' | 'stop'> {
-    const outcome = await this.handleError(category, 'opencode', targetModel, key, keys, {
-      errorBody,
-    });
-
-    if (key === OPENCODE_PUBLIC_KEY) {
-      return 'stop';
-    }
-    if (outcome.circuitOpened) {
-      return 'skip-to-public';
-    }
-    if ((category === 'forbidden' || category === 'unauthorized') && !outcome.circuitOpened) {
-      // 첫 번째 키의 인증 실패만으로는 공유 운명인지 알 수 없으므로 한 키 더 검증한다.
-      return 'next-key';
-    }
-    return this.shouldBreakModelLoop(category, 'opencode', targetModel) ? 'stop' : 'next-key';
-  }
-
-  /** opencode/* 전용 경로: 키 소진 시 다른 제공사로 폴백하지 않고 명시적 에러를 반환한다. */
-  private async chatOpenCode(
-    request: ChatRequest,
-    targetModel: string,
-    keyOverride?: string,
-    signal?: AbortSignal,
-    deadlineMs?: number,
-    sticky?: StickyRoutingInfo
-  ): Promise<ChatResponse | GatewayError> {
-    const attempts: GatewayAttempt[] = [];
-    const adapter = this.adapters.get('opencode');
-    const keys = this.getOpenCodeKeys(keyOverride);
-    const configuredCount = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY).length;
-    const preferredKey = sticky?.preferredProvider === 'opencode' ? sticky.preferredKey : undefined;
-    const startedAt = Date.now();
-    if (adapter && keys.length > 0) {
-      let skipRemainingSkKeys = false;
-      let attemptedKeys = 0;
-      for (const { key, index } of this.orderOpenCodeKeys(keys, preferredKey)) {
-        if (attemptedKeys >= OPENCODE_MAX_KEYS_PER_REQUEST) break;
-        if (signal?.aborted) break;
-        const isPublic = key === OPENCODE_PUBLIC_KEY;
-        if (skipRemainingSkKeys && !isPublic) continue;
-        // 이전 요청에서 열린 회로는 sk- 키를 전부 멈추고 public만 검증 대상으로 남긴다.
-        if (!isPublic && this.cooldown.isModelBlocked('opencode', targetModel)) {
-          skipRemainingSkKeys = true;
-          continue;
-        }
-        if (this.quota.isExhaustedLocal('opencode', targetModel, key)) continue;
-        if (this.cooldown.isCoolingDown('opencode', targetModel, key)) continue;
-        // 남은 시간 예산 안에서만 호출한다. 키마다 전체 예산을 다시 쓰면
-        // 요청 하나가 예산의 수십 배로 늘어진다.
-        const remainingMs =
-          deadlineMs !== undefined ? deadlineMs - (Date.now() - startedAt) : undefined;
-        if (remainingMs !== undefined && remainingMs <= 0) break;
-        attemptedKeys += 1;
-        this.rotator.acquireKey('opencode', key);
-        try {
-          const attemptStartedAt = Date.now();
-          const result = await this.callWithColdStartRetry(
-            adapter,
-            request,
-            targetModel,
-            key,
-            'opencode',
-            attempts,
-            signal,
-            remainingMs ?? 120_000,
-            // 시간 예산이 있는 릴레이 호출은 콜드 스타트 재시도로 예산을 두 배 쓰지 않는다.
-            deadlineMs === undefined
-          );
-          if (result.ok && result.response) {
-            this.logSuccess('chat', 'opencode', targetModel, key, Date.now() - attemptStartedAt);
-            this.rehabilitate('opencode', targetModel, key);
-            if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
-              this.opencodeIndex = (index + 1) % configuredCount;
-            }
-            this.rememberStickyRoute(
-              sticky?.stickyKey,
-              sticky?.stickyTargetModel ?? targetModel,
-              'opencode',
-              key
-            );
-            return result.response;
-          }
-          const category = this.classifier.classify(result.status, result.errorBody);
-          this.logAttempt(
-            'chat',
-            'opencode',
-            targetModel,
-            key,
-            result.status,
-            category,
-            Date.now() - attemptStartedAt,
-            result.errorBody
-          );
-          attempts.push({
-            provider: 'opencode',
-            modelId: targetModel,
-            apiKeyHash: key.slice(-8),
-            httpStatus: result.status,
-            errorCategory: category,
-            errorSnippet: result.errorBody.slice(0, 200),
-            attemptedAt: new Date().toISOString(),
-          });
-          const action = await this.handleOpenCodeFailure(
-            category,
-            targetModel,
-            key,
-            keys,
-            result.errorBody
-          );
-          if (action === 'stop') break;
-          if (action === 'skip-to-public') skipRemainingSkKeys = true;
-        } finally {
-          this.rotator.releaseKey('opencode', key);
-        }
-      }
-    }
-    return this.openCodeExhausted(attempts, targetModel);
-  }
-
-  private async chatStreamOpenCode(
-    request: ChatRequest,
-    targetModel: string,
-    keyOverride?: string,
-    sticky?: StickyRoutingInfo
-  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | GatewayError> {
-    const attempts: GatewayAttempt[] = [];
-    const adapter = this.adapters.get('opencode');
-    const keys = this.getOpenCodeKeys(keyOverride);
-    const configuredCount = keys.filter((k) => k !== OPENCODE_PUBLIC_KEY).length;
-    const preferredKey = sticky?.preferredProvider === 'opencode' ? sticky.preferredKey : undefined;
-    if (adapter?.callStream && keys.length > 0) {
-      let skipRemainingSkKeys = false;
-      let attemptedKeys = 0;
-      for (const { key, index } of this.orderOpenCodeKeys(keys, preferredKey)) {
-        if (attemptedKeys >= OPENCODE_MAX_KEYS_PER_REQUEST) break;
-        const isPublic = key === OPENCODE_PUBLIC_KEY;
-        if (skipRemainingSkKeys && !isPublic) continue;
-        if (!isPublic && this.cooldown.isModelBlocked('opencode', targetModel)) {
-          skipRemainingSkKeys = true;
-          continue;
-        }
-        if (this.quota.isExhaustedLocal('opencode', targetModel, key)) continue;
-        if (this.cooldown.isCoolingDown('opencode', targetModel, key)) continue;
-        attemptedKeys += 1;
-        this.rotator.acquireKey('opencode', key);
-        try {
-          const attemptStartedAt = Date.now();
-          const result = await adapter.callStream(request, targetModel, key, 180_000);
-          if (result.ok && result.stream) {
-            this.logSuccess(
-              'chat-stream',
-              'opencode',
-              targetModel,
-              key,
-              Date.now() - attemptStartedAt
-            );
-            this.rehabilitate('opencode', targetModel, key);
-            if (key !== OPENCODE_PUBLIC_KEY && configuredCount > 0) {
-              this.opencodeIndex = (index + 1) % configuredCount;
-            }
-            this.rememberStickyRoute(
-              sticky?.stickyKey,
-              sticky?.stickyTargetModel ?? targetModel,
-              'opencode',
-              key
-            );
-            return { ok: true, stream: result.stream };
-          }
-          const category = this.classifier.classify(result.status, result.errorBody);
-          this.logAttempt(
-            'chat-stream',
-            'opencode',
-            targetModel,
-            key,
-            result.status,
-            category,
-            Date.now() - attemptStartedAt,
-            result.errorBody
-          );
-          attempts.push({
-            provider: 'opencode',
-            modelId: targetModel,
-            apiKeyHash: key.slice(-8),
-            httpStatus: result.status,
-            errorCategory: category,
-            errorSnippet: result.errorBody.slice(0, 200),
-            attemptedAt: new Date().toISOString(),
-          });
-          const action = await this.handleOpenCodeFailure(
-            category,
-            targetModel,
-            key,
-            keys,
-            result.errorBody
-          );
-          if (action === 'stop') break;
-          if (action === 'skip-to-public') skipRemainingSkKeys = true;
-        } finally {
-          this.rotator.releaseKey('opencode', key);
-        }
-      }
-    }
-    return this.openCodeExhausted(attempts, targetModel);
   }
 
   /**
@@ -1790,7 +1447,6 @@ export class ProxyService {
 
   async chat(
     request: ChatRequest,
-    opencodeKeyOverride?: string,
     options?: {
       textOnlyModels?: boolean;
       outputLanguage?: OutputLanguage;
@@ -1827,47 +1483,6 @@ export class ProxyService {
       outputLanguage === 'ko' ? this.prepareKoreanOutputRequest(request) : request;
 
     const requireTools = this.requestNeedsToolCalling(effectiveRequest);
-    const directModel = request.model?.trim();
-    if (directModel?.startsWith('opencode/')) {
-      if (requireTools) {
-        return {
-          error: {
-            code: 'GATEWAY_MODEL_NOT_SUPPORTED',
-            message: `요청 모델 ${directModel}은(는) opencode-shim 텍스트 전용 경로라 도구 호출(tools)을 지원하지 않아요. deepseek-4.1 등 도구 호출 지원 모델을 사용해 주세요.`,
-            type: 'gateway_error',
-            attempts,
-          },
-        } as GatewayError;
-      }
-      if (isAborted()) return abortedError();
-      const directResult = await this.chatOpenCode(
-        effectiveRequest,
-        directModel,
-        opencodeKeyOverride,
-        signal,
-        deadlineMs
-      );
-      if ('error' in directResult) return directResult;
-      if (!enforceLanguageGuard || isExpectedLanguageOutput(directResult, outputLanguage)) {
-        return directResult;
-      }
-      this.recordLanguageRejection(
-        attempts,
-        'opencode',
-        directModel,
-        opencodeKeyOverride ?? '',
-        directResult
-      );
-      // 명시 모델은 그대로 재시도하지 않고 로컬 폴백을 쓰도록 언어 오류를 반환한다.
-      return {
-        error: {
-          code: 'GATEWAY_OUTPUT_LANGUAGE_REJECTED',
-          message: `요청 모델 ${directModel}이(가) 기대 언어(${outputLanguage})와 다른 문자로 응답했습니다.`,
-          type: 'gateway_error',
-          attempts,
-        },
-      } as GatewayError;
-    }
     if (isAborted()) return abortedError();
     const stickySessionKey = options?.sessionKey ?? deriveSessionKeyFromChatRequest(request);
     const stickyAlias = this.resolveStickyAliasName(request.model);
@@ -1912,31 +1527,6 @@ export class ProxyService {
       if (isAborted()) return abortedError();
       const sticky = this.stickyRoutingFor(stickyKey, targetModel);
       const modelRequest = await this.adaptRequestForModel(effectiveRequest, targetModel);
-      if (targetModel.startsWith('opencode/')) {
-        const opencodeResult = await this.chatOpenCode(
-          effectiveRequest,
-          targetModel,
-          opencodeKeyOverride,
-          signal,
-          deadlineMs,
-          sticky
-        );
-        if (!('error' in opencodeResult)) {
-          if (!enforceLanguageGuard || isExpectedLanguageOutput(opencodeResult, outputLanguage)) {
-            return opencodeResult;
-          }
-          this.recordLanguageRejection(
-            attempts,
-            'opencode',
-            targetModel,
-            opencodeKeyOverride ?? '',
-            opencodeResult
-          );
-          continue;
-        }
-        attempts.push(...(opencodeResult.error.attempts ?? []));
-        continue;
-      }
 
       // Vaaya 티어 별칭(vaaya/*)과 Vaaya 무료 전용 모델은 Vaaya 직통으로만 호출한다.
       // 통합 슬롯 풀을 거치면 타 제공사 슬롯의 404/유료 라우팅이 섞일 수 있다.
@@ -2361,7 +1951,6 @@ export class ProxyService {
 
   async chatStream(
     request: ChatRequest,
-    opencodeKeyOverride?: string,
     options?: {
       routingRole?: 'fast-extract' | 'deep-judge';
       modelFamily?: string;
@@ -2372,20 +1961,6 @@ export class ProxyService {
     this.refreshKeyPoolsInBackground();
     const attempts: GatewayAttempt[] = [];
     const requireTools = this.requestNeedsToolCalling(request);
-    const directModel = request.model?.trim();
-    if (directModel?.startsWith('opencode/')) {
-      if (requireTools) {
-        return {
-          error: {
-            code: 'GATEWAY_MODEL_NOT_SUPPORTED',
-            message: `요청 모델 ${directModel}은(는) opencode-shim 텍스트 전용 경로라 도구 호출(tools)을 지원하지 않아요. deepseek-4.1 등 도구 호출 지원 모델을 사용해 주세요.`,
-            type: 'gateway_error',
-            attempts,
-          },
-        } as GatewayError;
-      }
-      return this.chatStreamOpenCode(request, directModel, opencodeKeyOverride);
-    }
     const stickySessionKey = options?.sessionKey ?? deriveSessionKeyFromChatRequest(request);
     const stickyAlias = this.resolveStickyAliasName(request.model);
     const stickyKey =
@@ -2408,6 +1983,7 @@ export class ProxyService {
         sticky: stickyKey && stickyRoute ? { stickyKey, route: stickyRoute } : undefined,
       }
     );
+    const explicitModel = Boolean(request.model?.trim());
     const isGeminiDirectRequest = Boolean(request.model?.trim().startsWith('gemini'));
     // 명시 모델이 대상에서 제외됐으면(모달리티 불일치/제공사에서 내려짐) 대체하지 않고 에러로 끝낸다.
     if (targetModels.length === 0) {
@@ -2424,17 +2000,6 @@ export class ProxyService {
     for (const targetModel of targetModels) {
       const sticky = this.stickyRoutingFor(stickyKey, targetModel);
       const modelRequest = await this.adaptRequestForModel(request, targetModel);
-      if (targetModel.startsWith('opencode/')) {
-        const opencodeResult = await this.chatStreamOpenCode(
-          request,
-          targetModel,
-          opencodeKeyOverride,
-          sticky
-        );
-        if (!('error' in opencodeResult)) return opencodeResult;
-        attempts.push(...(opencodeResult.error.attempts ?? []));
-        continue;
-      }
       // Vaaya 티어 별칭/전용 무료 모델은 Vaaya 직통 스트리밍으로만 호출한다.
       // 본문이 512KB를 넘으면 Vaaya는 413을 돌려주므로, 다른 후보가 남아 있으면 건너뛴다.
       if (this.isVaayaDirectModel(targetModel)) {
@@ -2662,7 +2227,7 @@ export class ProxyService {
     const geminiAdapter = this.adapters.get('gemini');
     const geminiKeys = this.keyStore.getKeys('gemini');
     if (
-      (!directModel || isGeminiDirectRequest) &&
+      (!explicitModel || isGeminiDirectRequest) &&
       geminiAdapter?.callStream &&
       geminiKeys.length > 0
     ) {
@@ -4454,9 +4019,6 @@ export class ProxyService {
       }
 
       case 'model_not_found':
-        // OpenCode 브리지가 502로 감싼 provider.no-route는 일시적인 라우팅 실패다.
-        // 여기서 모델을 영구 제외하면 릴레이 다음 단계부터 후보가 사라지므로
-        // 키만 짧게 쉬게 하고 카탈로그는 유지한다.
         if (provider === 'openrouter' || provider === 'kilo') {
           modelService.markModelUnavailable(modelId);
         }
@@ -4467,7 +4029,9 @@ export class ProxyService {
         void this.errorLogger.warning(
           'GATEWAY_MODEL_NOT_FOUND',
           `${provider}:${modelId} 모델 미존재 — ${
-            provider === 'opencode' ? '일시 실패로 키만 1분 차단' : '카탈로그에서 제외'
+            provider === 'openrouter' || provider === 'kilo'
+              ? '카탈로그에서 제외'
+              : '일시 실패로 키만 1분 차단'
           }`,
           { provider, modelId }
         );

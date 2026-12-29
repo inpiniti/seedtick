@@ -10,8 +10,6 @@ const ENV_KEYS = [
   'OPENROUTER_API_KEYS',
   'CLINE_API_KEY',
   'GEMINI_API_KEY',
-  'OPENCODE_API_KEY',
-  'OPENCODE_API_KEYS',
 ] as const;
 const originals = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
 
@@ -27,14 +25,12 @@ describe('loadEnv - 제공사 키 env 제거', () => {
   it('제공사 API 키 env를 설정해도 EnvConfig에 키 필드가 생기지 않는다', () => {
     process.env.KILO_API_KEY = 'kilo-a,kilo-b';
     process.env.OPENROUTER_API_KEY = 'or-a';
-    process.env.OPENCODE_API_KEYS = 'oc-a';
 
     const config = loadEnv() as unknown as Record<string, unknown>;
     expect(config.kiloKeys).toBeUndefined();
     expect(config.openrouterKeys).toBeUndefined();
     expect(config.electronhubKeys).toBeUndefined();
     expect(config.geminiKeys).toBeUndefined();
-    expect(config.opencodeKeys).toBeUndefined();
   });
 
   it('DB에서 로드된 키(시드)는 ProxyService 슬롯 풀에 포함된다', async () => {

@@ -56,7 +56,7 @@ describe('공개 모델 별칭', () => {
   test('DeepSeek V4.1 Flash 변형만 하나의 공개 별칭으로 묶고 V4 변형은 제외한다', () => {
     expect(inferPublicModelAlias('deepseek-v4.1-flash')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
-    expect(inferPublicModelAlias('opencode/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
+    expect(inferPublicModelAlias('kilo/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek-v4.1-flash:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash-1214:free')).toBe('deepseek-4.1');
     expect(inferPublicModelAlias('deepseek/deepseek-v4.1-flash-free')).toBe('deepseek-4.1');
@@ -77,8 +77,8 @@ describe('공개 모델 별칭', () => {
         modelFamily: 'deepseek',
       }),
       meta({
-        id: 'opencode/deepseek-v4.1-flash-free',
-        name: 'OpenCode DeepSeek V4.1 Flash',
+        id: 'kilo/deepseek-v4.1-flash-free',
+        name: 'Kilo DeepSeek V4.1 Flash',
         modelFamily: 'deepseek',
       }),
       meta({ id: 'qwen/qwen3.8-flash:free', name: 'Qwen 3.8 Flash', modelFamily: 'qwen' }),
@@ -92,15 +92,13 @@ describe('공개 모델 별칭', () => {
       expect(publicModels.map((model) => model.id)).not.toContain(
         'deepseek/deepseek-v4.1-flash:free'
       );
-      expect(publicModels.map((model) => model.id)).not.toContain(
-        'opencode/deepseek-v4.1-flash-free'
-      );
+      expect(publicModels.map((model) => model.id)).not.toContain('kilo/deepseek-v4.1-flash-free');
       expect(publicModels.map((model) => model.id)).toContain('qwen/qwen3.8-flash:free');
 
       expect(await modelService.resolvePublicModelAliasCandidates('deepseek-4.1')).toEqual([
         'deepseek-v4.1-flash',
         'deepseek/deepseek-v4.1-flash:free',
-        'opencode/deepseek-v4.1-flash-free',
+        'kilo/deepseek-v4.1-flash-free',
       ]);
     } finally {
       spy.mockRestore();
@@ -135,8 +133,8 @@ describe('공개 모델 별칭', () => {
         supportsReasoning: true,
       }),
       meta({
-        id: 'opencode/deepseek-v4.1-flash-free',
-        name: 'OpenCode: DeepSeek V4.1 Flash Free',
+        id: 'kilo/deepseek-v4.1-flash-free',
+        name: 'Kilo: DeepSeek V4.1 Flash Free',
         created: 150,
         createdDate: '2026-03-01',
         daysAgo: 5,
@@ -188,9 +186,9 @@ describe('공개 모델 별칭', () => {
         outputModalities: ['text'],
       }),
       meta({
-        id: 'opencode/muse-ember-1.1-free',
-        name: 'OpenCode: Muse Ember 1.1 Free',
-        providerName: 'OpenCode',
+        id: 'orcarouter/muse-ember-1.1-free',
+        name: 'OrcaRouter: Muse Ember 1.1 Free',
+        providerName: 'OrcaRouter',
         inputModalities: ['text', 'image', 'video'],
         outputModalities: ['text'],
       }),
@@ -217,12 +215,14 @@ describe('공개 모델 별칭', () => {
       expect(ember?.providerName).toBe('Reportist Gateway');
       expect(ember?.inputModalities).toEqual(['text', 'image']);
       expect(publicModels.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
-      expect(publicModels.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
+      expect(publicModels.some((model) => model.id === 'orcarouter/muse-ember-1.1-free')).toBe(
+        false
+      );
       expect(publicModels.some((model) => model.id === 'qwen/qwen3-embedding-8b:free')).toBe(true);
       expect(publicModels.some((model) => model.id === 'qwen/qwen3-omni-flash:free')).toBe(true);
       expect(await modelService.resolvePublicModelAliasCandidates('muse-ember-1.1')).toEqual([
         'meta/muse-ember-1.1:free',
-        'opencode/muse-ember-1.1-free',
+        'orcarouter/muse-ember-1.1-free',
       ]);
     } finally {
       spy.mockRestore();

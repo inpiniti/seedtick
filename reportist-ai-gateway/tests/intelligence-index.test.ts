@@ -12,7 +12,7 @@ describe('IntelligenceIndex - 코어 정규화', () => {
   test('id에서 제공사 접두사와 free 변형 접미사를 제거한다', () => {
     expect(modelIdCore('upstage/solar-mini-4-5-free')).toBe('solar-mini-4-5');
     expect(modelIdCore('nvidia/nemotron-3.5-lightning:free')).toBe('nemotron-3-5-lightning');
-    expect(modelIdCore('opencode/muse-ember-1.1-free')).toBe('muse-ember-1-1');
+    expect(modelIdCore('meta/muse-ember-1.1-free')).toBe('muse-ember-1-1');
     expect(modelIdCore('~z-ai/glm-latest:free')).toBe('glm-latest');
     expect(modelIdCore('gemini-3.5-flash-lite')).toBe('gemini-3-5-flash-lite');
   });
@@ -66,9 +66,9 @@ describe('IntelligenceIndex - 벤치마크 인덱싱과 조회', () => {
     expect(hit).toEqual({ intelligenceIndex: 32, codingIndex: 40, agenticIndex: 20 });
   });
 
-  test('OpenCode 전용 id도 이름/ID 코어로 찾는다', () => {
+  test('다른 제공사 무료 id도 이름/ID 코어로 찾는다', () => {
     expect(
-      lookupIntelligence(index, 'opencode/muse-ember-1.1-free', 'OpenCode: Muse Ember 1.1 Free')
+      lookupIntelligence(index, 'meta/muse-ember-1.1-free', 'Meta: Muse Ember 1.1 Free')
         ?.intelligenceIndex
     ).toBe(41);
   });

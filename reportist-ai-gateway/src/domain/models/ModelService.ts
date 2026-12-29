@@ -58,7 +58,7 @@ export function inferPublicModelAlias(modelId: string): string | null {
   if (!id) return null;
   if (id === 'deepseek-4.1') return 'deepseek-4.1';
   // 제공사마다 버전 표기가 다른 DeepSeek V4.1 Flash 계열(예: deepseek-v4.1-flash,
-  // deepseek/deepseek-v4.1-flash:free, opencode/deepseek-v4.1-flash-free)만
+  // deepseek/deepseek-v4.1-flash:free)만
   // 하나의 공개 별칭으로 통합한다. V4 이하 변형(deepseek-v4-flash 등)은 별도 모델이다.
   if (
     id.includes('deepseek') &&
@@ -639,14 +639,6 @@ const FALLBACK_FREE_MODELS: FreeModelMeta[] = [
 // 이미지 생성 모델 시드는 두지 않는다. OpenRouter 무료 이미지 모델이 카탈로그에서 사라져
 // 자동 선택할 기본 모델이 없고, /v1/images 껍데기는 model을 명시한 경우에만 업스트림으로 넘긴다.
 
-// OpenCode Console 무료 채팅 모델. 키 유무와 무관하게 항상 노출한다 (Gemini 시드와 같은 정책) —
-// DB에 opencode 키가 없거나 브릿지가 닿지 않으면 명시 요청이 소진 에러로 끝날 뿐, 목록은 클라이언트 발견을 위해 유지한다.
-// 1순위 출처는 Zen 실시간 카탈로그(fetchOpenCodeLiveModels)이고, 아래 시드는 조회 실패 시 폴백이다.
-// 시드는 Zen 스냅샷(2026-12 기준)이며 실시간 목록과 다르면 실시간이 이긴다.
-// 예전에는 전부 text->text로 하드코딩해 하이브리드 모델이 "텍스트 전용"으로
-// 표시되고 비전 모델 셀렉터에서 제외되는 문제가 있었다.
-const OPENCODE_DOCS_URL = 'https://opencode.ai/docs/models/';
-const ZEN_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const ORCAROUTER_MODELS_URL = 'https://www.orcarouter.ai/api/v1/models';
 const KILO_MODELS_URL = 'https://api.kilo.ai/api/gateway/models';
 const VAAYA_MODELS_URL = 'https://vaaya.ai/api/llm/v1/models';
@@ -656,177 +648,6 @@ const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
 const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
 const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
 const ELECTRONHUB_MODELS_URL = 'https://api.electronhub.ai/v1/models';
-const OPENCODE_FREE_MODEL_SEEDS: ReadonlyArray<{
-  id: string;
-  name: string;
-  createdDate: string;
-  contextLength: number;
-  description: string;
-  inputModalities: string[];
-  supportsReasoning: boolean;
-  supportsTools: boolean;
-  supportsStructuredOutput?: boolean;
-  supportedEfforts?: string[];
-  reasoningToggle?: boolean;
-}> = [
-  {
-    id: 'big-pickle',
-    name: 'Big Pickle',
-    createdDate: '2025-10-17',
-    contextLength: 200000,
-    description:
-      'Reasoning model for deliberate analysis, multi-step problem solving, and tool use',
-    inputModalities: ['text'],
-    supportsReasoning: true,
-    supportsTools: true,
-    supportsStructuredOutput: true,
-  },
-  {
-    id: 'mimo-v2.6-flash-free',
-    name: 'MiMo-V2.6-Flash Free',
-    createdDate: '2026-09-22',
-    contextLength: 200000,
-    description: 'MiMo Flash model for multimodal coding agents and long-context automation',
-    inputModalities: ['text', 'image', 'audio', 'video'],
-    supportsReasoning: true,
-    supportsTools: true,
-  },
-  {
-    id: 'deepseek-v4.1-flash-free',
-    name: 'DeepSeek V4.1 Flash 1214 Free',
-    createdDate: '2026-10-17',
-    contextLength: 200000,
-    description:
-      'October 17 update of DeepSeek V4.1 Flash with improved reasoning, coding, agentic tasks, and visual understanding',
-    inputModalities: ['text', 'image'],
-    supportsReasoning: true,
-    supportsTools: true,
-    supportsStructuredOutput: true,
-    supportedEfforts: ['low', 'high', 'max'],
-    reasoningToggle: true,
-  },
-  {
-    id: 'iceman-free',
-    name: 'Iceman Free',
-    createdDate: '2026-11-06',
-    contextLength: 262144,
-    description: 'Stealth model, free for a limited time',
-    inputModalities: ['text'],
-    supportsReasoning: true,
-    supportsTools: true,
-  },
-  {
-    id: 'muse-ember-1.1-free',
-    name: 'Muse Ember 1.1 Free',
-    createdDate: '2026-12-08',
-    contextLength: 1048576,
-    description:
-      "Muse Ember 1.1 is Meta's efficient reasoning model for agent work, free for a limited time",
-    inputModalities: ['text', 'image', 'video'],
-    supportsReasoning: true,
-    supportsTools: true,
-    supportsStructuredOutput: true,
-    supportedEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
-  },
-  {
-    id: 'subq-savant-1.4-free',
-    name: 'SubQ Savant 1.4 Free',
-    createdDate: '2026-12-04',
-    contextLength: 4194304,
-    description:
-      "Subquadratic's long-context reasoning model that reads up to 4M tokens in one request, with tool calling, structured outputs, and image and PDF input",
-    inputModalities: ['text', 'image'],
-    supportsReasoning: true,
-    supportsTools: true,
-    supportsStructuredOutput: true,
-    supportedEfforts: ['low', 'high', 'max'],
-  },
-  {
-    id: 'flint-v1.1-free',
-    name: 'Flint 1.1 Free',
-    createdDate: '2026-12-02',
-    contextLength: 262144,
-    description:
-      "Recursive's mixture-of-experts coding model, tuned for harness support and tool calling, free for a limited time",
-    inputModalities: ['text'],
-    supportsReasoning: true,
-    supportsTools: true,
-  },
-  {
-    id: 'nemotron-3.5-super-vl-free',
-    name: 'Nemotron 3.5 Super VL Free',
-    createdDate: '2026-10-15',
-    contextLength: 1048576,
-    description:
-      'NVIDIA vision-language reasoning model for text, image, and video understanding and agentic tool use',
-    inputModalities: ['text', 'image'],
-    supportsReasoning: true,
-    supportsTools: true,
-    supportedEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
-  },
-  {
-    id: 'nemotron-3.5-lightning-free',
-    name: 'Nemotron 3.5 Lightning Free',
-    createdDate: '2026-08-11',
-    contextLength: 262144,
-    description: 'Fast NVIDIA Nemotron MoE for reliable agentic tasks across enterprise workloads',
-    inputModalities: ['text'],
-    supportsReasoning: true,
-    supportsTools: true,
-  },
-  {
-    id: 'hy4-flash-free',
-    name: 'Hy4 flash Free',
-    createdDate: '2026-11-16',
-    contextLength: 1048576,
-    description:
-      "Tencent's lower-cost Hy4 tier for everyday agent and productivity tasks, with image understanding and a 1M-token context window.",
-    inputModalities: ['text', 'image'],
-    supportsReasoning: true,
-    supportsTools: true,
-    supportedEfforts: ['none', 'high'],
-  },
-];
-
-function buildOpenCodeFreeModels(now: number): FreeModelMeta[] {
-  return OPENCODE_FREE_MODEL_SEEDS.map((seed) => {
-    const created = Math.floor(new Date(`${seed.createdDate}T00:00:00Z`).getTime() / 1000);
-    return {
-      id: `opencode/${seed.id}`,
-      name: `OpenCode: ${seed.name}`,
-      providerName: 'OpenCode',
-      created,
-      createdDate: seed.createdDate,
-      daysAgo: Math.max(0, Math.floor((now - created * 1000) / (24 * 60 * 60 * 1000))),
-      contextLength: seed.contextLength,
-      contextLengthFormatted:
-        seed.contextLength >= 1000000
-          ? `${Math.round(seed.contextLength / 1000000)}M tokens`
-          : `${Math.round(seed.contextLength / 1000)}K tokens`,
-      description: seed.description,
-      modality: `${seed.inputModalities.join('+')}->text`,
-      inputModalities: seed.inputModalities,
-      outputModalities: ['text'],
-      dataPolicy: {
-        // OpenCode는 공개 정책 메타가 일관되게 제공되지 않아 안전 우선으로 학습 사용 가능(true)로 간주한다.
-        training: true,
-      },
-      supportsReasoning: seed.supportsReasoning,
-      supportsTools: seed.supportsTools,
-      supportsStructuredOutput: seed.supportsStructuredOutput,
-      supportedEfforts: seed.supportedEfforts,
-      reasoningToggle: seed.reasoningToggle,
-      docsUrl: OPENCODE_DOCS_URL,
-      intelligenceIndex: null,
-      codingIndex: null,
-      agenticIndex: null,
-      intelligenceTier: 'OpenCode 무료',
-      parametersSummary: seed.name,
-      supportedParameters: [],
-    };
-  });
-}
-
 function zenRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -845,69 +666,6 @@ function normalizeZenModality(raw: string): string {
   if (value.startsWith('video')) return 'video';
   if (value.includes('file')) return 'file';
   return value;
-}
-
-/**
- * Zen 실시간 카탈로그(GET /zen/v1/models)를 공개 카탈로그용 메타로 변환한다.
- * 필터는 관리 UI 테스트 목록(ProviderModelCatalog.listZen)과 동일하다:
- * chat 타입 + 텍스트 출력 + 비용 0. 테스트 화면과 /v1/models가 같은 최신 목록을 보도록 맞춘다.
- */
-function buildOpenCodeLiveModels(now: number, rows: unknown[]): FreeModelMeta[] {
-  const models: FreeModelMeta[] = [];
-  for (const raw of rows) {
-    const m = zenRecord(raw);
-    const zenId = typeof m.id === 'string' ? m.id : '';
-    if (!zenId || m.type !== 'chat') continue;
-    const modalities = zenRecord(m.modalities);
-    const outputs = [...new Set(zenStringArray(modalities.output).map(normalizeZenModality))];
-    if (!outputs.includes('text')) continue;
-    const cost = zenRecord(zenRecord(m.cost).text);
-    if (!(zenRecord(cost.input).price === 0 && zenRecord(cost.output).price === 0)) continue;
-
-    const inputs = [...new Set(zenStringArray(modalities.input).map(normalizeZenModality))];
-    const capabilities = zenRecord(m.capabilities);
-    const reasoning = zenRecord(capabilities.reasoning);
-    const efforts = zenStringArray(reasoning.effort);
-    const contextLength =
-      typeof zenRecord(m.limit).context === 'number' ? (zenRecord(m.limit).context as number) : 0;
-    const releaseDate = typeof m.release_date === 'string' ? m.release_date : '';
-    const createdDate = /^\d{4}-\d{2}-\d{2}$/.test(releaseDate)
-      ? releaseDate
-      : new Date(now).toISOString().split('T')[0];
-    const created = Math.floor(new Date(`${createdDate}T00:00:00Z`).getTime() / 1000);
-    const name = typeof m.name === 'string' && m.name ? m.name : zenId;
-
-    models.push({
-      id: `opencode/${zenId}`,
-      name: `OpenCode: ${name}`,
-      providerName: 'OpenCode',
-      created,
-      createdDate,
-      daysAgo: Math.max(0, Math.floor((now - created * 1000) / (24 * 60 * 60 * 1000))),
-      contextLength,
-      contextLengthFormatted:
-        contextLength >= 1000000
-          ? `${Math.round(contextLength / 1000000)}M tokens`
-          : `${Math.round(contextLength / 1000)}K tokens`,
-      description: typeof m.description === 'string' ? m.description : '',
-      modality: `${inputs.join('+')}->text`,
-      inputModalities: inputs.length > 0 ? inputs : ['text'],
-      outputModalities: ['text'],
-      dataPolicy: { training: true },
-      supportsReasoning: reasoning.supported === true || efforts.length > 0,
-      supportsTools: zenRecord(capabilities.tools).supported === true,
-      supportsStructuredOutput: capabilities.structured_output === true,
-      supportedEfforts: efforts.length > 0 ? efforts : undefined,
-      docsUrl: OPENCODE_DOCS_URL,
-      intelligenceIndex: null,
-      codingIndex: null,
-      agenticIndex: null,
-      intelligenceTier: 'OpenCode 무료',
-      parametersSummary: name,
-      supportedParameters: [],
-    });
-  }
-  return models;
 }
 
 /**
@@ -1601,7 +1359,7 @@ function buildElectronhubFreeModels(now: number, rows: unknown[]): FreeModelMeta
     ];
 
     models.push({
-      // TokenHarbor 등 다른 제공사와 upstream id가 겹치지 않도록 opencode/* 처럼
+      // TokenHarbor 등 다른 제공사와 upstream id가 겹치지 않도록
       // 게이트웨이 카탈로그에서는 `electronhub/` 접두를 붙인다 (호출 전에 접두를 벗긴다).
       id: `electronhub/${id}`,
       name,
@@ -1726,7 +1484,7 @@ function buildXkiroFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
 }
 
 // Gemini 직통 모델 시드(GeminiModels 허용 목록). 게이트웨이는 `gemini-` 접두 모델을
-// GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 OpenCode/VS Code 클라이언트가
+// GeminiAdapter로 직통 라우팅하므로 카탈로그에 올려야 VS Code 등 클라이언트가
 // 모델을 발견하고 선택할 수 있다. 자동 모델 선택에서는 제외한다(selectBestModel) —
 // 명시 선택 전용으로 두어 무료 티어 쿼터(RPD)를 모델 미지정 요청이 몰래 소진하지 않게 한다.
 // 허용 목록은 무료 쿼터가 있는 텍스트 모델만 추린 것이며 ProviderModelCatalog와 공유한다.
@@ -2234,7 +1992,6 @@ export class ModelService {
         speechRaw,
         transcriptionRaw,
         imageRaw,
-        openCodeLiveModels,
         orcaLiveModels,
         kiloLiveModels,
         vaayaLiveModels,
@@ -2261,8 +2018,6 @@ export class ModelService {
         this.fetchOpenRouterCatalogData(
           'https://openrouter.ai/api/v1/models?output_modalities=image'
         ),
-        // OpenCode 무료 모델은 Zen 실시간 카탈로그가 기준 (실패 시 정적 시드 폴백).
-        this.fetchOpenCodeLiveModels(),
         // OrcaRouter 무료 모델도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
         this.fetchOrcaRouterFreeModels(),
         // Kilo 전용 무료 모델(solar 등)도 공개 카탈로그에 합친다 (실패 시 빈 목록으로 진행).
@@ -2287,7 +2042,7 @@ export class ModelService {
           this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
               this.withFrontendExtraModels(
-                this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+                this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS),
                 liveCatalog.extraFreeModels
               ),
               orcaLiveModels
@@ -2311,7 +2066,7 @@ export class ModelService {
           this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
               this.withFrontendExtraModels(
-                this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+                this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS),
                 liveCatalog.extraFreeModels
               ),
               orcaLiveModels
@@ -2477,7 +2232,7 @@ export class ModelService {
           this.mergeAllProviderFreeModels(
             this.mergeOrcaRouterModels(
               this.withFrontendExtraModels(
-                this.withImageModels(freeModels, openCodeLiveModels),
+                this.withImageModels(freeModels),
                 liveCatalog.extraFreeModels
               ),
               orcaLiveModels
@@ -2500,7 +2255,7 @@ export class ModelService {
         this.mergeAllProviderFreeModels(
           this.mergeOrcaRouterModels(
             this.withFrontendExtraModels(
-              this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS, openCodeLiveModels),
+              this.withImageModels(this.cache ?? FALLBACK_FREE_MODELS),
               liveCatalog.extraFreeModels
             ),
             orcaLiveModels
@@ -2754,22 +2509,11 @@ export class ModelService {
   }
 
   /**
-   * 기본 카탈로그 외 시드 모델(OpenCode/Gemini)을 합친다 (중복 제거 + 최신순 정렬).
-   * OpenCode는 Zen 실시간 목록이 있으면 그것을, 없으면 정적 시드를 쓴다.
+   * 기본 카탈로그 외 시드 모델(Gemini)을 합친다 (중복 제거 + 최신순 정렬).
    */
-  private withImageModels(
-    models: FreeModelMeta[],
-    openCodeLiveModels?: FreeModelMeta[]
-  ): FreeModelMeta[] {
+  private withImageModels(models: FreeModelMeta[]): FreeModelMeta[] {
     const byId = new Map<string, FreeModelMeta>();
     for (const model of models) byId.set(model.id, model);
-    const openCodeModels =
-      openCodeLiveModels && openCodeLiveModels.length > 0
-        ? openCodeLiveModels
-        : buildOpenCodeFreeModels(Date.now());
-    for (const model of openCodeModels) {
-      if (!byId.has(model.id)) byId.set(model.id, model);
-    }
     // Gemini 시드는 키 유무와 무관하게 항상 노출한다(OpenRouter 무료 카탈로그와 같은 방식).
     // 키는 Supabase 게이트웨이 UI에서 provider=gemini로 등록하며,
     // 키가 없으면 명시 요청이 GATEWAY_ALL_EXHAUSTED로 끝날 뿐 자동 선택에는 들어가지 않는다.
@@ -2899,33 +2643,9 @@ export class ModelService {
     if (this.isMoonmathModel(modelId)) return 'moonmath';
     if (this.isXkiroModel(modelId)) return 'xkiro';
     if (this.isElectronhubModel(modelId)) return 'electronhub';
-    if (modelId.startsWith('opencode/')) return 'opencode';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
     return provider || 'unknown';
-  }
-
-  /**
-   * Zen 실시간 카탈로그를 조회해 무료 채팅 모델 메타를 만든다.
-   * 엔드포인트가 키 없이도 모델 목록을 내려주므로 인증 헤더 없이 조회한다.
-   * 실패/빈 결과면 빈 배열을 돌려주고, 호출부는 정적 시드로 폴백한다.
-   */
-  async fetchOpenCodeLiveModels(): Promise<FreeModelMeta[]> {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(ZEN_MODELS_URL, {
-        headers: { 'User-Agent': 'ReportistGateway/1.0' },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) return [];
-      const json = (await res.json()) as { data?: unknown[] };
-      const rows = Array.isArray(json.data) ? json.data : [];
-      return buildOpenCodeLiveModels(Date.now(), rows);
-    } catch {
-      return [];
-    }
   }
 
   /**
@@ -3278,7 +2998,7 @@ export class ModelService {
 
   /**
    * AA 지표가 비어 있는 모델을 같은 모델의 지표로 채운다 (유료 쌍둥이 행,
-   * OpenCode/Gemini 등 다른 표기의 같은 모델). 이미 지표가 있는 모델은 그대로 둔다.
+   * Gemini 등 다른 표기의 같은 모델). 이미 지표가 있는 모델은 그대로 둔다.
    */
   private withIntelligenceBenchmarks(models: FreeModelMeta[]): FreeModelMeta[] {
     if (this.intelligenceBenchmarks.size === 0) return models;

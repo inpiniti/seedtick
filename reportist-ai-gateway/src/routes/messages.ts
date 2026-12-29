@@ -745,14 +745,8 @@ export const messagesRoute = new Elysia()
         return chatResponseToAnthropic(result);
       }
 
-      const opencodeOverride = headers['x-opencode-api-key'];
-      const opencodeKey =
-        typeof opencodeOverride === 'string' && opencodeOverride.trim()
-          ? opencodeOverride.trim()
-          : undefined;
-
       if (wantsStream) {
-        const streamResult = await proxyService.chatStream(chatReq, opencodeKey, { sessionKey });
+        const streamResult = await proxyService.chatStream(chatReq, { sessionKey });
         if ('error' in streamResult) {
           set.status = 503;
           return toAnthropicError(streamResult.error);
@@ -767,7 +761,7 @@ export const messagesRoute = new Elysia()
         });
       }
 
-      const result = await proxyService.chat(chatReq, opencodeKey, {
+      const result = await proxyService.chat(chatReq, {
         sessionKey,
         signal: request.signal,
         deadlineMs: 18_000,

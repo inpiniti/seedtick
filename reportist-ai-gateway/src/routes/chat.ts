@@ -18,7 +18,6 @@ export const chatRoute = new Elysia().post(
     const userProvider = headers['x-user-provider'];
     const userModel = headers['x-user-model'];
     const userBaseUrl = headers['x-user-base-url'];
-    const opencodeKeyOverride = headers['x-opencode-api-key'];
     const explicitSessionKey =
       normalizeExplicitSessionKey(headers['x-session-id']) ??
       normalizeExplicitSessionKey(headers['x-conversation-id']) ??
@@ -107,13 +106,12 @@ export const chatRoute = new Elysia().post(
 
     // 1. 스트리밍 요청 (기본 게이트웨이 로테이션)
     if (chatReq.stream) {
-      const streamResult = await proxyService.chatStream(
-        chatReq,
-        typeof opencodeKeyOverride === 'string' && opencodeKeyOverride.trim()
-          ? opencodeKeyOverride.trim()
-          : undefined,
-        { routingRole, modelFamily, excludeFamilies, sessionKey: explicitSessionKey }
-      );
+      const streamResult = await proxyService.chatStream(chatReq, {
+        routingRole,
+        modelFamily,
+        excludeFamilies,
+        sessionKey: explicitSessionKey,
+      });
       if ('error' in streamResult) {
         set.status = 503;
         return streamResult as unknown as Response;
@@ -129,24 +127,18 @@ export const chatRoute = new Elysia().post(
     }
 
     // 2. 논스트리밍 요청 (기본 게이트웨이 로테이션)
-    const result = await proxyService.chat(
-      chatReq,
-      typeof opencodeKeyOverride === 'string' && opencodeKeyOverride.trim()
-        ? opencodeKeyOverride.trim()
-        : undefined,
-      {
-        textOnlyModels,
-        outputLanguage,
-        signal: request.signal,
-        // deep-judge(감사)는 호출부 예산(60초)에 맞춰 후보 팬아웃 시간을 넉넉히 준다.
-        // 그 외 논스트리밍은 기존 18초로 빠르게 실패해 다음 후보로 넘어간다.
-        deadlineMs: routingRole === 'deep-judge' ? 55_000 : 18_000,
-        routingRole,
-        modelFamily,
-        excludeFamilies,
-        sessionKey: explicitSessionKey,
-      }
-    );
+    const result = await proxyService.chat(chatReq, {
+      textOnlyModels,
+      outputLanguage,
+      signal: request.signal,
+      // deep-judge(감사)는 호출부 예산(60초)에 맞춰 후보 팬아웃 시간을 넉넉히 준다.
+      // 그 외 논스트리밍은 기존 18초로 빠르게 실패해 다음 후보로 넘어간다.
+      deadlineMs: routingRole === 'deep-judge' ? 55_000 : 18_000,
+      routingRole,
+      modelFamily,
+      excludeFamilies,
+      sessionKey: explicitSessionKey,
+    });
 
     // GatewayError인 경우 503 반환
     if ('error' in result) {

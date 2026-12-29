@@ -45,7 +45,6 @@ FIXTURE_MODELS.push(
     'deepseek-v4-flash-0731',
     'deepseek-v4-flash:free',
     'deepseek/deepseek-v4.1-flash-1214:free',
-    'opencode/deepseek-v4.1-flash-free',
     'deepseek/deepseek-v4.1-flash:free',
   ].map((id) => ({
     id,
@@ -377,7 +376,7 @@ describe('ModelService & Models Route', () => {
           headers: { 'content-type': 'application/json' },
         });
       }
-      if (url.includes('orcarouter.ai') || url.includes('opencode.ai/zen')) {
+      if (url.includes('orcarouter.ai')) {
         return new Response(JSON.stringify({ data: [] }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -449,9 +448,8 @@ describe('ModelService & Models Route', () => {
     expect(json.object).toBe('list');
     expect(json.total).toBeGreaterThanOrEqual(15);
     expect(Array.isArray(json.data)).toBe(true);
-    expect(json.data.some((model) => model.id === 'muse-ember-1.1')).toBe(true);
-    expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
-    expect(json.data.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
+    expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(true);
+    expect(json.data.some((model) => model.id === 'muse-ember-1.1')).toBe(false);
 
     // DeepSeek V4.1 Flash 변형만 하나의 공개 별칭으로 합쳐지고 V4 변형은 별도로 남는다.
     const deepseekIds = json.data
@@ -550,11 +548,8 @@ describe('ModelService & Models Route', () => {
     const deepseekAlias = deepseekModels.find((model) => model.id === 'deepseek-4.1');
     expect(deepseekAlias?.providerName).toBe('Reportist Gateway');
     expect(json.providers.reportist).toBe(1);
-    const ember = json.data.find((model) => model.id === 'muse-ember-1.1');
-    expect(ember?.name).toBe('Muse Ember 1.1');
-    expect(ember?.providerName).toBe('Reportist Gateway');
-    expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(false);
-    expect(json.data.some((model) => model.id === 'opencode/muse-ember-1.1-free')).toBe(false);
+    expect(json.data.some((model) => model.id === 'meta/muse-ember-1.1:free')).toBe(true);
+    expect(json.data.some((model) => model.id === 'muse-ember-1.1')).toBe(false);
   });
 
   it('GET /v1/models/status?scope=all should include non-text output modalities', async () => {
@@ -743,8 +738,8 @@ describe('ModelService & Models Route', () => {
     expect(model?.owned_by).toBeDefined();
   });
 
-  it('GET /v1/models/opencode-config should map opencode/openrouter provider IDs to gateway model IDs', async () => {
-    // OpenCode 시드는 키 유무와 무관하게 항상 노출된다 (DB 키가 없어도 목록은 제공).
+  it('GET /v1/models/opencode-config should map gateway alias models to opencode provider IDs', async () => {
+    // Reportist Gateway 공개 별칭 모델은 opencode 프로바이더 항목으로 매핑된다.
     resetModelCache();
     try {
       const response = await app.handle(
@@ -769,14 +764,11 @@ describe('ModelService & Models Route', () => {
       expect(json.providers.opencode.settings.baseURL).toBe('http://gateway.test/v1');
       expect(json.providers.opencode.settings.apiKey).toBe('{env:GATEWAY_SECRET}');
       // 중복 통합된 모델은 공급자 없는 공개 별칭으로 OpenCode에 추가된다.
-      expect(json.model).toBe('opencode/muse-ember-1.1');
+      expect(json.model).toBe('opencode/deepseek-4.1');
 
-      const muse = json.providers.opencode.models['muse-ember-1.1'];
-      expect(muse?.modelID).toBe('muse-ember-1.1');
-
-      const hy4 = json.providers.opencode.models['hy4-flash-free'];
-      expect(hy4?.modelID).toBe('opencode/hy4-flash-free');
-      expect(hy4?.capabilities?.tools).toBe(true);
+      const deepseek = json.providers.opencode.models['deepseek-4.1'];
+      expect(deepseek?.modelID).toBe('deepseek-4.1');
+      expect(deepseek?.capabilities?.tools).toBe(true);
 
       // OpenRouter 모델은 업스트림 ID가 곧 게이트웨이가 받는 ID이므로 modelID를 생략한다.
       const fixture = json.providers.openrouter.models['test/fixture-model-0:free'];

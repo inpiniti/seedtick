@@ -5,7 +5,7 @@
 // 기준: AI Studio 무료 티어 쿼터 페이지에서 RPM/TPM/RPD가 0이 아닌 텍스트 출력 모델.
 // (0/0 모델은 Neon/Carbon/Argon/3.1 Pro 등으로 무료 쿼터가 없어 선택해도 실패한다.)
 // gemini-3.5-flash는 AI Studio 목록에 없지만 무료 키로 generateContent 200을 검증해 포함한다.
-// 쿼터가 바뀌면 이 목록만 갱신하면 UI 테스트 목록과 /v1/models·OpenCode 설정에 함께 반영된다.
+// 쿼터가 바뀌면 이 목록만 갱신하면 UI 테스트 목록과 /v1/models·클라이언트 설정에 함께 반영된다.
 
 export type GeminiSeedKind = 'text' | 'speech' | 'transcription';
 

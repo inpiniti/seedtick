@@ -155,7 +155,7 @@ describe('ProxyService 한국어 출력 가드', () => {
       '좋아, 그럼 우리 직접 해보자!',
     ]);
 
-    const result = await service.chat(mockRequest, undefined, {
+    const result = await service.chat(mockRequest, {
       textOnlyModels: true,
       preferFastNonReasoning: true,
     });
@@ -174,7 +174,7 @@ describe('ProxyService 한국어 출력 가드', () => {
     selectSpy.mockResolvedValueOnce({ id: 'bad/model-a:free' } as never);
     const { service, calledModels } = createService(['그래, 진행하자. 我们已经完成了。']);
 
-    const result = await service.chat(mockRequest, undefined, {
+    const result = await service.chat(mockRequest, {
       textOnlyModels: true,
       preferFastNonReasoning: true,
     });
@@ -190,7 +190,7 @@ describe('ProxyService 한국어 출력 가드', () => {
     selectSpy.mockResolvedValueOnce({ id: 'any/model-a:free' } as never);
     const { service, sentRequests } = createService(['그래, 진행하자. 我已经结束了。']);
 
-    const result = await service.chat(mockRequest, undefined, {
+    const result = await service.chat(mockRequest, {
       preferFastNonReasoning: true,
     });
 
@@ -205,7 +205,7 @@ describe('ProxyService 한국어 출력 가드', () => {
     selectSpy.mockResolvedValueOnce({ id: 'en/model-a:free' } as never);
     const { service, sentRequests } = createService(['Hey, want to grab a snack together?']);
 
-    const result = await service.chat(mockRequest, undefined, {
+    const result = await service.chat(mockRequest, {
       textOnlyModels: true,
       outputLanguage: 'en',
       preferFastNonReasoning: true,
@@ -223,7 +223,7 @@ describe('ProxyService 한국어 출력 가드', () => {
     selectSpy.mockResolvedValueOnce({ id: 'ja/model-a:free' } as never);
     const { service } = createService(['一緒に雪を見に行こう！']);
 
-    const result = await service.chat(mockRequest, undefined, {
+    const result = await service.chat(mockRequest, {
       textOnlyModels: true,
       outputLanguage: 'ja',
       preferFastNonReasoning: true,

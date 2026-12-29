@@ -178,7 +178,6 @@ describe('전역 인증 미들웨어', () => {
 
 describe('GET /v1/models/vscode-config', () => {
   it('VS Code Custom Endpoint 배열을 올바른 모델 ID로 생성한다', async () => {
-    // OpenCode 시드는 키 유무와 무관하게 항상 노출된다.
     const response = await app.handle(
       new Request('http://gateway.test/v1/models/vscode-config?refresh=1')
     );
@@ -206,17 +205,11 @@ describe('GET /v1/models/vscode-config', () => {
     expect(group?.apiKey).toBe('REPLACE_WITH_GATEWAY_SECRET');
 
     const byId = new Map((group?.models ?? []).map((model) => [model.id, model]));
-    // OpenRouter 원본과 OpenCode 미러(Zen 조회가 같은 픽스처를 반환)는 공개 별칭 하나로 합쳐진다.
-    expect(byId.has('nvidia/nemotron-3.5-super-vl:free')).toBe(false);
-    expect(byId.has('opencode/nemotron-3.5-super-vl-free')).toBe(false);
-    const nemotron = byId.get('nemotron-3.5-super-vl');
-    expect(nemotron?.name).toBe('openrouter/nemotron-3.5-super-vl');
+    const nemotron = byId.get('nvidia/nemotron-3.5-super-vl:free');
+    expect(nemotron?.name).toBe('openrouter/nvidia/nemotron-3.5-super-vl:free');
     expect(nemotron?.url).toBe('http://gateway.test/v1/chat/completions');
     expect(nemotron?.vision).toBe(true);
     expect(nemotron?.maxInputTokens).toBe(128000);
-
-    const hy4 = byId.get('opencode/hy4-flash-free');
-    expect(hy4?.name).toBe('opencode/hy4-flash-free');
 
     // 이미지 생성 모델은 채팅 설정에서 제외한다.
     expect(byId.has('recraft/recraft-v4.1-flash-v2:free')).toBe(false);

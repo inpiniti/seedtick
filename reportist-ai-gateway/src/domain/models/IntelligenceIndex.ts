@@ -4,7 +4,7 @@
 // 스크레이핑하지 않고, OpenRouter 카탈로그가 제공하는
 // benchmarks.artificial_analysis 피드(AA 지표)를 전 행(유료 포함)에서 인덱싱한다.
 // 무료 변형 행(:free / -free)에는 지표가 비어 있는 경우가 많아, 유료 쌍둥이 행이나
-// 다른 제공사 표기(OpenCode/Gemini 직통 등)의 같은 모델에서 순수 모델명 기준으로 찾는다.
+// 다른 제공사 표기(Gemini 직통 등)의 같은 모델에서 순수 모델명 기준으로 찾는다.
 
 export interface IntelligenceBenchmark {
   intelligenceIndex: number;
@@ -37,7 +37,7 @@ function stripFreeSuffix(core: string): string {
  * 모델 ID에서 순수 모델명 코어만 추출한다.
  * 예: 'upstage/solar-mini-4-5-free' -> 'solar-mini-4-5',
  *     'nvidia/nemotron-3.5-lightning:free' -> 'nemotron-3-5-lightning',
- *     'opencode/muse-ember-1.1-free' -> 'muse-ember-1-1'.
+ *     'meta/muse-ember-1.1-free' -> 'muse-ember-1-1'.
  */
 export function modelIdCore(id: string): string {
   const trimmed = id.trim();

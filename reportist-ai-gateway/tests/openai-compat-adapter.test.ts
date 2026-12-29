@@ -257,7 +257,7 @@ describe('OpenAICompatAdapter', () => {
         controller.enqueue(encoder.encode(': ping\n\n'));
         controller.enqueue(
           encoder.encode(
-            'data: {"error":{"message":"provider.no-route (Model unavailable: opencode/hy4-flash-free)","type":"server_error"}}\n\n'
+            'data: {"error":{"message":"provider.no-route (Model unavailable: openrouter/hy4-flash-free)","type":"server_error"}}\n\n'
           )
         );
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));

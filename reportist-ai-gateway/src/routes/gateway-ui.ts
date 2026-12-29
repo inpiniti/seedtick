@@ -38,7 +38,6 @@ import { isGatewayAuthenticated } from '../middleware/auth.ts';
 const UI_PROVIDERS: LLMProvider[] = [
   'openrouter',
   'kilo',
-  'opencode',
   'gemini',
   'orcarouter',
   'vaaya',
@@ -108,9 +107,6 @@ async function resolveTestKey(
   keyId?: string,
   keyHash?: string
 ): Promise<{ apiKey: string; alias: string | null } | null> {
-  if (provider === 'opencode' && keyHash === 'public') {
-    return { apiKey: 'public', alias: '무키(public)' };
-  }
   if (keyId) {
     const rows = await fetchSupabaseKeys();
     const row = rows?.find((r) => r.id === keyId);
@@ -453,7 +449,6 @@ export const gatewayUiRoute = new Elysia()
     if (
       provider !== 'openrouter' &&
       provider !== 'kilo' &&
-      provider !== 'opencode' &&
       provider !== 'gemini' &&
       provider !== 'orcarouter' &&
       provider !== 'vaaya' &&
@@ -1285,29 +1280,6 @@ export const gatewayUiRoute = new Elysia()
       };
     }
 
-    if (provider === 'opencode') {
-      // Zen 목록의 모델 ID는 접두사 없이 오므로 게이트웨이 표기로 맞춘다.
-      const modelId = model.startsWith('opencode/') ? model : `opencode/${model}`;
-      const result = await proxyService.chat(
-        {
-          model: modelId,
-          messages: chatRequest,
-          reasoning_effort: input.reasoningEffort,
-          max_tokens: 2048,
-        },
-        resolved.apiKey
-      );
-      if ('error' in result) {
-        set.status = 502;
-        return { error: result.error };
-      }
-      return {
-        content: result.choices[0]?.message?.content ?? '',
-        model: result.model,
-        usage: result.usage,
-      };
-    }
-
     // 무료 모델 엔드포인트는 ZDR/데이터 수집 정책에 걸려 404(0 endpoints)가 되기 쉬우므로
     // 이미지 경로와 동일하게 zdr=false + data_collection=allow를 명시한다.
     // 단, 이 확장 필드는 OpenRouter/Kilo(OpenRouter 계열) 전용이다. Gemini는
@@ -1949,7 +1921,6 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
           <option value="gateway-auth">인증 실패(401)</option>
           <option value="openrouter">OpenRouter</option>
           <option value="kilo">Kilo</option>
-          <option value="opencode">OpenCode</option>
           <option value="gemini">Gemini</option>
           <option value="orcarouter">OrcaRouter</option>
           <option value="vaaya">Vaaya</option>
@@ -2051,7 +2022,6 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 
 <script>
 var PROVIDERS = [
-  { id: 'opencode', label: 'OpenCode' },
   { id: 'openrouter', label: 'OpenRouter' },
   { id: 'kilo', label: 'Kilo' },
   { id: 'gemini', label: 'Gemini' },
@@ -2135,7 +2105,7 @@ var state = {
   apiSending: false,
   apiRequestSeq: 0,
   logTimer: null,
-  openProviders: { opencode: true },
+  openProviders: {},
   editingKeyId: null,
   addingProvider: null,
   keysLoadFailed: false
@@ -4131,14 +4101,14 @@ var API_ENDPOINTS = [
   { id: 'health', group: '공개 API', method: 'GET', path: '/health', title: '헬스 체크', desc: '게이트웨이 상태와 제공사별 키 유무를 확인해요.', auth: false, params: [] },
   { id: 'models', group: '공개 API', method: 'GET', path: '/v1/models', title: '모델 목록', desc: '게이트웨이가 노출하는 모델 목록을 반환해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'models-status', group: '공개 API', method: 'GET', path: '/v1/models/status', title: '모델 상태', desc: '모델 정책·모달리티 집계예요. scope=all이면 전체 출력을 포함해요.', auth: false, params: [{ name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }, { name: 'scope', kind: 'query', label: 'scope', placeholder: 'all', def: '' }] },
-  { id: 'models-key-matrix', group: '공개 API', method: 'GET', path: '/v1/models/key-matrix', title: '키×모델 상태', desc: '제공자별 키가 각 모델을 지금 쓸 수 있는지 보여줘요.', auth: false, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|xkiro|electronhub', def: 'gemini' }, { name: 'modelLimit', kind: 'query', label: 'modelLimit', placeholder: '12', def: '12' }] },
+  { id: 'models-key-matrix', group: '공개 API', method: 'GET', path: '/v1/models/key-matrix', title: '키×모델 상태', desc: '제공자별 키가 각 모델을 지금 쓸 수 있는지 보여줘요.', auth: false, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|xkiro|electronhub', def: 'gemini' }, { name: 'modelLimit', kind: 'query', label: 'modelLimit', placeholder: '12', def: '12' }] },
   { id: 'opencode-config', group: '공개 API', method: 'GET', path: '/v1/models/opencode-config', title: 'OpenCode 설정 생성', desc: 'opencode.json에 병합할 providers 조각을 만들어줘요.', auth: false, params: [{ name: 'baseUrl', kind: 'query', label: 'baseUrl', placeholder: '비워두면 현재 주소 사용', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'vscode-config', group: '공개 API', method: 'GET', path: '/v1/models/vscode-config', title: 'VS Code 설정 생성', desc: 'chatLanguageModels.json용 Custom Endpoint 배열을 만들어줘요.', auth: false, params: [{ name: 'baseUrl', kind: 'query', label: 'baseUrl', placeholder: '비워두면 현재 주소 사용', def: '' }, { name: 'apiKeyInput', kind: 'query', label: 'apiKeyInput', placeholder: 'chat.lm.secret.기존ID', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'debug-keys', group: '게이트웨이 관리', method: 'GET', path: '/debug/keys', title: '키 인플라이트 현황', desc: '각 제공사 키별 처리 중인 요청 수를 보여줘요.', auth: true, params: [] },
   { id: 'debug-cooldown', group: '게이트웨이 관리', method: 'GET', path: '/debug/cooldown', title: '쿨다운 현황', desc: '지금 쿨다운 중인 키와 모델을 보여줘요.', auth: true, params: [] },
   { id: 'debug-quota', group: '게이트웨이 관리', method: 'GET', path: '/debug/quota', title: '일일 소진 현황', desc: '일일 한도가 소진된 키를 보여줘요.', auth: true, params: [] },
   { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 목록을 반환해요. 전체 키는 시크릿 인증 시에만 포함돼요.', auth: true, params: [] },
-  { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|opencode|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|xkiro|electronhub', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
+  { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|xkiro|electronhub', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요. 인증 실패(401)는 기본으로 숨겨요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'includeAuth', kind: 'query', label: 'includeAuth', placeholder: '1이면 인증 실패(401) 포함', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
   { id: 'gw-test', group: '게이트웨이 관리', method: 'POST', path: '/gateway/test', title: '키·모델 테스트', desc: '키 테스트 탭이 내부적으로 쓰는 API예요. keyId나 keyHash를 본문에 채워 주세요.', auth: true, params: [], body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', keyId: '', keyHash: '', messages: [{ role: 'user', content: '안녕' }] } },
 ];

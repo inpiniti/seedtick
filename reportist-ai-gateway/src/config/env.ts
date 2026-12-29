@@ -1,19 +1,12 @@
 export interface EnvConfig {
   gatewaySecret: string;
-  opencodeBaseUrl: string;
-  opencodeBridgeConfigured: boolean;
-  opencodeAllowPublic: boolean;
   supabaseUrl: string;
   supabaseServiceKey: string;
 }
 
 export function loadEnv(): EnvConfig {
-  const rawOpencodeBridgeUrl = process.env.OPENCODE_BRIDGE_URL?.trim();
   return {
     gatewaySecret: process.env.GATEWAY_SECRET ?? '',
-    opencodeBaseUrl: rawOpencodeBridgeUrl || 'http://127.0.0.1:4096/v1/chat/completions',
-    opencodeBridgeConfigured: Boolean(rawOpencodeBridgeUrl),
-    opencodeAllowPublic: process.env.OPENCODE_ALLOW_PUBLIC !== 'false',
     supabaseUrl: process.env.SUPABASE_URL?.trim() ?? '',
     supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '',
   };

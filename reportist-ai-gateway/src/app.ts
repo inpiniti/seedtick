@@ -22,7 +22,6 @@ const ALLOWED_HEADERS = [
   'X-User-Provider',
   'X-User-Model',
   'X-User-Base-Url',
-  'X-OpenCode-Api-Key',
   'X-Text-Only-Models',
   'X-Output-Language',
 ];

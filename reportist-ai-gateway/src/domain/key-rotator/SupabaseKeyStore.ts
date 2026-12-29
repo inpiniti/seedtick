@@ -17,7 +17,6 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'openrouter',
   'kilo',
   'gemini',
-  'opencode',
   'orcarouter',
   'vaaya',
   'sandbase',
