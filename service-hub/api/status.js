@@ -10,6 +10,7 @@ const TARGETS = {
   'knowledge-drill': 'https://seedtick-production.up.railway.app/',
   'agent-board': 'https://web-alpha-silk-vpgst9ht7z.vercel.app/',
   'reportist-vault': 'https://reportist-vault-sigma.vercel.app/vault',
+  'partners': 'https://seedtick.vercel.app/',
   'reportist-ai-gateway': 'https://younginpiniti-ai-gateway.hf.space/health',
   'api-gateway': 'https://younginpiniti-api-gateway.hf.space/health',
   'reportist-analyzer': 'https://younginpiniti-coin-bridge.hf.space/health',

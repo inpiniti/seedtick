@@ -223,6 +223,24 @@ export const SERVICES: Service[] = [
     tags: ['보안', '금고'],
     diagram: false,
   },
+  {
+    id: 'partners',
+    name: 'Partners Insights',
+    role: '네이버 키워드 × 쿠팡 파트너스',
+    description:
+      '네이버 쇼핑인사이트 키워드 폴더 트리와 쿠팡 파트너스 상품을 엮어 보여주는 커머스 키워드 인사이트 대시보드예요. Vercel 서버리스 API로 네이버·쿠팡 데이터를 조회해요.',
+    category: 'tools',
+    kind: 'service',
+    runtime: 'vercel',
+    icon: 'handshake',
+    accent: '#a3e635',
+    url: 'https://seedtick.vercel.app/',
+    localDev: 'bun run dev:web',
+    repoPath: 'partners',
+    stack: ['Vite', 'React 19', 'Bun API', 'Vercel'],
+    tags: ['커머스', '키워드'],
+    diagram: false,
+  },
 
   // ── 미디어 ────────────────────────────────────────────────────────
   {
@@ -280,23 +298,6 @@ export const SERVICES: Service[] = [
     tags: ['로컬', '실거래', '보안'],
     diagram: true,
     tier: 0,
-  },
-  {
-    id: 'partners',
-    name: 'Partners Insights',
-    role: '네이버 키워드 × 쿠팡 파트너스',
-    description:
-      '네이버 쇼핑인사이트 키워드 폴더 트리와 쿠팡 파트너스 상품을 엮어 보여주는 로컬 전용 도구예요.',
-    category: 'local',
-    kind: 'service',
-    runtime: 'local',
-    icon: 'handshake',
-    accent: '#a3e635',
-    localDev: 'bun run dev:web',
-    repoPath: 'partners',
-    stack: ['Vite', 'React 19', 'Bun API'],
-    tags: ['로컬', '커머스'],
-    diagram: false,
   },
   {
     id: 'persistent-lab',

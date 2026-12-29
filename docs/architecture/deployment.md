@@ -135,6 +135,7 @@ Region: ap-northeast-1 (Tokyo)
 
 네이버 키워드 × 쿠팡 파트너스 대시보드 `partners/`도 Vercel에 웹으로 배포할 수 있어요.
 
+- **배포 URL**: https://seedtick.vercel.app/
 - **Root Directory**: `partners` (같은 저장소를 Vercel 프로젝트로 한 번 더 Import해야 해요)
 - **Framework**: Vite (Output Directory `dist`)
 - **런타임**: Bun (`vercel.json`의 `bunVersion: "1.4.x"`)
