@@ -48,10 +48,33 @@ export interface RunnerDaemonOptions {
   includeAudioUnderstanding?: boolean;
 }
 
-/** 게시글 전체 컨텍스트(본문·댓글·태스크·첨부)를 PM 실행용 프롬프트로 구성한다. */
+/** PM 프롬프트에 주입할 활성 서브에이전트 로스터 요약 섹션을 만든다. */
+export function buildSubagentRosterSection(roster: AgentProfile[]): string {
+  const subagents = roster.filter(
+    (agent) => agent.role_type === 'subagent' && agent.status !== 'archived'
+  );
+  if (subagents.length === 0) {
+    return [
+      '',
+      '### 현재 서브에이전트 로스터',
+      '- 아직 등록된 서브에이전트가 없어요. 작업에 맞는 역할·언어 전문가를 `agent_create_subagent`로 먼저 생성하세요.',
+    ].join('\n');
+  }
+  const lines = ['', '### 현재 서브에이전트 로스터'];
+  for (const agent of subagents) {
+    const languages = agent.languages.length > 0 ? agent.languages.join(', ') : '범용';
+    lines.push(
+      `- ${agent.slug} (${agent.display_name}) — 역할: ${agent.specialty_role}, 언어: ${languages}, 누적 사용 ${agent.usage_count}회${agent.description ? ` / ${agent.description}` : ''}`
+    );
+  }
+  return lines.join('\n');
+}
+
+/** 게시글 전체 컨텍스트(본문·댓글·태스크·첨부·로스터)를 PM 실행용 프롬프트로 구성한다. */
 export function buildPmPrompt(
   detail: PostDetailBundle,
-  mediaUnderstanding: MediaUnderstandingResult[] = []
+  mediaUnderstanding: MediaUnderstandingResult[] = [],
+  roster: AgentProfile[] = []
 ): string {
   const { post, comments, tasks, attachments } = detail;
   const lines: string[] = [
@@ -93,12 +116,20 @@ export function buildPmPrompt(
     }
   }
 
+  lines.push(buildSubagentRosterSection(roster));
+
   lines.push(
+    '',
+    '## 오케스트레이션 원칙 (서브에이전트 위임이 기본값)',
+    '- 짧은 질문·현황 안내처럼 1~2줄로 끝나는 응답만 PM이 직접 처리하세요.',
+    '- 코드 수정·버그 수정·기능 구현·조사/분석·UI 다듬기·테스트/검증처럼 실제 작업이 필요한 요청은 **PM이 혼자 끝내지 말고 서브태스크로 분해해 전문 서브에이전트에게 위임**하세요. 위임이 기본값이며, 그래야 PM 컨텍스트·토큰을 아끼고 산출물 품질을 높일 수 있어요.',
+    '- 위임 절차: ① `agent_list_roster`로 기존 서브에이전트 확인(위 로스터 참고) → ② 역할·언어에 맞는 전문가가 없을 때만 `skill_search_catalog` + `agent_create_subagent`로 생성(재사용 우선) → ③ `board_create_tasks`로 완료 조건이 분명한 서브태스크를 만들고 `assigned_agent_slug` 지정 → ④ `agent_dispatch_task`로 각 서브태스크를 실행 배정 → ⑤ 서브에이전트 결과를 검수·통합하고 타입체크·테스트·린트를 확인한 뒤 최종 보고.',
+    '- PM은 대규모 코드 수정을 직접 떠안지 말고 위임·검수·통합·최종 보고에 집중하세요. 서브에이전트가 실패하면 원인을 확인해 같은 전문가에게 수정 지시를 다시 디스패치하세요.',
     '',
     '## 실행 및 소통 규칙 (무응답 금지)',
     '0. **즉시 소통 우선**: 코드 분석이나 파일 수정에 오래 들어가기 전에, 가장 먼저 `board_add_comment`로 2~3줄짜리 짧은 접수·계획 댓글(`plan` 또는 `normal`)을 남겨 사용자가 기다리지 않게 하세요.',
     '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`).',
-    '2. 전문 서브에이전트가 필요하면 `agent_list_roster`로 먼저 찾고, 없으면 `skill_search_catalog` + `agent_create_subagent`로 만든 뒤 `board_create_tasks` 및 `agent_dispatch_task`로 배정하세요.',
+    '2. 실제 작업은 위 오케스트레이션 원칙에 따라 서브태스크를 만들고 `agent_dispatch_task`로 서브에이전트에게 배정하세요. 서브태스크 없이 PM이 모든 구현을 직접 처리하지 마세요.',
     '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
     '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.'
   );
@@ -724,10 +755,13 @@ export class RunnerDaemon {
       let execResult: Awaited<ReturnType<ExecutionAdapter['execute']>>;
       try {
         const mediaUnderstanding = await this.understandPostAttachments(detail);
+        const subagentRoster = await this.store
+          .listAgents({ roleType: 'subagent', includeArchived: false })
+          .catch(() => []);
         execResult = await adapter.execute({
           runId: activeRunId,
           bundle,
-          prompt: buildPmPrompt(detail, mediaUnderstanding),
+          prompt: buildPmPrompt(detail, mediaUnderstanding, subagentRoster),
           workingDir,
           postId: post.id,
           resumeSessionId: post.pm_session_id,

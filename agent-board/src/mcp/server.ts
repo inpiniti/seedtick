@@ -12,6 +12,7 @@ import { maskSecrets, scanSkillSecurity } from '../domain/security/secretMasker.
 import type {
   AgentRoleType,
   CommentKind,
+  ConcreteExecutionMode,
   ExecutionMode,
   IBoardStore,
   PermissionMode,
@@ -113,7 +114,8 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: 'board_create_tasks',
-    description: '[PM 전용] 게시글의 작업을 실행 가능한 서브태스크 목록으로 분해해 등록합니다.',
+    description:
+      '[PM 전용] 게시글의 작업을 실행 가능한 서브태스크 목록으로 분해해 등록합니다. 담당 서브에이전트를 지정하면 해당 에이전트의 실행 모드를 기본으로 사용합니다.',
     pmOnly: true,
     inputSchema: {
       type: 'object',
@@ -129,7 +131,10 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
               title: { type: 'string' },
               description_md: { type: 'string' },
               assigned_agent_slug: { type: 'string' },
-              execution_mode: { type: 'string', enum: ['claude_direct', 't3_code', 'auto'] },
+              execution_mode: {
+                type: 'string',
+                enum: ['claude_direct', 'opencode', 't3_code', 'auto'],
+              },
             },
           },
         },
@@ -184,7 +189,10 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
         languages: { type: 'array', items: { type: 'string' } },
         description: { type: 'string' },
         system_prompt: { type: 'string' },
-        execution_mode: { type: 'string', enum: ['claude_direct', 't3_code', 'auto'] },
+        execution_mode: {
+          type: 'string',
+          enum: ['claude_direct', 'opencode', 't3_code', 'auto'],
+        },
         model_id: { type: 'string' },
         permission_mode: { type: 'string', enum: ['read_only', 'workspace_write', 'full_tools'] },
         lifecycle: { type: 'string', enum: ['reusable', 'ephemeral'] },
@@ -221,7 +229,10 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         task_id: { type: 'string' },
         agent_slug: { type: 'string' },
-        execution_mode: { type: 'string', enum: ['claude_direct', 't3_code', 'auto'] },
+        execution_mode: {
+          type: 'string',
+          enum: ['claude_direct', 'opencode', 't3_code', 'auto'],
+        },
         instructions: { type: 'string' },
       },
     },
@@ -361,21 +372,24 @@ export class BoardMcpHandler {
           ? (args.tasks as Array<Record<string, unknown>>)
           : [];
         const agents = await this.store.listAgents({ includeArchived: false });
-        const bySlug = new Map(agents.map((a) => [a.slug, a.id]));
+        const bySlug = new Map(agents.map((a) => [a.slug, a]));
 
-        const inputs = rawTasks.map((item, idx) => ({
-          post_id: postId,
-          title: String(item.title ?? `작업 ${idx + 1}`),
-          description_md: typeof item.description_md === 'string' ? item.description_md : '',
-          assigned_agent_id:
+        const inputs = rawTasks.map((item, idx) => {
+          const assignedAgent =
             typeof item.assigned_agent_slug === 'string'
               ? (bySlug.get(item.assigned_agent_slug) ?? null)
-              : null,
-          execution_mode: (typeof item.execution_mode === 'string'
-            ? item.execution_mode
-            : 'claude_direct') as ExecutionMode,
-          order_index: idx,
-        }));
+              : null;
+          return {
+            post_id: postId,
+            title: String(item.title ?? `작업 ${idx + 1}`),
+            description_md: typeof item.description_md === 'string' ? item.description_md : '',
+            assigned_agent_id: assignedAgent?.id ?? null,
+            execution_mode: (typeof item.execution_mode === 'string'
+              ? item.execution_mode
+              : (assignedAgent?.execution_mode ?? 'claude_direct')) as ExecutionMode,
+            order_index: idx,
+          };
+        });
         return this.store.createTasks(inputs);
       }
 
@@ -591,7 +605,12 @@ export class BoardMcpHandler {
         }
 
         // 별도 stdio MCP 프로세스로 실행된 경우 ab_runs에 queued 런을 생성해 데몬이 픽업하도록 한다.
-        const concreteMode = execMode === 't3_code' ? 't3_code' : 'claude_direct';
+        const concreteMode: ConcreteExecutionMode =
+          execMode === 't3_code'
+            ? 't3_code'
+            : execMode === 'opencode'
+              ? 'opencode'
+              : 'claude_direct';
         const run = await this.store.createRun({
           post_id: task.post_id,
           task_id: task.id,

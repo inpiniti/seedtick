@@ -427,6 +427,107 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
     expect(detail?.comments[0]?.body_md).not.toContain(syntheticKey);
     expect(detail?.post.last_human_activity_at).toBe(initialHumanTs);
   });
+
+  test('PM 프롬프트에 활성 서브에이전트 로스터와 서브에이전트 위임 기본값 원칙이 포함된다', async () => {
+    const { store } = await seedBasicStore();
+    const factory = new AgentFactory(store);
+    await factory.synthesizeSubagent({
+      slug: 'ts-implementer',
+      display_name: 'TS 구현 전문가',
+      specialty_role: 'implementation',
+      languages: ['typescript'],
+      description: 'TypeScript 백엔드 구현 담당',
+      system_prompt: '맡은 범위만 구현하고 검증하세요.',
+    });
+
+    const post = await store.createPost({ title: '서브에이전트 활용', body_md: '부탁해요' });
+    const detail = await store.getPostDetail(post.id);
+    if (!detail) throw new Error('게시글 상세를 찾을 수 없어요.');
+
+    const roster = await store.listAgents({ roleType: 'subagent', includeArchived: false });
+    const prompt = buildPmPrompt(detail, [], roster);
+    expect(prompt).toContain('## 오케스트레이션 원칙 (서브에이전트 위임이 기본값)');
+    expect(prompt).toContain('### 현재 서브에이전트 로스터');
+    expect(prompt).toContain('agent_dispatch_task');
+    expect(prompt).toContain('ts-implementer');
+    expect(prompt).toContain('TypeScript 백엔드 구현 담당');
+
+    // 로스터가 비어 있으면 새 서브에이전트 생성 안내를 노출한다.
+    const emptyRosterPrompt = buildPmPrompt(detail, [], []);
+    expect(emptyRosterPrompt).toContain('등록된 서브에이전트가 없어요');
+  });
+
+  test('board_create_tasks는 담당 에이전트 실행 모드를 기본값으로 쓰고 opencode 서브에이전트 디스패치를 opencode 런으로 큐잉한다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const post = await store.createPost({ title: '위임 테스트', body_md: '작업을 위임해 주세요' });
+    const subagent = await store.upsertAgent({
+      slug: 'opencode-ts-implementer',
+      display_name: 'OpenCode TS 구현가',
+      role_type: 'subagent',
+      specialty_role: 'implementation',
+      languages: ['typescript'],
+      description: 'OpenCode 직통 구현 담당',
+      system_prompt: '구현 후 검증하세요.',
+      execution_mode: 'opencode',
+      provider_route: 'opencode_direct',
+      model_id: 'opencode/deepseek-v4.1-flash-free',
+      fallback_model_id: null,
+      reasoning_effort: 'medium',
+      max_budget_usd: 2.5,
+      max_turns: 20,
+      permission_mode: 'workspace_write',
+      allowed_tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+      disallowed_tools: [],
+      worktree_policy: 'isolate_on_write',
+      lifecycle: 'reusable',
+      status: 'active',
+      created_by: 'pm',
+    });
+
+    const handler = new BoardMcpHandler(store, {
+      agentId: pmId,
+      agentSlug: 'pm-chief',
+      role: 'pm',
+      runId: 'run-pm-2',
+      agentBoardRoot: AGENT_BOARD_ROOT,
+    });
+
+    const tools = handler.listTools();
+    for (const toolName of ['board_create_tasks', 'agent_create_subagent', 'agent_dispatch_task']) {
+      const schema = tools.find((t) => t.name === toolName)?.inputSchema as
+        | {
+            properties?: Record<
+              string,
+              { items?: { properties?: Record<string, { enum?: string[] }> }; enum?: string[] }
+            >;
+          }
+        | undefined;
+      const enumValues =
+        schema?.properties?.execution_mode?.enum ??
+        schema?.properties?.tasks?.items?.properties?.execution_mode?.enum;
+      expect(enumValues).toContain('opencode');
+    }
+
+    const tasks = (await handler.callTool('board_create_tasks', {
+      post_id: post.id,
+      tasks: [{ title: '오케스트레이션 개선 구현', assigned_agent_slug: subagent.slug }],
+    })) as Array<{ id: string; execution_mode: string }>;
+    expect(tasks.length).toBe(1);
+    expect(tasks[0]?.execution_mode).toBe('opencode');
+
+    const dispatched = (await handler.callTool('agent_dispatch_task', {
+      task_id: tasks[0]?.id,
+      agent_slug: subagent.slug,
+      instructions: '프롬프트 위임 규칙을 구현하세요.',
+    })) as { queued: boolean; runId?: string };
+    expect(dispatched.queued).toBe(true);
+    expect(dispatched.runId).toBeTruthy();
+
+    const queued = await store.listQueuedRuns(10);
+    const run = queued.find((r) => r.id === dispatched.runId);
+    expect(run?.execution_mode).toBe('opencode');
+    expect(run?.agent_id).toBe(subagent.id);
+  });
 });
 
 describe('2주 주기 BiweeklyUpgradeService (No-Op, 자동 적용, 1클릭 롤백)', () => {

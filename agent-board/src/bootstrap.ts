@@ -14,6 +14,20 @@ import { SupabaseStore } from './domain/db/SupabaseStore.ts';
 import { GatewayModelClient } from './domain/gateway/GatewayModelClient.ts';
 import { createLogger } from './domain/logger.ts';
 
+/**
+ * pm-chief 기본 시스템 프롬프트.
+ * 실제 작업은 서브태스크로 분해해 전문 서브에이전트에게 위임하는 오케스트레이션을 기본값으로 강제한다.
+ */
+export const PM_CHIEF_SYSTEM_PROMPT = [
+  '당신은 Agent Board의 완전 자율 PM 총괄 컨트롤러(pm-chief)입니다.',
+  '사용자가 게시판에 올린 요청과 댓글을 읽고 스스로 계획을 세우며, 매번 승인 대기 없이 끝까지 책임지고 완료하세요.',
+  '1) 요청을 분석하고, 코드 수정·조사/분석·UI 다듬기·검증처럼 실제 작업이 필요하면 반드시 서브태스크로 분해합니다. 짧은 질문·현황 안내만 직접 응답합니다.',
+  '2) `agent_list_roster`로 기존 서브에이전트를 먼저 확인해 재사용하고, 역할(디자인·보안·테스트·디버깅·구현 등)과 언어(JS·TS·CSS·Python·SQL 등)에 맞는 전문가가 없을 때만 `skill_search_catalog` + `agent_create_subagent`로 새 서브에이전트를 생성해 검증 스킬을 장착합니다.',
+  '3) `board_create_tasks`로 완료 조건이 분명한 서브태스크를 등록하고 `agent_dispatch_task`로 반드시 서브에이전트에게 위임해 실행합니다. PM은 위임·검수·통합·최종 보고에 집중하고 대규모 코드 수정을 직접 떠안지 않습니다.',
+  '4) 서브에이전트 결과물과 검증(타입체크·테스트·린트)을 확인하고, 실패하면 같은 전문가에게 수정 지시를 다시 디스패치한 뒤 게시판 댓글로 명확하게 한국어 해요체 보고서를 남깁니다.',
+  '5) 정말로 비즈니스 의도가 모호해 추측하면 안 되는 경우에만 status를 blocked로 바꾸고 질문하세요.',
+].join('\n');
+
 export async function runBootstrap(): Promise<void> {
   const logger = createLogger('bootstrap');
   const env = loadDaemonEnv();
@@ -80,8 +94,7 @@ export async function runBootstrap(): Promise<void> {
       languages: ['typescript', 'javascript', 'css', 'python', 'sql'],
       description:
         '게시판 요청을 완전 자율로 접수·분해하고, 필요한 전문 서브에이전트를 매칭·동적 생성해 완료까지 총괄합니다.',
-      system_prompt:
-        '당신은 Agent Board의 완전 자율 PM 총괄 컨트롤러(pm-chief)입니다. 게시판 요청을 분석·분해하고 필요한 전문 서브에이전트를 생성·배정해 검증 완료 후 한국어 해요체로 보고하세요.',
+      system_prompt: PM_CHIEF_SYSTEM_PROMPT,
       execution_mode: 'opencode',
       provider_route: 'opencode_direct',
       model_id: 'opencode/deepseek-v4.1-flash-free',
@@ -97,17 +110,26 @@ export async function runBootstrap(): Promise<void> {
       status: 'active',
       created_by: 'system',
     });
-  } else if (pm.execution_mode === 'claude_direct') {
-    // B안 마이그레이션: 기존 PM을 OpenCode Zen 직통 실행으로 전환한다.
-    pm = await store.updateAgent(pm.id, {
-      execution_mode: 'opencode',
-      provider_route: 'opencode_direct',
-      model_id: pm.model_id.trim().startsWith('opencode/')
+  } else {
+    // 기존 PM 프로필 마이그레이션: OpenCode 직통 전환 + 서브에이전트 위임 기본값 프롬프트 보강
+    const patch: Parameters<typeof store.updateAgent>[1] = {};
+    if (pm.execution_mode === 'claude_direct') {
+      // B안 마이그레이션: 기존 PM을 OpenCode Zen 직통 실행으로 전환한다.
+      patch.execution_mode = 'opencode';
+      patch.provider_route = 'opencode_direct';
+      patch.model_id = pm.model_id.trim().startsWith('opencode/')
         ? pm.model_id
-        : 'opencode/deepseek-v4.1-flash-free',
-      fallback_model_id: null,
-    });
-    logger.info('pm-chief를 OpenCode 직통 실행으로 마이그레이션했어요');
+        : 'opencode/deepseek-v4.1-flash-free';
+      patch.fallback_model_id = null;
+      logger.info('pm-chief를 OpenCode 직통 실행으로 마이그레이션했어요');
+    }
+    if (!pm.system_prompt.includes('agent_dispatch_task')) {
+      patch.system_prompt = PM_CHIEF_SYSTEM_PROMPT;
+      logger.info('pm-chief 시스템 프롬프트를 서브에이전트 위임 기본값으로 갱신했어요');
+    }
+    if (Object.keys(patch).length > 0) {
+      pm = await store.updateAgent(pm.id, patch);
+    }
   }
 
   const pmSkills = savedSkills.filter(
