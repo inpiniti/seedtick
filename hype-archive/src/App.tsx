@@ -1,5 +1,7 @@
 import {
+  ArrowLeft,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -14,7 +16,7 @@ import {
   Sparkles,
   Timer,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   boardKey,
   fetchSnapshotBundle,
@@ -70,11 +72,7 @@ function deltaOf(
   return previous - entry.rank;
 }
 
-function DeltaBadge({
-  delta,
-}: {
-  delta: number | 'new' | null;
-}) {
+function DeltaBadge({ delta }: { delta: number | 'new' | null }) {
   if (delta === 'new') return <span className="delta delta--new">NEW</span>;
   if (delta === null) return <span className="delta delta--none">-</span>;
   if (delta > 0) return <span className="delta delta--up">▲ {delta}</span>;
@@ -102,7 +100,7 @@ function Calendar({ month, availableDates, selectedDate, onMonthChange, onSelect
   while (cells.length % 7 !== 0) cells.push(null);
 
   return (
-    <section className="calendar card" aria-label="날짜 선택">
+    <div className="calendar" aria-label="날짜 선택">
       <div className="calendar__header">
         <button
           type="button"
@@ -110,7 +108,7 @@ function Calendar({ month, availableDates, selectedDate, onMonthChange, onSelect
           aria-label="이전 달"
           onClick={() => onMonthChange(new Date(year, monthIndex - 1, 1))}
         >
-          <ChevronLeft size={20} />
+          <ChevronLeft size={18} />
         </button>
         <strong>
           {year}년 {monthIndex + 1}월
@@ -121,7 +119,7 @@ function Calendar({ month, availableDates, selectedDate, onMonthChange, onSelect
           aria-label="다음 달"
           onClick={() => onMonthChange(new Date(year, monthIndex + 1, 1))}
         >
-          <ChevronRight size={20} />
+          <ChevronRight size={18} />
         </button>
       </div>
       <div className="calendar__grid calendar__grid--weekdays" aria-hidden="true">
@@ -155,9 +153,9 @@ function Calendar({ month, availableDates, selectedDate, onMonthChange, onSelect
         )}
       </div>
       <p className="calendar__hint">
-        <CalendarDays size={14} /> 점이 있는 날짜에 스냅샷이 있어요
+        <CalendarDays size={12} /> 점이 있는 날짜에 스냅샷이 있어요
       </p>
-    </section>
+    </div>
   );
 }
 
@@ -181,8 +179,8 @@ function EntryList({ board, query, selectedVideoId, previousRanks, onSelect }: E
 
   if (entries.length === 0) {
     return (
-      <div className="empty">
-        <Search size={28} />
+      <div className="empty empty--compact">
+        <Search size={24} />
         <p className="empty__title">찾는 영상이 없어요</p>
         <p className="empty__description">다른 검색어로 다시 찾아봐요</p>
       </div>
@@ -221,11 +219,7 @@ function EntryList({ board, query, selectedVideoId, previousRanks, onSelect }: E
                 <span className="entry-item__title">{entry.title}</span>
                 <span className="entry-item__channel">{entry.channelName ?? '알 수 없는 채널'}</span>
                 <span className="entry-item__meta">
-                  {[
-                    entry.viewCountText,
-                    entry.publishedTimeText,
-                    entry.badgeLabel,
-                  ]
+                  {[entry.viewCountText, entry.publishedTimeText, entry.badgeLabel]
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
@@ -239,27 +233,148 @@ function EntryList({ board, query, selectedVideoId, previousRanks, onSelect }: E
   );
 }
 
-function SummaryView({ entry }: { entry: HypeEntryView }) {
+function EntryDetail({
+  entry,
+  boardTitle,
+  onBack,
+}: {
+  entry: HypeEntryView;
+  boardTitle: string;
+  onBack: () => void;
+}) {
   const [descriptionOpen, setDescriptionOpen] = useState(false);
   const summary = entry.summary;
+  const channelUrl = entry.channelId
+    ? `https://www.youtube.com/channel/${entry.channelId}`
+    : null;
+  const videoUrl = watchUrl(entry.videoId);
 
-  if (!summary) {
-    return (
-      <section className="summary-card" aria-label="AI 분석 요약">
-        <div className="summary-card__header">
-          <Sparkles size={18} />
-          <h3>AI 분석 요약</h3>
+  return (
+    <article className="detail">
+      <button type="button" className="detail-back" onClick={onBack}>
+        <ArrowLeft size={16} aria-hidden="true" />
+        목록으로
+      </button>
+
+      <header className="detail__head">
+        <a
+          className="detail__thumb"
+          href={videoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${entry.title} 유튜브에서 보기`}
+        >
+          <img
+            src={thumbnailUrl(entry.videoId)}
+            alt={entry.title}
+            onError={(event) => {
+              event.currentTarget.style.visibility = 'hidden';
+            }}
+          />
+          <span className="detail__play">
+            <Play size={34} fill="currentColor" />
+          </span>
+          {entry.durationText && <span className="detail__duration">{entry.durationText}</span>}
+        </a>
+
+        <div className="detail__info">
+          <div className="detail__chips">
+            <span className="rank-chip">{entry.badgeLabel ?? `${boardTitle} ${entry.rank}위`}</span>
+            {entry.publishedTimeText && (
+              <span className="meta-chip">
+                <Clock size={13} /> {entry.publishedTimeText}
+              </span>
+            )}
+            {entry.viewCountText && (
+              <span className="meta-chip">
+                <Eye size={13} /> {entry.viewCountText}
+              </span>
+            )}
+            {entry.durationText && (
+              <span className="meta-chip">
+                <Timer size={13} /> {entry.durationText}
+              </span>
+            )}
+          </div>
+          <h2 className="detail__title">{entry.title}</h2>
+          {channelUrl ? (
+            <a
+              className="detail__channel"
+              href={channelUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {entry.channelName ?? '채널 보기'}
+            </a>
+          ) : (
+            <p className="detail__channel">{entry.channelName ?? '알 수 없는 채널'}</p>
+          )}
+          <a
+            className="primary-button"
+            href={videoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            원본 영상 보기 <ExternalLink size={16} />
+          </a>
         </div>
-        <div className="empty empty--inline">
-          <FileText size={26} />
-          <p className="empty__title">아직 요약이 없어요</p>
-          <p className="empty__description">
-            수집 파이프라인이 자막이나 설명란으로 요약을 만들면 여기에 보여요
-          </p>
+      </header>
+
+      <section className="detail-section" aria-label="AI 분석 요약">
+        <div className="section-head">
+          <h3 className="section-title">
+            <Sparkles size={15} /> AI 분석 요약
+          </h3>
+          {summary && (
+            <span className="source-chip">
+              {summary.source === 'captions' ? '자막 기반' : '설명란 기반'}
+            </span>
+          )}
         </div>
-        {entry.description && (
+        {summary ? (
+          <>
+            <p className="summary-core">{summary.core}</p>
+            {summary.timeline.length > 0 && (
+              <div className="summary-block">
+                <h4>타임라인별 전개</h4>
+                <ol className="summary-list">
+                  {summary.timeline.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {summary.hypeFactors.length > 0 && (
+              <div className="summary-block">
+                <h4>
+                  <Flame size={14} /> 하이프 인기 요인
+                </h4>
+                <ul className="summary-list summary-list--icon">
+                  {summary.hypeFactors.map((line, index) => (
+                    <li key={index}>
+                      <Flame size={14} aria-hidden="true" />
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="empty empty--inline">
+            <FileText size={24} />
+            <p className="empty__title">아직 요약이 없어요</p>
+            <p className="empty__description">
+              수집 파이프라인이 자막이나 설명란으로 요약을 만들면 여기에 보여요
+            </p>
+          </div>
+        )}
+      </section>
+
+      {entry.description && (
+        <section className="detail-section" aria-label="영상 설명란">
+          <h3 className="section-title">영상 설명란</h3>
           <div className="description-box">
-            <h4>영상 설명란</h4>
             <p className={descriptionOpen ? '' : 'description-box__clamped'}>{entry.description}</p>
             <button
               type="button"
@@ -269,147 +384,89 @@ function SummaryView({ entry }: { entry: HypeEntryView }) {
               {descriptionOpen ? '접기' : '더보기'}
             </button>
           </div>
-        )}
-      </section>
-    );
-  }
+        </section>
+      )}
 
-  return (
-    <section className="summary-card" aria-label="AI 분석 요약">
-      <div className="summary-card__header">
-        <Sparkles size={18} />
-        <h3>AI 분석 요약</h3>
-        <span className="source-chip">
-          {summary.source === 'captions' ? '자막 기반' : '설명란 기반'}
-        </span>
-      </div>
-      <p className="summary-card__core">{summary.core}</p>
-      {summary.timeline.length > 0 && (
-        <div className="summary-section">
-          <h4>타임라인별 전개</h4>
-          <ol className="summary-list">
-            {summary.timeline.map((line, index) => (
-              <li key={index}>{line}</li>
+      {summary && summary.keywords.length > 0 && (
+        <section className="detail-section" aria-label="키워드">
+          <h3 className="section-title">
+            <Hash size={15} /> 키워드
+          </h3>
+          <div className="keyword-row">
+            {summary.keywords.map((keyword) => (
+              <span key={keyword} className="keyword-chip">
+                <Hash size={12} />
+                {keyword}
+              </span>
             ))}
-          </ol>
-        </div>
+          </div>
+        </section>
       )}
-      {summary.hypeFactors.length > 0 && (
-        <div className="summary-section">
-          <h4>
-            <Flame size={15} /> 하이프 인기 요인
-          </h4>
-          <ul className="summary-list summary-list--icon">
-            {summary.hypeFactors.map((line, index) => (
-              <li key={index}>
-                <Flame size={14} aria-hidden="true" />
-                <span>{line}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {summary.keywords.length > 0 && (
-        <div className="keyword-row" aria-label="키워드">
-          {summary.keywords.map((keyword) => (
-            <span key={keyword} className="keyword-chip">
-              <Hash size={12} />
-              {keyword}
-            </span>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
 
-function EntryDetail({ entry, boardTitle }: { entry: HypeEntryView; boardTitle: string }) {
-  const channelUrl = entry.channelId
-    ? `https://www.youtube.com/channel/${entry.channelId}`
-    : null;
-  return (
-    <article className="detail card">
-      <a
-        className="detail__thumb"
-        href={watchUrl(entry.videoId)}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`${entry.title} 유튜브에서 보기`}
-      >
-        <img
-          src={thumbnailUrl(entry.videoId)}
-          alt={entry.title}
-          onError={(event) => {
-            event.currentTarget.style.visibility = 'hidden';
-          }}
-        />
-        <span className="detail__play">
-          <Play size={36} fill="currentColor" />
-        </span>
-        {entry.durationText && <span className="detail__duration">{entry.durationText}</span>}
-      </a>
-      <div className="detail__body">
-        <div className="detail__chips">
-          <span className="rank-chip">
-            {entry.badgeLabel ?? `${boardTitle} ${entry.rank}위`}
-          </span>
-          {entry.publishedTimeText && (
-            <span className="meta-chip">
-              <Clock size={13} /> {entry.publishedTimeText}
-            </span>
-          )}
-          {entry.viewCountText && (
-            <span className="meta-chip">
-              <Eye size={13} /> {entry.viewCountText}
-            </span>
-          )}
-          {entry.durationText && (
-            <span className="meta-chip">
-              <Timer size={13} /> {entry.durationText}
-            </span>
-          )}
-        </div>
-        <h2 className="detail__title">{entry.title}</h2>
-        {channelUrl ? (
-          <a
-            className="detail__channel"
-            href={channelUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {entry.channelName ?? '채널 보기'}
+      <section className="detail-section" aria-label="원문 링크">
+        <h3 className="section-title">
+          <ExternalLink size={15} /> 원문 링크
+        </h3>
+        <div className="link-list">
+          <a className="link-row" href={videoUrl} target="_blank" rel="noopener noreferrer">
+            <span className="link-row__label">유튜브 영상</span>
+            <span className="link-row__url">{videoUrl}</span>
+            <ExternalLink size={14} aria-hidden="true" />
           </a>
-        ) : (
-          <p className="detail__channel">{entry.channelName ?? '알 수 없는 채널'}</p>
-        )}
-        <SummaryView entry={entry} />
-        <a
-          className="primary-button"
-          href={watchUrl(entry.videoId)}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          원본 영상 보기 <ExternalLink size={16} />
-        </a>
-      </div>
+          {channelUrl && (
+            <a className="link-row" href={channelUrl} target="_blank" rel="noopener noreferrer">
+              <span className="link-row__label">채널</span>
+              <span className="link-row__url">{channelUrl}</span>
+              <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      </section>
     </article>
   );
 }
 
 function SkeletonList() {
   return (
-    <ul className="entry-list" aria-label="불러오는 중">
-      {[0, 1, 2, 3, 4].map((index) => (
-        <li key={index} className="skeleton-row">
+    <div className="entry-list" aria-label="불러오는 중" aria-busy="true">
+      {[0, 1, 2, 3, 4, 5, 6].map((index) => (
+        <div key={index} className="skeleton-row">
           <span className="skeleton skeleton--rank" />
           <span className="skeleton skeleton--thumb" />
           <span className="skeleton-lines">
             <span className="skeleton skeleton--line" />
             <span className="skeleton skeleton--lineShort" />
           </span>
-        </li>
+        </div>
       ))}
-    </ul>
+    </div>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="detail-skeleton" aria-hidden="true">
+      <div className="detail-skeleton__head">
+        <span className="skeleton detail-skeleton__thumb" />
+        <div className="detail-skeleton__lines">
+          <span className="skeleton skeleton--meta" />
+          <span className="skeleton skeleton--title" />
+          <span className="skeleton skeleton--titleShort" />
+          <span className="skeleton skeleton--meta" />
+        </div>
+      </div>
+      <div className="detail-skeleton__section">
+        <span className="skeleton skeleton--heading" />
+        <span className="skeleton skeleton--text" />
+        <span className="skeleton skeleton--textShort" />
+        <span className="skeleton skeleton--text" />
+      </div>
+      <div className="detail-skeleton__section">
+        <span className="skeleton skeleton--heading" />
+        <span className="skeleton skeleton--text" />
+        <span className="skeleton skeleton--textShort" />
+      </div>
+    </div>
   );
 }
 
@@ -436,7 +493,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [datesTick, setDatesTick] = useState(0);
-  const detailRef = useRef<HTMLDivElement>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -515,13 +573,27 @@ export default function App() {
     window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
   }, [selectedDate, board, selectedVideoId]);
 
+  const sortedDates = useMemo(() => Array.from(availableDates).sort(), [availableDates]);
+  const selectedDateIndex = sortedDates.indexOf(selectedDate);
+  const prevDate = selectedDateIndex > 0 ? sortedDates[selectedDateIndex - 1] : null;
+  const nextDate =
+    selectedDateIndex >= 0 && selectedDateIndex < sortedDates.length - 1
+      ? sortedDates[selectedDateIndex + 1]
+      : null;
+
+  const handleSelectDate = (date: string) => {
+    setSelectedDate(date);
+    setSelectedVideoId(null);
+    setQuery('');
+    setCalendarOpen(false);
+    setMobileDetailOpen(false);
+    const [y = 0, m = 1] = date.split('-').map(Number);
+    if (y && m) setMonth(new Date(y, m - 1, 1));
+  };
+
   const handleSelectEntry = (entry: HypeEntryView) => {
     setSelectedVideoId(entry.videoId);
-    if (window.innerWidth < 900) {
-      requestAnimationFrame(() => {
-        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
+    setMobileDetailOpen(true);
   };
 
   const noticeError = snapshotError ?? datesError;
@@ -530,66 +602,127 @@ export default function App() {
     setReloadTick((tick) => tick + 1);
   };
 
+  const showMobileDetail = Boolean(mobileDetailOpen && selectedEntry && board && !error);
+
   return (
     <div className="app">
-      <header className="app-header">
-        <div className="app-header__inner">
-          <div className="brand">
-            <span className="brand__icon" aria-hidden="true">
-              <Flame size={22} />
-            </span>
-            <div>
-              <h1>하이프 아카이브</h1>
-              <p>유튜브 하이프 리더보드 일별 스냅샷</p>
-            </div>
-          </div>
-          <div className="app-header__meta">
-            {demoMode && <span className="demo-chip">데모 데이터</span>}
-            {snapshot && (
-              <span className="captured-chip">수집 시각 {formatCapturedAt(snapshot.capturedAt)}</span>
-            )}
-          </div>
-        </div>
+      <header className="top">
+        <h1 className="top-title">
+          <Flame size={18} className="top-title-icon" aria-hidden="true" />
+          하이프 아카이브
+        </h1>
+        <span className="top-subtitle">유튜브 하이프 리더보드 일별 스냅샷</span>
+        <div className="top-spacer" />
+        {demoMode && <span className="badge badge-amber">데모 데이터</span>}
+        {snapshot && (
+          <span className="top-meta">수집 시각 {formatCapturedAt(snapshot.capturedAt)}</span>
+        )}
+        <button type="button" className="btn" onClick={handleRetry}>
+          <RefreshCw size={14} aria-hidden="true" />
+          다시 시도
+        </button>
       </header>
 
-      <main className="app-main">
-        {demoMode && !loading && (
-          <div className="demo-banner" role="status" aria-live="polite">
-            <div className="demo-banner__body">
-              <p className="demo-banner__title">
-                지금 보고 있는 {snapshot?.date ?? selectedDate} 스냅샷은 데모 데이터예요.
-              </p>
-              <p className="demo-banner__description">
-                운영 DB에서 실제 수집 스냅샷을 불러오지 못했어요.
-                {noticeError ? ` 게이트웨이 오류: ${noticeError.message}` : ''}
-              </p>
-            </div>
-            <button type="button" className="demo-banner__retry" onClick={handleRetry}>
-              <RefreshCw size={14} aria-hidden="true" />
-              다시 시도
-            </button>
-          </div>
-        )}
-        <div className="toolbar">
-          <Calendar
-            month={month}
-            availableDates={availableDates}
-            selectedDate={selectedDate}
-            onMonthChange={setMonth}
-            onSelect={(date) => {
-              setSelectedDate(date);
-              setSelectedVideoId(null);
-              setQuery('');
-            }}
-          />
-          <div className="toolbar__side card">
-            <h2 className="toolbar__date-title">{formatDateTitle(selectedDate)} 스냅샷</h2>
-            <p className="toolbar__description">
-              매일 밤 11시 50분(KST) 기준 순위를 날짜별로 저장해요. 어제와 비교한 순위 변동은
-              목록에서 확인할 수 있어요.
+      {demoMode && !loading && (
+        <div className="demo-banner" role="status" aria-live="polite">
+          <div className="demo-banner__body">
+            <p className="demo-banner__title">
+              지금 보고 있는 {snapshot?.date ?? selectedDate} 스냅샷은 데모 데이터예요.
             </p>
+            <p className="demo-banner__description">
+              운영 DB에서 실제 수집 스냅샷을 불러오지 못했어요.
+              {noticeError ? ` 게이트웨이 오류: ${noticeError.message}` : ''}
+            </p>
+          </div>
+          <button type="button" className="demo-banner__retry" onClick={handleRetry}>
+            <RefreshCw size={14} aria-hidden="true" />
+            다시 시도
+          </button>
+        </div>
+      )}
+
+      <div className={`layout${showMobileDetail ? ' layout--detail' : ''}`}>
+        <aside className="side" aria-label="스냅샷 목록">
+          <div className="side-controls">
+            <div className="date-row">
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="이전 날짜"
+                disabled={!prevDate}
+                onClick={() => prevDate && handleSelectDate(prevDate)}
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <button
+                type="button"
+                className="date-picker"
+                aria-expanded={calendarOpen}
+                aria-label={`날짜 선택: ${formatDateTitle(selectedDate)}`}
+                onClick={() => {
+                  setCalendarOpen((open) => !open);
+                  const [y = 0, m = 1] = selectedDate.split('-').map(Number);
+                  if (y && m) setMonth(new Date(y, m - 1, 1));
+                }}
+              >
+                <CalendarDays size={15} aria-hidden="true" />
+                <span className="date-picker__label">{formatDateTitle(selectedDate)}</span>
+                <ChevronDown
+                  size={15}
+                  className={`date-picker__chev${calendarOpen ? ' date-picker__chev--open' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="다음 날짜"
+                disabled={!nextDate}
+                onClick={() => nextDate && handleSelectDate(nextDate)}
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+
+            {calendarOpen && (
+              <Calendar
+                month={month}
+                availableDates={availableDates}
+                selectedDate={selectedDate}
+                onMonthChange={setMonth}
+                onSelect={handleSelectDate}
+              />
+            )}
+
+            <select
+              className="select-input"
+              aria-label="보드 선택"
+              value={board ? boardKey(board) : boardKeyState}
+              disabled={!snapshot || snapshot.boards.length === 0}
+              onChange={(event) => {
+                const nextKey = event.target.value;
+                setBoardKeyState(nextKey);
+                const nextBoard = snapshot?.boards.find(
+                  (candidate) => boardKey(candidate) === nextKey
+                );
+                setSelectedVideoId(nextBoard?.entries[0]?.videoId ?? null);
+                setMobileDetailOpen(false);
+              }}
+            >
+              {snapshot && snapshot.boards.length > 0 ? (
+                snapshot.boards.map((candidate) => (
+                  <option key={boardKey(candidate)} value={boardKey(candidate)}>
+                    {candidate.board === 'overall' ? '전체 Top 100' : candidate.title} (
+                    {candidate.entries.length})
+                  </option>
+                ))
+              ) : (
+                <option value={boardKeyState}>보드를 불러오는 중</option>
+              )}
+            </select>
+
             <label className="search-field">
-              <Search size={18} />
+              <Search size={16} aria-hidden="true" />
               <input
                 type="search"
                 value={query}
@@ -599,57 +732,34 @@ export default function App() {
               />
             </label>
           </div>
-        </div>
 
-        <nav className="board-tabs" aria-label="보드 선택">
-          {snapshot?.boards.map((candidate) => (
-            <button
-              key={boardKey(candidate)}
-              type="button"
-              className={`board-tab${board && boardKey(board) === boardKey(candidate) ? ' board-tab--selected' : ''}`}
-              aria-pressed={Boolean(board && boardKey(board) === boardKey(candidate))}
-              onClick={() => {
-                setBoardKeyState(boardKey(candidate));
-                setSelectedVideoId(candidate.entries[0]?.videoId ?? null);
-              }}
-            >
-              {candidate.board === 'overall' ? '전체 Top 100' : candidate.title}
-              <span className="board-tab__count">{candidate.entries.length}</span>
-            </button>
-          ))}
-        </nav>
-
-        {error ? (
-          <div className="empty card">
-            <p className="empty__title">잠시 연결이 어려워요</p>
-            <p className="empty__description">{error}</p>
-            <button type="button" className="primary-button primary-button--auto" onClick={handleRetry}>
-              다시 시도하기
-            </button>
-          </div>
-        ) : loading ? (
-          <div className="layout">
-            <SkeletonList />
-            <div className="skeleton skeleton--detail" aria-hidden="true" />
-          </div>
-        ) : availableDates.size === 0 ? (
-          <div className="empty card">
-            <CalendarDays size={28} />
-            <p className="empty__title">아직 수집된 스냅샷이 없어요</p>
-            <p className="empty__description">
-              운영 DB에 저장된 스냅샷이 생기면 날짜별로 여기에 보여요. 매일 밤 11시 50분에
-              자동으로 수집해요.
-            </p>
-          </div>
-        ) : !board ? (
-          <div className="empty card">
-            <CalendarDays size={28} />
-            <p className="empty__title">이 날짜에는 아직 스냅샷이 없어요</p>
-            <p className="empty__description">매일 밤 11시 50분에 자동으로 수집해요</p>
-          </div>
-        ) : (
-          <div className="layout">
-            <div className="list-column">
+          <div className="side-list">
+            {error ? (
+              <div className="empty empty--compact">
+                <p className="empty__title">목록을 불러오지 못했어요</p>
+                <p className="empty__description">잠시 뒤에 다시 시도해 주세요</p>
+                <button type="button" className="btn small" onClick={handleRetry}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  다시 시도
+                </button>
+              </div>
+            ) : loading ? (
+              <SkeletonList />
+            ) : availableDates.size === 0 ? (
+              <div className="empty empty--compact">
+                <CalendarDays size={24} />
+                <p className="empty__title">아직 수집된 스냅샷이 없어요</p>
+                <p className="empty__description">
+                  운영 DB에 저장된 스냅샷이 생기면 날짜별로 여기에 보여요
+                </p>
+              </div>
+            ) : !board ? (
+              <div className="empty empty--compact">
+                <CalendarDays size={24} />
+                <p className="empty__title">이 날짜에는 아직 스냅샷이 없어요</p>
+                <p className="empty__description">매일 밤 11시 50분에 자동으로 수집해요</p>
+              </div>
+            ) : (
               <EntryList
                 board={board}
                 query={query}
@@ -657,29 +767,59 @@ export default function App() {
                 previousRanks={previousRanks}
                 onSelect={handleSelectEntry}
               />
-            </div>
-            <div ref={detailRef} className="detail-column">
-              {selectedEntry ? (
-                <EntryDetail entry={selectedEntry} boardTitle={board.title} />
-              ) : (
-                <div className="empty card">
-                  <FileText size={28} />
-                  <p className="empty__title">볼 영상이 없어요</p>
-                  <p className="empty__description">다른 날짜나 보드를 선택해 봐요</p>
-                </div>
-              )}
-            </div>
+            )}
           </div>
-        )}
 
-        <footer className="app-footer">
-          <p>
-            순위는 매일 밤 11시 50분(KST) 수집 기준이에요. 그날 잠깐 진입했다 빠진 영상은 남지
-            않을 수 있어요.
-          </p>
-          <p>영상과 썸네일은 유튜브 원본에서 불러오고, 요약은 자막이나 설명란으로 만들어요.</p>
-        </footer>
-      </main>
+          <div
+            className="side-foot"
+            title="순위는 매일 밤 11시 50분(KST) 수집 기준이에요. 그날 잠깐 진입했다 빠진 영상은 남지 않을 수 있어요. 영상과 썸네일은 유튜브 원본에서 불러오고, 요약은 자막이나 설명란으로 만들어요."
+          >
+            매일 밤 11시 50분(KST) 수집 · 요약은 자막/설명란 기반
+          </div>
+        </aside>
+
+        <main className="main">
+          {error ? (
+            <div className="state-panel">
+              <p className="state-panel__title">잠시 연결이 어려워요</p>
+              <p className="state-panel__description">{error}</p>
+              <button type="button" className="primary-button" onClick={handleRetry}>
+                다시 시도하기
+              </button>
+            </div>
+          ) : loading ? (
+            <DetailSkeleton />
+          ) : availableDates.size === 0 ? (
+            <div className="state-panel">
+              <CalendarDays size={28} />
+              <p className="state-panel__title">아직 수집된 스냅샷이 없어요</p>
+              <p className="state-panel__description">
+                운영 DB에 저장된 스냅샷이 생기면 날짜별로 여기에 보여요. 매일 밤 11시 50분에
+                자동으로 수집해요.
+              </p>
+            </div>
+          ) : !board ? (
+            <div className="state-panel">
+              <CalendarDays size={28} />
+              <p className="state-panel__title">이 날짜에는 아직 스냅샷이 없어요</p>
+              <p className="state-panel__description">매일 밤 11시 50분에 자동으로 수집해요</p>
+            </div>
+          ) : selectedEntry ? (
+            <EntryDetail
+              key={selectedEntry.videoId}
+              entry={selectedEntry}
+              boardTitle={board.title}
+              onBack={() => setMobileDetailOpen(false)}
+            />
+          ) : (
+            <div className="state-panel">
+              <FileText size={28} />
+              <p className="state-panel__title">볼 영상이 없어요</p>
+              <p className="state-panel__description">다른 날짜나 보드를 선택해 봐요</p>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
