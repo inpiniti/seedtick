@@ -4,7 +4,8 @@
 // 게이트웨이 경유 시 shim이 텍스트 전용이라 도구 호출이 막히므로, 이 어댑터는
 // `opencode run`을 subprocess로 띄워 Zen에 직접 붙고, 키 로테이션은 어댑터가 담당한다.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DaemonEnv } from '../../config/env.ts';
 import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
@@ -22,6 +23,49 @@ export const DEFAULT_OPENCODE_MODEL = 'opencode/deepseek-v4.1-flash-free';
 
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const KEY_EXHAUSTED_TTL_MS = 6 * 60 * 60_000;
+
+export interface ResolveOpenCodeBinaryDeps {
+  platform?: string;
+  env?: Record<string, string | undefined>;
+  exists?: (path: string) => boolean;
+}
+
+/**
+ * Windows에서 npm `.cmd` 심 대신 실제 exe를 찾아 반환한다.
+ * `.cmd` 경유 시 긴 프롬프트 인자가 cmd 특수문자 검증에 걸려 실행 자체가 거부되므로,
+ * `@opencode/cli` 등 패키지가 배포한 `opencode.exe`를 직접 실행한다.
+ */
+export function resolveOpenCodeBinary(bin: string, deps: ResolveOpenCodeBinaryDeps = {}): string {
+  const trimmed = bin.trim();
+  if (!trimmed) return bin;
+  const platform = deps.platform ?? process.platform;
+  if (platform !== 'win32') return trimmed;
+  if (/[\\/]/.test(trimmed) || /\.(exe|cmd|bat|ps1)$/i.test(trimmed)) return trimmed;
+
+  const exists = deps.exists ?? existsSync;
+  const env = deps.env ?? process.env;
+  const candidates: string[] = [];
+  const appdata = env.APPDATA?.trim();
+  if (appdata) {
+    candidates.push(
+      join(appdata, 'npm', 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe'),
+      join(appdata, 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
+    );
+  }
+  const home = env.USERPROFILE?.trim() || homedir();
+  candidates.push(
+    join(home, '.bun', 'bin', 'opencode.exe'),
+    join(home, '.opencode', 'bin', 'opencode.exe')
+  );
+  for (const dir of (env.PATH ?? '').split(';')) {
+    const trimmedDir = dir.trim();
+    if (trimmedDir) candidates.push(join(trimmedDir, 'opencode.exe'));
+  }
+  for (const candidate of candidates) {
+    if (exists(candidate)) return candidate;
+  }
+  return trimmed;
+}
 
 interface StreamEventParsed {
   eventType: 'system' | 'assistant' | 'tool_use' | 'tool_result' | 'status' | 'error';
@@ -255,9 +299,11 @@ export function buildOpenCodeConfig(params: {
   };
 }
 
-/** `opencode run` 인자 배열을 조립한다. 설정 디렉터리/agent 정의는 런타임 파일이 담당한다. */
+/**
+ * `opencode run` 인자 배열을 조립한다. 설정 디렉터리/agent 정의는 런타임 파일이 담당하고,
+ * 프롬프트 본문은 인자가 아닌 stdin으로 전달한다 (Windows .cmd 인자 검증/길이 제한 회피).
+ */
 export function buildOpenCodeArgs(params: {
-  prompt: string;
   agentSlug: string;
   modelId: string;
   reasoningEffort?: ReasoningEffort;
@@ -292,7 +338,6 @@ export function buildOpenCodeArgs(params: {
   if (params.permissionMode !== 'read_only') {
     args.push('--auto');
   }
-  args.push(params.prompt);
   return args;
 }
 
@@ -393,6 +438,13 @@ export class OpenCodeAdapter implements ExecutionAdapter {
   readonly mode = 'opencode' as const;
   private readonly keyRotator: OpenCodeKeyRotator;
   private readonly quotaRetryLimit: number;
+  private resolvedBinValue: string | null = null;
+
+  /** Windows .cmd 심을 우회한 실제 exe 경로 (최초 1회 해석 후 캐시) */
+  private get binPath(): string {
+    this.resolvedBinValue ??= resolveOpenCodeBinary(this.env.opencodeBin);
+    return this.resolvedBinValue;
+  }
 
   constructor(
     private readonly env: DaemonEnv,
@@ -411,7 +463,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
 
   async isAvailable(): Promise<boolean> {
     try {
-      const proc = Bun.spawn([this.env.opencodeBin, '--version'], {
+      const proc = Bun.spawn([this.binPath, '--version'], {
         stdout: 'pipe',
         stderr: 'pipe',
       });
@@ -424,7 +476,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
 
   async getVersion(): Promise<string | null> {
     try {
-      const proc = Bun.spawn([this.env.opencodeBin, '--version'], {
+      const proc = Bun.spawn([this.binPath, '--version'], {
         stdout: 'pipe',
         stderr: 'pipe',
       });
@@ -553,7 +605,6 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     const { agent } = request.bundle;
 
     const args = buildOpenCodeArgs({
-      prompt: request.prompt,
       agentSlug: materialized.agentSlug,
       modelId: effectiveModelId,
       reasoningEffort: agent.reasoning_effort,
@@ -599,9 +650,11 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     });
 
     try {
-      const proc = Bun.spawn([this.env.opencodeBin, ...args], {
+      const proc = Bun.spawn([this.binPath, ...args], {
         cwd: request.workingDir,
         env: childEnv,
+        // 프롬프트는 인자가 아닌 stdin으로 전달한다 (.cmd 인자 검증 및 인자 길이 제한 회피).
+        stdin: new Blob([request.prompt]),
         stdout: 'pipe',
         stderr: 'pipe',
       });

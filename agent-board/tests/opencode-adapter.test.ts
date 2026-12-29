@@ -13,6 +13,7 @@ import {
   isOpenCodeQuotaError,
   normalizeOpenCodeModelId,
   parseOpenCodeStreamLine,
+  resolveOpenCodeBinary,
 } from '../src/domain/runner/OpenCodeAdapter.ts';
 
 describe('parseOpenCodeStreamLine', () => {
@@ -109,7 +110,6 @@ describe('모델/권한/인자 변환', () => {
 
   test('buildOpenCodeArgs에 standalone/json/agent/session이 들어간다', () => {
     const args = buildOpenCodeArgs({
-      prompt: '작업해줘',
       agentSlug: 'pm-chief',
       modelId: DEFAULT_OPENCODE_MODEL,
       reasoningEffort: 'high',
@@ -123,12 +123,12 @@ describe('모델/권한/인자 변환', () => {
     expect(args).toContain('--session');
     expect(args).toContain('--thinking');
     expect(args).toContain('--auto');
-    expect(args.at(-1)).toBe('작업해줘');
+    // 프롬프트 본문은 인자가 아닌 stdin으로 전달하므로 인자 배열에 포함되지 않는다.
+    expect(args).not.toContain('작업해줘');
   });
 
   test('read_only에서는 --auto를 넣지 않는다', () => {
     const args = buildOpenCodeArgs({
-      prompt: '읽기만',
       agentSlug: 'reviewer',
       modelId: DEFAULT_OPENCODE_MODEL,
       permissionMode: 'read_only',
@@ -228,6 +228,38 @@ describe('OpenCodeKeyRotator', () => {
       serviceRoleKey: '',
     });
     expect(await rotator.pickOrder()).toEqual([]);
+  });
+});
+
+describe('resolveOpenCodeBinary', () => {
+  test('Windows에서 npm 패키지의 실제 exe를 찾는다', () => {
+    const found = resolveOpenCodeBinary('opencode', {
+      platform: 'win32',
+      env: {
+        APPDATA: 'C:\\Users\\tester\\AppData\\Roaming',
+        USERPROFILE: 'C:\\Users\\tester',
+        PATH: '',
+      },
+      exists: (path) => path.includes('@opencode'),
+    });
+    expect(found).toContain('@opencode');
+    expect(found.endsWith('opencode.exe')).toBe(true);
+  });
+
+  test('후보가 없으면 원래 이름을 그대로 반환한다', () => {
+    const found = resolveOpenCodeBinary('opencode', {
+      platform: 'win32',
+      env: { APPDATA: 'C:\\nope', USERPROFILE: 'C:\\nope', PATH: '' },
+      exists: () => false,
+    });
+    expect(found).toBe('opencode');
+  });
+
+  test('경로나 확장자가 있는 지정값과 비Windows는 그대로 둔다', () => {
+    expect(resolveOpenCodeBinary('C:\\tools\\opencode.exe', { platform: 'win32' })).toBe(
+      'C:\\tools\\opencode.exe'
+    );
+    expect(resolveOpenCodeBinary('opencode', { platform: 'linux' })).toBe('opencode');
   });
 });
 
