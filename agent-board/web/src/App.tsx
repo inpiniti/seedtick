@@ -12,7 +12,7 @@ import {
   PlayCircle,
   Sliders,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { replaceInlineAttachmentIds } from './attachmentEditor';
 import {
   type PendingUpload,
@@ -45,6 +45,7 @@ import {
   DEMO_SNAPSHOT,
   DEMO_TASKS,
 } from './demoData';
+import { readSelectedPostId, resolveDraftStorage, writeSelectedPostId } from './drafts';
 import type {
   AgentProfile,
   AgentRun,
@@ -83,7 +84,10 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
 
-  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const draftStorage = useMemo(() => resolveDraftStorage(), []);
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(() =>
+    readSelectedPostId(draftStorage)
+  );
   const selectedPostIdRef = useRef<string | null>(null);
   const [postDetail, setPostDetail] = useState<{
     comments: BoardComment[];
@@ -96,7 +100,16 @@ export function App() {
 
   useEffect(() => {
     selectedPostIdRef.current = selectedPostId;
-  }, [selectedPostId]);
+    writeSelectedPostId(draftStorage, selectedPostId);
+  }, [selectedPostId, draftStorage]);
+
+  // 새로고침 후 복원한 게시글이 더 이상 없으면 목록으로 되돌린다.
+  useEffect(() => {
+    if (!selectedPostId || !snapshot) return;
+    if (!snapshot.posts.some((post) => post.id === selectedPostId)) {
+      setSelectedPostId(null);
+    }
+  }, [snapshot, selectedPostId]);
 
   // 데모 모드용 인메모리 상세 저장소
   const demoCommentsRef = useRef<Record<string, BoardComment[]>>(DEMO_COMMENTS);

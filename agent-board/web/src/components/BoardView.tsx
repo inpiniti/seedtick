@@ -24,6 +24,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { collectInlineAttachmentIds } from '../attachmentEditor';
 import { MAX_ATTACHMENTS_PER_TARGET, type PendingUpload, validateAttachmentFiles } from '../boardClient';
+import {
+  clearCommentDraft,
+  clearNewPostDraft,
+  readCommentDraft,
+  readNewPostDraft,
+  resolveDraftStorage,
+  writeCommentDraft,
+  writeNewPostDraft,
+} from '../drafts';
 import { TONES } from '../theme';
 import type {
   AgentProfile,
@@ -126,23 +135,32 @@ export function BoardView({
   onDispatchPm,
   onCancelRun,
 }: BoardViewProps) {
+  const draftStorage = useMemo(() => resolveDraftStorage(), []);
+  const restoredPostDraft = useMemo(() => readNewPostDraft(draftStorage), [draftStorage]);
+
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [statusFilter, setStatusFilter] = useState<'all' | PostStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | PostType>('all');
-  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(restoredPostDraft?.composerOpen ?? false);
 
-  const [newTitle, setNewTitle] = useState('');
-  const [newBody, setNewBody] = useState('');
-  const [newType, setNewType] = useState<PostType>('request');
-  const [newPriority, setNewPriority] = useState<Priority>('normal');
-  const [newTags, setNewTags] = useState('');
-  const [autoDispatch, setAutoDispatch] = useState(true);
+  const [newTitle, setNewTitle] = useState(restoredPostDraft?.title ?? '');
+  const [newBody, setNewBody] = useState(restoredPostDraft?.body ?? '');
+  const [newType, setNewType] = useState<PostType>(restoredPostDraft?.type ?? 'request');
+  const [newPriority, setNewPriority] = useState<Priority>(
+    restoredPostDraft?.priority ?? 'normal'
+  );
+  const [newTags, setNewTags] = useState(restoredPostDraft?.tags ?? '');
+  const [autoDispatch, setAutoDispatch] = useState(restoredPostDraft?.autoDispatch ?? true);
   const [submittingPost, setSubmittingPost] = useState(false);
 
   const [newFiles, setNewFiles] = useState<PendingAttachment[]>([]);
   const [commentFiles, setCommentFiles] = useState<PendingAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [commentText, setCommentText] = useState('');
+  const commentDraftPostRef = useRef<string | null>(selectedPostId);
+  const skipCommentDraftSaveRef = useRef(false);
+  const [commentText, setCommentText] = useState(() =>
+    selectedPostId ? readCommentDraft(draftStorage, selectedPostId) : ''
+  );
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -177,14 +195,51 @@ export function BoardView({
     }
   };
 
+  // 새 요청 작성 내용은 입력할 때마다 브라우저 저장소에 초안으로 보존한다.
   useEffect(() => {
-    setCommentText('');
+    writeNewPostDraft(draftStorage, {
+      title: newTitle,
+      body: newBody,
+      type: newType,
+      priority: newPriority,
+      tags: newTags,
+      autoDispatch,
+      composerOpen,
+    });
+  }, [
+    draftStorage,
+    composerOpen,
+    newTitle,
+    newBody,
+    newType,
+    newPriority,
+    newTags,
+    autoDispatch,
+  ]);
+
+  // 게시글을 전환해도 댓글 입력을 잃지 않도록, 이전 글 초안은 저장된 상태로 두고 새 글 초안을 불러온다.
+  useEffect(() => {
+    if (commentDraftPostRef.current === selectedPostId) return;
+    commentDraftPostRef.current = selectedPostId;
+    skipCommentDraftSaveRef.current = true;
     setCommentFiles((prev) => {
       releasePendingPreviews(prev);
       return [];
     });
     setAttachmentError(null);
-  }, [selectedPostId]);
+    setCommentText(selectedPostId ? readCommentDraft(draftStorage, selectedPostId) : '');
+  }, [selectedPostId, draftStorage]);
+
+  // 댓글 입력값은 현재 게시글의 초안으로 즉시 저장한다.
+  useEffect(() => {
+    if (skipCommentDraftSaveRef.current) {
+      skipCommentDraftSaveRef.current = false;
+      return;
+    }
+    const postId = commentDraftPostRef.current;
+    if (!postId || postId !== selectedPostId) return;
+    writeCommentDraft(draftStorage, postId, commentText);
+  }, [commentText, selectedPostId, draftStorage]);
 
   const latestEventId = postDetail?.events[postDetail.events.length - 1]?.id ?? null;
   useEffect(() => {
@@ -236,6 +291,7 @@ export function BoardView({
         attachments: postUploads,
       });
       releasePendingPreviews(newFiles);
+      clearNewPostDraft(draftStorage);
       setNewTitle('');
       setNewBody('');
       setNewTags('');
@@ -275,6 +331,7 @@ export function BoardView({
       const bodyText = commentText.trim() || '첨부 파일을 남겼어요.';
       await onAddComment(selectedPost.id, bodyText, mentions, commentUploads);
       releasePendingPreviews(commentFiles);
+      clearCommentDraft(draftStorage, selectedPost.id);
       setCommentText('');
       setCommentFiles([]);
     } catch (err) {
