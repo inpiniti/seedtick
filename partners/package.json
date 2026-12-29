@@ -6,7 +6,7 @@
   "scripts": {
     "dev:web": "vite --host 127.0.0.1",
     "dev:api": "bun --hot src/server/index.ts",
-    "build": "vite build",
+    "build": "vite build && bun build src/server/vercel.ts --target bun --outfile api/index.js --minify",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.server.json",
     "test": "bun test",
     "check": "bun run typecheck && bun test && bun run build"

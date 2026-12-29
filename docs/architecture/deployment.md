@@ -128,3 +128,18 @@ Region: ap-northeast-1 (Tokyo)
 - **서버리스 함수**: `service-hub/api/status.js` — 고정 허용목록 URL의 상태만 점검
 - **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-hub` 잡. GitHub Actions 시크릿 `VERCEL_PROJECT_ID_HUB`가 등록된 경우에만 실행돼요.
 - **수동 배포**: Vercel 대시보드에서 프로젝트를 만들고 Root Directory를 `service-hub`로 설정한 뒤, `main` 브랜치를 연결해요.
+
+---
+
+## partners → Vercel (선택)
+
+네이버 키워드 × 쿠팡 파트너스 대시보드 `partners/`도 Vercel에 웹으로 배포할 수 있어요.
+
+- **Root Directory**: `partners` (같은 저장소를 Vercel 프로젝트로 한 번 더 Import해야 해요)
+- **Framework**: Vite (Output Directory `dist`)
+- **런타임**: Bun (`vercel.json`의 `bunVersion: "1.4.x"`)
+- **서버리스 함수**: `api/index.js` — `src/server/vercel.ts`를 빌드한 번들이에요. `/api/*` 요청을 공용 `createApiHandler`로 넘겨요.
+- **환경변수 (Vercel Dashboard)**: `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`, (선택) `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
+- **Supabase**: 일일 캐시를 쓰려면 `partners/supabase/migration_partners_keyword_cache.sql` 적용
+- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-partners` 잡. GitHub Actions 시크릿 `VERCEL_PROJECT_ID_PARTNERS`가 등록된 경우에만 실행돼요.
+- **주의**: API 키를 서버 환경변수로 두더라도 공개 URL은 누구나 키 할당량을 소모할 수 있어요. 공개 배포 시에는 접근 제한(Vercel Deployment Protection 등)을 함께 검토해요.

@@ -75,3 +75,26 @@
    ```powershell
    bun run check
    ```
+
+## Vercel 웹 배포 (선택)
+
+`vercel.json`과 서버리스 진입점(`src/server/vercel.ts` → `api/index.js`)이 준비돼 있어
+Vercel 프로젝트를 하나 추가하면 웹으로 배포할 수 있어요.
+
+1. Vercel 대시보드에서 **Add New → Project**로 이 저장소를 Import하고 **Root Directory**를 `partners`로 지정해요.
+   (모노레포 하위 폴더는 자동으로 프로젝트 목록에 나타나지 않아요.)
+2. 프로젝트 환경변수에 `.env`와 같은 키를 넣어요.
+   `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`,
+   그리고 일일 캐시를 쓰려면 `SUPABASE_URL`·`SUPABASE_SERVICE_ROLE_KEY`까지 넣어요.
+   `PORT`는 Vercel에서 필요 없어요.
+3. Supabase 캐시를 쓸 때는 `supabase/migration_partners_keyword_cache.sql`을 먼저 적용해요.
+4. 배포가 끝나면 프로젝트 ID를 GitHub Actions 시크릿 `VERCEL_PROJECT_ID_PARTNERS`에 등록해요.
+   그러면 `.github/workflows/deploy-vercel.yml`의 `deploy-partners` 잡이 `main` 푸시마다 자동 배포해요.
+
+참고:
+
+- 빌드 명령(`bun run build`)이 `dist/` 정적 파일과 `api/index.js` 서버리스 번들을 함께 만들어요.
+- `/api/keywords`는 캐시가 비어 있는 날 첫 호출에서 네이버 API를 여러 번 호출하므로
+  함수 최대 실행 시간을 60초로 설정했어요. Supabase 일일 캐시를 켜두는 걸 권장해요.
+- API 키를 서버 환경변수로만 두더라도 URL을 아는 누구나 키 할당량을 쓸 수 있으니,
+  공개 배포 시에는 Vercel Deployment Protection 같은 접근 제한을 함께 검토해 주세요.

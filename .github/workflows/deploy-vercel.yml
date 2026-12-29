@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub)'
+        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners)'
         required: true
         default: 'all'
   push:
@@ -19,6 +19,7 @@ on:
       - 'post/**'
       - 'reportist-admin/**'
       - 'service-hub/**'
+      - 'partners/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -198,5 +199,45 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ env.HUB_PROJECT_ID }}
+        run: |
+          npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
+
+  # 6. partners 배포 (VERCEL_PROJECT_ID_PARTNERS 시크릿이 등록된 경우에만 실행)
+  deploy-partners:
+    name: Deploy partners
+    runs-on: ubuntu-latest
+    if: "!cancelled()"
+    env:
+      PARTNERS_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PARTNERS }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if partners changed
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ github.event.inputs.target }}" = "all" ] || [ "${{ github.event.inputs.target }}" = "partners" ]; then
+              echo "changed=true" >> $GITHUB_OUTPUT
+            else
+              echo "changed=false" >> $GITHUB_OUTPUT
+            fi
+          elif git -c core.quotepath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q "^partners/"; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Skip notice when project secret is missing
+        if: steps.filter.outputs.changed == 'true' && env.PARTNERS_PROJECT_ID == ''
+        run: echo "::notice::VERCEL_PROJECT_ID_PARTNERS 시크릿이 없어 partners 배포를 건너뜁니다."
+
+      - name: Deploy to Vercel
+        if: steps.filter.outputs.changed == 'true' && env.PARTNERS_PROJECT_ID != ''
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ env.PARTNERS_PROJECT_ID }}
         run: |
           npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
