@@ -12,9 +12,10 @@ Seedtick 모노레포의 모든 서비스를 **바탕화면 아이콘**처럼 �
 
 헤더의 **Auth 로그인** 버튼을 누르면 Seedtick Auth 팝업이 열리고, 로그인에 성공하면 `localStorage`의 `seedtick_auth_token`에 토큰이 저장돼요. 토큰 payload의 만료 전까지 헤더에 `로그인됨 · <loginId> · 만료일`이 표시되고, 만료되거나 로그아웃하면 다시 **Auth 로그인** 버튼이 나타나요.
 
-- Auth 서비스 기본 주소는 `https://reportist-vault-sigma.vercel.app`이고, 다른 주소를 쓸 때는 빌드 환경변수 `VITE_AUTH_SERVICE_URL`로 바꿀 수 있어요.
+- Auth 서비스 기본 주소는 `https://seedtick-auth.vercel.app`(허브의 **Seedtick Auth** 서비스)이고, 다른 주소를 쓸 때는 빌드 환경변수 `VITE_AUTH_SERVICE_URL`로 바꿀 수 있어요.
 - 팝업에서 전달된 메시지는 Auth 서비스 origin과 `type: 'seedtick-auth'`, 토큰 문자열 형식을 모두 확인한 뒤에만 저장해요. 서명 검증은 Auth 서비스와 각 백엔드가 담당해요.
 - 팝업이 차단되면 브라우저 주소창의 팝업 허용을 켜고 다시 시도해 주세요. 팝업을 그냥 닫으면 로그인하지 않은 상태로 남아요.
+- 허브 서비스 목록에는 **Seedtick Auth**가 별도 항목으로 등록되어 있어요. 한 번 로그인으로 시크릿 인증이 필요한 서비스에 토큰을 발급하고, `Account Vault` 같은 금고 서비스도 Auth 로그인으로 인증할 수 있어요.
 
 ## 데이터 관리
 
