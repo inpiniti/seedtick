@@ -59,6 +59,12 @@ import type {
 
 type NavTab = 'board' | 'agents' | 'capabilities';
 
+const NAV_ITEMS = [
+  { id: 'board', label: '게시판', icon: LayoutDashboard },
+  { id: 'agents', label: '에이전트 설정', icon: Bot },
+  { id: 'capabilities', label: '스킬 · 업그레이드', icon: Sliders },
+] as const;
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
@@ -225,7 +231,7 @@ export function App() {
       <div className="flex min-h-screen items-center justify-center px-4">
         <form onSubmit={handleLogin} className="ab-card w-full max-w-md space-y-5 p-7">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]">
               <Lock className="h-5 w-5" />
             </span>
             <div>
@@ -549,74 +555,83 @@ export function App() {
     await refreshSnapshot();
   };
 
+  const renderNav = (className: string) => (
+    <nav className={`flex items-center gap-1 ${className}`} aria-label="주요 메뉴">
+      {NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const active = activeTab === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setActiveTab(item.id)}
+            aria-current={active ? 'page' : undefined}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] md:rounded-xl md:px-3.5 md:py-2 md:text-sm"
+            style={{
+              backgroundColor: active ? '#232329' : 'transparent',
+              color: active ? '#ececf1' : '#9a9aa3',
+            }}
+          >
+            <Icon className="h-3.5 w-3.5 md:h-4 md:w-4" />
+            {item.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+
   return (
     <div className="min-h-screen bg-[#0a0a0b]">
-      {/* 상단 고정 네비게이션 */}
-      <header className="sticky top-0 z-30 border-b border-[#26262b] bg-[#101012]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-6">
+      {/* 상단 고정 네비게이션: 데스크톱 1줄, 모바일은 브랜드+상태 1줄 / 탭 1줄로 압축 */}
+      <header className="sticky top-0 z-30 border-b border-[#26262b] bg-[#101012]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-4 sm:py-3 md:gap-x-6">
+          <div className="flex min-w-0 items-center gap-2 md:gap-6">
             <button
               type="button"
               onClick={() => {
                 setActiveTab('board');
                 setSelectedPostId(null);
               }}
-              className="flex items-center gap-2 text-left"
+              className="flex items-center gap-2 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
             >
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#2f6fed] text-white">
-                <Bot className="h-5 w-5" />
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2f6fed] text-white sm:h-9 sm:w-9">
+                <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
               </span>
-              <span className="text-base font-bold text-[#ececf1]">Agent Board</span>
+              <span className="text-[15px] font-bold text-[#ececf1] sm:text-base">Agent Board</span>
             </button>
 
-            <nav className="flex items-center gap-1" aria-label="주요 메뉴">
-              {(
-                [
-                  { id: 'board', label: '게시판', icon: LayoutDashboard },
-                  { id: 'agents', label: '에이전트 설정', icon: Bot },
-                  { id: 'capabilities', label: '스킬 · 업그레이드', icon: Sliders },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
-                    style={{
-                      backgroundColor: active ? '#232329' : 'transparent',
-                      color: active ? '#ececf1' : '#9a9aa3',
-                    }}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
+            {renderNav('hidden md:flex')}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* 로컬 러너 상태 배지 */}
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+            {/* 로컬 러너 상태 배지: 모바일에서는 아이콘 + 활성/최대 수만 표시 */}
             <div
-              className="inline-flex items-center gap-2 rounded-full border border-[#26262b] bg-[#151518] px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#26262b] bg-[#151518] px-2 py-1 text-[11px] font-semibold sm:gap-2 sm:px-3 sm:py-1.5 sm:text-xs"
               title={
                 primaryRunner
                   ? `${primaryRunner.hostname} · ${primaryRunner.claude_version ?? 'Claude'} · 마지막 핑 ${formatRelativeTime(primaryRunner.last_heartbeat_at)}`
                   : '로컬 러너 미연결'
               }
+              aria-label={
+                runnerOnline
+                  ? `러너 온라인 (${primaryRunner?.active_runs ?? 0}/${primaryRunner?.max_concurrency ?? 3})`
+                  : '러너 대기 중'
+              }
             >
               <Activity
-                className="h-3.5 w-3.5"
+                className="h-3.5 w-3.5 shrink-0"
                 style={{ color: runnerOnline ? '#3ecf8e' : '#6d6d76' }}
+                aria-hidden="true"
               />
-              <span className="text-[#ececf1]">
+              <span className="hidden text-[#ececf1] sm:inline">
                 {runnerOnline
                   ? `러너 온라인 (${primaryRunner?.active_runs ?? 0}/${primaryRunner?.max_concurrency ?? 3})`
                   : '러너 대기 중'}
+              </span>
+              <span className="text-[#ececf1] sm:hidden">
+                {runnerOnline
+                  ? `${primaryRunner?.active_runs ?? 0}/${primaryRunner?.max_concurrency ?? 3}`
+                  : '대기'}
               </span>
             </div>
 
@@ -624,7 +639,13 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleTogglePause()}
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition"
+              aria-label={
+                data.settings.paused
+                  ? '자동 실행 일시정지됨 — 눌러서 다시 시작'
+                  : 'PM 자동 실행 중 — 눌러서 일시정지'
+              }
+              title={data.settings.paused ? '눌러서 다시 시작' : '눌러서 일시정지'}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs"
               style={{
                 backgroundColor: data.settings.paused ? 'rgba(242,85,90,0.1)' : 'rgba(47,191,113,0.1)',
                 color: data.settings.paused ? '#ff8f94' : '#3ecf8e',
@@ -632,13 +653,15 @@ export function App() {
             >
               {data.settings.paused ? (
                 <>
-                  <PauseCircle className="h-3.5 w-3.5" />
-                  자동 실행 일시정지됨
+                  <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">자동 실행 일시정지됨</span>
+                  <span className="sm:hidden">일시정지</span>
                 </>
               ) : (
                 <>
-                  <PlayCircle className="h-3.5 w-3.5" />
-                  PM 완전 자동 켜짐
+                  <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">PM 자동 실행 중</span>
+                  <span className="sm:hidden">자동 켜짐</span>
                 </>
               )}
             </button>
@@ -648,18 +671,20 @@ export function App() {
                 type="button"
                 onClick={() => void signOut()}
                 aria-label="로그아웃"
-                className="rounded-xl p-2 text-[#6d6d76] transition hover:bg-[#1c1c20] hover:text-[#ececf1]"
+                className="rounded-lg p-1.5 text-[#6d6d76] transition hover:bg-[#1c1c20] hover:text-[#ececf1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] sm:p-2"
               >
                 <LogOut className="h-4 w-4" />
               </button>
             ) : null}
           </div>
+
+          {renderNav('ab-hscroll order-last -mx-1 w-[calc(100%+0.5rem)] gap-1 px-1 md:hidden')}
         </div>
       </header>
 
       {/* 데모 안내 배너 */}
       {!isSupabaseConfigured ? (
-        <div className="border-b border-[rgba(110,168,255,0.45)] bg-[rgba(47,111,237,0.13)] px-4 py-2.5 text-center text-xs font-medium text-[#8ab8ff]">
+        <div className="border-b border-[rgba(110,168,255,0.45)] bg-[rgba(47,111,237,0.13)] px-3 py-2 text-center text-[11px] font-medium leading-relaxed text-[#8ab8ff] sm:px-4 sm:py-2.5 sm:text-xs">
           현재 미리보기 데모 모드예요. 신규 Supabase 프로젝트의 <code>VITE_SUPABASE_URL</code>과{' '}
           <code>VITE_SUPABASE_ANON_KEY</code>를 설정하면 실시간 협업 보드로 바로 전환돼요.
         </div>
@@ -669,7 +694,7 @@ export function App() {
       {toast ? (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-lg"
+          className="fixed inset-x-3 bottom-3 z-50 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-lg sm:inset-x-auto sm:bottom-5 sm:right-5"
           style={{ backgroundColor: toast.tone === 'error' ? '#f2555a' : '#232329' }}
         >
           {toast.message}
@@ -677,12 +702,12 @@ export function App() {
       ) : null}
 
       {/* 메인 콘텐츠 */}
-      <main className="mx-auto max-w-6xl px-4 py-7">
+      <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-7">
         {loading ? (
           <BoardSkeleton />
         ) : isSupabaseConfigured && !snapshot && loadError ? (
-          <div className="ab-card flex flex-col items-center justify-center px-6 py-14 text-center">
-            <div className="mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[rgba(242,85,90,0.1)] text-[#ff8f94]">
+          <div className="ab-card flex flex-col items-center justify-center px-4 py-10 text-center sm:px-6 sm:py-14">
+            <div className="mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-[rgba(242,85,90,0.1)] text-[#ff8f94]">
               <Activity className="h-6 w-6" aria-hidden="true" />
             </div>
             <h3 className="text-base font-bold text-[#ececf1]">보드 데이터를 불러오지 못했어요</h3>

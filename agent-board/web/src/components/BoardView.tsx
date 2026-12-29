@@ -6,10 +6,14 @@ import {
   CheckCircle2,
   Circle,
   Columns3,
+  Film,
   GitBranch,
+  Image as ImageIcon,
   List,
   Loader2,
   MessageSquareText,
+  Music,
+  Paperclip,
   Play,
   Plus,
   Send,
@@ -88,6 +92,13 @@ const STATUS_FILTER_ORDER: PostStatus[] = [
 const KANBAN_COLUMNS: Array<{ status: PostStatus; label: string }> = STATUS_FILTER_ORDER.map(
   (status) => ({ status, label: POST_STATUS_META[status].label })
 );
+
+function attachmentKindIcon(kind: BoardAttachment['kind']) {
+  if (kind === 'image') return ImageIcon;
+  if (kind === 'video') return Film;
+  if (kind === 'audio') return Music;
+  return Paperclip;
+}
 
 export function BoardView({
   posts,
@@ -248,15 +259,16 @@ export function BoardView({
     const doneCount = tasks.filter((t) => t.status === 'done').length;
 
     return (
-      <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-4 sm:space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => onSelectPost(null)}
-            className="ab-btn-secondary inline-flex items-center gap-2 text-sm"
+            className="ab-btn-secondary inline-flex items-center gap-1.5 text-sm sm:gap-2"
           >
             <ArrowLeft className="h-4 w-4" />
-            목록으로 돌아가기
+            <span className="hidden sm:inline">목록으로 돌아가기</span>
+            <span className="sm:hidden">목록</span>
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -276,18 +288,19 @@ export function BoardView({
             <button
               type="button"
               onClick={() => void onDispatchPm(selectedPost.id)}
-              className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+              className="ab-btn-primary inline-flex items-center gap-1.5 text-sm sm:gap-2"
             >
               <Play className="h-4 w-4" />
-              PM에게 실행 요청하기
+              <span className="hidden sm:inline">PM에게 실행 요청하기</span>
+              <span className="sm:hidden">PM 실행</span>
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
           {/* 좌측 메인 컬럼: 본문 + 서브태스크 + 댓글 */}
-          <div className="space-y-5 lg:col-span-8">
-            <article className="ab-card p-6">
+          <div className="space-y-4 sm:space-y-5 lg:col-span-8">
+            <article className="ab-card p-4 sm:p-6">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#6d6d76]">
                 <span className="font-semibold text-[#9a9aa3]">#{selectedPost.post_number}</span>
                 <span>·</span>
@@ -317,17 +330,27 @@ export function BoardView({
                         href={a.signed_url ?? undefined}
                         target="_blank"
                         rel="noreferrer"
-                        className="block w-40 overflow-hidden rounded-xl border border-[#26262b] bg-[#151518]"
+                        className="block w-32 overflow-hidden rounded-lg border border-[#26262b] bg-[#151518] sm:w-40"
                         title={`${a.file_name} (${a.mime_type})`}
                       >
                         {a.kind === 'image' && a.signed_url ? (
-                          <img src={a.signed_url} alt={a.file_name} className="h-28 w-full object-cover" />
+                          <img
+                            src={a.signed_url}
+                            alt={a.file_name}
+                            className="h-24 w-full object-cover sm:h-28"
+                          />
                         ) : a.kind === 'video' && a.signed_url ? (
-                          <video src={a.signed_url} controls className="h-28 w-full object-cover" />
+                          <video
+                            src={a.signed_url}
+                            controls
+                            className="h-24 w-full object-cover sm:h-28"
+                          />
                         ) : a.kind === 'audio' && a.signed_url ? (
                           <audio src={a.signed_url} controls className="w-full px-2 py-3" />
                         ) : (
-                          <div className="flex h-28 items-center justify-center text-xs text-[#9a9aa3]">첨부 파일</div>
+                          <div className="flex h-24 items-center justify-center text-xs text-[#9a9aa3] sm:h-28">
+                            첨부 파일
+                          </div>
                         )}
                         <div className="truncate px-2 py-1.5 text-[11px] text-[#9a9aa3]">{a.file_name}</div>
                       </a>
@@ -350,8 +373,8 @@ export function BoardView({
             </article>
 
             {/* PM이 분해한 서브태스크 체크리스트 */}
-            <section className="ab-card p-6">
-              <div className="flex items-center justify-between">
+            <section className="ab-card p-4 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold text-[#ececf1]">PM 작업 분해 및 진행률</h2>
                   <p className="mt-0.5 text-xs text-[#6d6d76]">
@@ -359,7 +382,7 @@ export function BoardView({
                   </p>
                 </div>
                 {tasks.length > 0 ? (
-                  <span className="text-sm font-bold text-[#6ea8ff]">
+                  <span className="shrink-0 text-sm font-bold text-[#6ea8ff]">
                     {doneCount} / {tasks.length} 완료
                   </span>
                 ) : null}
@@ -437,12 +460,14 @@ export function BoardView({
             </section>
 
             {/* 댓글 스레드 */}
-            <section className="ab-card p-6">
-              <div className="flex items-center justify-between">
+            <section className="ab-card p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-[#ececf1]">
                   대화 스레드 ({comments.length})
                 </h2>
-                <span className="text-xs text-[#6d6d76]">댓글을 남기면 PM이 이어서 자동 처리해요</span>
+                <span className="hidden text-xs text-[#6d6d76] sm:inline">
+                  댓글을 남기면 PM이 이어서 자동 처리해요
+                </span>
               </div>
 
               <div className="mt-4 divide-y divide-[#26262b]">
@@ -477,25 +502,28 @@ export function BoardView({
                             {formatRelativeTime(comment.created_at)}
                           </span>
                         </div>
-                        <div className="mt-2.5 whitespace-pre-wrap pl-9 text-sm leading-relaxed text-[#c9c9d1]">
+                        <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#c9c9d1] sm:mt-2.5 sm:pl-9">
                           {comment.body_md}
                         </div>
                         {(postDetail?.attachments ?? []).filter((a) => a.comment_id === comment.id).length > 0 ? (
-                          <div className="mt-2 flex flex-wrap gap-2 pl-9">
+                          <div className="mt-2 flex flex-wrap gap-2 sm:pl-9">
                             {(postDetail?.attachments ?? [])
                               .filter((a) => a.comment_id === comment.id)
-                              .map((a) => (
-                                <a
-                                  key={a.id}
-                                  href={a.signed_url ?? undefined}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] underline"
-                                >
-                                  {a.kind === 'image' ? '🖼 ' : a.kind === 'video' ? '🎬 ' : a.kind === 'audio' ? '🎧 ' : '📎 '}
-                                  {a.file_name}
-                                </a>
-                              ))}
+                              .map((a) => {
+                                const KindIcon = attachmentKindIcon(a.kind);
+                                return (
+                                  <a
+                                    key={a.id}
+                                    href={a.signed_url ?? undefined}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] transition hover:border-[#32323a]"
+                                  >
+                                    <KindIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">{a.file_name}</span>
+                                  </a>
+                                );
+                              })}
                           </div>
                         ) : null}
                       </div>
@@ -506,8 +534,8 @@ export function BoardView({
 
               {/* 빠른 멘션 칩 + 댓글 입력 */}
               <form onSubmit={handleSubmitComment} className="mt-4 border-t border-[#26262b] pt-4">
-                <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-[#6d6d76]">빠른 호출:</span>
+                <div className="ab-hscroll mb-2 flex items-center gap-1.5 pb-1 sm:flex-wrap sm:pb-0">
+                  <span className="shrink-0 text-xs text-[#6d6d76]">빠른 호출:</span>
                   {agents
                     .filter((a) => a.status !== 'archived')
                     .slice(0, 6)
@@ -516,7 +544,7 @@ export function BoardView({
                         key={agent.id}
                         type="button"
                         onClick={() => appendMention(agent.slug)}
-                        className="rounded-full bg-[#1c1c20] px-2.5 py-1 text-xs font-medium text-[#9a9aa3] transition hover:bg-[#26262b]"
+                        className="shrink-0 whitespace-nowrap rounded-full bg-[#1c1c20] px-2.5 py-1 text-xs font-medium text-[#9a9aa3] transition hover:bg-[#26262b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                       >
                         @{agent.slug}
                       </button>
@@ -531,7 +559,8 @@ export function BoardView({
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#9a9aa3] hover:text-[#ececf1]">
-                    📎 이미지·영상·오디오 첨부 (최대 {MAX_ATTACHMENTS_PER_TARGET}개)
+                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                    이미지·영상·오디오 첨부 (최대 {MAX_ATTACHMENTS_PER_TARGET}개)
                     <input
                       type="file"
                       multiple
@@ -590,8 +619,8 @@ export function BoardView({
           </div>
 
           {/* 우측 사이드 컬럼: 실행 정보 + 실시간 스트림 로그 */}
-          <aside className="space-y-5 lg:col-span-4">
-            <div className="ab-card p-5">
+          <aside className="space-y-4 sm:space-y-5 lg:col-span-4">
+            <div className="ab-card p-4 sm:p-5">
               <h3 className="text-sm font-bold text-[#ececf1]">실행 상태</h3>
               <dl className="mt-3 space-y-2.5 text-sm">
                 <div className="flex items-center justify-between">
@@ -670,7 +699,7 @@ export function BoardView({
               ) : null}
             </div>
 
-            <div className="ab-card p-5">
+            <div className="ab-card p-4 sm:p-5">
               <div className="flex items-center justify-between">
                 <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-[#ececf1]">
                   <Terminal className="h-4 w-4 text-[#6ea8ff]" />
@@ -731,27 +760,28 @@ export function BoardView({
 
   // 게시글 목록 / 칸반 화면
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#ececf1]">협업 게시판</h1>
-          <p className="mt-1 text-sm text-[#9a9aa3]">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex items-center justify-between gap-2 sm:flex-wrap sm:gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-[#ececf1] sm:text-2xl">협업 게시판</h1>
+          <p className="mt-1 hidden text-sm text-[#9a9aa3] sm:block">
             요청을 올리면 PM이 분석부터 전문 서브에이전트 생성·실행·완료 보고까지 알아서 처리해요.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setComposerOpen(true)}
-          className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+          className="ab-btn-primary inline-flex shrink-0 items-center gap-1.5 text-sm sm:gap-2"
         >
           <Plus className="h-4 w-4" />
-          새 요청 올리기
+          <span className="hidden sm:inline">새 요청 올리기</span>
+          <span className="sm:hidden">새 요청</span>
         </button>
       </div>
 
-      {/* 필터 바 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* 필터 바: 모바일은 상태 칩 가로 스와이프 + 유형/보기 전환 한 줄 */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="ab-hscroll -mx-3 flex items-center gap-1.5 px-3 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
           {(['all', ...STATUS_FILTER_ORDER] as const).map((st) => {
             const active = statusFilter === st;
             const count =
@@ -762,7 +792,7 @@ export function BoardView({
                 type="button"
                 onClick={() => setStatusFilter(st)}
                 aria-pressed={active}
-                className="rounded-full px-3.5 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
+                className="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] sm:px-3.5 sm:py-2"
                 style={{
                   backgroundColor: active ? '#232329' : '#151518',
                   color: active ? '#ececf1' : '#9a9aa3',
@@ -780,7 +810,7 @@ export function BoardView({
             aria-label="유형 필터"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as 'all' | PostType)}
-            className="ab-input !w-auto !py-2 text-xs font-medium"
+            className="ab-input min-w-0 flex-1 font-medium sm:!w-auto"
           >
             <option value="all">모든 유형</option>
             {(Object.keys(POST_TYPE_LABEL) as PostType[]).map((pt) => (
@@ -790,7 +820,7 @@ export function BoardView({
             ))}
           </select>
 
-          <div className="inline-flex rounded-xl border border-[#26262b] bg-[#101012] p-1">
+          <div className="inline-flex shrink-0 rounded-lg border border-[#26262b] bg-[#101012] p-1">
             <button
               type="button"
               onClick={() => setViewMode('list')}
@@ -843,7 +873,7 @@ export function BoardView({
                 key={post.id}
                 type="button"
                 onClick={() => onSelectPost(post.id)}
-                className="flex w-full flex-col gap-2 px-6 py-4 text-left transition hover:bg-[#1c1c20] focus-visible:outline-2 focus-visible:outline-[#2f6fed]"
+                className="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition hover:bg-[#1c1c20] focus-visible:outline-2 focus-visible:outline-[#2f6fed] sm:px-6 sm:py-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -887,7 +917,7 @@ export function BoardView({
             return (
               <div
                 key={col.status}
-                className="ab-card flex w-72 shrink-0 snap-start flex-col p-4"
+                className="ab-card flex w-64 shrink-0 snap-start flex-col p-4 sm:w-72"
               >
                 <div className="mb-3 flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-sm font-bold text-[#ececf1]">
@@ -947,10 +977,13 @@ export function BoardView({
         labelledBy="composer-title"
         className="w-full max-w-xl"
       >
-        <form onSubmit={handleSubmitPost} className="ab-card p-6">
+        <form
+          onSubmit={handleSubmitPost}
+          className="ab-card max-h-[88vh] overflow-y-auto p-4 sm:p-6"
+        >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 id="composer-title" className="text-lg font-bold text-[#ececf1]">
+              <h2 id="composer-title" className="text-base font-bold text-[#ececf1] sm:text-lg">
                 새 요청 올리기
               </h2>
               <p className="mt-1 text-xs text-[#9a9aa3]">

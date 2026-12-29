@@ -187,3 +187,36 @@ select.ab-input {
 .ab-modal-backdrop {
   background: rgba(0, 0, 0, 0.55);
 }
+
+/* 가로 스와이프 영역(모바일 탭·필터)에서 스크롤바 숨김 */
+.ab-hscroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.ab-hscroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 모바일: iOS Safari는 입력 요소 폰트가 16px 미만이면 포커스 시 화면을 확대하므로 16px 이상 보장 */
+@media (max-width: 640px) {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea,
+  .ab-input {
+    font-size: 16px !important;
+  }
+  .ab-input {
+    min-height: 42px;
+  }
+  textarea.ab-input {
+    min-height: 84px;
+  }
+  .ab-btn-primary,
+  .ab-btn-secondary {
+    min-height: 42px;
+  }
+}

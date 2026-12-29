@@ -118,9 +118,9 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="ab-card flex flex-col items-center justify-center px-6 py-14 text-center">
+    <div className="ab-card flex flex-col items-center justify-center px-4 py-10 text-center sm:px-6 sm:py-14">
       <div
-        className="mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]"
+        className="mb-3.5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]"
         aria-hidden="true"
       >
         <Icon className="h-6 w-6" />
@@ -136,7 +136,7 @@ export function BoardSkeleton() {
   return (
     <div className="space-y-3" aria-busy="true" aria-label="불러오는 중">
       {[1, 2, 3].map((idx) => (
-        <div key={idx} className="ab-card animate-pulse p-5">
+        <div key={idx} className="ab-card animate-pulse p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <div className="h-5 w-2/5 rounded-md bg-[#26262b]" />
             <div className="h-6 w-20 rounded-full bg-[#26262b]" />
@@ -156,9 +156,7 @@ export function LineSkeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div className="space-y-2.5" aria-hidden="true">
       {Array.from({ length: rows }, (_, idx) => (
-        <div key={idx} className="animate-pulse rounded-xl bg-[#1c1c20]">
-          <div className="h-4 w-full rounded-xl bg-transparent" />
-        </div>
+        <div key={idx} className="h-4 animate-pulse rounded-md bg-[#1c1c20]" />
       ))}
     </div>
   );

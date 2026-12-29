@@ -1,6 +1,6 @@
 // AgentsView.tsx - PM 및 동적 서브에이전트 설정실 (실행 모드, AI-Gateway 모델 라우팅, 프롬프트, 권한, 스킬/MCP)
 
-import { Bot, Cpu, FlaskConical, Loader2, Plus, Settings2, Shield, Sparkles } from 'lucide-react';
+import { Bot, Cpu, FlaskConical, Loader2, Plus, Settings2, Shield } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
   AgentLifecycle,
@@ -251,32 +251,32 @@ export function AgentsView({
     list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#ececf1]">에이전트 설정실</h1>
-          <p className="mt-1 text-sm text-[#9a9aa3]">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex items-center justify-between gap-2 sm:flex-wrap sm:gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-[#ececf1] sm:text-2xl">에이전트 설정실</h1>
+          <p className="mt-1 hidden text-sm text-[#9a9aa3] sm:block">
             PM과 동적 서브에이전트의 실행 경로(Claude 직접 · T3 Code), AI-Gateway 모델, 스킬, MCP를 관리해요.
           </p>
         </div>
         <button
           type="button"
           onClick={() => openEditor(null)}
-          className="ab-btn-primary inline-flex items-center gap-2 text-sm"
+          className="ab-btn-primary inline-flex shrink-0 items-center gap-1.5 text-sm sm:gap-2"
         >
           <Plus className="h-4 w-4" />
-          서브에이전트 직접 만들기
+          <span className="hidden sm:inline">서브에이전트 직접 만들기</span>
+          <span className="sm:hidden">에이전트 추가</span>
         </button>
       </div>
 
       {/* 마스터 PM 카드 */}
       {pmAgent ? (
-        <section className="ab-card p-6">
+        <section className="ab-card p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(47,111,237,0.13)] px-2.5 py-1 text-xs font-bold text-[#6ea8ff]">
-                  <Sparkles className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center rounded-full bg-[rgba(47,111,237,0.13)] px-2.5 py-1 text-xs font-bold text-[#6ea8ff]">
                   마스터 PM
                 </span>
                 <span className="font-mono text-xs text-[#6d6d76]">{pmAgent.slug}</span>
@@ -374,7 +374,7 @@ export function AgentsView({
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {subagents.map((agent) => (
-              <div key={agent.id} className="ab-card flex flex-col justify-between p-5">
+              <div key={agent.id} className="ab-card flex flex-col justify-between p-4 sm:p-5">
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -458,7 +458,7 @@ export function AgentsView({
         >
           <form
             onSubmit={handleSave}
-            className="ab-card max-h-[90vh] w-full max-w-3xl overflow-y-auto p-6"
+            className="ab-card max-h-[90vh] w-full max-w-3xl overflow-y-auto p-4 sm:p-6"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">

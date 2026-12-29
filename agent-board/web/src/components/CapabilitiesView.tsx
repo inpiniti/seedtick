@@ -1,15 +1,16 @@
 // CapabilitiesView.tsx - 스킬 카탈로그 · MCP 서버 · 2주 자가 업그레이드 & 1클릭 롤백 센터
 
 import {
+  CalendarClock,
   CheckCircle2,
   History,
+  Layers,
   Loader2,
   Plug,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { McpServerRecord, SkillRecord, SystemSettings, UpgradeCheckRecord } from '../types';
@@ -129,11 +130,11 @@ export function CapabilitiesView({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#ececf1]">스킬 · MCP · 업그레이드 센터</h1>
-          <p className="mt-1 text-sm text-[#9a9aa3]">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex items-center justify-between gap-2 sm:flex-wrap sm:gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-[#ececf1] sm:text-2xl">스킬 · MCP · 업그레이드 센터</h1>
+          <p className="mt-1 hidden text-sm text-[#9a9aa3] sm:block">
             로컬 스킬과 MCP를 관리하고, 2주마다 PM이 스스로 점검·업그레이드한 이력을 확인해요.
           </p>
         </div>
@@ -142,19 +143,20 @@ export function CapabilitiesView({
           type="button"
           disabled={busyAction === 'sync'}
           onClick={() => void runAction('sync', onSyncCapabilities)}
-          className="ab-btn-secondary inline-flex items-center gap-2 text-sm"
+          className="ab-btn-secondary inline-flex shrink-0 items-center gap-1.5 text-sm sm:gap-2"
         >
           {busyAction === 'sync' ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <RefreshCw className="h-4 w-4" />
           )}
-          로컬 역량 다시 스캔하기
+          <span className="hidden sm:inline">로컬 역량 다시 스캔하기</span>
+          <span className="sm:hidden">다시 스캔</span>
         </button>
       </div>
 
-      {/* 세그먼트 탭 */}
-      <div className="inline-flex rounded-2xl border border-[#26262b] bg-[#101012] p-1.5">
+      {/* 세그먼트 탭: 모바일에서는 가로 스와이프 */}
+      <div className="ab-hscroll inline-flex max-w-full rounded-xl border border-[#26262b] bg-[#101012] p-1">
         {(
           [
             { id: 'skills', label: `스킬 카탈로그 (${skills.length})` },
@@ -166,7 +168,8 @@ export function CapabilitiesView({
             key={tab.id}
             type="button"
             onClick={() => setSubTab(tab.id)}
-            className="rounded-xl px-4 py-2 text-sm font-semibold transition"
+            aria-pressed={subTab === tab.id}
+            className="shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed] sm:px-4 sm:py-2 sm:text-sm"
             style={{
               backgroundColor: subTab === tab.id ? '#2f6fed' : 'transparent',
               color: subTab === tab.id ? '#ffffff' : '#9a9aa3',
@@ -180,13 +183,14 @@ export function CapabilitiesView({
       {/* 탭 1: 스킬 카탈로그 */}
       {subTab === 'skills' ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="ab-hscroll -mx-3 flex gap-1.5 px-3 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-x-visible sm:px-0 sm:pb-0">
             {availableRoles.slice(0, 10).map((role) => (
               <button
                 key={role}
                 type="button"
                 onClick={() => setRoleFilter(role)}
-                className="rounded-full px-3 py-1.5 text-xs font-semibold transition"
+                aria-pressed={roleFilter === role}
+                className="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                 style={{
                   backgroundColor: roleFilter === role ? '#232329' : '#151518',
                   color: roleFilter === role ? '#ececf1' : '#9a9aa3',
@@ -200,14 +204,14 @@ export function CapabilitiesView({
 
           {filteredSkills.length === 0 ? (
             <EmptyState
-              icon={Sparkles}
+              icon={Layers}
               title="표시할 스킬이 없어요"
               description="로컬 러너가 기동되면 .agents/skills와 agent-board/skills를 자동으로 불러와요."
             />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {filteredSkills.map((skill) => (
-                <div key={skill.id} className="ab-card flex flex-col justify-between p-5">
+                <div key={skill.id} className="ab-card flex flex-col justify-between p-4 sm:p-5">
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -268,7 +272,7 @@ export function CapabilitiesView({
                     <button
                       type="button"
                       onClick={() => setPreviewSkill(skill)}
-                      className="font-semibold text-[#6ea8ff] hover:underline"
+                      className="rounded font-semibold text-[#6ea8ff] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
                     >
                       SKILL.md 미리보기
                     </button>
@@ -296,7 +300,7 @@ export function CapabilitiesView({
 
           <div className="ab-card divide-y divide-[#26262b]">
             {mcps.map((mcp) => (
-              <div key={mcp.id} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div key={mcp.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Plug className="h-4 w-4 text-[#6ea8ff]" />
@@ -362,11 +366,11 @@ export function CapabilitiesView({
       {/* 탭 3: 2주 업그레이드 센터 */}
       {subTab === 'upgrades' ? (
         <div className="space-y-5">
-          <div className="ab-card p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="ab-card p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
               <div>
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-5 w-5 text-[#6ea8ff]" />
+                  <CalendarClock className="h-5 w-5 text-[#6ea8ff]" />
                   <h2 className="text-lg font-bold text-[#ececf1]">2주 주기 자가 업그레이드</h2>
                 </div>
                 <p className="mt-1 text-sm text-[#9a9aa3]">
@@ -429,7 +433,7 @@ export function CapabilitiesView({
             </div>
           </div>
 
-          <section className="ab-card p-6">
+          <section className="ab-card p-4 sm:p-6">
             <h3 className="inline-flex items-center gap-2 text-base font-bold text-[#ececf1]">
               <History className="h-4 w-4 text-[#9a9aa3]" />
               점검 및 업그레이드 이력
@@ -507,7 +511,7 @@ export function CapabilitiesView({
       {/* SKILL.md 미리보기 모달 */}
       {previewSkill ? (
         <Modal open onClose={() => setPreviewSkill(null)} className="w-full max-w-2xl">
-          <div className="ab-card max-h-[85vh] w-full max-w-2xl overflow-y-auto p-6">
+          <div className="ab-card max-h-[85vh] w-full max-w-2xl overflow-y-auto p-4 sm:p-6">
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-lg font-bold text-[#ececf1]">{previewSkill.name}</h3>
               <ModalCloseButton onClick={() => setPreviewSkill(null)} />
@@ -525,7 +529,10 @@ export function CapabilitiesView({
       {/* MCP 추가 모달 */}
       {mcpModalOpen ? (
         <Modal open onClose={() => setMcpModalOpen(false)} className="w-full max-w-lg">
-          <form onSubmit={handleAddMcp} className="ab-card w-full max-w-lg space-y-4 p-6">
+          <form
+            onSubmit={handleAddMcp}
+            className="ab-card max-h-[88vh] w-full max-w-lg space-y-4 overflow-y-auto p-4 sm:p-6"
+          >
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-lg font-bold text-[#ececf1]">새 MCP 서버 등록</h3>
               <ModalCloseButton onClick={() => setMcpModalOpen(false)} />
