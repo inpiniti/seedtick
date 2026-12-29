@@ -151,8 +151,9 @@ export function DesktopView({
                 {section.items.map((service) => {
                   const Icon = SERVICE_ICONS[service.icon];
                   const tracked =
-                    statusState === 'loading' ||
-                    (statusState === 'ready' && Boolean(statuses?.[service.id]));
+                    !service.stopped &&
+                    (statusState === 'loading' ||
+                      (statusState === 'ready' && Boolean(statuses?.[service.id])));
                   return (
                     <li key={service.id}>
                       <button
@@ -170,9 +171,11 @@ export function DesktopView({
                         </span>
                         <span className="tile-meta">
                           <span className="runtime-badge">{RUNTIME_META[service.runtime].short}</span>
-                          {tracked && (
+                          {service.stopped ? (
+                            <span className="stopped-pill">중지됨</span>
+                          ) : tracked ? (
                             <StatusDot status={statuses?.[service.id]} state={statusState} />
-                          )}
+                          ) : null}
                         </span>
                       </button>
                     </li>

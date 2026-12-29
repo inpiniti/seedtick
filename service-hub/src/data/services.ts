@@ -1,7 +1,7 @@
 import type { IconName } from '../icons';
 
 export type Category = 'reportist' | 'ai' | 'tools' | 'media' | 'local';
-export type Runtime = 'vercel' | 'huggingface' | 'local' | 'external';
+export type Runtime = 'vercel' | 'huggingface' | 'railway' | 'local' | 'external';
 export type Tier = 0 | 1 | 2 | 3;
 
 export interface Service {
@@ -23,6 +23,8 @@ export interface Service {
   /** 아키텍처 맵에 노출할지 여부 */
   diagram: boolean;
   tier?: Tier;
+  /** 현재 서비스가 중지된 상태인지 여부 */
+  stopped?: boolean;
   note?: string;
 }
 
@@ -39,6 +41,7 @@ export const CATEGORY_ORDER: Category[] = ['reportist', 'ai', 'tools', 'media', 
 export const RUNTIME_META: Record<Runtime, { label: string; short: string }> = {
   vercel: { label: 'Vercel 배포', short: 'Vercel' },
   huggingface: { label: 'Hugging Face Spaces', short: 'HF Space' },
+  railway: { label: 'Railway 배포', short: 'Railway' },
   local: { label: '로컬 실행', short: '로컬' },
   external: { label: '외부 인프라', short: '외부' },
 };
@@ -120,32 +123,33 @@ export const SERVICES: Service[] = [
     runtime: 'vercel',
     icon: 'chart',
     accent: '#fb7185',
-    url: 'https://ai-swing.vercel.app',
     localDev: 'npm run dev (5179)',
     repoPath: 'reportist-ai-stock',
     stack: ['Vite', 'React 19', '@seedtick/dialogue-engine'],
     tags: ['스윙', '포트폴리오'],
     diagram: true,
     tier: 0,
+    stopped: true,
+    note: '현재 서비스가 중지되어 공개 링크를 제공하지 않아요.',
   },
 
   // ── AI · API ───────────────────────────────────────────────────────
   {
     id: 'reportist-ai-gateway',
     name: 'Seedtick AI Gateway',
-    role: 'LLM · 영상 · 음악 통합 라우터',
+    role: 'LLM 키 로테이션 · 폴백 라우터',
     description:
-      'OpenAI 규격 `/v1/*` 요청을 여러 제공사 키로 로테이션하고, 실패하면 다음 모델로 즉시 폴백하는 AI 게이트웨이예요. LTX-2.3 영상·ACE-Music 음악 생성과 콘솔 UI까지 제공해요.',
+      'OpenAI 규격 `/v1/*` 요청을 여러 제공사 키로 로테이션하고, 실패하면 다음 모델로 즉시 폴백하는 AI 게이트웨이예요. 게이트웨이 콘솔 UI도 함께 제공해요.',
     category: 'ai',
     kind: 'service',
     runtime: 'huggingface',
     icon: 'route',
     accent: '#38bdf8',
-    url: 'https://younginpiniti-ai-gateway.hf.space',
+    url: 'https://younginpiniti-ai-gateway.hf.space/gateway',
     localDev: 'bun run dev',
     repoPath: 'reportist-ai-gateway',
     stack: ['Bun', 'Elysia', 'HF Spaces (Docker)', 'Supabase'],
-    tags: ['LLM', '영상 생성', '음악 생성'],
+    tags: ['LLM', '키 로테이션', '폴백'],
     diagram: true,
     tier: 1,
     note: 'Vercel에도 `seedtick-ai-gateway.vercel.app`으로 배포되어 있고, 현재 기본 배포본은 Hugging Face Spaces예요.',
@@ -180,7 +184,7 @@ export const SERVICES: Service[] = [
     runtime: 'huggingface',
     icon: 'brain',
     accent: '#34d399',
-    url: 'https://younginpiniti-coin-bridge.hf.space',
+    url: 'https://younginpiniti-coin-bridge.hf.space/docs',
     repoPath: 'reportist-analyzer',
     stack: ['Python', 'FastAPI', 'APScheduler', 'HF Spaces (Docker)'],
     tags: ['스크리너', '배치', '리포트'],
@@ -205,40 +209,6 @@ export const SERVICES: Service[] = [
     diagram: true,
     tier: 2,
   },
-  {
-    id: 'hf-video',
-    name: 'LTX-2.3 Space',
-    role: 'ZeroGPU 영상 생성 모델',
-    description:
-      'AI Gateway의 영상 생성 제공사로 연결된 Hugging Face ZeroGPU 스페이스예요. 첫·끝 프레임 고정과 무한 반복 루프 옵션을 지원해요.',
-    category: 'ai',
-    kind: 'service',
-    runtime: 'huggingface',
-    icon: 'film',
-    accent: '#f472b6',
-    url: 'https://lightricks-ltx-2-3.hf.space',
-    stack: ['ZeroGPU', 'LTX-2.3 Distilled'],
-    tags: ['영상 생성'],
-    diagram: true,
-    tier: 2,
-  },
-  {
-    id: 'hf-music',
-    name: 'ACE-Music Space',
-    role: 'ZeroGPU 음악 생성 모델',
-    description:
-      'AI Gateway의 `/v1/audio/music` 엔드포인트가 사용하는 음악 생성 스페이스예요. 키별 ZeroGPU 잔여 시간을 고려해 자동으로 선택해요.',
-    category: 'ai',
-    kind: 'service',
-    runtime: 'huggingface',
-    icon: 'music',
-    accent: '#fbbf24',
-    url: 'https://ace-music-ace-music-v1-flash.hf.space',
-    stack: ['ZeroGPU', 'ACE-Music V1 Flash'],
-    tags: ['음악 생성'],
-    diagram: true,
-    tier: 2,
-  },
 
   // ── 도구 · 에이전트 ────────────────────────────────────────────────
   {
@@ -252,7 +222,7 @@ export const SERVICES: Service[] = [
     runtime: 'vercel',
     icon: 'bot',
     accent: '#2dd4bf',
-    url: 'https://agent-board-web.vercel.app',
+    url: 'https://web-alpha-silk-vpgst9ht7z.vercel.app/',
     localDev: 'bun run dev (web)',
     repoPath: 'agent-board',
     stack: ['Vite', 'React 19', 'Bun/Elysia', 'Supabase', 'Board MCP'],
@@ -306,10 +276,10 @@ export const SERVICES: Service[] = [
       'CS·개발 지식 카드 94개와 도메인 백과사전을 FSRS 간격 반복으로 학습하는 로컬 퍼스트 학습 도구예요.',
     category: 'tools',
     kind: 'service',
-    runtime: 'vercel',
+    runtime: 'railway',
     icon: 'graduation',
     accent: '#818cf8',
-    url: 'https://knowledge-drill.vercel.app',
+    url: 'https://seedtick-production.up.railway.app/',
     repoPath: 'knowledge-drill',
     stack: ['Vite', 'React 19', 'Bun API', 'FSRS'],
     tags: ['학습', 'FSRS'],
@@ -326,11 +296,11 @@ export const SERVICES: Service[] = [
     runtime: 'vercel',
     icon: 'key',
     accent: '#94a3b8',
+    url: 'https://reportist-vault-sigma.vercel.app/vault',
     repoPath: 'reportist-vault',
     stack: ['Bun', 'Elysia', 'AES-256-GCM', 'Supabase'],
     tags: ['보안', '금고'],
     diagram: false,
-    note: '공개 배포 주소는 아직 확인되지 않았어요. Vercel 프로젝트의 Domains에서 주소를 확인한 뒤 `src/data/services.ts`의 `url`을 채워주세요.',
   },
 
   // ── 미디어 ────────────────────────────────────────────────────────

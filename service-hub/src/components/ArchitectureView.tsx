@@ -279,7 +279,9 @@ export function ArchitectureView({
                           service={service}
                           selected={selectedId === service.id}
                           dimmed={selectedId !== null && selectedId !== service.id && !neighborIds.has(service.id)}
-                          showStatus={isTracked(service.id, statuses, statusState)}
+                          showStatus={
+                            !service.stopped && isTracked(service.id, statuses, statusState)
+                          }
                           statuses={statuses}
                           statusState={statusState}
                           registerRef={registerNode(service.id)}
@@ -322,8 +324,12 @@ export function ArchitectureView({
 
             <div className="panel-meta">
               <span className="runtime-badge">{RUNTIME_META[selectedService.runtime].short}</span>
-              {isTracked(selectedService.id, statuses, statusState) && (
-                <StatusPill status={statuses?.[selectedService.id]} state={statusState} />
+              {selectedService.stopped ? (
+                <span className="stopped-pill">중지됨</span>
+              ) : (
+                isTracked(selectedService.id, statuses, statusState) && (
+                  <StatusPill status={statuses?.[selectedService.id]} state={statusState} />
+                )
               )}
             </div>
 
@@ -429,6 +435,7 @@ function ArchNode({
         <span className="arch-node-role">{service.role}</span>
       </span>
       {showStatus && <StatusDot status={status} state={statusState} className="arch-node-dot" />}
+      {service.stopped && <span className="arch-node-stop">중지</span>}
     </button>
   );
 }

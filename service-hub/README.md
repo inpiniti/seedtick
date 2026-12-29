@@ -14,7 +14,7 @@ Seedtick 모노레포의 모든 서비스를 **바탕화면 아이콘**처럼 �
 - 서비스 간 연결: `src/data/connections.ts` (`CONNECTIONS`)
 - 상태 점검 대상 URL: `api/status.js` (`TARGETS`, 보안을 위해 서버 하드코딩 allowlist)
 
-새 서비스를 추가하려면 `SERVICES`에 항목을 추가하고, 연결이 있으면 `CONNECTIONS`와 필요 시 `api/status.js`의 `TARGETS`에 주소를 넣어요.
+새 서비스를 추가하려면 `SERVICES`에 항목을 추가하고, 연결이 있으면 `CONNECTIONS`와 필요 시 `api/status.js`의 `TARGETS`에 주소를 넣어요. 현재 중지된 서비스는 `stopped: true`로 두면 링크·상태 점검 없이 **중지됨** 배지로 표시돼요.
 
 ## 로컬 실행
 

@@ -32,7 +32,8 @@ export function ServiceDialog({
   const Icon = SERVICE_ICONS[service.icon];
   const connections = connectionsFor(service.id);
   const tracked =
-    statusState === 'loading' || (statusState === 'ready' && Boolean(statuses?.[service.id]));
+    !service.stopped &&
+    (statusState === 'loading' || (statusState === 'ready' && Boolean(statuses?.[service.id])));
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -71,7 +72,11 @@ export function ServiceDialog({
         </header>
 
         <div className="dialog-badges">
-          {tracked && <StatusPill status={statuses?.[service.id]} state={statusState} />}
+          {service.stopped ? (
+            <span className="stopped-pill">중지됨</span>
+          ) : (
+            tracked && <StatusPill status={statuses?.[service.id]} state={statusState} />
+          )}
           {service.tags.map((tag) => (
             <span key={tag} className="tag">
               #{tag}

@@ -29,8 +29,6 @@ export const CONNECTIONS: Connection[] = [
 
   // 게이트웨이 → AI 런타임 / 외부
   { from: 'api-gateway', to: 'reportist-ai-gateway', label: 'LLM 잡 위임', kind: 'llm' },
-  { from: 'reportist-ai-gateway', to: 'hf-video', label: 'LTX-2.3 영상 생성', kind: 'llm' },
-  { from: 'reportist-ai-gateway', to: 'hf-music', label: 'ACE-Music 생성', kind: 'llm' },
   { from: 'reportist-ai-gateway', to: 'llm-providers', label: '키 로테이션 · 폴백', kind: 'llm' },
   { from: 'reportist-analyzer', to: 'reportist-ai-gateway', label: '13인 거장 요약', kind: 'llm' },
 
