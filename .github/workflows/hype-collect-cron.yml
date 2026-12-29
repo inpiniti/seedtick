@@ -1,0 +1,54 @@
+name: Hype Daily Collect (External Cron)
+
+# 하이프 일별 수집 잡(youtube.hypeCollectDaily)을 매일 23:50 KST에 외부 cron으로 호출한다.
+# HF Space는 유휴 시 잠들어 프로세스 내 스케줄러가 돌지 않으므로, /health로 깨운 뒤 잡을 실행한다.
+on:
+  schedule:
+    # 23:50 KST = 14:50 UTC
+    - cron: '50 14 * * *'
+  workflow_dispatch:
+
+# 같은 시간대에 수집 호출이 겹치지 않게 직렬화한다.
+concurrency:
+  group: hype-collect-cron
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check API_GATEWAY_SECRET
+        env:
+          API_GATEWAY_SECRET: ${{ secrets.API_GATEWAY_SECRET }}
+        run: |
+          if [ -z "$API_GATEWAY_SECRET" ]; then
+            echo "::error::API_GATEWAY_SECRET secret is not set!"
+            exit 1
+          fi
+
+      # HF Space가 잠들어 있으면 첫 요청이 실패할 수 있으므로 /health로 깨우고 잠시 기다린다.
+      - name: Wake Hugging Face Space
+        run: |
+          curl -sS --max-time 60 -o /dev/null -w 'health status: %{http_code}\n' \
+            https://younginpiniti-api-gateway.hf.space/health || true
+          sleep 15
+
+      - name: Trigger youtube.hypeCollectDaily
+        env:
+          API_GATEWAY_SECRET: ${{ secrets.API_GATEWAY_SECRET }}
+        run: |
+          BODY_FILE="$(mktemp)"
+          STATUS="$(curl -sS --max-time 240 -o "$BODY_FILE" -w '%{http_code}' \
+            -X POST https://younginpiniti-api-gateway.hf.space/jobs/youtube.hypeCollectDaily/execute \
+            -H "Authorization: Bearer ${API_GATEWAY_SECRET}" \
+            -H 'Content-Type: application/json' \
+            -d '{"input":{}}')"
+          echo "HTTP status: ${STATUS}"
+          # 응답 본문만 출력한다(시크릿은 출력하지 않는다).
+          cat "$BODY_FILE"
+          echo
+          if [ "${STATUS}" -lt 200 ] || [ "${STATUS}" -ge 300 ]; then
+            echo "::error::hype collect job failed (HTTP ${STATUS})"
+            exit 1
+          fi
