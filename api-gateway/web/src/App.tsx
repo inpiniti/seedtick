@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, Copy, Search } from 'lucide-react';
 import { fetchCatalog, fetchHealth } from './api';
+import { AuthControl } from './components/AuthControl';
 import FlowDiagram from './components/FlowDiagram';
 import TestForm from './components/TestForm';
 import type { HealthBody, JobCatalogEntry, JsonSchemaView, SchemaProp } from './types';
+import { useAuthSession } from './useAuthSession';
 
 const GROUP_ORDER = ['stock', 'macro', 'video', 'llm', 'youtube', 'supabase'] as const;
 const GROUP_LABELS: Record<string, string> = {
@@ -189,6 +191,9 @@ export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('api-gateway-secret') ?? '');
   const [secretInput, setSecretInput] = useState(token);
   const [secretSaved, setSecretSaved] = useState(false);
+  const auth = useAuthSession();
+  // Auth 로그인 토큰이 있으면 우선 사용하고, 없으면 기존 실행 시크릿으로 폴백한다.
+  const effectiveToken = auth.session?.token ?? token;
   const saveSecret = () => {
     const value = secretInput.trim();
     setToken(value);
@@ -325,6 +330,8 @@ export default function App() {
               ? '연결이 어려워요'
               : '연결 상태 확인 중'}
         </span>
+        <AuthControl auth={auth} />
+
         <div className="hidden items-center gap-2 sm:flex">
           <input
             type="password"
@@ -497,7 +504,7 @@ export default function App() {
 
               <div className="space-y-4 px-5 py-5">
                 <FlowDiagram entry={selected} />
-                <TestForm key={selected.id} entry={selected} token={token} />
+                <TestForm key={selected.id} entry={selected} token={effectiveToken} />
                 <SchemaTable title="입력 필드" schema={selected.inputSchema} />
                 <SchemaTable title="출력 필드" schema={selected.outputSchema} />
                 <CurlExample entry={selected} />

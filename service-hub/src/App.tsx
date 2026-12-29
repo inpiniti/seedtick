@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LayoutGrid, Network } from 'lucide-react';
 import { ArchitectureView } from './components/ArchitectureView';
+import { AuthControl } from './components/AuthControl';
 import { DesktopView, type CategoryFilter } from './components/DesktopView';
 import { ServiceDialog } from './components/ServiceDialog';
 import { SERVICES, SERVICE_BY_ID } from './data/services';
@@ -109,6 +110,8 @@ export function App() {
                 `정상 ${summary.ok}개${summary.issues > 0 ? ` · 점검 ${summary.issues}개` : ''}`}
             </span>
           </div>
+
+          <AuthControl />
         </div>
       </header>
 

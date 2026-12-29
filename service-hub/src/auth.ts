@@ -1,0 +1,152 @@
+/**
+ * Seedtick Auth v1 클라이언트 헬퍼.
+ * 토큰 서명 검증은 서버 몫이고, 브라우저에서는 payload를 디코드해 만료·로그인 상태 표시에만 사용한다.
+ */
+
+const DEFAULT_AUTH_SERVICE_URL = 'https://reportist-vault-sigma.vercel.app';
+
+export const AUTH_SERVICE_URL = (
+  import.meta.env.VITE_AUTH_SERVICE_URL?.trim() || DEFAULT_AUTH_SERVICE_URL
+).replace(/\/+$/, '');
+
+export const AUTH_TOKEN_STORAGE_KEY = 'seedtick_auth_token';
+
+export interface AuthTokenPayload {
+  iss: string;
+  sub: string;
+  iat: number;
+  exp: number;
+  ver: number;
+}
+
+export interface AuthSession {
+  token: string;
+  payload: AuthTokenPayload;
+}
+
+export interface SeedtickAuthMessage {
+  type: 'seedtick-auth';
+  token: string;
+  expiresAt?: string;
+}
+
+const TOKEN_PATTERN = /^v1\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/;
+
+function decodeBase64Url(value: string): string | null {
+  try {
+    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** `v1.<payload>.<signature>` 형식을 확인하고 payload JSON을 꺼낸다. */
+export function parseAuthToken(token: string): AuthTokenPayload | null {
+  const match = TOKEN_PATTERN.exec(token.trim());
+  if (!match) return null;
+  const raw = decodeBase64Url(match[1]);
+  if (!raw) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const payload = parsed as Record<string, unknown>;
+  if (payload.iss !== 'seedtick-auth' || payload.ver !== 1) return null;
+  if (typeof payload.sub !== 'string' || payload.sub.trim() === '') return null;
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return null;
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) return null;
+
+  return {
+    iss: payload.iss,
+    sub: payload.sub,
+    iat: payload.iat,
+    exp: payload.exp,
+    ver: payload.ver,
+  };
+}
+
+export function isAuthPayloadFresh(payload: AuthTokenPayload, nowMs = Date.now()): boolean {
+  return payload.exp * 1000 > nowMs;
+}
+
+export function readStoredAuthSession(nowMs = Date.now()): AuthSession | null {
+  try {
+    const token = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    if (!token) return null;
+    const payload = parseAuthToken(token);
+    if (!payload || !isAuthPayloadFresh(payload, nowMs)) {
+      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      return null;
+    }
+    return { token, payload };
+  } catch {
+    return null;
+  }
+}
+
+/** 만료·형식이 유효한 토큰만 저장하고 세션을 돌려준다. */
+export function writeStoredAuthToken(token: string, nowMs = Date.now()): AuthSession | null {
+  const payload = parseAuthToken(token);
+  if (!payload || !isAuthPayloadFresh(payload, nowMs)) return null;
+  try {
+    localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+  } catch {
+    return null;
+  }
+  return { token, payload };
+}
+
+export function clearStoredAuthToken(): void {
+  try {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    // 저장소를 쓸 수 없는 환경에서는 상태만 초기화한다.
+  }
+}
+
+export function authServiceOrigin(): string | null {
+  try {
+    return new URL(AUTH_SERVICE_URL).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function buildAuthPopupUrl(): string {
+  return `${AUTH_SERVICE_URL}/login?popup=1&origin=${encodeURIComponent(window.location.origin)}`;
+}
+
+/** Auth 서비스 origin과 `seedtick-auth` 메시지 타입·토큰 문자열을 모두 확인한다. */
+export function isTrustedAuthMessage(
+  event: MessageEvent,
+  expectedOrigin: string | null
+): event is MessageEvent<SeedtickAuthMessage> {
+  if (!expectedOrigin || event.origin !== expectedOrigin) return false;
+  const data: unknown = event.data;
+  if (!data || typeof data !== 'object') return false;
+  const record = data as Record<string, unknown>;
+  return (
+    record.type === 'seedtick-auth' &&
+    typeof record.token === 'string' &&
+    record.token.trim().length > 0
+  );
+}
+
+export function formatAuthExpiry(expSeconds: number): string {
+  return new Date(expSeconds * 1000).toLocaleString('ko-KR', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}

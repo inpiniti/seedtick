@@ -242,6 +242,117 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── Auth 로그인 ──────────────────────────────────────────────────── */
+.auth-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.auth-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  background: rgba(52, 211, 153, 0.1);
+  color: #a7f3d0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.auth-status svg {
+  flex: none;
+}
+
+.auth-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auth-status-text strong {
+  font-weight: 700;
+  color: #d1fae5;
+}
+
+.auth-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.auth-button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--line-strong);
+}
+
+.auth-button:active {
+  transform: translateY(1px);
+}
+
+.auth-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.auth-button-primary {
+  border-color: rgba(45, 212, 191, 0.45);
+  background: rgba(45, 212, 191, 0.16);
+  color: #ccfbf1;
+}
+
+.auth-button-primary:hover {
+  background: rgba(45, 212, 191, 0.24);
+  border-color: rgba(45, 212, 191, 0.6);
+}
+
+.auth-message {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  z-index: 40;
+  display: none;
+  max-width: min(320px, 70vw);
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: rgba(11, 19, 32, 0.96);
+  box-shadow: var(--shadow-panel);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+.auth-message.is-visible {
+  display: block;
+}
+
+.auth-message.is-error {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
 .app-main {
   flex: 1;
   width: 100%;
@@ -1485,6 +1596,10 @@ a {
     margin-left: auto;
   }
 
+  .auth-status-text {
+    max-width: 170px;
+  }
+
   .app-main {
     padding: 20px 14px 32px;
   }
@@ -1512,6 +1627,14 @@ a {
 
   .view-switch button {
     flex: 1;
+  }
+
+  .auth-control {
+    margin-left: auto;
+  }
+
+  .auth-status-text {
+    max-width: 160px;
   }
 
   .desktop-intro {

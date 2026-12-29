@@ -1,3 +1,4 @@
+import { readStoredAuthToken } from './auth';
 import type { HealthBody, JobCatalogEntry } from './types';
 
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthBody> {
@@ -31,7 +32,9 @@ export async function executeJob(
   signal?: AbortSignal
 ): Promise<ExecuteJobResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token.trim()) headers.Authorization = `Bearer ${token.trim()}`;
+  // Auth 로그인 토큰이 있으면 우선 Bearer로 보내고, 없으면 기존 실행 시크릿을 사용한다.
+  const bearer = readStoredAuthToken() ?? token.trim();
+  if (bearer) headers.Authorization = `Bearer ${bearer}`;
   const started = Date.now();
   const response = await fetch(`/jobs/${encodeURIComponent(jobId)}/execute`, {
     method: 'POST',
