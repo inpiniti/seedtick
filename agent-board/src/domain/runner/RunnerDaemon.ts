@@ -48,6 +48,11 @@ export interface RunnerDaemonOptions {
   includeAudioUnderstanding?: boolean;
 }
 
+/** 로스터 필드가 PM 프롬프트에서 한 줄·제한 길이를 넘지 않도록 정리한다(프롬프트 주입 표면 축소). */
+function sanitizeRosterText(value: string, maxLength: number): string {
+  return value.replace(/\s+/g, ' ').replace(/[`]/g, "'").trim().slice(0, maxLength);
+}
+
 /** PM 프롬프트에 주입할 활성 서브에이전트 로스터 요약 섹션을 만든다. */
 export function buildSubagentRosterSection(roster: AgentProfile[]): string {
   const subagents = roster.filter(
@@ -62,9 +67,11 @@ export function buildSubagentRosterSection(roster: AgentProfile[]): string {
   }
   const lines = ['', '### 현재 서브에이전트 로스터'];
   for (const agent of subagents) {
-    const languages = agent.languages.length > 0 ? agent.languages.join(', ') : '범용';
+    const languages =
+      agent.languages.length > 0 ? sanitizeRosterText(agent.languages.join(', '), 80) : '범용';
+    const description = agent.description ? ` / ${sanitizeRosterText(agent.description, 160)}` : '';
     lines.push(
-      `- ${agent.slug} (${agent.display_name}) — 역할: ${agent.specialty_role}, 언어: ${languages}, 누적 사용 ${agent.usage_count}회${agent.description ? ` / ${agent.description}` : ''}`
+      `- ${agent.slug} (${sanitizeRosterText(agent.display_name, 60)}) — 역할: ${sanitizeRosterText(agent.specialty_role, 40)}, 언어: ${languages}, 누적 사용 ${agent.usage_count}회${description}`
     );
   }
   return lines.join('\n');
@@ -959,7 +966,8 @@ export class RunnerDaemon {
     this.activeControllers.set(run.id, controller);
 
     try {
-      const adapter = await this.pickAdapter(bundle.agent.execution_mode);
+      // agent_dispatch_task에서 지정한 실행 모드 override(run.execution_mode)를 우선 사용한다.
+      const adapter = await this.pickAdapter(run.execution_mode ?? bundle.agent.execution_mode);
       await this.store.updateRun(run.id, {
         status: 'running',
         runner_key: this.env.runnerKey,

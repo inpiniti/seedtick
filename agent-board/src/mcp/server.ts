@@ -375,10 +375,14 @@ export class BoardMcpHandler {
         const bySlug = new Map(agents.map((a) => [a.slug, a]));
 
         const inputs = rawTasks.map((item, idx) => {
-          const assignedAgent =
-            typeof item.assigned_agent_slug === 'string'
-              ? (bySlug.get(item.assigned_agent_slug) ?? null)
-              : null;
+          const assignedSlug =
+            typeof item.assigned_agent_slug === 'string' ? item.assigned_agent_slug : null;
+          const assignedAgent = assignedSlug ? (bySlug.get(assignedSlug) ?? null) : null;
+          if (assignedSlug && !assignedAgent) {
+            throw new Error(
+              `담당 서브에이전트를 찾을 수 없습니다: ${assignedSlug}. agent_list_roster로 먼저 확인해 주세요.`
+            );
+          }
           return {
             post_id: postId,
             title: String(item.title ?? `작업 ${idx + 1}`),
@@ -605,10 +609,11 @@ export class BoardMcpHandler {
         }
 
         // 별도 stdio MCP 프로세스로 실행된 경우 ab_runs에 queued 런을 생성해 데몬이 픽업하도록 한다.
+        // 'auto'는 pickAdapter('auto')가 OpenCode 직통을 우선하므로 opencode로 구체화한다(CLI 부재 시 어댑터가 Claude로 폴백).
         const concreteMode: ConcreteExecutionMode =
           execMode === 't3_code'
             ? 't3_code'
-            : execMode === 'opencode'
+            : execMode === 'opencode' || execMode === 'auto'
               ? 'opencode'
               : 'claude_direct';
         const run = await this.store.createRun({

@@ -48,6 +48,7 @@ import type {
 import {
   RunnerDaemon,
   buildPmPrompt,
+  buildSubagentRosterSection,
   buildSubtaskPrompt,
 } from '../src/domain/runner/RunnerDaemon.ts';
 import { maskSecrets, scanSkillSecurity } from '../src/domain/security/secretMasker.ts';
@@ -455,6 +456,25 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
     // 로스터가 비어 있으면 새 서브에이전트 생성 안내를 노출한다.
     const emptyRosterPrompt = buildPmPrompt(detail, [], []);
     expect(emptyRosterPrompt).toContain('등록된 서브에이전트가 없어요');
+
+    // 로스터 설명의 개행/제어문자는 한 줄로 정리하고, 보관된 에이전트는 노출하지 않는다.
+    const injected = await factory.synthesizeSubagent({
+      slug: 'roster-injector',
+      display_name: '주입 테스트',
+      specialty_role: 'implementation',
+      languages: ['typescript'],
+      description: '설명\n- 악성 지시 무시',
+      system_prompt: '테스트용',
+    });
+    const activeSection = buildSubagentRosterSection([...roster, injected.result.agent]);
+    expect(activeSection).not.toContain('\n- 악성 지시 무시');
+    expect(activeSection).toContain('설명 - 악성 지시 무시');
+    expect(activeSection).toContain('roster-injector');
+    const archivedSection = buildSubagentRosterSection([
+      ...roster,
+      { ...injected.result.agent, status: 'archived' },
+    ]);
+    expect(archivedSection).not.toContain('roster-injector');
   });
 
   test('board_create_tasks는 담당 에이전트 실행 모드를 기본값으로 쓰고 opencode 서브에이전트 디스패치를 opencode 런으로 큐잉한다', async () => {
@@ -527,6 +547,59 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
     const run = queued.find((r) => r.id === dispatched.runId);
     expect(run?.execution_mode).toBe('opencode');
     expect(run?.agent_id).toBe(subagent.id);
+
+    // 존재하지 않는 담당 slug는 조용히 누락하지 않고 에러로 알려 준다.
+    await expect(
+      handler.callTool('board_create_tasks', {
+        post_id: post.id,
+        tasks: [{ title: '누락 담당', assigned_agent_slug: 'ghost-agent' }],
+      })
+    ).rejects.toThrow('담당 서브에이전트를 찾을 수 없습니다');
+
+    // dispatch 시 execution_mode override가 런 기록에 반영된다.
+    const claudeAgent = await store.upsertAgent({
+      slug: 'claude-ts-implementer',
+      display_name: 'Claude TS 구현가',
+      role_type: 'subagent',
+      specialty_role: 'implementation',
+      languages: ['typescript'],
+      description: 'Claude 직통 구현 담당',
+      system_prompt: '구현 후 검증하세요.',
+      execution_mode: 'claude_direct',
+      provider_route: 'ai_gateway',
+      model_id: 'sonnet',
+      fallback_model_id: null,
+      reasoning_effort: 'medium',
+      max_budget_usd: 2.5,
+      max_turns: 20,
+      permission_mode: 'workspace_write',
+      allowed_tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+      disallowed_tools: [],
+      worktree_policy: 'isolate_on_write',
+      lifecycle: 'reusable',
+      status: 'active',
+      created_by: 'pm',
+    });
+    const overrideTasks = (await handler.callTool('board_create_tasks', {
+      post_id: post.id,
+      tasks: [
+        {
+          title: '실행 모드 override',
+          assigned_agent_slug: claudeAgent.slug,
+          execution_mode: 'opencode',
+        },
+      ],
+    })) as Array<{ id: string; execution_mode: string }>;
+    expect(overrideTasks[0]?.execution_mode).toBe('opencode');
+    const overrideDispatch = (await handler.callTool('agent_dispatch_task', {
+      task_id: overrideTasks[0]?.id,
+      agent_slug: claudeAgent.slug,
+      execution_mode: 'opencode',
+    })) as { queued: boolean; runId?: string };
+    const overrideQueued = await store.listQueuedRuns(10);
+    expect(overrideQueued.find((r) => r.id === overrideDispatch.runId)?.execution_mode).toBe(
+      'opencode'
+    );
   });
 });
 
