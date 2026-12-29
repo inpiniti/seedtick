@@ -1370,15 +1370,53 @@
 .connection-test-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 6px;
 }
 
+/* Auth 로그인 패널 */
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-light);
+}
+
+.auth-status {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.auth-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.auth-message {
+  font-size: 12px;
+  color: var(--color-success);
+  line-height: 1.5;
+}
+
+.auth-message.error {
+  color: var(--color-danger);
+}
+
 .test-badge {
+  display: inline-block;
   font-size: 12px;
   font-weight: 600;
   padding: 4px 8px;
   border-radius: 4px;
+  line-height: 1.4;
 }
 
 .test-badge.success {

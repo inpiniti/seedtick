@@ -9,6 +9,13 @@ import type {
 } from '../types/chat.ts';
 
 export const DEFAULT_GATEWAY_URL = 'https://seedtick-ai-gateway.vercel.app';
+export const DEFAULT_AUTH_SERVICE_URL = 'https://reportist-vault-sigma.vercel.app';
+
+const rawAuthServiceUrl = import.meta.env.VITE_AUTH_SERVICE_URL;
+export const AUTH_SERVICE_URL =
+  typeof rawAuthServiceUrl === 'string' && rawAuthServiceUrl.trim()
+    ? rawAuthServiceUrl.trim().replace(/\/+$/, '')
+    : DEFAULT_AUTH_SERVICE_URL;
 
 // URL 정규화: 프로토콜 누락(예: seedtick-ai-gateway.vercel.app), 잘못된 호스트 결합, 후행 슬래시 등 자동 보정
 export function normalizeBaseUrl(rawUrl?: string): string {
@@ -38,12 +45,145 @@ export function normalizeBaseUrl(rawUrl?: string): string {
 }
 
 // 게이트웨이 기본 설정
+// 시크릿은 소스에 하드코딩하지 않고, Auth 로그인 토큰 또는 사용자가 직접 입력한 값만 사용합니다.
 export const DEFAULT_CONFIG: GatewayConfig = {
   baseUrl: DEFAULT_GATEWAY_URL,
-  gatewaySecret: '377d4fa71b90fdbbd6eab6765f3050598de8c259ed86e615c9b18ae4ed63e8bd',
+  gatewaySecret: '',
 };
 
 const STORAGE_KEY_CONFIG = 'reportist_chat_gateway_config';
+const STORAGE_KEY_AUTH_TOKEN = 'reportist_chat_auth_token';
+
+const AUTH_TOKEN_PREFIX = 'v1';
+const AUTH_TOKEN_ISSUER = 'seedtick-auth';
+const AUTH_TOKEN_VERSION = 1;
+
+export interface AuthTokenPayload {
+  iss: string;
+  sub: string;
+  iat: number;
+  exp: number;
+  ver: number;
+}
+
+export interface AuthTokenInfo {
+  sub: string;
+  /** 만료 시각 (unix seconds) */
+  exp: number;
+}
+
+function decodeBase64UrlUtf8(segment: string): string {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+// 토큰 구조·서명 외 클레임(발급자/버전/만료/계정) 검증 (서명 검증은 게이트웨이가 수행)
+export function parseAuthToken(token: string | null | undefined): AuthTokenPayload | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== AUTH_TOKEN_PREFIX || !parts[1] || !parts[2]) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(decodeBase64UrlUtf8(parts[1]));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+
+    if (record.iss !== AUTH_TOKEN_ISSUER) return null;
+    if (record.ver !== AUTH_TOKEN_VERSION) return null;
+    if (typeof record.sub !== 'string' || !record.sub.trim()) return null;
+    if (typeof record.exp !== 'number' || !Number.isFinite(record.exp)) return null;
+    if (record.exp <= Math.floor(Date.now() / 1000)) return null;
+
+    const iat = typeof record.iat === 'number' && Number.isFinite(record.iat) ? record.iat : 0;
+    return {
+      iss: AUTH_TOKEN_ISSUER,
+      sub: record.sub,
+      iat,
+      exp: record.exp,
+      ver: AUTH_TOKEN_VERSION,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthToken(): string | null {
+  try {
+    const token = localStorage.getItem(STORAGE_KEY_AUTH_TOKEN);
+    if (!token) return null;
+    if (!parseAuthToken(token)) {
+      // 만료되었거나 형식이 잘못된 토큰은 자동 삭제
+      localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
+      return null;
+    }
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthTokenInfo(): AuthTokenInfo | null {
+  const token = getAuthToken();
+  if (!token) return null;
+  const payload = parseAuthToken(token);
+  if (!payload) return null;
+  return { sub: payload.sub, exp: payload.exp };
+}
+
+export function saveAuthToken(token: string): boolean {
+  if (!parseAuthToken(token)) return false;
+  try {
+    localStorage.setItem(STORAGE_KEY_AUTH_TOKEN, token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
+  } catch {
+    // 저장소 접근 불가 시 무시
+  }
+}
+
+// 유효한 Auth 토큰이 있으면 우선 사용하고, 없으면 직접 입력한 시크릿을 사용
+export function buildAuthorizationHeader(config: GatewayConfig): string | null {
+  const authToken = getAuthToken();
+  if (authToken) {
+    return `Bearer ${authToken}`;
+  }
+  const secret = config.gatewaySecret?.trim();
+  if (secret) {
+    return `Bearer ${secret}`;
+  }
+  return null;
+}
+
+export function hasGatewayCredential(config: GatewayConfig): boolean {
+  return buildAuthorizationHeader(config) !== null;
+}
+
+function buildGatewayHeaders(
+  config: GatewayConfig,
+  extra?: Record<string, string>
+): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  const authorization = buildAuthorizationHeader(config);
+  if (authorization) {
+    headers.Authorization = authorization;
+  }
+  return headers;
+}
+
+export const MISSING_CREDENTIAL_MESSAGE =
+  'Auth로 로그인하거나 게이트웨이 시크릿을 입력해 주세요.';
 
 export function loadGatewayConfig(): GatewayConfig {
   try {
@@ -352,13 +492,14 @@ export const FALLBACK_FREE_MODELS: FreeModelMeta[] = [
 ];
 
 export async function fetchFreeModels(config: GatewayConfig): Promise<FreeModelMeta[]> {
+  if (!hasGatewayCredential(config)) {
+    return FALLBACK_FREE_MODELS;
+  }
   try {
     const baseUrl = normalizeBaseUrl(config.baseUrl);
     const url = `${baseUrl}/v1/models`;
     const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${config.gatewaySecret}`,
-      },
+      headers: buildGatewayHeaders(config),
     });
 
     if (res.ok) {
@@ -375,10 +516,15 @@ export async function fetchFreeModels(config: GatewayConfig): Promise<FreeModelM
 }
 
 export async function checkGatewayHealth(config: GatewayConfig): Promise<boolean> {
+  // 인증 수단(Auth 토큰 또는 직접 입력 시크릿)이 없으면 게이트웨이를 사용할 수 없어요
+  if (!hasGatewayCredential(config)) {
+    return false;
+  }
   try {
     const baseUrl = normalizeBaseUrl(config.baseUrl);
     const res = await fetch(`${baseUrl}/health`, {
       method: 'GET',
+      headers: buildGatewayHeaders(config),
     });
     return res.ok;
   } catch {
@@ -470,13 +616,15 @@ export async function streamChatCompletions({
     reasoning_effort: reasoningEffort !== 'none' ? reasoningEffort : undefined,
   };
 
+  if (!hasGatewayCredential(config)) {
+    onError(MISSING_CREDENTIAL_MESSAGE);
+    return;
+  }
+
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.gatewaySecret}`,
-      },
+      headers: buildGatewayHeaders(config, { 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
       signal,
     });
@@ -594,13 +742,14 @@ export async function generateImage({
 }: GenerateImageParams): Promise<GenerateImageResult> {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
 
+  if (!hasGatewayCredential(config)) {
+    return { ok: false, error: MISSING_CREDENTIAL_MESSAGE };
+  }
+
   try {
     const response = await fetch(`${baseUrl}/v1/images`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.gatewaySecret}`,
-      },
+      headers: buildGatewayHeaders(config, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         model,
         prompt,
