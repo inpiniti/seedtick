@@ -1,52 +1,95 @@
 /* ── Design tokens ─────────────────────────────────────── */
+/* reportist-ai-gateway · api-gateway · agent-board · partners 공통 다크 콘솔 팔레트 */
 :root {
-  --bg-canvas: #f7f9fc;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f2f4f6;
-  --bg-elevated: #ffffff;
-  --text-primary: #191f28;
-  --text-secondary: #4e5968;
-  --text-tertiary: #8b95a1;
-  --border-divider: #e5e8eb;
-  --border-strong: #d1d6db;
-  --accent-primary: #3182f6;
-  --accent-hover: #1b64da;
-  --accent-soft: #e8f3ff;
-  --semantic-success: #03b26c;
-  --semantic-success-soft: #e7f8f0;
-  --semantic-danger: #f04452;
-  --semantic-danger-soft: #feecee;
-  --semantic-warning: #ff9500;
-  --semantic-warning-soft: #fff4e5;
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --radius-lg: 20px;
-  --radius-md: 14px;
-  --radius-sm: 10px;
-  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
-    "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", Consolas, monospace;
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --panel: #101012;
+  --panel2: #151518;
+  --hover: #1c1c20;
+  --sel: #232329;
+  --border: #26262b;
+  --border2: #32323a;
+  --text: #ececf1;
+  --muted: #9a9aa3;
+  --faint: #6d6d76;
+  --blue: #2f6fed;
+  --blue-hover: #3d7dff;
+  --green: #3ecf8e;
+  --red: #f2555a;
+  --amber: #f5c451;
+  --input-bg: #17171a;
+  --btn-bg: #26262c;
+  --btn-bg-hover: #303038;
+  --blue-ink: #6ea8ff;
+  --blue-surface: rgba(47, 111, 237, 0.13);
+  --blue-border: rgba(110, 168, 255, 0.45);
+  --green-surface: rgba(47, 191, 113, 0.1);
+  --green-border: rgba(62, 207, 142, 0.4);
+  --red-ink: #ff8f94;
+  --red-surface: rgba(242, 85, 90, 0.1);
+  --red-border: rgba(242, 85, 90, 0.45);
+  --amber-surface: rgba(245, 196, 81, 0.1);
+  --amber-border: rgba(245, 196, 81, 0.45);
+  --code-font: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 레거시 시맨틱 토큰 → 공통 다크 팔레트 매핑 */
+  --bg-canvas: var(--bg);
+  --bg-surface: var(--panel);
+  --bg-subtle: var(--hover);
+  --bg-elevated: var(--panel2);
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-tertiary: var(--muted);
+  --border-divider: var(--border);
+  --border-strong: var(--border2);
+  --accent-primary: var(--blue);
+  --accent-hover: var(--blue-hover);
+  --accent-soft: var(--blue-surface);
+  --semantic-success: var(--green);
+  --semantic-success-soft: var(--green-surface);
+  --semantic-danger: var(--red);
+  --semantic-danger-soft: var(--red-surface);
+  --semantic-warning: var(--amber);
+  --semantic-warning-soft: var(--amber-surface);
+  --shadow: none;
+  --radius-lg: 10px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-html[data-theme="dark"] {
-  --bg-canvas: #101215;
-  --bg-surface: #1b1e23;
-  --bg-subtle: #23272e;
-  --bg-elevated: #22262c;
-  --text-primary: #f2f4f6;
-  --text-secondary: #b0b8c1;
-  --text-tertiary: #6b7684;
-  --border-divider: #2c3138;
-  --border-strong: #3b4149;
-  --accent-primary: #4593fc;
-  --accent-hover: #6aa8ff;
-  --accent-soft: rgba(69, 147, 252, 0.14);
-  --semantic-success: #20c997;
-  --semantic-success-soft: rgba(32, 201, 151, 0.13);
-  --semantic-danger: #ff5a66;
-  --semantic-danger-soft: rgba(255, 90, 102, 0.13);
-  --semantic-warning: #ffa929;
-  --semantic-warning-soft: rgba(255, 169, 41, 0.13);
-  --shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f9fc;
+  --panel: #ffffff;
+  --panel2: #ffffff;
+  --hover: #f2f4f6;
+  --sel: #e8ebef;
+  --border: #e5e8eb;
+  --border2: #d1d6db;
+  --text: #191f28;
+  --muted: #4e5968;
+  --faint: #6b7684;
+  --blue: #3182f6;
+  --blue-hover: #1b64da;
+  --green: #03b26c;
+  --red: #f04452;
+  --amber: #b96a00;
+  --input-bg: #ffffff;
+  --btn-bg: #f2f4f6;
+  --btn-bg-hover: #e5e8eb;
+  --blue-ink: #1b64da;
+  --blue-surface: #e8f3ff;
+  --blue-border: rgba(49, 130, 246, 0.35);
+  --green-surface: #e7f8f0;
+  --green-border: rgba(3, 178, 108, 0.35);
+  --red-ink: #d92d3a;
+  --red-surface: #feecee;
+  --red-border: rgba(240, 68, 82, 0.35);
+  --amber-surface: #fff4e5;
+  --amber-border: rgba(255, 149, 0, 0.35);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
 /* ── Reset ─────────────────────────────────────────────── */
@@ -56,8 +99,25 @@ html[data-theme="dark"] {
   box-sizing: border-box;
 }
 
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #2e2e34;
+  border-radius: 8px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 html {
   scroll-behavior: smooth;
+  background: var(--bg-canvas);
 }
 
 body {
@@ -66,10 +126,19 @@ body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   word-break: keep-all;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 
 button,
@@ -124,57 +193,58 @@ button {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: color-mix(in srgb, var(--bg-canvas) 86%, transparent);
-  backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border-divider);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
 }
 
 .header-inner {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
   max-width: 1240px;
+  height: 52px;
   margin: 0 auto;
-  padding: 12px 24px;
+  padding: 0 24px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 9px;
   background: none;
   border: 0;
   padding: 0;
   text-align: left;
+  border-radius: 8px;
 }
 
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: var(--accent-primary);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--blue);
   color: #fff;
-  font-weight: 800;
-  font-size: 19px;
-  letter-spacing: -0.04em;
-  box-shadow: var(--shadow);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.02em;
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
-  font-weight: 800;
-  font-size: 16px;
-  letter-spacing: -0.03em;
+  font-weight: 650;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
 }
 
 .brand-text em {
   font-style: normal;
   font-size: 11px;
-  font-weight: 500;
-  color: var(--text-tertiary);
+  font-weight: 400;
+  color: var(--muted);
   letter-spacing: -0.01em;
 }
 
@@ -182,26 +252,27 @@ button {
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-left: 18px;
+  margin-left: 12px;
 }
 
 .nav-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 8px 13px;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-secondary);
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 600;
-  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .nav-link:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .nav-link:active {
@@ -209,8 +280,8 @@ button {
 }
 
 .nav-link.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .nav-link kbd {
@@ -240,18 +311,18 @@ button {
 .icon-btn {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 7px;
   background: transparent;
-  color: var(--text-secondary);
-  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  color: var(--muted);
+  transition: background 0.12s ease, color 0.12s ease, transform 0.05s ease;
 }
 
 .icon-btn:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .icon-btn:active {
@@ -269,22 +340,27 @@ button {
   gap: 4px;
 }
 
+.mobile-nav {
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
 .mobile-nav-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-weight: 600;
   text-align: left;
 }
 
 .mobile-nav-link.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .main-content {
@@ -295,10 +371,10 @@ button {
 .page {
   max-width: 1240px;
   margin: 0 auto;
-  padding: 36px 24px 72px;
+  padding: 24px 24px 56px;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 20px;
   animation: page-in 0.25s ease;
 }
 
@@ -321,9 +397,9 @@ button {
   max-width: 1240px;
   width: 100%;
   margin: 0 auto;
-  padding: 22px 24px 30px;
-  border-top: 1px solid var(--border-divider);
-  color: var(--text-tertiary);
+  padding: 18px 24px 24px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -413,11 +489,10 @@ button {
 }
 
 .card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-divider);
-  border-radius: var(--radius-lg);
-  padding: 24px;
-  box-shadow: var(--shadow);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
 }
 
 .section-head {
@@ -447,11 +522,11 @@ kbd {
   min-width: 19px;
   height: 19px;
   padding: 0 5px;
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border);
   border-bottom-width: 2px;
   border-radius: 5px;
-  background: var(--bg-subtle);
-  color: var(--text-tertiary);
+  background: var(--panel2);
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
@@ -462,49 +537,56 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--muted);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .tag-danger {
-  background: var(--semantic-danger-soft);
-  color: var(--semantic-danger);
+  border-color: var(--red-border);
+  background: var(--red-surface);
+  color: var(--red-ink);
 }
 
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 10px;
+  padding: 2px 9px;
+  border: 1px solid transparent;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .pill-accent {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  border-color: var(--blue-border);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .pill-success {
-  background: var(--semantic-success-soft);
-  color: var(--semantic-success);
+  border-color: var(--green-border);
+  background: var(--green-surface);
+  color: var(--green);
 }
 
 .pill-danger {
-  background: var(--semantic-danger-soft);
-  color: var(--semantic-danger);
+  border-color: var(--red-border);
+  background: var(--red-surface);
+  color: var(--red-ink);
 }
 
 .pill-muted {
-  background: var(--bg-subtle);
-  color: var(--text-tertiary);
+  border-color: var(--border);
+  background: var(--hover);
+  color: var(--muted);
 }
 
 .dot {
@@ -533,75 +615,79 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 10px 16px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--text);
   font-size: 13.5px;
-  font-weight: 700;
-  line-height: 1.3;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease,
-    opacity 0.15s ease;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform
+    0.05s ease, opacity 0.12s ease;
 }
 
-.btn:hover {
-  background: color-mix(in srgb, var(--bg-subtle) 70%, var(--border-strong));
+.btn:hover:not(:disabled) {
+  background: var(--btn-bg-hover);
 }
 
-.btn:active {
+.btn:active:not(:disabled) {
   transform: scale(0.98);
 }
 
 .btn:focus-visible {
-  outline: 2px solid var(--accent-primary);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
 .btn:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
   transform: none;
 }
 
 .btn-primary {
-  background: var(--accent-primary);
+  border-color: transparent;
+  background: var(--blue);
   color: #fff;
 }
 
-.btn-primary:hover {
-  background: var(--accent-hover);
+.btn-primary:hover:not(:disabled) {
+  background: var(--blue-hover);
 }
 
 .btn-ghost {
+  border-color: var(--border);
   background: transparent;
-  color: var(--text-secondary);
-  border-color: var(--border-divider);
+  color: var(--muted);
 }
 
-.btn-ghost:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+.btn-ghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .btn-ghost.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
-  border-color: transparent;
+  border-color: var(--blue-border);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .btn-sm {
-  padding: 7px 11px;
-  border-radius: 9px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
   font-size: 12px;
 }
 
 .btn-lg {
-  padding: 14px 22px;
-  border-radius: 14px;
-  font-size: 15px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 14px;
 }
 
 .btn-block {
@@ -611,31 +697,42 @@ kbd {
 input[type="text"],
 input[type="password"],
 input[type="number"],
+input[type="search"],
 input[type="range"],
 select,
 textarea {
   width: 100%;
-  padding: 11px 13px;
-  border: 1px solid var(--border-divider);
-  border-radius: 11px;
-  background: var(--bg-canvas);
-  color: var(--text-primary);
+  padding: 9px 12px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text);
   font-size: 14px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
 }
 
 input:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.22);
+}
+
+select option {
+  background: var(--panel2);
+  color: var(--text);
 }
 
 textarea {
   resize: vertical;
   min-height: 120px;
-  line-height: 1.65;
+  line-height: 1.6;
 }
 
 input[type="range"] {
@@ -643,13 +740,13 @@ input[type="range"] {
   height: 26px;
   border: 0;
   background: transparent;
-  accent-color: var(--accent-primary);
+  accent-color: var(--blue);
 }
 
 input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  accent-color: var(--accent-primary);
+  accent-color: var(--blue);
   flex: 0 0 auto;
 }
 
@@ -661,13 +758,8 @@ input[type="checkbox"] {
 }
 
 .skeleton {
-  border-radius: 9px;
-  background: linear-gradient(
-    90deg,
-    var(--bg-subtle) 25%,
-    color-mix(in srgb, var(--bg-subtle) 60%, var(--border-divider)) 50%,
-    var(--bg-subtle) 75%
-  );
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--hover) 25%, var(--sel) 50%, var(--hover) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.3s infinite linear;
 }
@@ -693,12 +785,12 @@ input[type="checkbox"] {
 .empty-icon {
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
+  width: 48px;
+  height: 48px;
   margin-bottom: 4px;
-  border-radius: 16px;
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  border-radius: 10px;
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .empty-state h3 {
@@ -720,11 +812,11 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 13px 16px;
-  border: 1px solid color-mix(in srgb, var(--semantic-danger) 35%, var(--border-divider));
-  border-radius: 12px;
-  background: var(--semantic-danger-soft);
-  color: var(--semantic-danger);
+  padding: 11px 14px;
+  border: 1px solid var(--red-border);
+  border-radius: 8px;
+  background: var(--red-surface);
+  color: var(--red-ink);
   font-size: 13px;
   font-weight: 600;
 }
@@ -734,25 +826,26 @@ input[type="checkbox"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--amber-border);
   border-radius: 999px;
-  background: var(--semantic-warning-soft);
-  color: var(--semantic-warning);
+  background: var(--amber-surface);
+  color: var(--amber);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .hero-card {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
-  gap: 30px;
-  padding: 34px;
-  border: 1px solid var(--border-divider);
-  border-radius: 24px;
-  background: radial-gradient(900px 280px at 0% 0%, var(--accent-soft), transparent 60%),
-    var(--bg-surface);
-  box-shadow: var(--shadow);
+  gap: 24px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: radial-gradient(900px 280px at 0% 0%, var(--blue-surface), transparent 60%),
+    var(--panel);
+  box-shadow: none;
 }
 
 .hero-kicker {
@@ -803,10 +896,10 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 16px;
-  border: 1px solid var(--border-divider);
-  border-radius: 14px;
-  background: var(--bg-surface);
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .stat-label {
@@ -854,9 +947,9 @@ input[type="checkbox"] {
   flex-direction: column;
   gap: 7px;
   width: 100%;
-  padding: 11px 12px;
+  padding: 10px 11px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 8px;
   background: transparent;
   text-align: left;
   transition: background 0.15s ease;
@@ -947,9 +1040,10 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--bg-canvas);
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .misconception-list li > div {
@@ -1006,10 +1100,11 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 14px 18px;
-  border-radius: 14px;
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  padding: 11px 14px;
+  border: 1px solid var(--blue-border);
+  border-radius: 8px;
+  background: var(--blue-surface);
+  color: var(--blue-ink);
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -1078,7 +1173,7 @@ input[type="checkbox"] {
 }
 
 .drill-card {
-  padding: 30px;
+  padding: 24px;
 }
 
 .question-head {
@@ -1106,13 +1201,14 @@ input[type="checkbox"] {
 
 .code-block {
   margin: 16px 0;
-  padding: 18px;
-  border: 1px solid var(--border-divider);
-  border-radius: 12px;
-  background: var(--bg-canvas);
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text);
   font-family: var(--font-mono);
   font-size: 12.5px;
-  line-height: 1.65;
+  line-height: 1.6;
   overflow-x: auto;
   white-space: pre;
 }
@@ -1123,10 +1219,11 @@ input[type="checkbox"] {
 
 .hint-box {
   margin: 16px 0;
-  padding: 13px 15px;
-  border-left: 3px solid var(--semantic-warning);
+  padding: 11px 14px;
+  border: 1px solid var(--amber-border);
+  border-left: 3px solid var(--amber);
   border-radius: 8px;
-  background: var(--semantic-warning-soft);
+  background: var(--amber-surface);
   font-size: 13px;
 }
 
@@ -1168,19 +1265,19 @@ input[type="checkbox"] {
 .choice {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 12px;
   width: 100%;
-  padding: 14px 16px;
-  border: 1px solid var(--border-divider);
-  border-radius: 13px;
-  background: var(--bg-surface);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
   text-align: left;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.05s ease;
 }
 
 .choice:hover:not(:disabled) {
-  border-color: var(--accent-primary);
-  background: var(--accent-soft);
+  border-color: var(--blue-border);
+  background: var(--blue-surface);
 }
 
 .choice:active:not(:disabled) {
@@ -1188,7 +1285,7 @@ input[type="checkbox"] {
 }
 
 .choice:focus-visible {
-  outline: 2px solid var(--accent-primary);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
@@ -1200,18 +1297,18 @@ input[type="checkbox"] {
 .choice-key {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
-  border-radius: 9px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .choice:hover .choice-key {
-  background: var(--accent-primary);
+  background: var(--blue);
   color: #fff;
 }
 
@@ -1222,16 +1319,17 @@ input[type="checkbox"] {
 
 .answer-box {
   margin-top: 20px;
-  border: 1px solid var(--border-divider);
-  border-radius: 14px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
   overflow: hidden;
+  background: var(--input-bg);
 }
 
 .answer-box textarea {
   border: 0;
   border-radius: 0;
-  background: var(--bg-surface);
-  font-size: 14.5px;
+  background: var(--input-bg);
+  font-size: 14px;
 }
 
 .answer-box textarea:focus {
@@ -1243,9 +1341,9 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border-divider);
-  background: var(--bg-canvas);
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--panel2);
 }
 
 .drill-footer {
@@ -1271,8 +1369,8 @@ input[type="checkbox"] {
 .spinner {
   width: 15px;
   height: 15px;
-  border: 2px solid var(--accent-soft);
-  border-top-color: var(--accent-primary);
+  border: 2px solid var(--border2);
+  border-top-color: var(--blue);
   border-radius: 999px;
   animation: spin 0.8s linear infinite;
 }
@@ -1314,10 +1412,10 @@ input[type="checkbox"] {
 .feedback-badge {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 38px;
+  height: 38px;
   flex: 0 0 auto;
-  border-radius: 13px;
+  border-radius: 10px;
 }
 
 .feedback-badge.success {
@@ -1351,9 +1449,10 @@ input[type="checkbox"] {
 .criteria-row {
   display: flex;
   gap: 11px;
-  padding: 11px 13px;
-  border-radius: 11px;
-  background: var(--bg-canvas);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
   font-size: 12.5px;
 }
 
@@ -1407,9 +1506,10 @@ input[type="checkbox"] {
 }
 
 .answer-compare > div {
-  padding: 13px 15px;
-  border: 1px solid var(--border-divider);
-  border-radius: 11px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .answer-compare p {
@@ -1424,8 +1524,9 @@ input[type="checkbox"] {
 .explanation {
   margin-top: 14px;
   padding: 12px 14px;
-  border-radius: 11px;
-  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .explanation summary {
@@ -1437,10 +1538,11 @@ input[type="checkbox"] {
 
 .misconception-callout {
   margin: 16px 0;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--semantic-danger-soft);
-  color: var(--semantic-danger);
+  padding: 12px 14px;
+  border: 1px solid var(--red-border);
+  border-radius: 8px;
+  background: var(--red-surface);
+  color: var(--red-ink);
   font-size: 12.5px;
 }
 
@@ -1489,11 +1591,12 @@ input[type="checkbox"] {
 .celebration-mark {
   display: grid;
   place-items: center;
-  width: 62px;
-  height: 62px;
-  border-radius: 20px;
-  background: var(--semantic-success-soft);
-  color: var(--semantic-success);
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--green-border);
+  border-radius: 10px;
+  background: var(--green-surface);
+  color: var(--green);
 }
 
 .celebration-card h1 {
@@ -1570,8 +1673,8 @@ input[type="checkbox"] {
 
 .diagnosis-card {
   position: sticky;
-  top: 84px;
-  padding: 22px;
+  top: 68px;
+  padding: 18px;
 }
 
 .diagnosis-card h2 {
@@ -1631,8 +1734,9 @@ input[type="checkbox"] {
 
 .misconception-mini li {
   padding: 8px 10px;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-canvas);
+  background: var(--panel2);
   font-size: 11.5px;
 }
 
@@ -1703,28 +1807,28 @@ input[type="checkbox"] {
 .chat-avatar {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  border-radius: 7px;
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .chat-content {
-  padding: 11px 14px;
-  border: 1px solid var(--border-divider);
-  border-radius: 13px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   border-top-left-radius: 4px;
-  background: var(--bg-surface);
+  background: var(--panel2);
   font-size: 13px;
 }
 
 .chat-bubble.is-user .chat-content {
   border: 0;
-  border-top-left-radius: 13px;
+  border-top-left-radius: 10px;
   border-top-right-radius: 4px;
-  background: var(--accent-primary);
+  background: var(--blue);
   color: #fff;
 }
 
@@ -1752,8 +1856,8 @@ input[type="checkbox"] {
 }
 
 .chat-content .markdown code {
-  background: var(--bg-canvas);
-  color: var(--text-primary);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .chat-bubble.is-user .chat-content code {
@@ -1765,21 +1869,22 @@ input[type="checkbox"] {
   display: inline-block;
   margin-bottom: 5px;
   padding: 1px 7px;
+  border: 1px solid var(--blue-border);
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .typing {
   display: flex;
   gap: 4px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-divider);
-  border-radius: 13px;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   border-top-left-radius: 4px;
-  background: var(--bg-surface);
+  background: var(--panel2);
 }
 
 .typing span {
@@ -1815,10 +1920,11 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 10px 13px;
-  border-radius: 11px;
-  background: var(--semantic-success-soft);
-  color: var(--semantic-success);
+  padding: 9px 12px;
+  border: 1px solid var(--green-border);
+  border-radius: 8px;
+  background: var(--green-surface);
+  color: var(--green);
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -1850,10 +1956,10 @@ input[type="checkbox"] {
 }
 
 .micro-card {
-  padding: 16px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 14px;
-  background: var(--bg-canvas);
+  padding: 14px;
+  border: 1px dashed var(--border2);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .micro-head {
@@ -1878,19 +1984,21 @@ input[type="checkbox"] {
 
 .micro-feedback {
   margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 11px;
+  padding: 10px 12px;
+  border-radius: 8px;
   font-size: 12.5px;
 }
 
 .micro-feedback.success {
-  background: var(--semantic-success-soft);
-  color: var(--text-primary);
+  border: 1px solid var(--green-border);
+  background: var(--green-surface);
+  color: var(--text);
 }
 
 .micro-feedback.danger {
-  background: var(--semantic-danger-soft);
-  color: var(--text-primary);
+  border: 1px solid var(--red-border);
+  background: var(--red-surface);
+  color: var(--text);
 }
 
 /* ── Knowledge explorer ────────────────────────────────── */
@@ -1908,9 +2016,9 @@ input[type="checkbox"] {
 .kb-domains,
 .kb-list {
   position: sticky;
-  top: 84px;
-  padding: 12px;
-  max-height: calc(100vh - 108px);
+  top: 68px;
+  padding: 10px;
+  max-height: calc(100vh - 92px);
   overflow-y: auto;
 }
 
@@ -1926,23 +2034,24 @@ input[type="checkbox"] {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 8px 9px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   text-align: left;
 }
 
 .domain-tab:hover {
-  background: var(--bg-subtle);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .domain-tab.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .domain-tab em {
@@ -1953,17 +2062,18 @@ input[type="checkbox"] {
 }
 
 .kb-list {
-  padding: 14px;
+  padding: 12px;
 }
 
 .kb-search {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: var(--bg-canvas);
-  color: var(--text-tertiary);
+  padding: 8px 10px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--muted);
 }
 
 .kb-search input {
@@ -1999,19 +2109,19 @@ input[type="checkbox"] {
   flex-direction: column;
   gap: 3px;
   width: 100%;
-  padding: 10px 11px;
+  padding: 9px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
 }
 
 .atom-list button:hover {
-  background: var(--bg-subtle);
+  background: var(--hover);
 }
 
 .atom-list button.is-active {
-  background: var(--accent-soft);
+  background: var(--blue-surface);
 }
 
 .atom-list-title {
@@ -2043,7 +2153,7 @@ input[type="checkbox"] {
 }
 
 .kb-detail {
-  padding: 28px;
+  padding: 24px;
   min-height: 620px;
 }
 
@@ -2061,9 +2171,9 @@ input[type="checkbox"] {
 }
 
 .detail-head h1 {
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.035em;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
 }
 
 .english-term {
@@ -2111,33 +2221,34 @@ input[type="checkbox"] {
 }
 
 .detail-section .pitch {
-  padding: 14px 16px;
-  border-left: 3px solid var(--accent-primary);
+  padding: 12px 14px;
+  border: 1px solid var(--blue-border);
+  border-left: 3px solid var(--blue);
   border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--text-primary);
-  font-size: 14px;
+  background: var(--blue-surface);
+  color: var(--text);
+  font-size: 13.5px;
   font-weight: 600;
 }
 
 .misconception-cards {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
 }
 
 .misconception-cards li {
-  padding: 12px 14px;
-  border: 1px solid var(--border-divider);
-  border-radius: 11px;
-  background: var(--bg-canvas);
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
   font-size: 12.5px;
 }
 
 .misconception-cards strong {
   display: block;
   margin-bottom: 4px;
-  color: var(--semantic-danger);
+  color: var(--red-ink);
 }
 
 .misconception-cards p {
@@ -2164,18 +2275,18 @@ input[type="checkbox"] {
 }
 
 .graph-node {
-  padding: 7px 11px;
-  border: 1px solid var(--border-divider);
-  border-radius: 9px;
-  background: var(--bg-canvas);
-  color: var(--text-secondary);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel2);
+  color: var(--muted);
   font-size: 12px;
   font-weight: 600;
 }
 
 .graph-node:hover {
-  border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  border-color: var(--blue-border);
+  color: var(--blue-ink);
 }
 
 .source-note {
@@ -2245,8 +2356,9 @@ input[type="checkbox"] {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .bottleneck-list li > div {
@@ -2266,7 +2378,7 @@ input[type="checkbox"] {
 
 /* ── Settings ──────────────────────────────────────────── */
 .settings-card {
-  padding: 26px;
+  padding: 20px;
 }
 
 .provider-grid {
@@ -2280,23 +2392,26 @@ input[type="checkbox"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-divider);
-  border-radius: 10px;
-  background: var(--bg-surface);
-  color: var(--text-secondary);
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--muted);
   font-size: 12.5px;
   font-weight: 600;
 }
 
 .provider-chip:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border2);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .provider-chip.is-active {
-  border-color: var(--accent-primary);
-  background: var(--accent-soft);
-  color: var(--accent-primary);
+  border-color: var(--blue-border);
+  background: var(--blue-surface);
+  color: var(--blue-ink);
 }
 
 .field-hint {
@@ -2349,10 +2464,10 @@ input[type="checkbox"] {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 11px 13px;
-  border: 1px solid var(--border-divider);
-  border-radius: 11px;
-  background: var(--bg-canvas);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
   cursor: pointer;
 }
 
@@ -2385,20 +2500,23 @@ input[type="checkbox"] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 11px;
-  border-radius: 9px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   font-size: 11.5px;
   font-weight: 600;
 }
 
 .ping-badge.ok {
-  background: var(--semantic-success-soft);
-  color: var(--semantic-success);
+  border-color: var(--green-border);
+  background: var(--green-surface);
+  color: var(--green);
 }
 
 .ping-badge.fail {
-  background: var(--semantic-danger-soft);
-  color: var(--semantic-danger);
+  border-color: var(--red-border);
+  background: var(--red-surface);
+  color: var(--red-ink);
 }
 
 .ping-badge em {
@@ -2417,8 +2535,8 @@ input[type="checkbox"] {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 4px;
-  border-bottom: 1px solid var(--border-divider);
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border);
 }
 
 .source-row:last-child {
@@ -2597,26 +2715,27 @@ input[type="checkbox"] {
 .markdown blockquote {
   margin: 10px 0;
   padding: 8px 14px;
-  border-left: 3px solid var(--border-strong);
+  border-left: 3px solid var(--border2);
   border-radius: 6px;
-  background: var(--bg-canvas);
-  color: var(--text-secondary);
+  background: var(--panel2);
+  color: var(--muted);
 }
 
 .markdown code {
   padding: 2px 5px;
   border-radius: 5px;
-  background: var(--bg-subtle);
+  background: var(--hover);
+  color: var(--text);
   font-family: var(--font-mono);
   font-size: 0.9em;
 }
 
 .markdown pre {
   margin: 12px 0;
-  padding: 14px;
-  border-radius: 11px;
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-divider);
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
   overflow-x: auto;
 }
 
@@ -2641,13 +2760,13 @@ input[type="checkbox"] {
 .markdown th,
 .markdown td {
   padding: 8px 10px;
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border);
   text-align: left;
 }
 
 .markdown th {
-  background: var(--bg-canvas);
-  font-weight: 700;
+  background: var(--panel2);
+  font-weight: 650;
 }
 
 .markdown a {
@@ -2669,7 +2788,7 @@ input[type="checkbox"] {
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 20px 20px;
-  background: rgba(16, 18, 21, 0.45);
+  background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(3px);
   animation: fade-in 0.15s ease;
 }
@@ -2692,11 +2811,11 @@ input[type="checkbox"] {
   position: static;
   margin: 0;
   padding: 0;
-  color: var(--text-primary);
-  border: 1px solid var(--border-divider);
-  border-radius: 18px;
-  background: var(--bg-surface);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22);
+  color: var(--text);
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   animation: palette-in 0.18s ease;
 }
@@ -2716,12 +2835,12 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-divider);
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .palette-icon {
-  color: var(--text-tertiary);
+  color: var(--muted);
   flex: 0 0 auto;
 }
 
@@ -2730,7 +2849,8 @@ input[type="checkbox"] {
   padding: 0;
   border: 0;
   background: transparent;
-  font-size: 15px;
+  color: var(--text);
+  font-size: 14px;
 }
 
 .palette-input-row input:focus {
@@ -2744,13 +2864,13 @@ input[type="checkbox"] {
 
 .palette-hint {
   padding: 18px 14px;
-  color: var(--text-tertiary);
+  color: var(--muted);
   font-size: 12.5px;
   text-align: center;
 }
 
 .palette-error {
-  color: var(--semantic-danger);
+  color: var(--red-ink);
 }
 
 .palette-item {
@@ -2759,15 +2879,19 @@ input[type="checkbox"] {
   justify-content: space-between;
   gap: 14px;
   width: 100%;
-  padding: 11px 13px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
 }
 
+.palette-item:hover {
+  background: var(--hover);
+}
+
 .palette-item.is-active {
-  background: var(--accent-soft);
+  background: var(--sel);
 }
 
 .palette-item-main {
@@ -2795,7 +2919,7 @@ input[type="checkbox"] {
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  color: var(--semantic-warning);
+  color: var(--amber);
   font-size: 10px;
 }
 
@@ -2812,25 +2936,27 @@ input[type="checkbox"] {
 }
 
 .toast {
-  padding: 12px 16px;
-  border: 1px solid var(--border-divider);
-  border-radius: 12px;
-  background: var(--bg-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-  color: var(--text-primary);
+  padding: 10px 14px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--panel2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  color: var(--text);
   font-size: 12.5px;
   font-weight: 600;
   animation: toast-in 0.2s ease;
 }
 
 .toast-success {
-  border-color: color-mix(in srgb, var(--semantic-success) 45%, var(--border-divider));
-  background: var(--semantic-success-soft);
+  border-color: var(--green-border);
+  background: var(--green-surface);
+  color: var(--green);
 }
 
 .toast-danger {
-  border-color: color-mix(in srgb, var(--semantic-danger) 45%, var(--border-divider));
-  background: var(--semantic-danger-soft);
+  border-color: var(--red-border);
+  background: var(--red-surface);
+  color: var(--red-ink);
 }
 
 @keyframes toast-in {
@@ -2850,10 +2976,10 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 13px 16px;
-  border: 1px solid var(--border-divider);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel2);
 }
 
 .autosync-info {
@@ -2967,7 +3093,7 @@ input[type="checkbox"] {
   }
 
   .header-inner {
-    padding: 10px 16px;
+    padding: 0 16px;
   }
 
   .brand-text em {
@@ -2991,8 +3117,8 @@ input[type="checkbox"] {
   }
 
   .hero-card {
-    padding: 22px;
-    border-radius: 18px;
+    padding: 18px;
+    border-radius: 10px;
   }
 
   .hero-stats {
@@ -3004,12 +3130,12 @@ input[type="checkbox"] {
   }
 
   .card {
-    padding: 18px;
-    border-radius: 16px;
+    padding: 16px;
+    border-radius: 10px;
   }
 
   .drill-card {
-    padding: 20px;
+    padding: 18px;
   }
 
   .drill-topbar {

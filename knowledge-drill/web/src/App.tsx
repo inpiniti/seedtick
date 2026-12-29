@@ -28,7 +28,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeChoice>(
-    () => (window.localStorage.getItem('kd-theme') as ThemeChoice | null) ?? 'auto'
+    () => (window.localStorage.getItem('kd-theme') as ThemeChoice | null) ?? 'dark'
   );
 
   useEffect(() => {
@@ -86,7 +86,7 @@ export function App() {
   }, [route]);
 
   const cycleTheme = () => {
-    const next: ThemeChoice = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto';
+    const next: ThemeChoice = theme === 'dark' ? 'light' : theme === 'light' ? 'auto' : 'dark';
     setTheme(next);
     window.localStorage.setItem('kd-theme', next);
   };
