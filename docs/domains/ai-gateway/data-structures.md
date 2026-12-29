@@ -7,7 +7,7 @@
 // 제공사 및 모델 정의
 // ─────────────────────────────────────────────
 
-export type LLMProvider = 'openrouter' | 'kilo' | 'gemini' | 'orcarouter' | 'vaaya' | 'sandbase' | 'tokenharbor' | 'moonmath' | 'xkiro' | 'electronhub' | 'huggingface'
+export type LLMProvider = 'openrouter' | 'kilo' | 'gemini' | 'orcarouter' | 'vaaya' | 'sandbase' | 'tokenharbor' | 'moonmath' | 'xkiro' | 'huggingface'
 
 export interface ModelConfig {
   provider: LLMProvider

@@ -1,4 +1,4 @@
-// tests/additional-providers.test.ts - TokenHarbor/MoonMath/ElectronHub/xKiro 제공사 검증
+// tests/additional-providers.test.ts - TokenHarbor/MoonMath/xKiro 제공사 검증
 //
 // 실제 네트워크는 호출하지 않는다: 카탈로그 URL을 픽스처로 대체하고,
 // 채팅 호출은 각 제공사 URL로 가는 요청만 가로챈다. TokenHarbor/MoonMath는
@@ -105,61 +105,6 @@ const MOONMATH_FIXTURE = [
   },
 ];
 
-// ElectronHub 공개 목록(GET /v1/models)의 실제 형태.
-// 무료 모델은 :free 접미사 + pricing.type='per_request'(요청당 Neutrinos 계수)로 내려온다.
-const ELECTRONHUB_FIXTURE = [
-  {
-    id: 'deepseek-v4.1-flash:free',
-    name: 'DeepSeek: DeepSeek V4.1 Flash (free)',
-    owned_by: 'deepseekai',
-    created: 1798443125,
-    context_length: 64000,
-    pricing: { type: 'per_request', coefficient: 3 },
-    endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
-    premium_model: false,
-    metadata: { vision: true, function_call: true, web_search: false, reasoning: true },
-  },
-  {
-    id: 'glm-4.7:free',
-    name: 'ZhipuAI: GLM 4.7 (free)',
-    owned_by: 'zhipuai',
-    created: 1798443125,
-    context_length: 64000,
-    pricing: { type: 'per_request', coefficient: 1 },
-    endpoints: ['/v1/chat/completions'],
-    premium_model: false,
-    metadata: { vision: false, function_call: true, web_search: false, reasoning: true },
-  },
-  // 유료 모델(per_million_tokens)은 제외한다 (테스트 클릭 과금 방지).
-  {
-    id: 'deepseek-v4.1-flash-1214',
-    name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
-    owned_by: 'deepseekai',
-    created: 1798443125,
-    context_length: 1048576,
-    pricing: { type: 'per_million_tokens', input: 0.55, output: 1.4 },
-    endpoints: ['/v1/chat/completions'],
-    metadata: { vision: true, function_call: true, web_search: false, reasoning: true },
-  },
-  // :free 접미사라도 요청당 무료 계수가 아니면 무료가 아니다.
-  {
-    id: 'moderation-free-like:free',
-    name: 'Moderation',
-    created: 1798443125,
-    context_length: 0,
-    pricing: { type: 'per_million_tokens', input: 0.1, output: 0 },
-    endpoints: ['/v1/chat/completions'],
-  },
-  // chat/completions 엔드포인트가 없는 모델은 채팅 테스트로 호출할 수 없어 제외한다.
-  {
-    id: 'embedding-only:free',
-    name: 'Embedding Only',
-    created: 1798443125,
-    pricing: { type: 'per_request', coefficient: 1 },
-    endpoints: ['/v1/embeddings'],
-  },
-];
-
 // xKiro 공개 목록의 실제 형태(access_tier/pricing/capabilities).
 const XKIRO_FIXTURE = [
   {
@@ -223,9 +168,6 @@ function catalogFetchImpl(input: Parameters<typeof fetch>[0], init?: RequestInit
     seenMoonmathAuth = (init?.headers as Record<string, string> | undefined)?.Authorization;
     return jsonResponse({ data: MOONMATH_FIXTURE });
   }
-  if (url.includes('api.electronhub.ai/v1/models')) {
-    return jsonResponse({ data: ELECTRONHUB_FIXTURE });
-  }
   if (url.includes('api.xkiro.com/v1/models')) {
     return jsonResponse({ data: XKIRO_FIXTURE });
   }
@@ -262,7 +204,6 @@ const clearNewProviderIds = () => {
     tokenharborIds: Set<string>;
     moonmathIds: Set<string>;
     xkiroIds: Set<string>;
-    electronhubIds: Set<string>;
     unavailableModelIds: Set<string>;
   };
   state.openrouterModelIds.clear();
@@ -275,7 +216,6 @@ const clearNewProviderIds = () => {
   state.tokenharborIds.clear();
   state.moonmathIds.clear();
   state.xkiroIds.clear();
-  state.electronhubIds.clear();
   state.unavailableModelIds.clear();
 };
 
@@ -345,26 +285,6 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
     expect(modelService.isMoonmathModel('zro/deepseek-v4.1-flash')).toBe(false);
   });
 
-  it('ElectronHub는 :free 접미사 + per_request 무료 계수 모델만 합친다', async () => {
-    const models = await modelService.getFreeModels({ forceRefresh: true });
-    const ids = models.map((model) => model.id);
-    expect(ids).toContain('electronhub/deepseek-v4.1-flash:free');
-    expect(ids).toContain('electronhub/glm-4.7:free');
-    expect(ids).not.toContain('electronhub/deepseek-v4.1-flash-1214');
-    expect(ids).not.toContain('electronhub/moderation-free-like:free');
-    expect(ids).not.toContain('electronhub/embedding-only:free');
-
-    const deepseek = models.find((model) => model.id === 'electronhub/deepseek-v4.1-flash:free');
-    expect(deepseek?.providerName).toBe('ElectronHub');
-    expect(deepseek?.supportsTools).toBe(true);
-    expect(deepseek?.supportsReasoning).toBe(true);
-    expect(deepseek?.inputModalities).toEqual(['text', 'image']);
-    expect(deepseek?.contextLengthFormatted).toBe('64K tokens');
-    expect(modelService.isElectronhubModel('electronhub/deepseek-v4.1-flash:free')).toBe(true);
-    expect(modelService.isElectronhubModel('electronhub/glm-4.7:free')).toBe(true);
-    expect(modelService.isElectronhubModel('electronhub/deepseek-v4.1-flash-1214')).toBe(false);
-  });
-
   it('xKiro는 access_tier=free이면서 가격 0인 채팅 모델만 합친다', async () => {
     const models = await modelService.getFreeModels({ forceRefresh: true });
     const ids = models.map((model) => model.id);
@@ -393,13 +313,10 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
     expect(
       json.data.filter((m) => m.id.toLowerCase().includes('deepseek')).map((m) => m.id)
     ).toEqual(['deepseek-4.1']);
-    expect(json.data.find((m) => m.id === 'electronhub/glm-4.7:free')?.owned_by).toBe(
-      'electronhub'
-    );
 
     // 출처가 기록된 모델은 타 제공사 슬롯 404로 전역 제외되지 않는다.
-    modelService.markModelUnavailable('electronhub/glm-4.7:free');
-    expect(modelService.isModelUnavailable('electronhub/glm-4.7:free')).toBe(false);
+    modelService.markModelUnavailable('deepseek/deepseek-v4.1-flash-free');
+    expect(modelService.isModelUnavailable('deepseek/deepseek-v4.1-flash-free')).toBe(false);
 
     // 명시 선택 전용이라 자동 후보에서 뽑지 않는다.
     const free = await modelService.getFreeModels();
@@ -410,8 +327,7 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
           (model) =>
             !modelService.isTokenharborModel(model.id) &&
             !modelService.isMoonmathModel(model.id) &&
-            !modelService.isXkiroModel(model.id) &&
-            !modelService.isElectronhubModel(model.id)
+            !modelService.isXkiroModel(model.id)
         )
         .map((m) => m.id),
     });
@@ -428,7 +344,6 @@ describe('추가 제공사 카탈로그 병합 (/v1/models)', () => {
     expect(tokenharborCatalogCalls).toBe(0);
     expect(moonmathCatalogCalls).toBe(0);
     // 공개 목록 제공사는 키 없이도 합쳐진다.
-    expect(ids).toContain('electronhub/glm-4.7:free');
     expect(ids).toContain('deepseek/deepseek-v4.1-flash-free');
   });
 });
@@ -494,13 +409,6 @@ describe('추가 제공사 직통 라우팅', () => {
         url: 'https://zro.moonmath.ai/v1/chat/completions',
       },
       {
-        provider: 'electronhub' as const,
-        key: 'eh_testkey12345678',
-        model: 'electronhub/deepseek-v4.1-flash:free',
-        upstreamModel: 'deepseek-v4.1-flash:free',
-        url: 'https://api.electronhub.ai/v1/chat/completions',
-      },
-      {
         provider: 'xkiro' as const,
         key: 'xk_testkey12345678',
         model: 'deepseek/deepseek-v4.1-flash-free',
@@ -548,12 +456,6 @@ describe('추가 제공사 직통 라우팅', () => {
         key: MOONMATH_KEY,
         model: 'moonmath/deepseek-v4-pro',
         upstream: 'deepseek-v4-pro',
-      },
-      {
-        provider: 'electronhub' as const,
-        key: 'eh_testkey12345678',
-        model: 'electronhub/deepseek-v4.1-flash-1214',
-        upstream: 'deepseek-v4.1-flash-1214',
       },
       {
         provider: 'xkiro' as const,
@@ -604,12 +506,6 @@ describe('추가 제공사 직통 라우팅', () => {
         key: MOONMATH_KEY,
         url: 'https://zro.moonmath.ai/v1/chat/completions',
         defaultModel: 'deepseek-v4.1-flash',
-      },
-      {
-        provider: 'electronhub',
-        key: 'eh_testkey12345678',
-        url: 'https://api.electronhub.ai/v1/chat/completions',
-        defaultModel: 'deepseek-v4.1-flash:free',
       },
       {
         provider: 'xkiro',
@@ -674,24 +570,10 @@ describe('ProviderModelCatalog - 추가 제공사', () => {
     expect(modelService.isMoonmathModel('deepseek-v4.1-flash')).toBe(true);
   });
 
-  it('xKiro/ElectronHub는 공개 목록에서 무료 채팅 모델만 추린다', async () => {
+  it('xKiro는 공개 목록에서 무료 채팅 모델만 추린다', async () => {
     const catalog = new ProviderModelCatalog(
-      catalogFetch((url) => {
-        if (url.includes('api.electronhub.ai')) return ELECTRONHUB_FIXTURE;
-        if (url.includes('api.xkiro.com')) return XKIRO_FIXTURE;
-        return [];
-      })
+      catalogFetch((url) => (url.includes('api.xkiro.com') ? XKIRO_FIXTURE : []))
     );
-
-    const electronhub = await catalog.listModels('electronhub');
-    expect(electronhub.map((m) => m.id)).toEqual([
-      'electronhub/deepseek-v4.1-flash:free',
-      'electronhub/glm-4.7:free',
-    ]);
-    expect(electronhub[0]?.supportsTools).toBe(true);
-    expect(electronhub[0]?.supportsReasoning).toBe(true);
-    expect(electronhub[0]?.inputModalities).toEqual(['text', 'image']);
-    expect(modelService.isElectronhubModel('electronhub/deepseek-v4.1-flash:free')).toBe(true);
 
     const xkiro = await catalog.listModels('xkiro');
     expect(xkiro.map((m) => m.id)).toEqual(['deepseek/deepseek-v4.1-flash-free']);

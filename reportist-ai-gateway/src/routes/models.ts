@@ -17,7 +17,6 @@ const PROVIDERS: LLMProvider[] = [
   'tokenharbor',
   'moonmath',
   'xkiro',
-  'electronhub',
   'huggingface',
 ];
 
@@ -57,7 +56,6 @@ function toProvider(raw: unknown): LLMProvider | 'all' {
     value === 'tokenharbor' ||
     value === 'moonmath' ||
     value === 'xkiro' ||
-    value === 'electronhub' ||
     value === 'huggingface' ||
     value === 'gemini'
     ? value
@@ -76,15 +74,13 @@ function isSupportedModel(provider: LLMProvider, modelId: string): boolean {
   // SandBase 언어 모델도 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isSandbaseModel(modelId)) return provider === 'sandbase';
   if (provider === 'sandbase') return false;
-  // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델도 같은 방식으로 출처 집합으로 구분한다.
+  // TokenHarbor/MoonMath/xKiro 전용 모델도 같은 방식으로 출처 집합으로 구분한다.
   if (modelService.isTokenharborModel(modelId)) return provider === 'tokenharbor';
   if (provider === 'tokenharbor') return false;
   if (modelService.isMoonmathModel(modelId)) return provider === 'moonmath';
   if (provider === 'moonmath') return false;
   if (modelService.isXkiroModel(modelId)) return provider === 'xkiro';
   if (provider === 'xkiro') return false;
-  if (modelService.isElectronhubModel(modelId)) return provider === 'electronhub';
-  if (provider === 'electronhub') return false;
   // OrcaRouter 무료 모델은 id 표기가 OpenRouter와 겹치므로 출처 집합으로 구분한다.
   if (modelService.isOrcaRouterFreeModel(modelId)) return provider === 'orcarouter';
   if (provider === 'orcarouter') return false;
@@ -139,11 +135,9 @@ export const modelsRoute = new Elysia()
                     ? 'moonmath'
                     : modelService.isXkiroModel(model.id)
                       ? 'xkiro'
-                      : modelService.isElectronhubModel(model.id)
-                        ? 'electronhub'
-                        : model.id.startsWith('gemini-')
-                          ? 'google'
-                          : model.id.split('/')[0] || 'openrouter',
+                      : model.id.startsWith('gemini-')
+                        ? 'google'
+                        : model.id.split('/')[0] || 'openrouter',
       }));
       return {
         object: 'list',

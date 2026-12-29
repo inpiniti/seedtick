@@ -48,7 +48,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-제공자 API 키(OpenRouter/Kilo/Gemini/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub/Hugging Face)는 env로 넣지 않습니다. 키의 유일한 출처는
+제공자 API 키(OpenRouter/Kilo/Gemini/OrcaRouter/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/Hugging Face)는 env로 넣지 않습니다. 키의 유일한 출처는
 Supabase `gateway_api_keys` 테이블이며, 관리 UI(`/gateway`)에서 등록합니다.
 
 ## 실행 및 테스트
@@ -300,20 +300,6 @@ MoonMath([moonmath.ai](https://moonmath.ai))의 Zro 엔드포인트(`https://zro
 - MoonMath는 **명시 선택 전용 직통**이다. 통합 슬롯 풀에는 넣지 않으므로 모델 미지정(자동 선택) 요청이 플랜 예산을 소진하지 않는다. MoonMath 모델도 자동 후보에서 제외된다.
 - 노출되는 전 모델이 플랜 예산 과금이므로, 관리 UI 테스트 클릭만으로도 해당 모델이 과금될 수 있다.
 - MoonMath가 402(예산 초과)·429를 반환하면 게이트웨이는 해당 키를 쿨다운한 뒤 다음 MoonMath 키로 넘어간다. 등록된 MoonMath 키가 없으면 MoonMath 전용 모델의 명시 요청은 소진 에러로 끝난다.
-
-### ElectronHub 키 추가하기 (무료 `:free` 모델 명시 선택 직통)
-
-ElectronHub([electronhub.ai](https://api.electronhub.ai))는 무료 플랜(Neutrinos)에서 OpenAI 호환 라우터(`https://api.electronhub.ai/v1`)로 일부 **무료 `:free` 모델**을 제공한다. 무료 플랜은 Discord 계정 인증이 필요하고, `:free` 모델은 분당 5요청·하루 10,000요청 한도가 있다.
-
-1. ElectronHub 콘솔에서 발급받은 키(`ek-...`)를 관리 UI(`/gateway`)에서 제공자 `ElectronHub`로 등록한다. 먼저 `supabase/migration_electronhub_provider.sql`을 Supabase SQL Editor에서 실행해야 한다.
-2. `GET /v1/models`에는 공개 목록(`GET /v1/models`)에서 **무료 모델만** 노출된다: id가 `:free`로 끝나고 `pricing.type='per_request'`(요청당 Neutrinos 계수)이며 `/v1/chat/completions` 엔드포인트를 지원하는 모델(예: `deepseek-v4.1-flash:free`). `deepseek-v4.1-flash-1214` 같은 `per_million_tokens` 유료 모델은 제외한다. 관리 UI 테스트 목록도 같은 기준이라 유료 모델은 목록에 뜨지 않는다.
-3. 모델을 이름으로 직접 지정하면 ElectronHub 직통으로 호출된다. `electronhub/` 접두를 붙인 이름(`electronhub/deepseek-v4.1-flash-1214`)도 같은 모델로 취급한다 — 유료 모델도 이름으로 지정하면 과금 호출되지만, 무료 모델은 접두 없이 이름 그대로 지정하면 된다.
-
-주의:
-
-- ElectronHub는 **명시 선택 전용 직통**이다. 통합 슬롯 풀에는 넣지 않으므로 모델 미지정(자동 선택) 요청이 과금 모델로 새지 않는다. ElectronHub 전용 무료 모델도 자동 후보에서 제외된다.
-- 유료 모델은 카탈로그와 관리 UI 테스트 목록에서 제외한다(테스트 클릭 과금 방지). 다만 이름으로 직접 지정하면 그대로 과금 호출된다.
-- 무료 모델은 공유 용량이라 큐잉·지연·거절이 있을 수 있고 프롬프트가 학습에 쓰일 수 있다.
 
 ### xKiro 키 추가하기 (무료 채팅 모델 명시 선택 직통)
 

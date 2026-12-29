@@ -59,7 +59,6 @@ const clearCatalogState = () => {
     tokenharborIds: Set<string>;
     moonmathIds: Set<string>;
     xkiroIds: Set<string>;
-    electronhubIds: Set<string>;
     unavailableModelIds: Set<string>;
   };
   state.openrouterModelIds.clear();
@@ -72,7 +71,6 @@ const clearCatalogState = () => {
   state.tokenharborIds.clear();
   state.moonmathIds.clear();
   state.xkiroIds.clear();
-  state.electronhubIds.clear();
   state.unavailableModelIds.clear();
 };
 

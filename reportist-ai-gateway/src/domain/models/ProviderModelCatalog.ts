@@ -27,9 +27,6 @@
 //   있어 ModelService.isFreeTokenharborModel과 같은 기준으로 무료만 추린다.
 // - MoonMath(Zro): 인증 필수 목록(zro.moonmath.ai/v1/models)에 무료 모델이 없어
 //   전 모델을 노출한다(플랜 예산 과금). zro/ 접두 별칭은 원본 id가 있을 때 제외한다.
-// - ElectronHub: 공개 목록(api.electronhub.ai/v1/models)에서 `:free` 접미사이면서
-//   pricing.type='per_request'(요청당 Neutrinos 계수)인 무료 모델만 추린다
-//   (ModelService.isFreeElectronhubModel과 공유). 유료 모델은 테스트 클릭 과금 방지를 위해 제외한다.
 // - xKiro: 공개 목록(api.xkiro.com/v1/models)에서 access_tier='free'인 채팅 모델만
 //   추린다(ModelService.isFreeXkiroModel과 공유).
 // - Hugging Face: ZeroGPU Space 기반 음악(ACE-Music V1 Flash)·영상(LTX-2.3 Distilled 22B) 생성 전용 제공사라
@@ -49,7 +46,6 @@ import {
 import { GEMINI_FREE_MODEL_ID_SET, GEMINI_SEED_BY_ID } from './GeminiModels.ts';
 import type { IntelligenceBenchmark } from './IntelligenceIndex.ts';
 import {
-  isFreeElectronhubModel,
   isFreeKiloModel,
   isFreeOrcaRouterModel,
   isFreeSandbaseModel,
@@ -70,7 +66,6 @@ export type CatalogProvider =
   | 'tokenharbor'
   | 'moonmath'
   | 'xkiro'
-  | 'electronhub'
   | 'huggingface';
 
 export interface CatalogModel {
@@ -112,7 +107,6 @@ const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
 const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
 const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
 const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
-const ELECTRONHUB_MODELS_URL = 'https://api.electronhub.ai/v1/models';
 
 function formatContext(length: number): string | null {
   if (!length || length <= 0) return null;
@@ -245,8 +239,6 @@ export class ProviderModelCatalog {
     } else if (provider === 'xkiro') {
       const apiKey = options.resolveKey ? await options.resolveKey('xkiro', options.keyHash) : null;
       models = await this.listXkiro(apiKey);
-    } else if (provider === 'electronhub') {
-      models = await this.listElectronhub();
     } else if (provider === 'huggingface') {
       models = this.listHuggingFaceModels();
     }
@@ -273,11 +265,10 @@ export class ProviderModelCatalog {
           !modelService.isVaayaFreeModel(model.id) &&
           // SandBase 언어 모델도 SandBase 목록 소속이라 OpenRouter 목록에서는 제외한다.
           !modelService.isSandbaseModel(model.id) &&
-          // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델도 각 목록 소속이라 제외한다.
+          // TokenHarbor/MoonMath/xKiro 전용 모델도 각 목록 소속이라 제외한다.
           !modelService.isTokenharborModel(model.id) &&
           !modelService.isMoonmathModel(model.id) &&
-          !modelService.isXkiroModel(model.id) &&
-          !modelService.isElectronhubModel(model.id)
+          !modelService.isXkiroModel(model.id)
       )
       .map((model) => ({
         id: model.id,
@@ -670,56 +661,6 @@ export class ProviderModelCatalog {
       }
       if (models.length > 0) {
         modelService.noteMoonmathModels(models.map((model) => model.id));
-      }
-      return models;
-    } catch {
-      return [];
-    }
-  }
-
-  private async listElectronhub(): Promise<CatalogModel[]> {
-    try {
-      // 공개 목록이라 키 없이도 조회된다. 무료 판정은 ModelService.isFreeElectronhubModel과 공유한다.
-      const res = await this.doFetch(ELECTRONHUB_MODELS_URL, {
-        headers: { 'User-Agent': 'ReportistGateway/1.0' },
-      });
-      if (!res.ok) return [];
-      const json = (await res.json()) as { data?: unknown[] };
-      const rows = Array.isArray(json.data) ? json.data : [];
-      const models: CatalogModel[] = [];
-      for (const raw of rows) {
-        const m = asRecord(raw);
-        if (!isFreeElectronhubModel(m)) continue;
-        const id = typeof m.id === 'string' ? m.id.trim() : '';
-        if (!id) continue;
-        const meta = asRecord(m.metadata);
-        const vision = meta.vision === true;
-        const efforts = asStringArray(meta.supported_reasoning_efforts);
-        const contextLength =
-          typeof m.context_length === 'number'
-            ? m.context_length
-            : typeof m.max_input_tokens === 'number'
-              ? m.max_input_tokens
-              : typeof m.tokens === 'number'
-                ? m.tokens
-                : 0;
-        const name = typeof m.name === 'string' && m.name ? m.name : id;
-        models.push({
-          // 공개 카탈로그와 같이 `electronhub/` 접두를 붙인다 (호출 시 접두를 벗긴다).
-          id: `electronhub/${id}`,
-          name,
-          inputModalities: vision ? ['text', 'image'] : ['text'],
-          outputModalities: ['text'],
-          contextLengthFormatted: formatContext(contextLength),
-          speedTokensPerSecond: null,
-          ...this.benchmarkFields(id, name),
-          supportsTools: meta.function_call === true,
-          supportsReasoning: meta.reasoning === true,
-          supportedEfforts: efforts.length ? efforts : undefined,
-        });
-      }
-      if (models.length > 0) {
-        modelService.noteElectronhubModels(models.map((model) => model.id));
       }
       return models;
     } catch {

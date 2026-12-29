@@ -23,7 +23,6 @@ const ALL_PROVIDERS: LLMProvider[] = [
   'tokenharbor',
   'moonmath',
   'xkiro',
-  'electronhub',
   'huggingface',
 ];
 

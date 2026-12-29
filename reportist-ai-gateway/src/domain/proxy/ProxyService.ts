@@ -8,7 +8,6 @@ import {
   isPublicModelAlias,
   modelService,
   speechLanguageOptionForModel,
-  toElectronhubUpstreamModelId,
   toMoonmathUpstreamModelId,
   toSandbaseUpstreamModelId,
   toTokenharborUpstreamModelId,
@@ -225,7 +224,6 @@ export class ProxyService {
       { provider: 'sandbase', keys: this.keyStore.getKeys('sandbase') },
       { provider: 'tokenharbor', keys: this.keyStore.getKeys('tokenharbor') },
       { provider: 'moonmath', keys: this.keyStore.getKeys('moonmath') },
-      { provider: 'electronhub', keys: this.keyStore.getKeys('electronhub') },
       { provider: 'xkiro', keys: this.keyStore.getKeys('xkiro') },
       { provider: 'huggingface', keys: this.keyStore.getKeys('huggingface') },
     ]);
@@ -245,7 +243,7 @@ export class ProxyService {
     this.initializeAdapters();
 
     // 3개 제공사(OpenRouter, Kilo, OrcaRouter)의 키들을 교차 배치한 통합 슬롯 풀 구성
-    // Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub는 선불 지갑·예산 과금 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
+    // Vaaya/SandBase/TokenHarbor/MoonMath/xKiro는 선불 지갑·예산 과금 제공사라 통합 풀에 넣지 않는다: 임의의 OpenRouter 슬러그를 유료로
     // 라우팅할 수 있어 자동 선택/일반 요청이 지갑 잔액을 몰래 소진할 수 있다. 명시 선택만 직통한다.
     this.slots = this.buildInterleavedSlots(customProviders);
   }
@@ -380,11 +378,9 @@ export class ProxyService {
             ? 'moonmath'
             : this.isXkiroDirectModel(modelId)
               ? 'xkiro'
-              : this.isElectronhubDirectModel(modelId)
-                ? 'electronhub'
-                : modelId.startsWith('gemini')
-                  ? 'gemini'
-                  : null;
+              : modelId.startsWith('gemini')
+                ? 'gemini'
+                : null;
     if (directProvider) {
       return {
         provider: directProvider,
@@ -672,16 +668,6 @@ export class ProxyService {
       new OpenAICompatAdapter({
         baseUrl: 'https://zro.moonmath.ai/v1/chat/completions',
         apiKeys: this.keyStore.getKeys('moonmath'),
-      })
-    );
-
-    // ElectronHub(무료 :free 모델 라우터, OpenAI 호환): https://api.electronhub.ai/v1/chat/completions
-    // 통합 슬롯 풀이 아니라 명시 선택 전용 직통(chatElectronhubDirect)으로만 호출한다.
-    this.adapters.set(
-      'electronhub',
-      new OpenAICompatAdapter({
-        baseUrl: 'https://api.electronhub.ai/v1/chat/completions',
-        apiKeys: this.keyStore.getKeys('electronhub'),
       })
     );
 
@@ -1041,7 +1027,7 @@ export class ProxyService {
   }
 
   /**
-   * 명시 선택 전용 직통 공용 경로(Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub).
+   * 명시 선택 전용 직통 공용 경로(Vaaya/SandBase/TokenHarbor/MoonMath/xKiro).
    * 등록된 해당 제공사 키로만 호출하고 실패하면 대체 모델 없이 시도 기록만 남긴다.
    * 통합 슬롯 풀에는 넣지 않는다: 임의의 모델 슬러그를 유료로 라우팅할 수 있어
    * 자동 선택/일반 요청이 잔액·예산을 몰래 소진할 수 있기 때문이다.
@@ -1315,43 +1301,6 @@ export class ProxyService {
   }
 
   /**
-   * ElectronHub 직통 대상 여부. `electronhub/` 접두 명시 요청이거나
-   * ElectronHub 무료 카탈로그에서 새로 합친 전용 모델일 때만 직통한다.
-   */
-  private isElectronhubDirectModel(modelId: string): boolean {
-    const trimmed = modelId.trim();
-    return trimmed.startsWith('electronhub/') || modelService.isElectronhubModel(trimmed);
-  }
-
-  private async chatElectronhubDirect(
-    request: ChatRequest,
-    targetModel: string,
-    attempts: GatewayAttempt[],
-    signal?: AbortSignal,
-    deadlineMs?: number,
-    sticky?: StickyRoutingInfo
-  ): Promise<ChatResponse | null> {
-    return this.chatDirect(
-      'electronhub',
-      request,
-      targetModel,
-      attempts,
-      signal,
-      deadlineMs,
-      sticky
-    );
-  }
-
-  private async chatStreamElectronhubDirect(
-    request: ChatRequest,
-    targetModel: string,
-    attempts: GatewayAttempt[],
-    sticky?: StickyRoutingInfo
-  ): Promise<{ ok: true; stream: ReadableStream<Uint8Array> } | null> {
-    return this.chatStreamDirect('electronhub', request, targetModel, attempts, sticky);
-  }
-
-  /**
    * xKiro 직통 대상 여부. `xkiro/` 접두 명시 요청이거나 xKiro 무료 카탈로그에서
    * 새로 합친 전용 모델일 때만 직통한다.
    */
@@ -1612,28 +1561,6 @@ export class ProxyService {
             return moonmathResult;
           }
           this.recordLanguageRejection(attempts, 'moonmath', targetModel, '', moonmathResult);
-        }
-        continue;
-      }
-
-      // ElectronHub 무료 모델과 electronhub/ 접두 명시 요청은 ElectronHub 직통으로만 호출한다.
-      if (this.isElectronhubDirectModel(targetModel)) {
-        const electronhubResult = await this.chatElectronhubDirect(
-          modelRequest,
-          toElectronhubUpstreamModelId(targetModel),
-          attempts,
-          signal,
-          deadlineMs,
-          sticky
-        );
-        if (electronhubResult) {
-          if (
-            !enforceLanguageGuard ||
-            isExpectedLanguageOutput(electronhubResult, outputLanguage)
-          ) {
-            return electronhubResult;
-          }
-          this.recordLanguageRejection(attempts, 'electronhub', targetModel, '', electronhubResult);
         }
         continue;
       }
@@ -2029,7 +1956,7 @@ export class ProxyService {
         if (sandbaseResult) return sandbaseResult;
         continue;
       }
-      // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델·접두 명시 요청도 각 직통 스트리밍으로만 호출한다.
+      // TokenHarbor/MoonMath/xKiro 전용 모델·접두 명시 요청도 각 직통 스트리밍으로만 호출한다.
       if (this.isTokenharborDirectModel(targetModel)) {
         const tokenharborResult = await this.chatStreamTokenharborDirect(
           modelRequest,
@@ -2048,16 +1975,6 @@ export class ProxyService {
           sticky
         );
         if (moonmathResult) return moonmathResult;
-        continue;
-      }
-      if (this.isElectronhubDirectModel(targetModel)) {
-        const electronhubResult = await this.chatStreamElectronhubDirect(
-          modelRequest,
-          toElectronhubUpstreamModelId(targetModel),
-          attempts,
-          sticky
-        );
-        if (electronhubResult) return electronhubResult;
         continue;
       }
       if (this.isXkiroDirectModel(targetModel)) {
@@ -4155,7 +4072,6 @@ export class ProxyService {
       if (provider !== 'tokenharbor' && modelService.isTokenharborModel(modelId)) return false;
       if (provider !== 'moonmath' && modelService.isMoonmathModel(modelId)) return false;
       if (provider !== 'xkiro' && modelService.isXkiroModel(modelId)) return false;
-      if (provider !== 'electronhub' && modelService.isElectronhubModel(modelId)) return false;
     }
     // 다음 모델로 이동해야 하는 케이스
     // timeout, network_error는 다음 키로 재시도하도록 break하지 않음
@@ -4231,8 +4147,6 @@ export class ProxyService {
         return toMoonmathUpstreamModelId(modelId);
       case 'xkiro':
         return toXkiroUpstreamModelId(modelId);
-      case 'electronhub':
-        return toElectronhubUpstreamModelId(modelId);
       default:
         return modelId;
     }
@@ -4329,13 +4243,6 @@ export class ProxyService {
         resolvedModel = resolvedModel
           ? toMoonmathUpstreamModelId(resolvedModel)
           : 'deepseek-v4.1-flash';
-        break;
-      case 'electronhub':
-        // UI 테스트 채팅의 ElectronHub 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).
-        baseUrl = baseUrl || 'https://api.electronhub.ai/v1/chat/completions';
-        resolvedModel = resolvedModel
-          ? toElectronhubUpstreamModelId(resolvedModel)
-          : 'deepseek-v4.1-flash:free';
         break;
       case 'xkiro':
         // UI 테스트 채팅의 xKiro 키 직접 호출용 (BYOK 패스스루, OpenAI 호환 라우터).

@@ -14,7 +14,6 @@ export type LLMProvider =
   | 'tokenharbor'
   | 'moonmath'
   | 'xkiro'
-  | 'electronhub'
   | 'huggingface';
 
 export type UserPassThroughProvider =
@@ -30,7 +29,6 @@ export type UserPassThroughProvider =
   | 'tokenharbor'
   | 'moonmath'
   | 'xkiro'
-  | 'electronhub'
   | 'huggingface'
   | 'deepseek'
   | 'grok'

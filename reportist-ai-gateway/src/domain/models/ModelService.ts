@@ -647,7 +647,6 @@ const SANDBASE_MODELS_URL = 'https://api.sandbase.ai/v1/models?type=llm';
 const TOKENHARBOR_MODELS_URL = 'https://tokenharbor.ai/v1/models';
 const MOONMATH_MODELS_URL = 'https://zro.moonmath.ai/v1/models';
 const XKIRO_MODELS_URL = 'https://api.xkiro.com/v1/models';
-const ELECTRONHUB_MODELS_URL = 'https://api.electronhub.ai/v1/models';
 function zenRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -1297,102 +1296,6 @@ function buildMoonmathModels(now: number, rows: unknown[]): FreeModelMeta[] {
   return models;
 }
 
-/**
- * ElectronHub 모델 id 정규화. 명시 요청에서 `electronhub/` 접두를 붙인 경우
- * 업스트림 원본 id로 벗겨 호출한다 (SandBase/TokenHarbor와 동일 규칙).
- */
-export function toElectronhubUpstreamModelId(modelId: string): string {
-  const trimmed = modelId.trim();
-  return trimmed.startsWith('electronhub/') ? trimmed.slice('electronhub/'.length) : trimmed;
-}
-
-/**
- * ElectronHub 무료 모델 판정. 관리 UI 테스트 목록(ProviderModelCatalog.listElectronhub)과
- * 공개 카탈로그(/v1/models)가 같은 기준을 써야 해서 여기서 공유한다.
- * ElectronHub 목록은 무료 모델을 `:free` 접미사 id로 내려주고 pricing.type='per_request'
- * (요청당 Neutrinos 계수)로 표시한다. 유료 모델(`per_million_tokens` 등)은 카탈로그에 올리지
- * 않는다 (테스트 클릭 과금 방지). `electronhub/` 접두 명시 요청은 직통으로 호출된다.
- */
-export function isFreeElectronhubModel(row: Record<string, unknown>): boolean {
-  const id = typeof row.id === 'string' ? row.id.trim() : '';
-  if (!id || !id.endsWith(':free')) return false;
-  const pricing = zenRecord(row.pricing);
-  if (pricing.type !== 'per_request') return false;
-  const endpoints = zenStringArray(row.endpoints);
-  if (endpoints.length > 0 && !endpoints.includes('/v1/chat/completions')) return false;
-  return true;
-}
-
-/**
- * ElectronHub 카탈로그(GET /v1/models, 공개)를 공개 카탈로그용 메타로 변환한다.
- * 행은 id/name/owned_by/created/context_length/pricing/metadata(vision·function_call·reasoning)
- * /endpoints를 내려준다. 무료 판정은 isFreeElectronhubModel과 공유한다.
- * id는 업스트림 그대로 둔다. 출처 구분은 ModelService.electronhubIds에 따로 기록한다.
- */
-function buildElectronhubFreeModels(now: number, rows: unknown[]): FreeModelMeta[] {
-  const models: FreeModelMeta[] = [];
-  for (const raw of rows) {
-    const m = zenRecord(raw);
-    if (!isFreeElectronhubModel(m)) continue;
-    const id = typeof m.id === 'string' ? m.id.trim() : '';
-    if (!id) continue;
-    const meta = zenRecord(m.metadata);
-    const createdMs = typeof m.created === 'number' && m.created > 0 ? m.created * 1000 : now;
-    const createdSec = Math.floor(createdMs / 1000);
-    const createdDate = new Date(createdSec * 1000).toISOString().split('T')[0];
-    const contextLength =
-      typeof m.context_length === 'number'
-        ? m.context_length
-        : typeof m.max_input_tokens === 'number'
-          ? m.max_input_tokens
-          : typeof m.tokens === 'number'
-            ? m.tokens
-            : 0;
-    const name = typeof m.name === 'string' && m.name ? m.name : id;
-    const vision = meta.vision === true;
-    const supportsTools = meta.function_call === true;
-    const supportsReasoning = meta.reasoning === true;
-    const efforts = zenStringArray(meta.supported_reasoning_efforts);
-    const supportedParameters = [
-      ...(supportsTools ? ['tools'] : []),
-      ...(supportsReasoning ? ['reasoning'] : []),
-    ];
-
-    models.push({
-      // TokenHarbor 등 다른 제공사와 upstream id가 겹치지 않도록
-      // 게이트웨이 카탈로그에서는 `electronhub/` 접두를 붙인다 (호출 전에 접두를 벗긴다).
-      id: `electronhub/${id}`,
-      name,
-      providerName: 'ElectronHub',
-      created: createdSec,
-      createdDate,
-      daysAgo: Math.max(0, Math.floor((now - createdSec * 1000) / (24 * 60 * 60 * 1000))),
-      contextLength,
-      contextLengthFormatted:
-        contextLength >= 1000000
-          ? `${Math.round(contextLength / 1000000)}M tokens`
-          : contextLength >= 1000
-            ? `${Math.round(contextLength / 1000)}K tokens`
-            : `${contextLength} tokens`,
-      description: typeof m.description === 'string' ? m.description : '',
-      modality: vision ? 'text+image->text' : 'text->text',
-      inputModalities: vision ? ['text', 'image'] : ['text'],
-      outputModalities: ['text'],
-      dataPolicy: { training: true },
-      intelligenceIndex: null,
-      codingIndex: null,
-      agenticIndex: null,
-      supportsReasoning,
-      supportsTools,
-      supportedEfforts: efforts.length > 0 ? efforts : undefined,
-      intelligenceTier: 'ElectronHub 무료 (명시 선택)',
-      parametersSummary: name,
-      supportedParameters,
-    });
-  }
-  return models;
-}
-
 /** xKiro 모델 id 정규화. `xkiro/` 접두 명시 요청을 업스트림 id로 벗긴다. */
 export function toXkiroUpstreamModelId(modelId: string): string {
   const trimmed = modelId.trim();
@@ -1681,7 +1584,7 @@ export class ModelService {
    */
   private sandbaseKeyResolver: (() => string | null) | null = null;
   /**
-   * TokenHarbor/MoonMath/xKiro/ElectronHub 카탈로그에서 새로 합친 모델 id 집합.
+   * TokenHarbor/MoonMath/xKiro 카탈로그에서 새로 합친 모델 id 집합.
    * SandBase와 같은 이유로 출처를 따로 기록한다 (직통 판정·키 매트릭스·404 가드).
    * 토큰당/예산 과금 제공사라 통합 슬롯 풀이 아니라 명시 선택 전용 직통이며,
    * 자동 선택에서도 제외한다.
@@ -1689,7 +1592,6 @@ export class ModelService {
   private readonly tokenharborIds = new Set<string>();
   private readonly moonmathIds = new Set<string>();
   private readonly xkiroIds = new Set<string>();
-  private readonly electronhubIds = new Set<string>();
   /**
    * TokenHarbor/MoonMath 목록 조회용 키 해석기 (SandBase와 동일 이유: 인증 필수 목록).
    * ProxyService가 자기 키 스토어에서 첫 번째 키를 꺼내 등록한다.
@@ -1821,18 +1723,6 @@ export class ModelService {
     this.moonmathKeyResolver = resolver;
   }
 
-  /** ElectronHub 카탈로그에서 관측한 id(`electronhub/...`)를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
-  noteElectronhubModels(ids: Iterable<string>): void {
-    for (const id of ids) {
-      const trimmed = id.trim();
-      if (trimmed) this.electronhubIds.add(trimmed);
-    }
-  }
-
-  isElectronhubModel(modelId: string): boolean {
-    return this.electronhubIds.has(modelId.trim());
-  }
-
   /** xKiro 카탈로그에서 관측한 id를 출처로 등록한다 (UI 카탈로그 조회 경로에서도 호출). */
   noteXkiroModels(ids: Iterable<string>): void {
     for (const id of ids) {
@@ -1881,7 +1771,6 @@ export class ModelService {
     if (this.isTokenharborModel(id)) return;
     if (this.isMoonmathModel(id)) return;
     if (this.isXkiroModel(id)) return;
-    if (this.isElectronhubModel(id)) return;
     this.unavailableModelIds.add(id);
     if (this.cache) this.cache = this.cache.filter((model) => model.id !== id);
     // 다음 요청에서 최신 목록을 받아 스테일 폴백이 되살아나지 않게 한다.
@@ -1999,7 +1888,6 @@ export class ModelService {
         tokenharborLiveModels,
         moonmathLiveModels,
         xkiroLiveModels,
-        electronhubLiveModels,
       ] = await Promise.all([
         fetch('https://openrouter.ai/api/v1/models', {
           headers: {
@@ -2029,9 +1917,8 @@ export class ModelService {
         // TokenHarbor/MoonMath 무료·전 모델도 공개 카탈로그에 합친다 (등록 키 필요).
         this.fetchTokenharborModels(),
         this.fetchMoonmathModels(),
-        // xKiro/ElectronHub 무료 모델도 공개 카탈로그에 합친다 (공개 목록).
+        // xKiro 무료 모델도 공개 카탈로그에 합친다 (공개 목록).
         this.fetchXkiroFreeModels(),
-        this.fetchElectronhubFreeModels(),
       ]);
       const livePerf = liveCatalog.perfByModel;
 
@@ -2052,8 +1939,7 @@ export class ModelService {
             sandbaseLiveModels,
             tokenharborLiveModels,
             moonmathLiveModels,
-            xkiroLiveModels,
-            electronhubLiveModels
+            xkiroLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -2076,8 +1962,7 @@ export class ModelService {
             sandbaseLiveModels,
             tokenharborLiveModels,
             moonmathLiveModels,
-            xkiroLiveModels,
-            electronhubLiveModels
+            xkiroLiveModels
           )
         );
         return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -2242,8 +2127,7 @@ export class ModelService {
             sandbaseLiveModels,
             tokenharborLiveModels,
             moonmathLiveModels,
-            xkiroLiveModels,
-            electronhubLiveModels
+            xkiroLiveModels
           )
         );
         this.lastFetchTime = now;
@@ -2265,8 +2149,7 @@ export class ModelService {
           sandbaseLiveModels,
           tokenharborLiveModels,
           moonmathLiveModels,
-          xkiroLiveModels,
-          electronhubLiveModels
+          xkiroLiveModels
         )
       );
       return this.filterForConsumer(fallback, options?.includeAllOutputs === true);
@@ -2445,11 +2328,10 @@ export class ModelService {
       // SandBase 언어 모델도 명시 선택 전용 — 토큰당 과금 제공사라 모델 미지정 요청이
       // 일 100콜 무료 쿼터와 지갑 잔액을 몰래 소진하지 않게 자동 후보에서 제외한다.
       .filter((model) => !this.sandbaseIds.has(model.id))
-      // TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델도 명시 선택 전용 (자동 후보 제외).
+      // TokenHarbor/MoonMath/xKiro 전용 모델도 명시 선택 전용 (자동 후보 제외).
       .filter((model) => !this.tokenharborIds.has(model.id))
       .filter((model) => !this.moonmathIds.has(model.id))
       .filter((model) => !this.xkiroIds.has(model.id))
-      .filter((model) => !this.electronhubIds.has(model.id))
       .filter((model) => !this.isGuardrailModel(model))
       .filter((model) => !options.isModelBlocked?.(model.id))
       .filter((model) => {
@@ -2642,7 +2524,6 @@ export class ModelService {
     if (this.isTokenharborModel(modelId)) return 'tokenharbor';
     if (this.isMoonmathModel(modelId)) return 'moonmath';
     if (this.isXkiroModel(modelId)) return 'xkiro';
-    if (this.isElectronhubModel(modelId)) return 'electronhub';
     if (modelId.startsWith('gemini-')) return 'gemini';
     const [provider] = modelId.split('/');
     return provider || 'unknown';
@@ -2807,28 +2688,6 @@ export class ModelService {
   }
 
   /**
-   * ElectronHub 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
-   * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 목록으로 진행한다.
-   */
-  async fetchElectronhubFreeModels(): Promise<FreeModelMeta[]> {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(ELECTRONHUB_MODELS_URL, {
-        headers: { 'User-Agent': 'ReportistGateway/1.0' },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) return [];
-      const json = (await res.json()) as { data?: unknown[] };
-      const rows = Array.isArray(json.data) ? json.data : [];
-      return buildElectronhubFreeModels(Date.now(), rows);
-    } catch {
-      return [];
-    }
-  }
-
-  /**
    * xKiro 공개 카탈로그를 조회해 무료 모델 메타를 만든다.
    * 공개 목록이라 키 없이도 조회된다. 실패하면 빈 목록으로 진행한다.
    */
@@ -2918,23 +2777,6 @@ export class ModelService {
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
-  /** ElectronHub 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
-  private mergeElectronhubFreeModels(
-    models: FreeModelMeta[],
-    electronhubModels: FreeModelMeta[]
-  ): FreeModelMeta[] {
-    if (electronhubModels.length === 0) return models;
-    const byId = new Map<string, FreeModelMeta>();
-    for (const model of models) byId.set(model.id, model);
-    for (const model of electronhubModels) {
-      if (!byId.has(model.id)) {
-        byId.set(model.id, model);
-        this.electronhubIds.add(model.id);
-      }
-    }
-    return Array.from(byId.values()).sort((a, b) => b.created - a.created);
-  }
-
   /** xKiro 무료 모델을 카탈로그에 합친다 (중복 제거 + 최신순 정렬 + 출처 기록). */
   private mergeXkiroFreeModels(
     models: FreeModelMeta[],
@@ -2952,7 +2794,7 @@ export class ModelService {
     return Array.from(byId.values()).sort((a, b) => b.created - a.created);
   }
 
-  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro/ElectronHub 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
+  /** OrcaRouter까지 합쳐진 목록에 Kilo/Vaaya/SandBase/TokenHarbor/MoonMath/xKiro 전용 모델을 이어 합친다 (getFreeModels 병합 체인 공통화). */
   private mergeAllProviderFreeModels(
     modelsWithOrca: FreeModelMeta[],
     kiloModels: FreeModelMeta[],
@@ -2960,16 +2802,14 @@ export class ModelService {
     sandbaseModels: FreeModelMeta[],
     tokenharborModels: FreeModelMeta[],
     moonmathModels: FreeModelMeta[],
-    xkiroModels: FreeModelMeta[],
-    electronhubModels: FreeModelMeta[]
+    xkiroModels: FreeModelMeta[]
   ): FreeModelMeta[] {
     const withKilo = this.mergeKiloFreeModels(modelsWithOrca, kiloModels);
     const withVaaya = this.mergeVaayaFreeModels(withKilo, vaayaModels);
     const withSandbase = this.mergeSandbaseModels(withVaaya, sandbaseModels);
     const withTokenharbor = this.mergeTokenharborFreeModels(withSandbase, tokenharborModels);
     const withMoonmath = this.mergeMoonmathModels(withTokenharbor, moonmathModels);
-    const withXkiro = this.mergeXkiroFreeModels(withMoonmath, xkiroModels);
-    return this.mergeElectronhubFreeModels(withXkiro, electronhubModels);
+    return this.mergeXkiroFreeModels(withMoonmath, xkiroModels);
   }
 
   /** OpenRouter 조회 실패/폴백 시 카탈로그 멤버십에 폴백 id를 보강한다. */
