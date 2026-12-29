@@ -364,6 +364,32 @@ export interface CreateAttachmentInput {
   duration_seconds?: number | null;
 }
 
+export interface BoardDocument {
+  id: string;
+  post_id: string;
+  comment_id: string | null;
+  file_path: string;
+  file_name: string;
+  language: string;
+  mime_type: string;
+  size_bytes: number;
+  content: string;
+  truncated: boolean;
+  created_at: string;
+}
+
+export interface CreateDocumentInput {
+  post_id: string;
+  comment_id?: string | null;
+  file_path: string;
+  file_name: string;
+  language?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  content: string;
+  truncated?: boolean;
+}
+
 export interface PostDetailBundle {
   post: BoardPost;
   comments: BoardComment[];
@@ -532,6 +558,8 @@ export interface IBoardStore {
     }
   ): Promise<BoardPost | null>;
   addComment(input: CreateCommentInput): Promise<BoardComment>;
+  listDocuments(postId: string): Promise<BoardDocument[]>;
+  addDocuments(inputs: CreateDocumentInput[]): Promise<BoardDocument[]>;
   createTasks(inputs: CreateTaskInput[]): Promise<BoardTask[]>;
   updateTask(
     taskId: string,

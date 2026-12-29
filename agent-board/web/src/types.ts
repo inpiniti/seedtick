@@ -177,6 +177,20 @@ export interface BoardAttachment {
   signed_url?: string | null;
 }
 
+export interface BoardDocument {
+  id: string;
+  post_id: string;
+  comment_id: string | null;
+  file_path: string;
+  file_name: string;
+  language: string;
+  mime_type: string;
+  size_bytes: number;
+  content: string;
+  truncated: boolean;
+  created_at: string;
+}
+
 export interface BoardTask {
   id: string;
   post_id: string;

@@ -1,8 +1,9 @@
 // agent-board.test.ts - 핵심 도메인, 보안 마스킹, 동적 서브에이전트, MCP, 2주 업그레이드, 데몬 통합 테스트
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { loadDaemonEnv } from '../src/config/env.ts';
 import {
   AgentFactory,
@@ -23,7 +24,15 @@ import {
   matchSkillsForRoleAndLanguages,
   scanLocalSkills,
 } from '../src/domain/capabilities/SkillScanner.ts';
-import { isMissingRelationError } from '../src/domain/db/SupabaseStore.ts';
+import {
+  SupabaseStore,
+  isMissingDocumentTableError,
+  isMissingRelationError,
+} from '../src/domain/db/SupabaseStore.ts';
+import {
+  collectDocumentSnapshots,
+  extractDocumentPaths,
+} from '../src/domain/documents/documentSnapshots.ts';
 import {
   MAX_ATTACHMENTS_PER_TARGET,
   classifyAttachmentMime,
@@ -2073,5 +2082,471 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     const prompt = buildPmPrompt(detail);
     expect(prompt).toContain('[첨부: layout.png]');
     expect(prompt).not.toContain('[[attach:');
+  });
+});
+
+describe('문서 스냅샷 자동 수집(ab_documents)', () => {
+  test('백틱·마크다운 링크·일반 텍스트 경로를 등장 순서대로 추출하고 후행 구두점·중복을 정리한다', () => {
+    const body = [
+      '수정 파일은 `agent-board/supabase/schema.sql` 이에요.',
+      '참고: [문서](docs/guide.md). 그리고 supabase/schema.sql도 확인하세요.',
+      '환경 예시는 .env.example, 백틱 `src/mcp/server.ts` 중복 `src/mcp/server.ts`.',
+      '링크 https://example.com/readme.md 는 로컬 경로가 아니에요.',
+      '(agent-board/README.md)도 봐요.',
+    ].join('\n');
+
+    expect(extractDocumentPaths(body)).toEqual([
+      'agent-board/supabase/schema.sql',
+      'docs/guide.md',
+      'supabase/schema.sql',
+      '.env.example',
+      'src/mcp/server.ts',
+      'agent-board/README.md',
+    ]);
+    expect(extractDocumentPaths('`agent-board/README.md` 끝.')).toEqual(['agent-board/README.md']);
+    expect(extractDocumentPaths('`.env`는 제외하고 `.env.example`만 허용해요.')).toEqual([
+      '.env.example',
+    ]);
+    // 줄 번호/줄 범위 표기도 파일 경로로 인식한다.
+    expect(extractDocumentPaths('`agent-board/supabase/schema.sql:12-15` 참고')).toEqual([
+      'agent-board/supabase/schema.sql',
+    ]);
+    expect(extractDocumentPaths('schema.sql:12와 server.ts:3:4')).toEqual([
+      'schema.sql',
+      'server.ts',
+    ]);
+  });
+
+  test('extraRoots(워크트리 cwd)를 우선 해석하고 루트별 상대경로를 저장한다', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-docs-extra-'));
+    try {
+      const workspaceRoot = join(tmpRoot, 'repo');
+      const agentBoardRoot = join(workspaceRoot, 'agent-board');
+      const worktreeRoot = join(tmpRoot, 'worktree');
+      mkdirSync(join(agentBoardRoot, 'supabase'), { recursive: true });
+      mkdirSync(join(worktreeRoot, 'agent-board', 'supabase'), { recursive: true });
+      writeFileSync(join(agentBoardRoot, 'supabase', 'schema.sql'), '-- main checkout\n', 'utf8');
+      writeFileSync(
+        join(worktreeRoot, 'agent-board', 'supabase', 'schema.sql'),
+        '-- worktree latest\n',
+        'utf8'
+      );
+      writeFileSync(join(workspaceRoot, 'notes.md'), '# workspace notes\n', 'utf8');
+      writeFileSync(join(worktreeRoot, 'notes.md'), '# worktree notes\n', 'utf8');
+
+      const docs = collectDocumentSnapshots({
+        body_md: '`agent-board/supabase/schema.sql` 와 `notes.md`',
+        post_id: 'post-extra',
+        workspaceRoot,
+        agentBoardRoot,
+        extraRoots: [worktreeRoot, worktreeRoot, workspaceRoot],
+      });
+
+      expect(docs.map((d) => d.file_path)).toEqual(['agent-board/supabase/schema.sql', 'notes.md']);
+      expect(docs[0]?.content).toContain('worktree latest');
+      expect(docs[1]?.content).toContain('worktree notes');
+
+      // extraRoots가 없으면 기존처럼 workspaceRoot 기준으로 해석한다.
+      const baseDocs = collectDocumentSnapshots({
+        body_md: '`notes.md`',
+        post_id: 'post-base',
+        workspaceRoot,
+        agentBoardRoot,
+      });
+      expect(baseDocs[0]?.content).toContain('workspace notes');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('extraSecrets로 전달된 환경변수 값도 마스킹한다', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-docs-secret-'));
+    try {
+      const workspaceRoot = join(tmpRoot, 'repo');
+      const agentBoardRoot = join(workspaceRoot, 'agent-board');
+      mkdirSync(agentBoardRoot, { recursive: true });
+      writeFileSync(
+        join(agentBoardRoot, 'config.md'),
+        'value=my-custom-secret-value-77\nend\n',
+        'utf8'
+      );
+
+      const docs = collectDocumentSnapshots({
+        body_md: '`config.md`',
+        post_id: 'post-env-secret',
+        workspaceRoot,
+        agentBoardRoot,
+        extraSecrets: ['my-custom-secret-value-77'],
+      });
+      expect(docs.length).toBe(1);
+      expect(docs[0]?.content).not.toContain('my-custom-secret-value-77');
+      expect(docs[0]?.content).toContain('[REDACTED:ENV_SECRET]');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('큰 파일은 상한까지만 읽어 truncate하고 NUL 바이트 바이너리 파일은 건너뛴다', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-docs-big-'));
+    try {
+      const workspaceRoot = join(tmpRoot, 'repo');
+      const agentBoardRoot = join(workspaceRoot, 'agent-board');
+      mkdirSync(agentBoardRoot, { recursive: true });
+      writeFileSync(join(agentBoardRoot, 'huge.txt'), 'a'.repeat(300_000), 'utf8');
+      writeFileSync(join(agentBoardRoot, 'binary.txt'), Buffer.from([0x41, 0x00, 0x42]));
+
+      const docs = collectDocumentSnapshots({
+        body_md: '`huge.txt` 와 `binary.txt`',
+        post_id: 'post-big',
+        workspaceRoot,
+        agentBoardRoot,
+      });
+      expect(docs.map((d) => d.file_name)).toEqual(['huge.txt']);
+      expect(docs[0]?.truncated).toBe(true);
+      expect(docs[0]?.size_bytes).toBeLessThanOrEqual(200_000);
+      expect(docs[0]?.content.length).toBe(200_000);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('워크스페이스/에이전트보드 루트 기준으로 경로를 안전하게 해석하고 탈출·제외 폴더·비밀 파일을 거부한다', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-docs-'));
+    try {
+      const workspaceRoot = join(tmpRoot, 'repo');
+      const agentBoardRoot = join(workspaceRoot, 'agent-board');
+      mkdirSync(join(agentBoardRoot, 'supabase'), { recursive: true });
+      mkdirSync(join(workspaceRoot, 'node_modules', 'pkg'), { recursive: true });
+      mkdirSync(join(workspaceRoot, '.git'), { recursive: true });
+      mkdirSync(join(workspaceRoot, 'dist'), { recursive: true });
+      writeFileSync(
+        join(agentBoardRoot, 'supabase', 'schema.sql'),
+        'create table public.t (id uuid);\n-- 한글 주석\n',
+        'utf8'
+      );
+      writeFileSync(join(workspaceRoot, 'README.md'), '# Root readme\n', 'utf8');
+      writeFileSync(join(workspaceRoot, 'node_modules', 'pkg', 'index.d.ts'), 'export {};', 'utf8');
+      writeFileSync(join(workspaceRoot, '.env'), 'SUPABASE_SERVICE_ROLE_KEY=raw', 'utf8');
+      writeFileSync(join(workspaceRoot, '.env.example'), 'SUPABASE_URL=\n', 'utf8');
+      writeFileSync(join(workspaceRoot, '.git', 'config.txt'), 'secret', 'utf8');
+      writeFileSync(join(workspaceRoot, 'dist', 'bundle.js'), 'console.log(1);', 'utf8');
+      writeFileSync(join(tmpRoot, 'outside.md'), '# outside secret\n', 'utf8');
+
+      const body = [
+        '`supabase/schema.sql`',
+        '`../outside.md`',
+        join(tmpRoot, 'outside.md'),
+        'node_modules/pkg/index.d.ts',
+        '.env.example',
+        'dist/bundle.js',
+        '.git/config.txt',
+        'missing/nope.md',
+        join(workspaceRoot, 'README.md'),
+      ].join('\n');
+
+      const docs = collectDocumentSnapshots({
+        body_md: body,
+        post_id: 'post-1',
+        comment_id: 'comment-1',
+        workspaceRoot,
+        agentBoardRoot,
+      });
+
+      expect(docs.map((d) => d.file_path)).toEqual([
+        'agent-board/supabase/schema.sql',
+        '.env.example',
+        'README.md',
+      ]);
+      expect(docs[0]).toMatchObject({
+        post_id: 'post-1',
+        comment_id: 'comment-1',
+        file_path: 'agent-board/supabase/schema.sql',
+        file_name: 'schema.sql',
+        language: 'sql',
+        mime_type: 'text/plain',
+        truncated: false,
+      });
+      expect(docs[0]?.content).toContain('한글 주석');
+      expect(docs[1]).toMatchObject({ file_name: '.env.example', language: 'ini' });
+      expect(docs[2]).toMatchObject({ file_name: 'README.md', language: 'markdown' });
+      // workspaceRoot 밖(agentBoardRoot)만 존재하는 상대경로는 agent-board/ 접두 상대경로로 저장된다.
+      const viaBoard = collectDocumentSnapshots({
+        body_md: 'schema는 `supabase/schema.sql` 입니다.',
+        post_id: 'post-2',
+        comment_id: null,
+        workspaceRoot,
+        agentBoardRoot,
+      });
+      expect(viaBoard[0]?.file_path).toBe('agent-board/supabase/schema.sql');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('과도한 크기는 잘라서 truncated=true로 저장하고 시크릿을 마스킹하며 최대 문서 수를 제한한다', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-docs-limit-'));
+    try {
+      const workspaceRoot = join(tmpRoot, 'repo');
+      const agentBoardRoot = join(workspaceRoot, 'agent-board');
+      mkdirSync(agentBoardRoot, { recursive: true });
+      const fakeAnthropicKey = ['sk', 'ant', 'abc1234567890123456789'].join('-');
+      writeFileSync(
+        join(agentBoardRoot, 'secret.md'),
+        `# 키 문서\nkey=${fakeAnthropicKey}\n`,
+        'utf8'
+      );
+      writeFileSync(join(agentBoardRoot, 'long.txt'), 'x'.repeat(120), 'utf8');
+      for (let i = 0; i < 6; i += 1) {
+        writeFileSync(join(agentBoardRoot, `doc-${i}.md`), `# doc ${i}\n`, 'utf8');
+      }
+
+      const masked = collectDocumentSnapshots({
+        body_md: '`secret.md`',
+        post_id: 'post-secret',
+        workspaceRoot,
+        agentBoardRoot,
+      });
+      expect(masked.length).toBe(1);
+      expect(masked[0]?.content).not.toContain(fakeAnthropicKey);
+      expect(masked[0]?.content).toContain('[REDACTED:ANTHROPIC_KEY]');
+      expect(masked[0]?.truncated).toBe(false);
+
+      const truncated = collectDocumentSnapshots({
+        body_md: '`long.txt`',
+        post_id: 'post-long',
+        workspaceRoot,
+        agentBoardRoot,
+        maxBytes: 40,
+      });
+      expect(truncated[0]?.truncated).toBe(true);
+      expect(truncated[0]?.content.length).toBeLessThanOrEqual(40);
+      expect(truncated[0]?.size_bytes).toBeLessThanOrEqual(40);
+
+      const limited = collectDocumentSnapshots({
+        body_md: Array.from({ length: 6 }, (_, i) => `doc-${i}.md`).join(' '),
+        post_id: 'post-limit',
+        workspaceRoot,
+        agentBoardRoot,
+      });
+      expect(limited.length).toBe(5);
+      expect(limited.map((d) => d.file_name)).toEqual([
+        'doc-0.md',
+        'doc-1.md',
+        'doc-2.md',
+        'doc-3.md',
+        'doc-4.md',
+      ]);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('SupabaseStore는 ab_documents 미적용(PGRST205) 시 빈 배열로 폴백하고 적용 시 저장·조회한다', async () => {
+    type DocRow = Record<string, unknown>;
+    const existingRow: DocRow = {
+      id: 'doc-1',
+      post_id: 'p1',
+      comment_id: 'c1',
+      file_path: 'agent-board/supabase/schema.sql',
+      file_name: 'schema.sql',
+      language: 'sql',
+      mime_type: 'text/plain',
+      size_bytes: 10,
+      content: 'select 1;',
+      truncated: false,
+      created_at: '2026-01-01T00:00:00.000Z',
+    };
+    let missing = true;
+    const requests: Array<{ url: string; method: string }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      requests.push({ url, method });
+      if (missing) {
+        return new Response(
+          JSON.stringify({
+            code: 'PGRST205',
+            message: "Could not find the table 'public.ab_documents' in the schema cache",
+          }),
+          { status: 404, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '[]')) as DocRow[];
+        const inserted = body.map((row, i) => ({
+          ...existingRow,
+          ...row,
+          id: `doc-new-${i + 1}`,
+          created_at: '2026-01-02T00:00:00.000Z',
+        }));
+        return new Response(JSON.stringify(inserted), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([existingRow]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    const store = new SupabaseStore('https://demo.supabase.co', 'test-key', {
+      fetchImpl: fakeFetch,
+    });
+    expect(
+      await store.addDocuments([
+        {
+          post_id: 'p1',
+          comment_id: 'c1',
+          file_path: 'agent-board/supabase/schema.sql',
+          file_name: 'schema.sql',
+          content: 'select 1;',
+        },
+      ])
+    ).toEqual([]);
+    expect(await store.listDocuments('p1')).toEqual([]);
+
+    missing = false;
+    const saved = await store.addDocuments([
+      {
+        post_id: 'p1',
+        comment_id: 'c1',
+        file_path: 'agent-board/supabase/schema.sql',
+        file_name: 'schema.sql',
+        language: 'sql',
+        content: 'select 1;',
+      },
+    ]);
+    expect(saved.length).toBe(1);
+    expect(saved[0]).toMatchObject({
+      post_id: 'p1',
+      file_path: 'agent-board/supabase/schema.sql',
+      truncated: false,
+    });
+    expect(saved[0]?.mime_type).toBe('text/plain');
+
+    const listed = await store.listDocuments('p1');
+    expect(listed.length).toBe(1);
+    expect(listed[0]?.content).toBe('select 1;');
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.includes('/rest/v1/ab_documents'))
+    ).toBe(true);
+    const getRequests = requests.filter(
+      (r) => r.method === 'GET' && r.url.includes('/rest/v1/ab_documents')
+    );
+    expect(getRequests.length).toBeGreaterThan(0);
+    expect(getRequests.some((r) => r.url.includes('order=created_at.asc'))).toBe(true);
+  });
+
+  test('isMissingDocumentTableError는 ab_documents 미적용 오류만 좁게 판별한다', async () => {
+    expect(isMissingDocumentTableError({ code: 'PGRST205', message: 'x' })).toBe(true);
+    expect(isMissingDocumentTableError({ code: '42P01', message: 'x' })).toBe(true);
+    expect(
+      isMissingDocumentTableError({
+        code: 'XX000',
+        message: "Could not find the table 'public.ab_documents' in the schema cache",
+      })
+    ).toBe(true);
+    expect(
+      isMissingDocumentTableError({
+        code: 'XX000',
+        message: 'relation "public.ab_documents" does not exist',
+      })
+    ).toBe(true);
+
+    // 컬럼 누락·다른 테이블 관련 오류는 문서 폴백 대상이 아니다.
+    expect(isMissingDocumentTableError({ code: '42703', message: 'x' })).toBe(false);
+    expect(
+      isMissingDocumentTableError({
+        code: 'XX000',
+        message: 'relation "public.ab_attachments" does not exist',
+      })
+    ).toBe(false);
+    expect(isMissingDocumentTableError({ code: '23505', message: 'duplicate key value' })).toBe(
+      false
+    );
+    expect(isMissingDocumentTableError(null)).toBe(false);
+    // 기존 헬퍼는 첨부 등 다른 테이블 오류도 계속 포괄한다.
+    expect(isMissingRelationError({ code: '42703', message: 'x' })).toBe(true);
+
+    const failingFetch = (async () =>
+      new Response(
+        JSON.stringify({ code: '42703', message: 'column ab_documents.foo does not exist' }),
+        { status: 400, headers: { 'content-type': 'application/json' } }
+      )) as unknown as typeof fetch;
+    const store = new SupabaseStore('https://demo.supabase.co', 'test-key', {
+      fetchImpl: failingFetch,
+    });
+    await expect(store.listDocuments('p1')).rejects.toThrow('listDocuments');
+    await expect(
+      store.addDocuments([{ post_id: 'p1', file_path: 'a.md', file_name: 'a.md', content: 'x' }])
+    ).rejects.toThrow('addDocuments');
+  });
+
+  test('board_add_comment는 본문의 문서 경로를 자동 저장하고 저장 실패 시에도 댓글을 유지한다', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-mcp-docs-'));
+    try {
+      const workspaceRoot = join(tmpRoot, 'repo');
+      const agentBoardRoot = join(workspaceRoot, 'agent-board');
+      mkdirSync(join(agentBoardRoot, 'supabase'), { recursive: true });
+      writeFileSync(
+        join(agentBoardRoot, 'supabase', 'schema.sql'),
+        'create table public.t (id uuid);',
+        'utf8'
+      );
+
+      const { store, pmId } = await seedBasicStore();
+      const post = await store.createPost({ title: '문서 뷰어 요청', body_md: 'sql 실행' });
+      const handler = new BoardMcpHandler(store, {
+        agentId: pmId,
+        agentSlug: 'pm-chief',
+        role: 'pm',
+        runId: 'run-doc-1',
+        agentBoardRoot,
+        workspaceRoot,
+      });
+      const comment = (await handler.callTool('board_add_comment', {
+        post_id: post.id,
+        body_md: '스키마는 `agent-board/supabase/schema.sql` 파일이에요.',
+        comment_kind: 'result',
+      })) as { id: string };
+
+      const docs = await store.listDocuments(post.id);
+      expect(docs.length).toBe(1);
+      expect(docs[0]).toMatchObject({
+        post_id: post.id,
+        comment_id: comment.id,
+        file_path: 'agent-board/supabase/schema.sql',
+        file_name: 'schema.sql',
+        language: 'sql',
+        mime_type: 'text/plain',
+      });
+      expect(docs[0]?.content).toContain('create table');
+
+      // 문서 저장 단계가 실패해도 댓글 등록은 성공해야 한다.
+      const failingStore = new InMemoryBoardStore();
+      failingStore.addDocuments = async () => {
+        throw new Error('ab_documents 저장 실패');
+      };
+      const failPost = await failingStore.createPost({ title: '실패 무시', body_md: 'x' });
+      const failHandler = new BoardMcpHandler(failingStore, {
+        agentId: pmId,
+        agentSlug: 'pm-chief',
+        role: 'pm',
+        runId: null,
+        agentBoardRoot,
+        workspaceRoot,
+      });
+      const failComment = (await failHandler.callTool('board_add_comment', {
+        post_id: failPost.id,
+        body_md: '`agent-board/supabase/schema.sql`',
+      })) as { id: string };
+      expect(failComment.id).toBeTruthy();
+      const failDetail = await failingStore.getPostDetail(failPost.id);
+      expect(failDetail?.comments.length).toBe(1);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

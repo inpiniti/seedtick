@@ -20,7 +20,7 @@ import {
   replaceInlineAttachmentIds,
 } from '../attachmentEditor';
 import { validateAttachmentFiles } from '../boardClient';
-import type { AttachmentKind, BoardAttachment } from '../types';
+import type { AttachmentKind, BoardAttachment, BoardDocument } from '../types';
 import { Markdown } from './Markdown';
 
 export interface PendingAttachment {
@@ -536,14 +536,18 @@ function InlineAttachment({ attachment }: { attachment?: BoardAttachment }) {
   );
 }
 
-/** 본문 문자열을 마크다운으로 렌더링한다. `[[attach:<id>]]` 토큰은 해당 첨부의 인라인 미디어로 표시한다. */
+/** 본문 문자열을 마크다운으로 렌더링한다. `[[attach:<id>]]` 토큰은 해당 첨부의 인라인 미디어로, 문서 경로는 클릭 가능한 링크로 표시한다. */
 export function InlineBody({
   body,
   attachments,
+  documents,
+  onOpenDocument,
   className,
 }: {
   body: string;
   attachments: BoardAttachment[];
+  documents?: BoardDocument[];
+  onOpenDocument?: (doc: BoardDocument) => void;
   className?: string;
 }) {
   const segments = useMemo(() => parseInlineBody(body), [body]);
@@ -553,13 +557,25 @@ export function InlineBody({
   );
   const hasInlineAttachment = segments.some((segment) => segment.type === 'attachment');
   if (!hasInlineAttachment) {
-    return <Markdown content={body} className={className} />;
+    return (
+      <Markdown
+        content={body}
+        documents={documents}
+        onOpenDocument={onOpenDocument}
+        className={className}
+      />
+    );
   }
   return (
     <div className={`min-w-0 break-words ${className ?? ''}`}>
       {segments.map((segment, index) =>
         segment.type === 'text' ? (
-          <Markdown key={`text-${index}`} content={segment.text ?? ''} />
+          <Markdown
+            key={`text-${index}`}
+            content={segment.text ?? ''}
+            documents={documents}
+            onOpenDocument={onOpenDocument}
+          />
         ) : (
           <InlineAttachment
             key={`att-${segment.attachmentId ?? index}-${index}`}

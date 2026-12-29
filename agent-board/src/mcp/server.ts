@@ -7,6 +7,7 @@ import { AgentFactory, normalizeSlug } from '../domain/agents/AgentFactory.ts';
 import { ExternalSkillDiscovery } from '../domain/capabilities/ExternalSkillDiscovery.ts';
 import { matchSkillsForRoleAndLanguages } from '../domain/capabilities/SkillScanner.ts';
 import { SupabaseStore } from '../domain/db/SupabaseStore.ts';
+import { collectDocumentSnapshots } from '../domain/documents/documentSnapshots.ts';
 import { createLogger } from '../domain/logger.ts';
 import { maskSecrets, scanSkillSecurity } from '../domain/security/secretMasker.ts';
 import type {
@@ -26,6 +27,22 @@ export interface McpCallerContext {
   role: AgentRoleType;
   runId: string | null;
   agentBoardRoot: string;
+  workspaceRoot?: string;
+}
+
+const mcpLogger = createLogger('mcp-server');
+
+const ENV_SECRET_KEY_RE = /(SECRET|TOKEN|PASSWORD|API_KEY)/i;
+
+/** process.env에서 시크릿성 키의 값만 모아 문서 스냅샷 마스킹에 사용한다(값은 로그로 남기지 않는다). */
+function collectEnvSecretValues(): string[] {
+  const values = new Set<string>();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value || !ENV_SECRET_KEY_RE.test(key)) continue;
+    const trimmed = value.trim();
+    if (trimmed.length >= 8) values.add(trimmed);
+  }
+  return [...values];
 }
 
 export interface McpToolDefinition {
@@ -62,7 +79,8 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: 'board_add_comment',
-    description: '게시글에 진행 보고, 계획, 질문, 최종 결과 댓글을 작성합니다.',
+    description:
+      '게시글에 진행 보고, 계획, 질문, 최종 결과 댓글을 작성합니다. 본문에 레포 문서 경로(예: `agent-board/supabase/schema.sql`)를 적으면 문서 뷰어용으로 자동 저장됩니다.',
     inputSchema: {
       type: 'object',
       required: ['post_id', 'body_md'],
@@ -362,7 +380,7 @@ export class BoardMcpHandler {
         const postId = String(args.post_id ?? '');
         const bodyMd = maskSecrets(String(args.body_md ?? ''));
         if (!postId || !bodyMd.trim()) throw new Error('post_id와 body_md가 필요합니다.');
-        return this.store.addComment({
+        const comment = await this.store.addComment({
           post_id: postId,
           author_type: 'agent',
           author_name: this.caller.agentSlug,
@@ -374,6 +392,32 @@ export class BoardMcpHandler {
           mentions: Array.isArray(args.mentions) ? args.mentions.map(String) : [],
           run_id: this.caller.runId,
         });
+
+        try {
+          const workspaceRoot =
+            this.caller.workspaceRoot ?? resolve(this.caller.agentBoardRoot, '..');
+          const documents = collectDocumentSnapshots({
+            body_md: bodyMd,
+            post_id: postId,
+            comment_id: comment.id,
+            workspaceRoot,
+            agentBoardRoot: this.caller.agentBoardRoot,
+            // 워크트리 격리 실행에서는 에이전트가 작업 중인 cwd의 최신 파일을 우선 스냅샷한다.
+            extraRoots: [process.cwd()],
+            extraSecrets: collectEnvSecretValues(),
+          });
+          if (documents.length > 0) {
+            await this.store.addDocuments(documents);
+          }
+        } catch (error) {
+          // 문서 스냅샷 저장 실패가 댓글 등록 자체를 실패시키면 안 된다.
+          mcpLogger.warn('문서 스냅샷 자동 저장에 실패했습니다.', {
+            postId,
+            commentId: comment.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        return comment;
       }
 
       case 'board_update_task': {
@@ -771,6 +815,7 @@ async function runStdioServer(): Promise<void> {
     role: callerRole,
     runId: process.env.AGENT_BOARD_RUN_ID ?? null,
     agentBoardRoot: env.agentBoardRoot,
+    workspaceRoot: env.workspaceRoot,
   });
 
   logger.info('Agent Board MCP stdio 서버 시작', { callerSlug, callerRole });

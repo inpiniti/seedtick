@@ -1,6 +1,7 @@
 // SupabaseStore.ts - Supabase PostgREST + Realtime 기반 IBoardStore 구현
 
 import { type RealtimeChannel, type SupabaseClient, createClient } from '@supabase/supabase-js';
+import { createLogger } from '../logger.ts';
 import type {
   AgentProfile,
   AgentRoleType,
@@ -9,6 +10,7 @@ import type {
   BoardAttachment,
   BoardCommand,
   BoardComment,
+  BoardDocument,
   BoardPost,
   BoardTask,
   ConcreteExecutionMode,
@@ -16,6 +18,7 @@ import type {
   ConfigSnapshotPayload,
   CreateAttachmentInput,
   CreateCommentInput,
+  CreateDocumentInput,
   CreatePostInput,
   CreateTaskInput,
   GatewayModel,
@@ -69,10 +72,31 @@ export function isMissingRelationError(
   );
 }
 
+/**
+ * ab_documents 테이블 미적용 오류만 좁게 판별한다.
+ * (PGRST205/42P01, 메시지에 'could not find the table' 또는 relation + ab_documents)
+ */
+export function isMissingDocumentTableError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = (error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST205' || code === '42P01') return true;
+  const message = (error.message ?? '').toLowerCase();
+  if (message.includes('could not find the table')) return true;
+  return message.includes('relation') && message.includes('ab_documents');
+}
+
+const logger = createLogger('supabase-store');
+
 export class SupabaseStore implements IBoardStore {
   private readonly client: SupabaseClient;
 
-  constructor(supabaseUrl: string, serviceRoleKey: string) {
+  constructor(
+    supabaseUrl: string,
+    serviceRoleKey: string,
+    options: { fetchImpl?: typeof fetch } = {}
+  ) {
     this.client = createClient(supabaseUrl, serviceRoleKey, {
       auth: {
         persistSession: false,
@@ -83,6 +107,7 @@ export class SupabaseStore implements IBoardStore {
           eventsPerSecond: 10,
         },
       },
+      ...(options.fetchImpl ? { global: { fetch: options.fetchImpl } } : {}),
     });
   }
 
@@ -454,6 +479,46 @@ export class SupabaseStore implements IBoardStore {
       });
     }
     return data as BoardComment;
+  }
+
+  async listDocuments(postId: string): Promise<BoardDocument[]> {
+    const { data, error } = await this.client
+      .from('ab_documents')
+      .select('*')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true });
+    if (error && isMissingDocumentTableError(error)) {
+      logger.warn('ab_documents 테이블이 아직 적용되지 않아 문서 목록을 빈 배열로 대체합니다.', {
+        postId,
+      });
+      return [];
+    }
+    throwIfError(error, 'listDocuments');
+    return (data as BoardDocument[]) ?? [];
+  }
+
+  async addDocuments(inputs: CreateDocumentInput[]): Promise<BoardDocument[]> {
+    if (inputs.length === 0) return [];
+    const rows = inputs.map((input) => ({
+      post_id: input.post_id,
+      comment_id: input.comment_id ?? null,
+      file_path: input.file_path,
+      file_name: input.file_name,
+      language: input.language ?? 'text',
+      mime_type: input.mime_type ?? 'text/plain',
+      size_bytes: input.size_bytes ?? Buffer.byteLength(input.content, 'utf8'),
+      content: input.content,
+      truncated: input.truncated ?? false,
+    }));
+    const { data, error } = await this.client.from('ab_documents').insert(rows).select('*');
+    if (error && isMissingDocumentTableError(error)) {
+      logger.warn('ab_documents 테이블이 아직 적용되지 않아 문서 스냅샷 저장을 건너뜁니다.', {
+        count: rows.length,
+      });
+      return [];
+    }
+    throwIfError(error, 'addDocuments');
+    return (data as BoardDocument[]) ?? [];
   }
 
   async createTasks(inputs: CreateTaskInput[]): Promise<BoardTask[]> {

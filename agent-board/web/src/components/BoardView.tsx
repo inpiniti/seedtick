@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Circle,
   Columns3,
+  FileText,
   Film,
   GitBranch,
   Image as ImageIcon,
@@ -23,7 +24,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { collectInlineAttachmentIds } from '../attachmentEditor';
+import { collectInlineAttachmentIds, formatAttachmentSize } from '../attachmentEditor';
 import { MAX_ATTACHMENTS_PER_TARGET, type PendingUpload, validateAttachmentFiles } from '../boardClient';
 import {
   clearCommentDraft,
@@ -40,6 +41,7 @@ import type {
   AgentRun,
   BoardAttachment,
   BoardComment,
+  BoardDocument,
   BoardPost,
   BoardTask,
   PostStatus,
@@ -53,6 +55,7 @@ import {
   type MediaComposerHandle,
   type PendingAttachment,
 } from './AttachmentComposer';
+import { DocumentViewerModal, formatDocumentLanguage } from './DocumentViewerModal';
 import { Markdown } from './Markdown';
 import { Modal, ModalCloseButton } from './Modal';
 import {
@@ -79,6 +82,7 @@ interface BoardViewProps {
     runs: AgentRun[];
     events: RunEvent[];
     attachments: BoardAttachment[];
+    documents: BoardDocument[];
   } | null;
   detailLoading: boolean;
   onCreatePost: (input: {
@@ -124,6 +128,38 @@ function attachmentKindIcon(kind: BoardAttachment['kind']) {
   return Paperclip;
 }
 
+/** 본문에 경로가 흐릿해도 바로 열 수 있도록 문서 칩 목록을 보여 준다. */
+function DocumentChips({
+  documents,
+  onOpen,
+  className,
+}: {
+  documents: BoardDocument[];
+  onOpen: (doc: BoardDocument) => void;
+  className?: string;
+}) {
+  if (documents.length === 0) return null;
+  return (
+    <div className={`flex flex-wrap gap-2 ${className ?? ''}`}>
+      {documents.map((doc) => (
+        <button
+          key={doc.id}
+          type="button"
+          onClick={() => onOpen(doc)}
+          title={`${doc.file_path} 문서 열기`}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] transition hover:border-[#32323a] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
+        >
+          <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="truncate">{doc.file_name}</span>
+          <span className="shrink-0 text-[10px] text-[#6d6d76]">
+            · {formatDocumentLanguage(doc.language)}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function BoardView({
   posts,
   agents,
@@ -167,6 +203,7 @@ export function BoardView({
   const [submittingComment, setSubmittingComment] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
+  const [openDocument, setOpenDocument] = useState<BoardDocument | null>(null);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
   const threadScrollRef = useRef<HTMLDivElement | null>(null);
   const postEditorRef = useRef<MediaComposerHandle | null>(null);
@@ -272,6 +309,7 @@ export function BoardView({
   // 게시글을 열거나 새 댓글이 도착하면 대화 스레드를 가장 최근(맨 아래)으로 스크롤한다.
   const commentCount = postDetail?.comments.length ?? 0;
   useEffect(() => {
+    setOpenDocument(null);
     if (!selectedPostId) return;
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [selectedPostId]);
@@ -377,6 +415,8 @@ export function BoardView({
     const doneCount = tasks.filter((t) => t.status === 'done').length;
     const allAttachments = postDetail?.attachments ?? [];
     const postAttachments = allAttachments.filter((a) => !a.comment_id);
+    const allDocuments = postDetail?.documents ?? [];
+    const postDocuments = allDocuments.filter((d) => !d.comment_id);
     const inlinePostIds = new Set(collectInlineAttachmentIds(selectedPost.body_md));
     // 본문 중간에 인라인으로 들어간 첨부는 본문에서 렌더링하고, 나머지만 하단 목록에 남긴다.
     const extraPostAttachments = postAttachments.filter((a) => !inlinePostIds.has(a.id));
@@ -486,7 +526,15 @@ export function BoardView({
               <InlineBody
                 body={selectedPost.body_md || '작성된 본문이 없어요.'}
                 attachments={postAttachments}
+                documents={postDocuments}
+                onOpenDocument={setOpenDocument}
                 className="mt-4 text-[15px] leading-relaxed text-[#c9c9d1]"
+              />
+
+              <DocumentChips
+                documents={postDocuments}
+                onOpen={setOpenDocument}
+                className="mt-3 border-t border-[#26262b] pt-3"
               />
 
               {extraPostAttachments.length > 0 ? (
@@ -793,6 +841,9 @@ export function BoardView({
                     const commentAttachments = allAttachments.filter(
                       (a) => a.comment_id === comment.id
                     );
+                    const commentDocuments = allDocuments.filter(
+                      (d) => d.comment_id === comment.id
+                    );
                     const inlineCommentIds = new Set(
                       collectInlineAttachmentIds(comment.body_md)
                     );
@@ -826,6 +877,8 @@ export function BoardView({
                         <InlineBody
                           body={comment.body_md}
                           attachments={commentAttachments}
+                          documents={commentDocuments}
+                          onOpenDocument={setOpenDocument}
                           className="mt-2 text-sm leading-relaxed text-[#c9c9d1] sm:mt-2.5 sm:pl-9"
                         />
                         {extraCommentAttachments.length > 0 ? (
@@ -847,6 +900,11 @@ export function BoardView({
                             })}
                           </div>
                         ) : null}
+                        <DocumentChips
+                          documents={commentDocuments}
+                          onOpen={setOpenDocument}
+                          className="mt-2 sm:pl-9"
+                        />
                       </div>
                     );
                   })
@@ -934,6 +992,13 @@ export function BoardView({
 
           {/* 좌측 하단: 실행 정보 + 실시간 스트림 로그 */}
         </div>
+
+        {openDocument ? (
+          <DocumentViewerModal
+            document={openDocument}
+            onClose={() => setOpenDocument(null)}
+          />
+        ) : null}
       </div>
     );
   }

@@ -1,7 +1,28 @@
 // Markdown.tsx - 게시글·댓글·서브태스크 본문용 다크 테마 마크다운 렌더러
 
+import { type ReactNode, useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { BoardDocument } from '../types';
+import {
+  InlineDocumentLink,
+  buildDocumentCandidates,
+  documentIdFromHref,
+  linkifyMarkdownDocuments,
+} from './DocumentLinks';
+
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="break-words text-[#6ea8ff] underline underline-offset-2 transition-colors hover:text-[#8ab8ff]"
+    >
+      {children}
+    </a>
+  );
+}
 
 // 원시 HTML(rehype-raw)은 쓰지 않는다. 링크는 새 탭에서 열고, 표·취소선은 GFM으로 처리한다.
 // singleTilde:false → AI가 범위·근사 표기로 쓰는 단일 물결표(10~20개 등)가 취소선으로 오해석되지 않게 한다.
@@ -37,16 +58,7 @@ const MARKDOWN_COMPONENTS: Components = {
       {children}
     </blockquote>
   ),
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="break-words text-[#6ea8ff] underline underline-offset-2 transition-colors hover:text-[#8ab8ff]"
-    >
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
   strong: ({ children }) => <strong className="font-semibold text-[#ececf1]">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
   del: ({ children }) => <del className="text-[#9a9aa3] line-through">{children}</del>,
@@ -97,14 +109,58 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
-/** 마크다운 문자열을 다크 테마 토큰에 맞춰 렌더링한다. */
-export function Markdown({ content, className }: { content: string; className?: string }) {
+/** 마크다운 문자열을 다크 테마 토큰에 맞춰 렌더링한다. 문서가 주어지면 본문 속 문서 경로를 클릭 가능한 링크로 바꾼다. */
+export function Markdown({
+  content,
+  className,
+  documents,
+  onOpenDocument,
+}: {
+  content: string;
+  className?: string;
+  documents?: BoardDocument[];
+  onOpenDocument?: (doc: BoardDocument) => void;
+}) {
+  const candidates = useMemo(
+    () =>
+      documents && documents.length > 0 && onOpenDocument
+        ? buildDocumentCandidates(documents)
+        : [],
+    [documents, onOpenDocument]
+  );
+  const documentsById = useMemo(
+    () => new Map((documents ?? []).map((document) => [document.id, document])),
+    [documents]
+  );
+  const source = useMemo(
+    () => (candidates.length > 0 ? linkifyMarkdownDocuments(content, candidates) : content),
+    [content, candidates]
+  );
+  const components = useMemo<Components>(() => {
+    if (!onOpenDocument || documentsById.size === 0) return MARKDOWN_COMPONENTS;
+    return {
+      ...MARKDOWN_COMPONENTS,
+      a: ({ href, children }) => {
+        const documentId = documentIdFromHref(href);
+        const document = documentId ? documentsById.get(documentId) : undefined;
+        if (document && onOpenDocument) {
+          return (
+            <InlineDocumentLink document={document} onOpen={onOpenDocument}>
+              {children}
+            </InlineDocumentLink>
+          );
+        }
+        return <MarkdownLink href={href}>{children}</MarkdownLink>;
+      },
+    };
+  }, [documentsById, onOpenDocument]);
+
   return (
     <div
       className={`min-w-0 break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 ${className ?? ''}`}
     >
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-        {content}
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+        {source}
       </ReactMarkdown>
     </div>
   );

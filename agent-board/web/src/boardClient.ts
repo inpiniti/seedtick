@@ -11,6 +11,7 @@ import type {
   AgentRun,
   BoardAttachment,
   BoardComment,
+  BoardDocument,
   BoardPost,
   BoardStateSnapshot,
   BoardTask,
@@ -177,6 +178,24 @@ export function isMissingAttachmentTableError(error: {
   );
 }
 
+/** 새 테이블(`ab_documents`)이 아직 Supabase에 적용되지 않았을 때의 오류인지 판별한다. */
+export function isMissingDocumentTableError(error: {
+  code?: string | null;
+  message?: string | null;
+}): boolean {
+  const code = (error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST205' || code === '42P01') {
+    return true;
+  }
+  const message = (error.message ?? '').toLowerCase();
+  return (
+    message.includes('could not find the table') ||
+    (message.includes('relation') &&
+      message.includes('ab_documents') &&
+      message.includes('does not exist'))
+  );
+}
+
 export function classifyAttachmentMime(mimeType: string): BoardAttachment['kind'] {
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/')) return 'video';
@@ -296,9 +315,10 @@ export async function fetchPostDetails(postId: string): Promise<{
   runs: AgentRun[];
   events: RunEvent[];
   attachments: BoardAttachment[];
+  documents: BoardDocument[];
 }> {
   const client = requireClient();
-  const [commentsRes, tasksRes, runsRes, attachmentsRes] = await Promise.all([
+  const [commentsRes, tasksRes, runsRes, attachmentsRes, documentsRes] = await Promise.all([
     client
       .from('ab_comments')
       .select('*')
@@ -320,6 +340,11 @@ export async function fetchPostDetails(postId: string): Promise<{
       .select('*')
       .eq('post_id', postId)
       .order('created_at', { ascending: true }),
+    client
+      .from('ab_documents')
+      .select('*')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true }),
   ]);
 
   if (commentsRes.error) throw new Error(commentsRes.error.message);
@@ -328,6 +353,10 @@ export async function fetchPostDetails(postId: string): Promise<{
   // ab_attachments 테이블 미적용 환경에서도 게시글 상세가 열리도록 빈 첨부 목록으로 폴백한다.
   if (attachmentsRes.error && !isMissingAttachmentTableError(attachmentsRes.error)) {
     throw new Error(attachmentsRes.error.message);
+  }
+  // ab_documents 테이블 미적용 환경에서도 게시글 상세가 열리도록 빈 문서 목록으로 폴백한다.
+  if (documentsRes.error && !isMissingDocumentTableError(documentsRes.error)) {
+    throw new Error(documentsRes.error.message);
   }
 
   const runs = (runsRes.data as AgentRun[]) ?? [];
@@ -349,6 +378,9 @@ export async function fetchPostDetails(postId: string): Promise<{
     ? []
     : ((attachmentsRes.data as BoardAttachment[]) ?? []);
   const attachments = rawAttachments.length > 0 ? await withSignedUrls(rawAttachments) : [];
+  const documents = documentsRes.error
+    ? []
+    : ((documentsRes.data as BoardDocument[]) ?? []);
 
   return {
     comments: (commentsRes.data as BoardComment[]) ?? [],
@@ -356,6 +388,7 @@ export async function fetchPostDetails(postId: string): Promise<{
     runs,
     events,
     attachments,
+    documents,
   };
 }
 

@@ -9,6 +9,7 @@ import type {
   BoardAttachment,
   BoardCommand,
   BoardComment,
+  BoardDocument,
   BoardPost,
   BoardTask,
   ConcreteExecutionMode,
@@ -16,6 +17,7 @@ import type {
   ConfigSnapshotPayload,
   CreateAttachmentInput,
   CreateCommentInput,
+  CreateDocumentInput,
   CreatePostInput,
   CreateTaskInput,
   GatewayModel,
@@ -71,6 +73,7 @@ export class InMemoryBoardStore implements IBoardStore {
   upgradeChecks: UpgradeCheckRecord[] = [];
   attachments: BoardAttachment[] = [];
   attachmentBytes = new Map<string, Uint8Array>();
+  documents: BoardDocument[] = [];
   private postCounter = 0;
   private eventCounter = 0;
 
@@ -296,6 +299,31 @@ export class InMemoryBoardStore implements IBoardStore {
       await this.updatePost(input.post_id, { last_human_activity_at: now });
     }
     return comment;
+  }
+
+  async listDocuments(postId: string): Promise<BoardDocument[]> {
+    return this.documents
+      .filter((d) => d.post_id === postId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+
+  async addDocuments(inputs: CreateDocumentInput[]): Promise<BoardDocument[]> {
+    const now = new Date().toISOString();
+    const created = inputs.map((input) => ({
+      id: randomUUID(),
+      post_id: input.post_id,
+      comment_id: input.comment_id ?? null,
+      file_path: input.file_path,
+      file_name: input.file_name,
+      language: input.language ?? 'text',
+      mime_type: input.mime_type ?? 'text/plain',
+      size_bytes: input.size_bytes ?? Buffer.byteLength(input.content, 'utf8'),
+      content: input.content,
+      truncated: input.truncated ?? false,
+      created_at: now,
+    }));
+    this.documents.push(...created);
+    return created;
   }
 
   async createTasks(inputs: CreateTaskInput[]): Promise<BoardTask[]> {

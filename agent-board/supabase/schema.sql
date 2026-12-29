@@ -359,6 +359,22 @@ create table if not exists public.ab_attachments (
   created_at timestamptz not null default now()
 );
 
+-- 19. 게시글·댓글에서 참조한 로컬 문서 스냅샷 (웹 UI 문서 뷰어용)
+--     에이전트 응답 본문에 적힌 레포 문서 경로의 내용을 댓글 등록 시점에 캡처해 저장한다.
+create table if not exists public.ab_documents (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.ab_posts (id) on delete cascade,
+  comment_id uuid references public.ab_comments (id) on delete cascade,
+  file_path text not null,
+  file_name text not null,
+  language text not null default 'text',
+  mime_type text not null default 'text/plain',
+  size_bytes bigint not null default 0 check (size_bytes >= 0),
+  content text not null,
+  truncated boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
 -- =============================================================================
 -- 인덱스
 -- =============================================================================
@@ -367,6 +383,8 @@ create index if not exists idx_ab_posts_dispatch_watch on public.ab_posts (auto_
 create index if not exists idx_ab_comments_post_created on public.ab_comments (post_id, created_at asc);
 create index if not exists idx_ab_attachments_post_created on public.ab_attachments (post_id, created_at asc);
 create index if not exists idx_ab_attachments_comment on public.ab_attachments (comment_id);
+create index if not exists idx_ab_documents_post_created on public.ab_documents (post_id, created_at asc);
+create index if not exists idx_ab_documents_comment on public.ab_documents (comment_id);
 create index if not exists idx_ab_tasks_post_order on public.ab_tasks (post_id, order_index asc);
 create index if not exists idx_ab_runs_post_created on public.ab_runs (post_id, created_at desc);
 create index if not exists idx_ab_runs_status on public.ab_runs (status, created_at desc);
@@ -430,7 +448,8 @@ begin
     'ab_commands',
     'ab_config_snapshots',
     'ab_upgrade_checks',
-    'ab_attachments'
+    'ab_attachments',
+    'ab_documents'
   ]
   loop
     execute format('alter table public.%I enable row level security;', tbl);

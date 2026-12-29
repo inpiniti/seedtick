@@ -76,6 +76,7 @@ export function createDaemonApp(params: {
           role,
           runId: request.headers.get('x-run-id'),
           agentBoardRoot: env.agentBoardRoot,
+          workspaceRoot: env.workspaceRoot,
         });
         return handler.handleRpc(body);
       },

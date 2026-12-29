@@ -56,6 +56,7 @@ import type {
   AgentRun,
   BoardAttachment,
   BoardComment,
+  BoardDocument,
   BoardPost,
   BoardStateSnapshot,
   BoardTask,
@@ -100,6 +101,7 @@ export function App() {
     runs: AgentRun[];
     events: RunEvent[];
     attachments: BoardAttachment[];
+    documents: BoardDocument[];
   } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -174,6 +176,7 @@ export function App() {
           runs,
           events,
           attachments: [],
+          documents: [],
         });
         return;
       }
