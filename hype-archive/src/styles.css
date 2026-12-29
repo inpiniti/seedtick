@@ -189,6 +189,67 @@ button:disabled {
   color: var(--blue-ink);
 }
 
+/* 데모 데이터 안내 배너 (실제 수집 스냅샷과 혼동 방지) */
+.demo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--amber-border);
+  border-radius: 10px;
+  background: var(--amber-surface);
+  color: var(--text);
+}
+
+.demo-banner__body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.demo-banner__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--amber);
+}
+
+.demo-banner__description {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.demo-banner__retry {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--amber-border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--amber);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background-color 0.12s ease,
+    transform 0.05s ease;
+}
+
+.demo-banner__retry:hover {
+  background: var(--hover);
+}
+
+.demo-banner__retry:active {
+  transform: scale(0.98);
+}
+
 .app-main {
   max-width: 1200px;
   margin: 0 auto;
@@ -1021,6 +1082,11 @@ pre {
 
   .captured-chip {
     display: none;
+  }
+
+  .demo-banner {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 

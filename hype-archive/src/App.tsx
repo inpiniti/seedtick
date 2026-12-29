@@ -9,12 +9,19 @@ import {
   Flame,
   Hash,
   Play,
+  RefreshCw,
   Search,
   Sparkles,
   Timer,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { boardKey, fetchSnapshotBundle, fetchSnapshotDates, rankKey } from './api';
+import {
+  boardKey,
+  fetchSnapshotBundle,
+  fetchSnapshotDates,
+  type GatewayErrorInfo,
+  rankKey,
+} from './api';
 import type { HypeBoardView, HypeEntryView, SnapshotView } from './types';
 import { thumbnailUrl, watchUrl } from './types';
 
@@ -424,17 +431,22 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [demoMode, setDemoMode] = useState(false);
+  const [datesError, setDatesError] = useState<GatewayErrorInfo | null>(null);
+  const [snapshotError, setSnapshotError] = useState<GatewayErrorInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [datesTick, setDatesTick] = useState(0);
   const detailRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setDatesError(null);
     (async () => {
       try {
-        const { dates, demo } = await fetchSnapshotDates();
+        const { dates, demo, error: gatewayError } = await fetchSnapshotDates();
         if (cancelled) return;
         setDemoMode(demo);
+        setDatesError(gatewayError ?? null);
         setAvailableDates(new Set(dates));
         if (dates.length > 0 && !dates.includes(selectedDate)) {
           setSelectedDate(dates[0] as string);
@@ -447,12 +459,13 @@ export default function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [datesTick]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setSnapshotError(null);
     (async () => {
       try {
         const bundle = await fetchSnapshotBundle(selectedDate);
@@ -461,6 +474,7 @@ export default function App() {
         setSnapshot(data);
         setPreviousRanks(bundle.previousRanks);
         setDemoMode(bundle.demo);
+        setSnapshotError(bundle.error ?? null);
         const boards = data?.boards ?? [];
         const exists = boards.some((board) => boardKey(board) === boardKeyState);
         if (!exists && boards[0]) setBoardKeyState(boardKey(boards[0]));
@@ -510,6 +524,12 @@ export default function App() {
     }
   };
 
+  const noticeError = snapshotError ?? datesError;
+  const handleRetry = () => {
+    setDatesTick((tick) => tick + 1);
+    setReloadTick((tick) => tick + 1);
+  };
+
   return (
     <div className="app">
       <header className="app-header">
@@ -533,6 +553,23 @@ export default function App() {
       </header>
 
       <main className="app-main">
+        {demoMode && !loading && (
+          <div className="demo-banner" role="status" aria-live="polite">
+            <div className="demo-banner__body">
+              <p className="demo-banner__title">
+                지금 보고 있는 {snapshot?.date ?? selectedDate} 스냅샷은 데모 데이터예요.
+              </p>
+              <p className="demo-banner__description">
+                운영 DB에서 실제 수집 스냅샷을 불러오지 못했어요.
+                {noticeError ? ` 게이트웨이 오류: ${noticeError.message}` : ''}
+              </p>
+            </div>
+            <button type="button" className="demo-banner__retry" onClick={handleRetry}>
+              <RefreshCw size={14} aria-hidden="true" />
+              다시 시도
+            </button>
+          </div>
+        )}
         <div className="toolbar">
           <Calendar
             month={month}
@@ -586,7 +623,7 @@ export default function App() {
           <div className="empty card">
             <p className="empty__title">잠시 연결이 어려워요</p>
             <p className="empty__description">{error}</p>
-            <button type="button" className="primary-button primary-button--auto" onClick={() => setReloadTick((tick) => tick + 1)}>
+            <button type="button" className="primary-button primary-button--auto" onClick={handleRetry}>
               다시 시도하기
             </button>
           </div>
@@ -594,6 +631,15 @@ export default function App() {
           <div className="layout">
             <SkeletonList />
             <div className="skeleton skeleton--detail" aria-hidden="true" />
+          </div>
+        ) : availableDates.size === 0 ? (
+          <div className="empty card">
+            <CalendarDays size={28} />
+            <p className="empty__title">아직 수집된 스냅샷이 없어요</p>
+            <p className="empty__description">
+              운영 DB에 저장된 스냅샷이 생기면 날짜별로 여기에 보여요. 매일 밤 11시 50분에
+              자동으로 수집해요.
+            </p>
           </div>
         ) : !board ? (
           <div className="empty card">
