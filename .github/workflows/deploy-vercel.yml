@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners)'
+        description: 'Deploy target (all or specific project: video, gateway, chat, game, hub, partners, web)'
         required: true
         default: 'all'
   push:
@@ -20,6 +20,7 @@ on:
       - 'reportist-admin/**'
       - 'service-hub/**'
       - 'partners/**'
+      - 'agent-board/web/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -241,3 +242,69 @@ jobs:
           VERCEL_PROJECT_ID: ${{ env.PARTNERS_PROJECT_ID }}
         run: |
           npx --yes vercel@latest --prod --yes --token=$VERCEL_TOKEN
+
+  # 7. agent-board 웹 배포 (VERCEL_PROJECT_ID_AGENT_BOARD 시크릿이 없으면 name이 web인 프로젝트를 API로 조회)
+  #    프로젝트 Root Directory가 agent-board/web이라 repo 루트에서 pull/build/deploy를 실행한다.
+  deploy-agent-board-web:
+    name: Deploy agent-board web
+    runs-on: ubuntu-latest
+    if: "!cancelled()"
+    env:
+      AGENT_BOARD_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_AGENT_BOARD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if agent-board web changed
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ github.event.inputs.target }}" = "all" ] || [ "${{ github.event.inputs.target }}" = "web" ] || [ "${{ github.event.inputs.target }}" = "agent-board" ]; then
+              echo "changed=true" >> $GITHUB_OUTPUT
+            else
+              echo "changed=false" >> $GITHUB_OUTPUT
+            fi
+          elif git -c core.quotepath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q "^agent-board/web/"; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Resolve Vercel project ID
+        if: steps.filter.outputs.changed == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+        run: |
+          set -euo pipefail
+          if [ -n "${AGENT_BOARD_PROJECT_ID:-}" ]; then
+            echo "VERCEL_PROJECT_ID=$AGENT_BOARD_PROJECT_ID" >> "$GITHUB_ENV"
+            echo "Using VERCEL_PROJECT_ID_AGENT_BOARD secret."
+            exit 0
+          fi
+          if [ -z "${VERCEL_ORG_ID:-}" ] || [ -z "${VERCEL_TOKEN:-}" ]; then
+            echo "::error::VERCEL_ORG_ID 또는 VERCEL_TOKEN 시크릿이 없어 agent-board web 프로젝트를 조회할 수 없습니다." >&2
+            exit 1
+          fi
+          response_file="$(mktemp)"
+          status="$(curl -sS -o "$response_file" -w '%{http_code}' -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/web?teamId=$VERCEL_ORG_ID")"
+          project_id="$(node -e "const fs=require('fs');try{const j=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(j.id||'');}catch{}" "$response_file")"
+          rm -f "$response_file"
+          if [ "$status" != "200" ] || [ -z "$project_id" ]; then
+            echo "::error::Vercel 프로젝트 name 'web' 조회 실패 (HTTP $status). VERCEL_PROJECT_ID_AGENT_BOARD 시크릿 등록 또는 VERCEL_ORG_ID/VERCEL_TOKEN 권한을 확인하세요." >&2
+            exit 1
+          fi
+          echo "VERCEL_PROJECT_ID=$project_id" >> "$GITHUB_ENV"
+          echo "Resolved Vercel project 'web' from API."
+
+      - name: Deploy to Vercel
+        if: steps.filter.outputs.changed == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ env.VERCEL_PROJECT_ID }}
+        run: |
+          npx --yes vercel@latest pull --yes --environment=production --token=$VERCEL_TOKEN
+          npx --yes vercel@latest build --prod --token=$VERCEL_TOKEN
+          npx --yes vercel@latest deploy --prebuilt --prod --yes --token=$VERCEL_TOKEN

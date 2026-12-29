@@ -36,6 +36,13 @@
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
 3. 배포 완료 후 1단계에서 만든 본인 계정으로 로그인합니다.
+4. CI 배포: `main`에 `agent-board/web/**` 변경이 푸시되면 GitHub Actions(`.github/workflows/deploy-vercel.yml`의 `deploy-agent-board-web`)가 자동 배포합니다.
+   - 프로젝트 ID는 `VERCEL_PROJECT_ID_AGENT_BOARD` 시크릿이 있으면 사용하고, 없으면 Vercel API로 name이 `web`인 프로젝트를 조회합니다.
+   - Vercel Hobby 하루 100회 배포 한도(`build-rate-limit`)로 배포가 실패하면 한도가 초기화된 뒤 아래 명령으로 재시도합니다.
+
+```powershell
+gh workflow run deploy-vercel.yml -f target=web
+```
 
 로컬 개발 미리보기:
 
