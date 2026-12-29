@@ -27,7 +27,7 @@ create table if not exists public.ab_system_settings (
   id text primary key default 'default' check (id = 'default'),
   full_auto_mode boolean not null default true,
   paused boolean not null default false,
-  max_concurrency integer not null default 3 check (max_concurrency between 1 and 10),
+  max_concurrency integer not null default 3 check (max_concurrency between 1 and 20),
   max_auto_turns_per_post integer not null default 8 check (max_auto_turns_per_post between 1 and 50),
   upgrade_interval_days integer not null default 14 check (upgrade_interval_days between 1 and 90),
   auto_apply_upgrades boolean not null default true,
@@ -626,3 +626,30 @@ alter table public.ab_system_settings
 update public.ab_system_settings
   set default_execution_mode = 'opencode'
   where default_execution_mode = 'claude_direct';
+
+-- =============================================================================
+-- 마이그레이션: 러너 동시 실행 한도 상한 10 -> 20 허용 (멱등)
+-- 기존 DB는 create table if not exists라 체크 제약이 1~10으로 남아 있어
+-- max_concurrency=20 저장을 거부하므로, 정의 기반으로 찾아 교체한다.
+-- =============================================================================
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.conname, t.relname as table_name
+    from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public'
+      and t.relname = 'ab_system_settings'
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%max_concurrency%'
+  loop
+    execute format('alter table public.%I drop constraint %I', r.table_name, r.conname);
+  end loop;
+end $$;
+
+alter table public.ab_system_settings
+  add constraint ab_system_settings_max_concurrency_check
+  check (max_concurrency between 1 and 20);

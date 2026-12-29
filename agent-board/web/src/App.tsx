@@ -513,6 +513,25 @@ export function App() {
     showToast('이전 스냅샷으로 설정 복원을 요청했어요.');
   };
 
+  const handleUpdateMaxConcurrency = async (value: number) => {
+    const clamped = Math.min(20, Math.max(1, Math.round(value)));
+    if (!isSupabaseConfigured) {
+      setSnapshot({ ...data, settings: { ...data.settings, max_concurrency: clamped } });
+      showToast(`동시 실행 한도를 ${clamped}개로 저장했어요 (데모).`);
+      return;
+    }
+    try {
+      await updateSystemSettings({ max_concurrency: clamped });
+      showToast(`동시 실행 한도를 ${clamped}개로 저장했어요. 러너가 다음 점검부터 반영해요.`);
+      await refreshSnapshot();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '동시 실행 한도를 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+        'error'
+      );
+    }
+  };
+
   const handleUpdateUpgradeSettings = async (patch: {
     upgrade_interval_days?: number;
     auto_apply_upgrades?: boolean;
@@ -768,6 +787,7 @@ export function App() {
             onRunUpgradeCheck={handleRunUpgradeCheck}
             onRollbackSnapshot={handleRollbackSnapshot}
             onUpdateUpgradeSettings={handleUpdateUpgradeSettings}
+            onUpdateMaxConcurrency={handleUpdateMaxConcurrency}
             onAddMcp={handleAddMcp}
           />
         )}

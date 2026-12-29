@@ -1123,6 +1123,13 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
     }
   });
 
+  test('러너 동시 실행 한도 MAX_CONCURRENCY는 기본 3, 최대 20으로 보정된다', () => {
+    expect(loadDaemonEnv({}, AGENT_BOARD_ROOT).maxConcurrency).toBe(3);
+    expect(loadDaemonEnv({ MAX_CONCURRENCY: '20' }, AGENT_BOARD_ROOT).maxConcurrency).toBe(20);
+    expect(loadDaemonEnv({ MAX_CONCURRENCY: '50' }, AGENT_BOARD_ROOT).maxConcurrency).toBe(20);
+    expect(loadDaemonEnv({ MAX_CONCURRENCY: '0' }, AGENT_BOARD_ROOT).maxConcurrency).toBe(1);
+  });
+
   test('이중 타임아웃 감시기는 스트림 활동 중 Idle 타이머를 리셋하고, 무응답 또는 전체 상한 도달 시 정확히 구분해 중단한다', async () => {
     const defaultEnv = loadDaemonEnv({}, AGENT_BOARD_ROOT);
     expect(defaultEnv.defaultRunTimeoutMs).toBe(3_600_000);
@@ -1647,9 +1654,9 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     expect(replaced).toContain(editor.makeInlineAttachmentToken('att-uuid-1'));
     expect(replaced).not.toContain('local-');
     // 업로드되지 않은 첨부 토큰은 제거된다.
-    expect(
-      editor.replaceInlineAttachmentIds(body, { 'local-abc123': 'att-uuid-1' })
-    ).not.toContain('local-def456');
+    expect(editor.replaceInlineAttachmentIds(body, { 'local-abc123': 'att-uuid-1' })).not.toContain(
+      'local-def456'
+    );
 
     // 서버 프롬프트: 인라인 토큰이 [첨부: 파일명]으로 변환된다.
     const attachment = makeAttachment({
@@ -1657,9 +1664,9 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
       kind: 'image',
       file_name: 'layout.png',
     });
-    expect(
-      resolveInlineAttachmentTokens('before [[attach:att-uuid-1]] after', [attachment])
-    ).toBe('before [첨부: layout.png] after');
+    expect(resolveInlineAttachmentTokens('before [[attach:att-uuid-1]] after', [attachment])).toBe(
+      'before [첨부: layout.png] after'
+    );
     expect(resolveInlineAttachmentTokens('[[attach:unknown]]', [attachment])).toBe('[첨부]');
     expect(resolveInlineAttachmentTokens('토큰 없음', [attachment])).toBe('토큰 없음');
 

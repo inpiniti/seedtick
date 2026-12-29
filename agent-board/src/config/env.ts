@@ -71,7 +71,7 @@ export function loadDaemonEnv(
       15000,
       3600000
     ),
-    maxConcurrency: parseIntOrDefault(source.MAX_CONCURRENCY, 3, 1, 10),
+    maxConcurrency: parseIntOrDefault(source.MAX_CONCURRENCY, 3, 1, 20),
     defaultRunTimeoutMs: parseIntOrDefault(
       source.DEFAULT_RUN_TIMEOUT_MS,
       3_600_000,

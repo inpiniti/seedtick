@@ -12,7 +12,7 @@ import {
   RotateCcw,
   ShieldAlert,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { McpServerRecord, SkillRecord, SystemSettings, UpgradeCheckRecord } from '../types';
 import { Modal, ModalCloseButton } from './Modal';
 import { EmptyState, formatDday, formatRelativeTime } from './StatusBadges';
@@ -30,6 +30,7 @@ interface CapabilitiesViewProps {
     upgrade_interval_days?: number;
     auto_apply_upgrades?: boolean;
   }) => Promise<void>;
+  onUpdateMaxConcurrency: (value: number) => Promise<void>;
   onAddMcp: (input: {
     slug: string;
     name: string;
@@ -60,12 +61,18 @@ export function CapabilitiesView({
   onRunUpgradeCheck,
   onRollbackSnapshot,
   onUpdateUpgradeSettings,
+  onUpdateMaxConcurrency,
   onAddMcp,
 }: CapabilitiesViewProps) {
   const [subTab, setSubTab] = useState<'skills' | 'mcps' | 'upgrades'>('skills');
   const [roleFilter, setRoleFilter] = useState('all');
   const [previewSkill, setPreviewSkill] = useState<SkillRecord | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [concurrencyDraft, setConcurrencyDraft] = useState(String(settings.max_concurrency));
+
+  useEffect(() => {
+    setConcurrencyDraft(String(settings.max_concurrency));
+  }, [settings.max_concurrency]);
 
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [mcpSlug, setMcpSlug] = useState('');
@@ -98,6 +105,20 @@ export function CapabilitiesView({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleSaveConcurrency = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(concurrencyDraft, 10);
+    const next = Number.isNaN(parsed) ? settings.max_concurrency : Math.min(20, Math.max(1, parsed));
+    if (next === settings.max_concurrency) {
+      setConcurrencyDraft(String(settings.max_concurrency));
+      return;
+    }
+    await runAction('concurrency', async () => {
+      await onUpdateMaxConcurrency(next);
+      setConcurrencyDraft(String(next));
+    });
   };
 
   const handleAddMcp = async (e: React.FormEvent) => {
@@ -178,6 +199,44 @@ export function CapabilitiesView({
             {tab.label}
           </button>
         ))}
+      </div>
+
+      {/* 러너 동시 실행 한도 설정 */}
+      <div className="ab-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="min-w-0">
+          <h2 className="text-base font-bold text-[#ececf1]">러너 동시 실행 한도</h2>
+          <p className="mt-1 text-sm text-[#9a9aa3]">
+            한 번에 동시에 실행할 작업 수예요. 1~20개까지 설정할 수 있고, 실제 상한은 로컬
+            러너의 MAX_CONCURRENCY와 이 값 중 더 작은 쪽을 따라요.
+          </p>
+        </div>
+        <form
+          onSubmit={(e) => void handleSaveConcurrency(e)}
+          className="flex shrink-0 items-center gap-2"
+        >
+          <label className="sr-only" htmlFor="max-concurrency">
+            러너 동시 실행 한도 (1~20)
+          </label>
+          <input
+            id="max-concurrency"
+            type="number"
+            min={1}
+            max={20}
+            inputMode="numeric"
+            value={concurrencyDraft}
+            onChange={(e) => setConcurrencyDraft(e.target.value)}
+            className="ab-input !w-24 !py-1.5 text-sm font-bold"
+          />
+          <span className="text-sm text-[#9a9aa3]">개</span>
+          <button
+            type="submit"
+            disabled={busyAction === 'concurrency' || concurrencyDraft === String(settings.max_concurrency)}
+            className="ab-btn-secondary inline-flex items-center gap-1.5 text-sm"
+          >
+            {busyAction === 'concurrency' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            저장
+          </button>
+        </form>
       </div>
 
       {/* 탭 1: 스킬 카탈로그 */}
