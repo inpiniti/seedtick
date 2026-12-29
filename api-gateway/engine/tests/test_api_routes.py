@@ -377,4 +377,57 @@ async def test_get_current_user_missing_token(monkeypatch):
     assert exc.value.status_code == 401
 
 
+@pytest.mark.asyncio
+async def test_get_current_user_falls_back_to_service_key_without_anon(monkeypatch):
+    """SUPABASE_ANON_KEY 미설정 시 service role 키를 apikey 헤더로 대체한다."""
+    import app.api.deps as deps
+
+    monkeypatch.setattr(deps.settings, "SUPABASE_URL", "https://test.supabase.co")
+    monkeypatch.setattr(deps.settings, "SUPABASE_ANON_KEY", "")
+    monkeypatch.setattr(deps.settings, "SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+
+    captured: dict = {}
+
+    class _FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"id": "user-123", "email": "user@example.com"}
+
+    class _FakeAuthClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            captured["url"] = url
+            captured["headers"] = headers or {}
+            return _FakeResponse()
+
+    monkeypatch.setattr(deps.httpx, "AsyncClient", lambda *a, **k: _FakeAuthClient())
+
+    user = await deps.get_current_user(authorization="Bearer valid-token")
+    assert user["id"] == "user-123"
+    assert captured["url"] == "https://test.supabase.co/auth/v1/user"
+    assert captured["headers"]["apikey"] == "test-service-key"
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_service_unavailable_without_service_key(monkeypatch):
+    """SUPABASE_SERVICE_ROLE_KEY까지 없으면 관리자 인증은 503(fail-closed)."""
+    from fastapi import HTTPException
+
+    import app.api.deps as deps
+
+    monkeypatch.setattr(deps.settings, "SUPABASE_URL", "https://test.supabase.co")
+    monkeypatch.setattr(deps.settings, "SUPABASE_ANON_KEY", "test-anon-key")
+    monkeypatch.setattr(deps.settings, "SUPABASE_SERVICE_ROLE_KEY", "")
+
+    with pytest.raises(HTTPException) as exc:
+        await deps.get_current_user(authorization="Bearer valid-token")
+    assert exc.value.status_code == 503
+
+
 

@@ -19,7 +19,9 @@ class Settings(BaseSettings):
     DRY_RUN: bool = True  # 안전을 위해 기본값 True
 
     # AI-Gateway 연동 (LLM 전송은 전부 reportist-ai-gateway가 소유한다)
-    AI_GATEWAY_URL: str = "http://localhost:3000"
+    # 기본값은 api-gateway/src/config/env.ts의 DEFAULT_UPSTREAM_GATEWAY_URL과 동일하게 둔다.
+    # 로컬 개발에서 다른 주소를 쓰려면 .env 또는 AI_GATEWAY_URL 환경변수로 덮어쓴다.
+    AI_GATEWAY_URL: str = "https://younginpiniti-ai-gateway.hf.space"
     AI_GATEWAY_MODEL: str = "nvidia/nemotron-3.5-super-vl:free"
     # 보고서 판단값은 한 실행 안에서 모델이 섞이지 않도록 단일 모델을 고정한다.
     # 비우면 AI_GATEWAY_MODEL을 사용한다. 게이트웨이에 명시 모델로 전달되며,

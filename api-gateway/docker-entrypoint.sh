@@ -9,13 +9,25 @@ ENGINE_URL="${ANALYZER_ENGINE_URL:-http://127.0.0.1:${ENGINE_PORT}}"
 
 # 엔진은 API 게이트웨이와 다른 이름(AI_GATEWAY_*)의 환경변수를 읽는다.
 # Space Secret을 한 번만 설정해도 되도록 게이트웨이 변수에서 기본값을 채운다.
-if [ -z "${AI_GATEWAY_SECRET:-}" ] && [ -n "${REPORTIST_AI_GATEWAY_SECRET:-}" ]; then
-  AI_GATEWAY_SECRET="$REPORTIST_AI_GATEWAY_SECRET"
-  export AI_GATEWAY_SECRET
+# 시크릿 우선순위는 api-gateway/src/config/env.ts와 동일하게
+# REPORTIST_AI_GATEWAY_SECRET → GATEWAY_SECRET 순서로 폴백한다.
+if [ -z "${AI_GATEWAY_SECRET:-}" ]; then
+  if [ -n "${REPORTIST_AI_GATEWAY_SECRET:-}" ]; then
+    AI_GATEWAY_SECRET="$REPORTIST_AI_GATEWAY_SECRET"
+  elif [ -n "${GATEWAY_SECRET:-}" ]; then
+    AI_GATEWAY_SECRET="$GATEWAY_SECRET"
+  fi
+  if [ -n "${AI_GATEWAY_SECRET:-}" ]; then
+    export AI_GATEWAY_SECRET
+  fi
 fi
 if [ -z "${AI_GATEWAY_URL:-}" ] && [ -n "${REPORTIST_AI_GATEWAY_URL:-}" ]; then
   AI_GATEWAY_URL="$REPORTIST_AI_GATEWAY_URL"
   export AI_GATEWAY_URL
+fi
+if [ -z "${AI_GATEWAY_MODEL:-}" ] && [ -n "${REPORTIST_AI_GATEWAY_MODEL:-}" ]; then
+  AI_GATEWAY_MODEL="$REPORTIST_AI_GATEWAY_MODEL"
+  export AI_GATEWAY_MODEL
 fi
 
 (

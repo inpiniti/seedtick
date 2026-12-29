@@ -22,10 +22,19 @@ from app.config.settings import settings
 logger = logging.getLogger("admin_auth")
 
 
+def _auth_api_key() -> str:
+    """Supabase Auth 요청에 쓸 apikey 헤더 값.
+
+    anon 키가 없으면 이미 필수로 설정된 service role 키로 대체한다.
+    (같은 Supabase 프로젝트 키이므로 /auth/v1/user apikey 헤더로 유효하다.)
+    """
+    return settings.SUPABASE_ANON_KEY or settings.SUPABASE_SERVICE_ROLE_KEY
+
+
 def _admin_auth_configured() -> bool:
     return bool(
         settings.SUPABASE_URL
-        and settings.SUPABASE_ANON_KEY
+        and _auth_api_key()
         and settings.SUPABASE_SERVICE_ROLE_KEY
     )
 
@@ -37,7 +46,7 @@ async def get_current_user(
     if not _admin_auth_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="관리자 인증 설정이 되어 있지 않습니다. (SUPABASE_URL/ANON_KEY/SERVICE_ROLE_KEY)",
+            detail="관리자 인증 설정이 되어 있지 않습니다. (SUPABASE_URL/SERVICE_ROLE_KEY, 선택: ANON_KEY)",
         )
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
@@ -57,7 +66,7 @@ async def get_current_user(
             res = await client.get(
                 url,
                 headers={
-                    "apikey": settings.SUPABASE_ANON_KEY,
+                    "apikey": _auth_api_key(),
                     "Authorization": f"Bearer {token}",
                 },
             )
