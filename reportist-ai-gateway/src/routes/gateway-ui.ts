@@ -251,16 +251,21 @@ export const gatewayUiRoute = new Elysia()
     // 화면에는 전체 키를 절대 펼치지 않는다: 목록은 별칭만, 상세는 마스킹만 보여준다.
     const authenticated = isGatewayAuthenticated(headers);
     const supabaseRows = await fetchSupabaseKeys();
-    const keys = (supabaseRows ?? []).map((row) => ({
-      id: row.id,
-      provider: row.provider,
-      alias: row.alias,
-      apiKey: authenticated ? row.api_key : null,
-      masked: maskKey(row.api_key),
-      hash: row.key_hash,
-      enabled: row.enabled,
-      source: 'supabase',
-    }));
+    // 예전에 제공사가 제거돼도 DB에 남은 키 행(예: cline)이 첫 항목으로 내려오면
+    // 페이지가 시작하자마자 그 제공사로 모델을 조회해 "지원하지 않는 제공자" 오류를 띄운다.
+    // UI가 다룰 수 있는 제공사 키만 내려준다.
+    const keys = (supabaseRows ?? [])
+      .filter((row) => UI_PROVIDERS.includes(row.provider as LLMProvider))
+      .map((row) => ({
+        id: row.id,
+        provider: row.provider,
+        alias: row.alias,
+        apiKey: authenticated ? row.api_key : null,
+        masked: maskKey(row.api_key),
+        hash: row.key_hash,
+        enabled: row.enabled,
+        source: 'supabase',
+      }));
     return { supabaseConfigured: supabaseConfigured(), authenticated, keys };
   })
   .post('/gateway/keys', async ({ body, set }) => {
@@ -3902,7 +3907,10 @@ function sendChat() {
 function loadKeys() {
   return api('/gateway/keys').then(function (res) {
     state.keysLoadFailed = false;
-    state.keys = res.keys || [];
+    // UI가 모르는 예전 제공사 키는 무시해 기본 선택·모델 조회에 끼지 않게 한다.
+    state.keys = (res.keys || []).filter(function (k) {
+      return PROVIDERS.some(function (p) { return p.id === k.provider; });
+    });
     if (!res.supabaseConfigured) {
       toast('아직 DB 키 저장소가 없어요. migration SQL을 적용한 뒤 키를 등록해 주세요.', false);
     }
@@ -3953,7 +3961,7 @@ function loadMatrix() {
 
 function loadModels(forceRefresh) {
   var key = state.selectedKey;
-  if (!key) {
+  if (!key || !PROVIDERS.some(function (p) { return p.id === key.provider; })) {
     state.models = [];
     renderModels();
     return Promise.resolve();

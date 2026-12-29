@@ -234,6 +234,10 @@ describe('Gateway UI route', () => {
       html.indexOf('function addKey(')
     );
     expect(loadModelsFn).toContain('sortModelsByIntelligence(res.models || [])');
+    // 지원하지 않는 제공사가 선택돼 있어도 모델 조회 오류 토스트를 띄우지 않는다.
+    expect(loadModelsFn).toContain(
+      'PROVIDERS.some(function (p) { return p.id === key.provider; })'
+    );
     // 모델 선택 시트는 검색창에 자동 포커스하지 않는다. 모바일에서 키보드가 딸려 올라와
     // 목록이 가려지므로, 검색이 필요할 때만 사용자가 직접 입력창을 탭해 포커스한다.
     const openSheetFn = html.slice(
@@ -372,6 +376,46 @@ describe('Gateway UI route', () => {
     expect(json.keys[0]?.alias).toBe('메인 키');
     // 전체 키는 응답 어디에도 실리지 않아야 한다.
     expect(JSON.stringify(json)).not.toContain('or-test-key-12345678');
+  });
+
+  test('GET /gateway/keys 는 예전에 제거된 제공사(예: cline) 키 행을 제외한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'legacy-cline',
+              provider: 'cline',
+              alias: '예전 키',
+              api_key: 'cline-legacy-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+            {
+              id: 'key-1',
+              provider: 'gemini',
+              alias: '제미나이 키',
+              api_key: 'gemini-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/keys');
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      keys: Array<{ id?: string; provider?: string }>;
+    };
+    expect(json.keys.map((key) => key.provider)).toEqual(['gemini']);
+    expect(JSON.stringify(json)).not.toContain('cline');
   });
 
   test('GET /gateway/keys 는 틀린 시크릿을 보내면 401을 반환한다', async () => {
