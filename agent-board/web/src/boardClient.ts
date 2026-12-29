@@ -1,6 +1,7 @@
 // boardClient.ts - 브라우저용 Supabase 클라이언트 (anon key + Owner Auth + Realtime)
 
 import { type Session, type SupabaseClient, createClient } from '@supabase/supabase-js';
+import { replaceInlineAttachmentIds } from './attachmentEditor';
 import type {
   AgentProfile,
   AgentRun,
@@ -128,6 +129,12 @@ export async function fetchBoardSnapshot(): Promise<BoardStateSnapshot> {
     posts: (postsRes.data as BoardPost[]) ?? [],
     upgradeChecks: (upgradesRes.data as UpgradeCheckRecord[]) ?? [],
   };
+}
+
+/** 업로드 대기 중인 첨부 파일. localId는 본문 인라인 토큰(`[[attach:<localId>]]`)과 연결된다. */
+export interface PendingUpload {
+  localId: string;
+  file: File;
 }
 
 export const MEDIA_BUCKET = 'agent-board-media';
@@ -356,12 +363,17 @@ export async function createBoardPost(input: {
   tags: string[];
   auto_dispatch_pm: boolean;
   files?: File[];
+  attachments?: PendingUpload[];
 }): Promise<BoardPost> {
   const client = requireClient();
   const now = new Date().toISOString();
-  const { files, ...postInput } = input;
-  if (files && files.length > 0) {
-    const problem = validateAttachmentFiles(files);
+  const { files, attachments, ...postInput } = input;
+  const pending: PendingUpload[] =
+    attachments && attachments.length > 0
+      ? attachments
+      : (files ?? []).map((file, index) => ({ localId: `legacy-${index}`, file }));
+  if (pending.length > 0) {
+    const problem = validateAttachmentFiles(pending.map((p) => p.file));
     if (problem) throw new Error(problem);
   }
   const { data, error } = await client
@@ -377,15 +389,36 @@ export async function createBoardPost(input: {
     .select('*')
     .single();
   if (error) throw new Error(error.message);
-  if (files && files.length > 0) {
+  let savedPost = data as BoardPost;
+  if (pending.length > 0) {
     try {
-      await uploadAttachments((data as BoardPost).id, files);
+      const uploaded = await uploadAttachments(
+        savedPost.id,
+        pending.map((p) => p.file)
+      );
+      const idMap: Record<string, string> = {};
+      pending.forEach((p, index) => {
+        const attachment = uploaded[index];
+        if (attachment) idMap[p.localId] = attachment.id;
+      });
+      const finalBody = replaceInlineAttachmentIds(postInput.body_md, idMap);
+      if (finalBody !== postInput.body_md) {
+        const updateRes = await client
+          .from('ab_posts')
+          .update({ body_md: finalBody })
+          .eq('id', savedPost.id)
+          .select('*')
+          .single();
+        if (!updateRes.error && updateRes.data) {
+          savedPost = updateRes.data as BoardPost;
+        }
+      }
     } catch (err) {
       // 첨부 업로드가 실패하면 게시글만 남지 않도록 되돌린다.
       await client
         .from('ab_posts')
         .delete()
-        .eq('id', (data as BoardPost).id)
+        .eq('id', savedPost.id)
         .then(
           () => undefined,
           () => undefined
@@ -393,7 +426,7 @@ export async function createBoardPost(input: {
       throw err;
     }
   }
-  return data as BoardPost;
+  return savedPost;
 }
 
 export async function updatePostStatus(postId: string, status: PostStatus): Promise<void> {
@@ -417,12 +450,17 @@ export async function addHumanComment(
   postId: string,
   bodyMd: string,
   mentions: string[],
-  files: File[] = []
+  filesOrPending: File[] | PendingUpload[] = []
 ): Promise<BoardComment> {
   const client = requireClient();
   const now = new Date().toISOString();
-  if (files.length > 0) {
-    const problem = validateAttachmentFiles(files);
+  const pending: PendingUpload[] = filesOrPending.map((item, index) =>
+    item instanceof File
+      ? { localId: `legacy-${index}`, file: item }
+      : (item as PendingUpload)
+  );
+  if (pending.length > 0) {
+    const problem = validateAttachmentFiles(pending.map((p) => p.file));
     if (problem) throw new Error(problem);
   }
   const { data, error } = await client
@@ -438,16 +476,38 @@ export async function addHumanComment(
     .select('*')
     .single();
   if (error) throw new Error(error.message);
+  let savedComment = data as BoardComment;
 
-  if (files.length > 0) {
+  if (pending.length > 0) {
     try {
-      await uploadAttachments(postId, files, (data as BoardComment).id);
+      const uploaded = await uploadAttachments(
+        postId,
+        pending.map((p) => p.file),
+        savedComment.id
+      );
+      const idMap: Record<string, string> = {};
+      pending.forEach((p, index) => {
+        const attachment = uploaded[index];
+        if (attachment) idMap[p.localId] = attachment.id;
+      });
+      const finalBody = replaceInlineAttachmentIds(bodyMd, idMap);
+      if (finalBody !== bodyMd) {
+        const updateRes = await client
+          .from('ab_comments')
+          .update({ body_md: finalBody })
+          .eq('id', savedComment.id)
+          .select('*')
+          .single();
+        if (!updateRes.error && updateRes.data) {
+          savedComment = updateRes.data as BoardComment;
+        }
+      }
     } catch (err) {
       // 첨부 업로드가 실패하면 댓글만 남지 않도록 되돌린다.
       await client
         .from('ab_comments')
         .delete()
-        .eq('id', (data as BoardComment).id)
+        .eq('id', savedComment.id)
         .then(
           () => undefined,
           () => undefined

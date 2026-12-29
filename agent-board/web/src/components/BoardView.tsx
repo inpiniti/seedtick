@@ -22,7 +22,8 @@ import {
   User,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MAX_ATTACHMENTS_PER_TARGET, validateAttachmentFiles } from '../boardClient';
+import { collectInlineAttachmentIds } from '../attachmentEditor';
+import { MAX_ATTACHMENTS_PER_TARGET, type PendingUpload, validateAttachmentFiles } from '../boardClient';
 import { TONES } from '../theme';
 import type {
   AgentProfile,
@@ -36,6 +37,12 @@ import type {
   Priority,
   RunEvent,
 } from '../types';
+import {
+  InlineBody,
+  MediaComposer,
+  type MediaComposerHandle,
+  type PendingAttachment,
+} from './AttachmentComposer';
 import { Modal, ModalCloseButton } from './Modal';
 import {
   BoardSkeleton,
@@ -70,9 +77,14 @@ interface BoardViewProps {
     priority: Priority;
     tags: string[];
     auto_dispatch_pm: boolean;
-    files?: File[];
+    attachments?: PendingUpload[];
   }) => Promise<void>;
-  onAddComment: (postId: string, bodyMd: string, mentions: string[], files?: File[]) => Promise<void>;
+  onAddComment: (
+    postId: string,
+    bodyMd: string,
+    mentions: string[],
+    attachments?: PendingUpload[]
+  ) => Promise<void>;
   onUpdateStatus: (postId: string, status: PostStatus) => Promise<void>;
   onToggleAutoDispatch: (postId: string, nextValue: boolean) => Promise<void>;
   onDispatchPm: (postId: string) => Promise<void>;
@@ -127,14 +139,16 @@ export function BoardView({
   const [autoDispatch, setAutoDispatch] = useState(true);
   const [submittingPost, setSubmittingPost] = useState(false);
 
-  const [newFiles, setNewFiles] = useState<File[]>([]);
-  const [commentFiles, setCommentFiles] = useState<File[]>([]);
+  const [newFiles, setNewFiles] = useState<PendingAttachment[]>([]);
+  const [commentFiles, setCommentFiles] = useState<PendingAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showLiveLogs, setShowLiveLogs] = useState(true);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
   const threadScrollRef = useRef<HTMLDivElement | null>(null);
+  const postEditorRef = useRef<MediaComposerHandle | null>(null);
+  const commentEditorRef = useRef<MediaComposerHandle | null>(null);
 
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
@@ -151,9 +165,24 @@ export function BoardView({
     });
   }, [posts, statusFilter, typeFilter]);
 
+  const releasePendingPreviews = (list: PendingAttachment[]) => {
+    for (const item of list) {
+      if (item.previewUrl) {
+        try {
+          URL.revokeObjectURL(item.previewUrl);
+        } catch {
+          // 이미 해제된 URL은 무시한다.
+        }
+      }
+    }
+  };
+
   useEffect(() => {
     setCommentText('');
-    setCommentFiles([]);
+    setCommentFiles((prev) => {
+      releasePendingPreviews(prev);
+      return [];
+    });
     setAttachmentError(null);
   }, [selectedPostId]);
 
@@ -181,7 +210,11 @@ export function BoardView({
   const handleSubmitPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    const fileProblem = validateAttachmentFiles(newFiles);
+    const postUploads: PendingUpload[] = newFiles.map((item) => ({
+      localId: item.id,
+      file: item.file,
+    }));
+    const fileProblem = validateAttachmentFiles(postUploads.map((p) => p.file));
     if (fileProblem) {
       setAttachmentError(fileProblem);
       return;
@@ -200,8 +233,9 @@ export function BoardView({
         priority: newPriority,
         tags,
         auto_dispatch_pm: autoDispatch,
-        files: newFiles,
+        attachments: postUploads,
       });
+      releasePendingPreviews(newFiles);
       setNewTitle('');
       setNewBody('');
       setNewTags('');
@@ -223,7 +257,11 @@ export function BoardView({
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPost || (!commentText.trim() && commentFiles.length === 0)) return;
-    const fileProblem = validateAttachmentFiles(commentFiles);
+    const commentUploads: PendingUpload[] = commentFiles.map((item) => ({
+      localId: item.id,
+      file: item.file,
+    }));
+    const fileProblem = validateAttachmentFiles(commentUploads.map((p) => p.file));
     if (fileProblem) {
       setAttachmentError(fileProblem);
       return;
@@ -235,7 +273,8 @@ export function BoardView({
         .map((m) => m[1])
         .filter((slug): slug is string => Boolean(slug));
       const bodyText = commentText.trim() || '첨부 파일을 남겼어요.';
-      await onAddComment(selectedPost.id, bodyText, mentions, commentFiles);
+      await onAddComment(selectedPost.id, bodyText, mentions, commentUploads);
+      releasePendingPreviews(commentFiles);
       setCommentText('');
       setCommentFiles([]);
     } catch (err) {
@@ -245,18 +284,6 @@ export function BoardView({
     } finally {
       setSubmittingComment(false);
     }
-  };
-
-  const pickFiles = (incoming: File[], setter: (files: File[]) => void, input: HTMLInputElement) => {
-    const merged = [...incoming];
-    const problem = validateAttachmentFiles(merged);
-    if (problem) {
-      setAttachmentError(problem);
-      input.value = '';
-      return;
-    }
-    setAttachmentError(null);
-    setter(merged);
   };
 
   const appendMention = (slug: string) => {
@@ -271,6 +298,11 @@ export function BoardView({
     const comments = postDetail?.comments ?? [];
     const events = postDetail?.events ?? [];
     const doneCount = tasks.filter((t) => t.status === 'done').length;
+    const allAttachments = postDetail?.attachments ?? [];
+    const postAttachments = allAttachments.filter((a) => !a.comment_id);
+    const inlinePostIds = new Set(collectInlineAttachmentIds(selectedPost.body_md));
+    // 본문 중간에 인라인으로 들어간 첨부는 본문에서 렌더링하고, 나머지만 하단 목록에 남긴다.
+    const extraPostAttachments = postAttachments.filter((a) => !inlinePostIds.has(a.id));
 
     return (
       <div className="space-y-4 sm:space-y-5 lg:flex lg:h-[calc(100vh-7.5rem)] lg:flex-col lg:gap-4 lg:space-y-0">
@@ -330,45 +362,45 @@ export function BoardView({
                 <PostStatusBadge status={selectedPost.status} />
               </div>
 
-              <div className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed text-[#c9c9d1]">
-                {selectedPost.body_md || '작성된 본문이 없어요.'}
-              </div>
+              <InlineBody
+                body={selectedPost.body_md || '작성된 본문이 없어요.'}
+                attachments={postAttachments}
+                className="mt-4 text-[15px] leading-relaxed text-[#c9c9d1]"
+              />
 
-              {(postDetail?.attachments ?? []).filter((a) => !a.comment_id).length > 0 ? (
+              {extraPostAttachments.length > 0 ? (
                 <div className="mt-4 flex flex-wrap gap-3 border-t border-[#26262b] pt-4">
-                  {(postDetail?.attachments ?? [])
-                    .filter((a) => !a.comment_id)
-                    .map((a) => (
-                      <a
-                        key={a.id}
-                        href={a.signed_url ?? undefined}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block w-32 overflow-hidden rounded-lg border border-[#26262b] bg-[#151518] sm:w-40"
-                        title={`${a.file_name} (${a.mime_type})`}
-                      >
-                        {a.kind === 'image' && a.signed_url ? (
-                          <img
-                            src={a.signed_url}
-                            alt={a.file_name}
-                            className="h-24 w-full object-cover sm:h-28"
-                          />
-                        ) : a.kind === 'video' && a.signed_url ? (
-                          <video
-                            src={a.signed_url}
-                            controls
-                            className="h-24 w-full object-cover sm:h-28"
-                          />
-                        ) : a.kind === 'audio' && a.signed_url ? (
-                          <audio src={a.signed_url} controls className="w-full px-2 py-3" />
-                        ) : (
-                          <div className="flex h-24 items-center justify-center text-xs text-[#9a9aa3] sm:h-28">
-                            첨부 파일
-                          </div>
-                        )}
-                        <div className="truncate px-2 py-1.5 text-[11px] text-[#9a9aa3]">{a.file_name}</div>
-                      </a>
-                    ))}
+                  {extraPostAttachments.map((a) => (
+                    <a
+                      key={a.id}
+                      href={a.signed_url ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block w-32 overflow-hidden rounded-lg border border-[#26262b] bg-[#151518] sm:w-40"
+                      title={`${a.file_name} (${a.mime_type})`}
+                    >
+                      {a.kind === 'image' && a.signed_url ? (
+                        <img
+                          src={a.signed_url}
+                          alt={a.file_name}
+                          className="h-24 w-full object-cover sm:h-28"
+                        />
+                      ) : a.kind === 'video' && a.signed_url ? (
+                        <video
+                          src={a.signed_url}
+                          controls
+                          className="h-24 w-full object-cover sm:h-28"
+                        />
+                      ) : a.kind === 'audio' && a.signed_url ? (
+                        <audio src={a.signed_url} controls className="w-full px-2 py-3" />
+                      ) : (
+                        <div className="flex h-24 items-center justify-center text-xs text-[#9a9aa3] sm:h-28">
+                          첨부 파일
+                        </div>
+                      )}
+                      <div className="truncate px-2 py-1.5 text-[11px] text-[#9a9aa3]">{a.file_name}</div>
+                    </a>
+                  ))}
                 </div>
               ) : null}
 
@@ -631,6 +663,15 @@ export function BoardView({
                 ) : (
                   comments.map((comment) => {
                     const isHuman = comment.author_type === 'human';
+                    const commentAttachments = allAttachments.filter(
+                      (a) => a.comment_id === comment.id
+                    );
+                    const inlineCommentIds = new Set(
+                      collectInlineAttachmentIds(comment.body_md)
+                    );
+                    const extraCommentAttachments = commentAttachments.filter(
+                      (a) => !inlineCommentIds.has(a.id)
+                    );
                     return (
                       <div key={comment.id} className="py-4">
                         <div className="flex items-center justify-between gap-2">
@@ -655,28 +696,28 @@ export function BoardView({
                             {formatRelativeTime(comment.created_at)}
                           </span>
                         </div>
-                        <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#c9c9d1] sm:mt-2.5 sm:pl-9">
-                          {comment.body_md}
-                        </div>
-                        {(postDetail?.attachments ?? []).filter((a) => a.comment_id === comment.id).length > 0 ? (
+                        <InlineBody
+                          body={comment.body_md}
+                          attachments={commentAttachments}
+                          className="mt-2 text-sm leading-relaxed text-[#c9c9d1] sm:mt-2.5 sm:pl-9"
+                        />
+                        {extraCommentAttachments.length > 0 ? (
                           <div className="mt-2 flex flex-wrap gap-2 sm:pl-9">
-                            {(postDetail?.attachments ?? [])
-                              .filter((a) => a.comment_id === comment.id)
-                              .map((a) => {
-                                const KindIcon = attachmentKindIcon(a.kind);
-                                return (
-                                  <a
-                                    key={a.id}
-                                    href={a.signed_url ?? undefined}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] transition hover:border-[#32323a]"
-                                  >
-                                    <KindIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span className="truncate">{a.file_name}</span>
-                                  </a>
-                                );
-                              })}
+                            {extraCommentAttachments.map((a) => {
+                              const KindIcon = attachmentKindIcon(a.kind);
+                              return (
+                                <a
+                                  key={a.id}
+                                  href={a.signed_url ?? undefined}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1 text-xs text-[#6ea8ff] transition hover:border-[#32323a]"
+                                >
+                                  <KindIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{a.file_name}</span>
+                                </a>
+                              );
+                            })}
                           </div>
                         ) : null}
                       </div>
@@ -706,26 +747,16 @@ export function BoardView({
                     </button>
                   ))}
               </div>
-              <textarea
-                rows={2}
+              <MediaComposer
+                ref={commentEditorRef}
                 value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                placeholder="PM에게 추가 지시나 피드백을 남겨 주세요..."
-                className="ab-input resize-none"
+                onChange={setCommentText}
+                attachments={commentFiles}
+                onAttachmentsChange={setCommentFiles}
+                onError={setAttachmentError}
+                placeholder="PM에게 추가 지시나 피드백을 남겨 주세요... (이미지 붙여넣기·드래그 가능)"
+                ariaLabel="댓글 입력"
               />
-              {commentFiles.length > 0 ? (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {commentFiles.map((f) => (
-                    <span
-                      key={`${f.name}-${f.size}-${f.lastModified}`}
-                      className="max-w-[240px] truncate rounded-lg border border-[#26262b] bg-[#151518] px-2 py-1 text-xs text-[#6ea8ff]"
-                      title={`${f.name} (${(f.size / 1024).toFixed(1)}KB)`}
-                    >
-                      {f.name}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
               {attachmentError ? (
                 <p className="mt-2 text-xs font-medium text-[#ff8a8a]" role="alert">
                   {attachmentError}
@@ -733,27 +764,22 @@ export function BoardView({
               ) : null}
               <div className="mt-2 flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-[#9a9aa3] hover:bg-[#1c1c20] hover:text-[#ececf1]">
+                  <button
+                    type="button"
+                    onClick={() => commentEditorRef.current?.openFilePicker()}
+                    title="파일 선택 (Ctrl+V 붙여넣기·드래그앤드롭도 돼요)"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-[#9a9aa3] hover:bg-[#1c1c20] hover:text-[#ececf1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
+                  >
                     <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">
                       첨부 (최대 {MAX_ATTACHMENTS_PER_TARGET}개)
                     </span>
                     <span className="sm:hidden">첨부</span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/*,video/*,audio/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const input = e.currentTarget;
-                        pickFiles(Array.from(input.files ?? []), setCommentFiles, input);
-                      }}
-                    />
-                  </label>
+                  </button>
                   {commentFiles.length > 0 ? (
                     <button
                       type="button"
-                      onClick={() => setCommentFiles([])}
+                      onClick={() => commentEditorRef.current?.clearAttachments()}
                       className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
                     >
                       첨부 비우기
@@ -1073,14 +1099,46 @@ export function BoardView({
                 <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-body">
                   상세 내용
                 </label>
-                <textarea
+                <MediaComposer
+                  ref={postEditorRef}
                   id="post-body"
-                  rows={5}
                   value={newBody}
-                  onChange={(e) => setNewBody(e.target.value)}
-                  placeholder="원하시는 결과나 대상 서비스, 참고 사항을 자유롭게 적어 주세요."
-                  className="ab-input resize-y"
+                  onChange={setNewBody}
+                  attachments={newFiles}
+                  onAttachmentsChange={setNewFiles}
+                  onError={setAttachmentError}
+                  placeholder="원하시는 결과나 대상 서비스, 참고 사항을 자유롭게 적어 주세요. (이미지 붙여넣기·드래그 가능)"
+                  ariaLabel="상세 내용"
                 />
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => postEditorRef.current?.openFilePicker()}
+                    title="파일 선택 (Ctrl+V 붙여넣기·드래그앤드롭도 돼요)"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#26262b] bg-[#151518] px-2.5 py-1.5 text-xs font-semibold text-[#9a9aa3] transition hover:border-[#32323a] hover:text-[#ececf1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f6fed]"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                    첨부 미디어 (이미지·영상·오디오 · 최대 {MAX_ATTACHMENTS_PER_TARGET}개)
+                  </button>
+                  {newFiles.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => postEditorRef.current?.clearAttachments()}
+                      className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
+                    >
+                      첨부 비우기
+                    </button>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-[11px] text-[#6d6d76]">
+                  선택·붙여넣기한 이미지는 썸네일로 미리 보기되고, 입력 위치에 파일명 칩으로 들어가 본문 중간에
+                  배치돼요.
+                </p>
+                {attachmentError ? (
+                  <p className="mt-1.5 text-xs font-medium text-[#ff8a8a]" role="alert">
+                    {attachmentError}
+                  </p>
+                ) : null}
               </div>
 
               <div>
@@ -1094,48 +1152,6 @@ export function BoardView({
                   placeholder="css, security, typescript"
                   className="ab-input"
                 />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#9a9aa3]" htmlFor="post-files">
-                  첨부 미디어 (여러 장 가능 · 이미지·영상·오디오 · 최대 {MAX_ATTACHMENTS_PER_TARGET}개)
-                </label>
-                <input
-                  id="post-files"
-                  type="file"
-                  multiple
-                  accept="image/*,video/*,audio/*"
-                  onChange={(e) => {
-                    const input = e.currentTarget;
-                    pickFiles(Array.from(input.files ?? []), setNewFiles, input);
-                  }}
-                  className="block w-full text-xs text-[#9a9aa3]"
-                />
-                {newFiles.length > 0 ? (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {newFiles.map((f) => (
-                      <span
-                        key={`${f.name}-${f.size}-${f.lastModified}`}
-                        className="max-w-[240px] truncate rounded-lg border border-[#26262b] bg-[#151518] px-2 py-1 text-xs text-[#6ea8ff]"
-                        title={`${f.name} (${(f.size / 1024).toFixed(1)}KB)`}
-                      >
-                        {f.name}
-                      </span>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => setNewFiles([])}
-                      className="text-xs font-medium text-[#9a9aa3] underline hover:text-[#ececf1]"
-                    >
-                      첨부 비우기
-                    </button>
-                  </div>
-                ) : null}
-                {attachmentError ? (
-                  <p className="mt-1.5 text-xs font-medium text-[#ff8a8a]" role="alert">
-                    {attachmentError}
-                  </p>
-                ) : null}
               </div>
 
               <label className="flex items-center gap-2.5 text-sm text-[#ececf1]">

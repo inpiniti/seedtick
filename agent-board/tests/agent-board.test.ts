@@ -29,6 +29,7 @@ import {
   classifyAttachmentMime,
   describeAttachments,
   renderAttachmentSection,
+  resolveInlineAttachmentTokens,
   understandAttachments,
 } from '../src/domain/media/attachments.ts';
 import {
@@ -1593,5 +1594,93 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     ).toContain('최대');
     expect(webClient.isMissingAttachmentTableError({ code: 'PGRST205' })).toBe(true);
     expect(webClient.isMissingAttachmentTableError({ message: 'duplicate key' })).toBe(false);
+  });
+
+  test('인라인 첨부 토큰이 편집기 헬퍼에서 변환되고 프롬프트에는 파일명으로 노출된다', async () => {
+    const editor = (await import('../web/src/attachmentEditor.ts')) as unknown as {
+      makeInlineAttachmentToken: (id: string) => string;
+      parseInlineBody: (
+        body: string
+      ) => Array<{ type: string; text?: string; attachmentId?: string }>;
+      collectInlineAttachmentIds: (body: string) => string[];
+      replaceInlineAttachmentIds: (body: string, map: Record<string, string>) => string;
+      removeInlineAttachmentToken: (body: string, id: string) => string;
+      formatAttachmentSize: (bytes: number) => string;
+      attachmentKindFromMime: (mime: string) => string;
+      normalizePastedFile: (file: File, fallbackMime?: string) => File;
+    };
+
+    expect(editor.formatAttachmentSize(91136)).toBe('89 KB');
+    expect(editor.formatAttachmentSize(512)).toBe('512 B');
+    expect(editor.formatAttachmentSize(2 * 1024 * 1024)).toBe('2.0 MB');
+    expect(editor.attachmentKindFromMime('video/mp4')).toBe('video');
+    expect(editor.attachmentKindFromMime('audio/mpeg')).toBe('audio');
+
+    // 붙여넣기한 파일에 이름·MIME이 비어 있으면 보정한다.
+    const pasted = editor.normalizePastedFile(new File([new Uint8Array([1])], 'blob'), 'image/png');
+    expect(pasted.type).toBe('image/png');
+    expect(pasted.name.endsWith('.png')).toBe(true);
+
+    const tokenA = editor.makeInlineAttachmentToken('local-abc123');
+    const tokenB = editor.makeInlineAttachmentToken('local-def456');
+    const body = `앞 ${tokenA} 중간\n${tokenB} 끝`;
+    expect(editor.collectInlineAttachmentIds(body)).toEqual(['local-abc123', 'local-def456']);
+    const segments = editor.parseInlineBody(body);
+    expect(segments.map((s) => s.type)).toEqual([
+      'text',
+      'attachment',
+      'text',
+      'attachment',
+      'text',
+    ]);
+    expect(segments[1]?.attachmentId).toBe('local-abc123');
+    expect(segments[2]?.text).toBe(' 중간\n');
+
+    const withoutA = editor.removeInlineAttachmentToken(body, 'local-abc123');
+    expect(withoutA).not.toContain(tokenA);
+    expect(withoutA).toContain(tokenB);
+
+    const replaced = editor.replaceInlineAttachmentIds(body, {
+      'local-abc123': 'att-uuid-1',
+      'local-def456': 'att-uuid-2',
+    });
+    expect(replaced).toContain(editor.makeInlineAttachmentToken('att-uuid-1'));
+    expect(replaced).not.toContain('local-');
+    // 업로드되지 않은 첨부 토큰은 제거된다.
+    expect(
+      editor.replaceInlineAttachmentIds(body, { 'local-abc123': 'att-uuid-1' })
+    ).not.toContain('local-def456');
+
+    // 서버 프롬프트: 인라인 토큰이 [첨부: 파일명]으로 변환된다.
+    const attachment = makeAttachment({
+      id: 'att-uuid-1',
+      kind: 'image',
+      file_name: 'layout.png',
+    });
+    expect(
+      resolveInlineAttachmentTokens('before [[attach:att-uuid-1]] after', [attachment])
+    ).toBe('before [첨부: layout.png] after');
+    expect(resolveInlineAttachmentTokens('[[attach:unknown]]', [attachment])).toBe('[첨부]');
+    expect(resolveInlineAttachmentTokens('토큰 없음', [attachment])).toBe('토큰 없음');
+
+    const { store } = await seedBasicStore();
+    const post = await store.createPost({ title: '인라인 첨부 글', body_md: '임시' });
+    const created = await store.addAttachment({
+      post_id: post.id,
+      kind: 'image',
+      file_name: 'layout.png',
+      mime_type: 'image/png',
+      size_bytes: 10,
+      storage_path: `${post.id}/post/layout.png`,
+    });
+    const detail = await store.getPostDetail(post.id);
+    if (!detail) throw new Error('게시글 상세를 찾을 수 없어요.');
+    detail.post = {
+      ...detail.post,
+      body_md: `앞 [[attach:${created.id}]] 뒤`,
+    };
+    const prompt = buildPmPrompt(detail);
+    expect(prompt).toContain('[첨부: layout.png]');
+    expect(prompt).not.toContain('[[attach:');
   });
 });

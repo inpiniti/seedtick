@@ -39,6 +39,22 @@ export function audioFormatFromMime(mimeType: string): string {
   return 'mp3';
 }
 
+/**
+ * 본문 중간에 삽입된 인라인 첨부 토큰(`[[attach:<id>]]`)을 사람이 읽기 쉬운
+ * `[첨부: 파일명]` 텍스트로 바꾼다. 프롬프트·요약에서 내부 ID가 노출되지 않게 한다.
+ */
+export function resolveInlineAttachmentTokens(
+  text: string,
+  attachments: BoardAttachment[] = []
+): string {
+  if (!text || !text.includes('[[attach:')) return text;
+  const byId = new Map(attachments.map((a) => [a.id, a]));
+  return text.replace(/\[\[attach:([A-Za-z0-9_-]+)\]\]/g, (_token, id: string) => {
+    const attachment = byId.get(id);
+    return attachment ? `[첨부: ${attachment.file_name}]` : '[첨부]';
+  });
+}
+
 /** 첨부 메타데이터를 프롬프트에 넣을 텍스트 목록으로 정리한다. */
 export function describeAttachments(attachments: BoardAttachment[]): string[] {
   return attachments.map((a) => {

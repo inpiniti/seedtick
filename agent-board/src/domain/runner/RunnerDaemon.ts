@@ -13,6 +13,7 @@ import { type Logger, createLogger } from '../logger.ts';
 import {
   type MediaUnderstandingResult,
   renderAttachmentSection,
+  resolveInlineAttachmentTokens,
   understandAttachments,
 } from '../media/attachments.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
@@ -64,7 +65,7 @@ export function buildPmPrompt(
     `- 제목: ${post.title}`,
     '',
     '### 본문',
-    post.body_md || '(본문 없음)',
+    resolveInlineAttachmentTokens(post.body_md, attachments) || '(본문 없음)',
   ];
 
   if (attachments.length > 0) {
@@ -86,7 +87,9 @@ export function buildPmPrompt(
   if (comments.length > 0) {
     lines.push('', '### 최근 댓글 스레드');
     for (const c of comments.slice(-12)) {
-      lines.push(`- [${c.author_type}:${c.author_name}] (${c.comment_kind}) ${c.body_md}`);
+      lines.push(
+        `- [${c.author_type}:${c.author_name}] (${c.comment_kind}) ${resolveInlineAttachmentTokens(c.body_md, attachments)}`
+      );
     }
   }
 
@@ -117,7 +120,7 @@ export function buildSubtaskPrompt(
     '## 상위 게시글',
     `- Post ID: ${detail.post.id} (#${detail.post.post_number})`,
     `- 제목: ${detail.post.title}`,
-    detail.post.body_md,
+    resolveInlineAttachmentTokens(detail.post.body_md, detail.attachments),
     ...renderAttachmentSection(detail.attachments, mediaUnderstanding, '## 첨부 미디어'),
     '',
     '## 담당 서브태스크',

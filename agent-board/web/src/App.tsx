@@ -13,7 +13,9 @@ import {
   Sliders,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { replaceInlineAttachmentIds } from './attachmentEditor';
 import {
+  type PendingUpload,
   addHumanComment,
   createBoardPost,
   enqueueRunnerCommand,
@@ -316,7 +318,7 @@ export function App() {
     priority: Priority;
     tags: string[];
     auto_dispatch_pm: boolean;
-    files?: File[];
+    attachments?: PendingUpload[];
   }) => {
     if (!isSupabaseConfigured) {
       const nextNum = (data.posts[0]?.post_number ?? 0) + 1;
@@ -325,7 +327,7 @@ export function App() {
         id: `post-demo-${Date.now()}`,
         post_number: nextNum,
         title: input.title,
-        body_md: input.body_md,
+        body_md: replaceInlineAttachmentIds(input.body_md, {}),
         post_type: input.post_type,
         status: 'inbox',
         priority: input.priority,
@@ -353,7 +355,12 @@ export function App() {
     setSelectedPostId(created.id);
   };
 
-  const handleAddComment = async (postId: string, bodyMd: string, mentions: string[], files: File[] = []) => {
+  const handleAddComment = async (
+    postId: string,
+    bodyMd: string,
+    mentions: string[],
+    attachments: PendingUpload[] = []
+  ) => {
     if (!isSupabaseConfigured) {
       const next: BoardComment = {
         id: `c-${Date.now()}`,
@@ -362,7 +369,7 @@ export function App() {
         author_name: '나',
         author_agent_id: null,
         comment_kind: 'normal',
-        body_md: bodyMd,
+        body_md: replaceInlineAttachmentIds(bodyMd, {}),
         mentions,
         run_id: null,
         created_at: new Date().toISOString(),
@@ -372,7 +379,7 @@ export function App() {
       showToast('댓글을 남겼어요 (데모).');
       return;
     }
-    await addHumanComment(postId, bodyMd, mentions, files);
+    await addHumanComment(postId, bodyMd, mentions, attachments);
     showToast('댓글을 보냈어요. PM이 이어서 확인할게요.');
     await refreshPostDetail(postId);
   };
