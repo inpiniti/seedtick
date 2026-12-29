@@ -66,7 +66,6 @@ export function DesktopView({
     <section className="desktop" aria-label="서비스 바탕화면">
       <div className="desktop-intro">
         <div>
-          <h1>바탕화면</h1>
           <p>아이콘을 누르면 서비스 정보와 연결된 아키텍처를 확인할 수 있어요.</p>
         </div>
         <span className="desktop-count">

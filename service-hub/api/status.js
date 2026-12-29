@@ -4,9 +4,6 @@
 const TIMEOUT_MS = 4500;
 
 const TARGETS = {
-  'reportist-admin': 'https://www.reportist.kr/',
-  'reportist-chat': 'https://chat.reportist.kr/',
-  'reportist-game': 'https://game.reportist.kr/',
   'reportist-video': 'https://penguincut.com/',
   'timing-drill': 'https://timing-drill.vercel.app/',
   'hype-archive': 'https://hype-archive.vercel.app/',

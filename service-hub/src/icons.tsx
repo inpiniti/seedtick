@@ -1,6 +1,5 @@
 import {
   Baby,
-  BookOpen,
   Bot,
   BrainCircuit,
   Cloud,
@@ -33,7 +32,6 @@ export const SERVICE_ICONS = {
   flame: Flame,
   graduation: GraduationCap,
   bot: Bot,
-  book: BookOpen,
   key: KeyRound,
   handshake: Handshake,
   baby: Baby,

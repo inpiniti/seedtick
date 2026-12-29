@@ -460,15 +460,8 @@ a {
   margin-bottom: 18px;
 }
 
-.desktop-intro h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
-}
-
 .desktop-intro p {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: 13px;
   color: var(--text-dim);
 }
