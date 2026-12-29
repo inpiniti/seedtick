@@ -26,6 +26,7 @@ After modifying code in any service, run its verification commands yourself and 
 | `kids-music-studio/` | Tauri 2 (Rust 백엔드 axum + React 19/Vite, FFmpeg 번들) (만 2세 키즈 음악·이미지 슬라이드쇼 영상 데스크탑 앱) | `bun run check && cargo test -p kids-music-backend` |
 | `agent-board/` | Bun, Elysia, TS, Biome + Vite/React 19 웹 (PM·동적 서브에이전트 협업 게시판, Board MCP, 로컬 러너 데몬) | `bun run typecheck && bun test && bun run lint && bun run build:web` |
 | `promo-penguincut/` | HyperFrames | Read `promo-penguincut/AGENTS.md`; run `npm run check` |
+| `service-hub/` | Vite, React 19, TS + Vercel 서버리스 상태 API (서비스 아이콘 바탕화면·아키텍처 맵) | `npm run typecheck && npm run build` |
 
 ## Self-Verification Loop
 

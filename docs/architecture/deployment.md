@@ -115,3 +115,16 @@ Region: ap-northeast-1 (Tokyo)
 4. GitHub Actions warm-up 설정
 5. 최소 1주일 paper-trading 모드로 검증
 6. `PAPER_TRADING_MODE=false` 로 변경 → 실거래 시작
+
+---
+
+## service-hub → Vercel (독립 프로젝트)
+
+모든 서비스를 아이콘 바탕화면·아키텍처 맵으로 보여주는 `service-hub/` 정적 앱이에요.
+
+- **Root Directory**: `service-hub`
+- **Framework**: Vite (Output Directory `dist`)
+- **환경변수**: 없음 (비밀값 미사용)
+- **서버리스 함수**: `service-hub/api/status.js` — 고정 허용목록 URL의 상태만 점검
+- **자동 배포**: `.github/workflows/deploy-vercel.yml`의 `deploy-hub` 잡. GitHub Actions 시크릿 `VERCEL_PROJECT_ID_HUB`가 등록된 경우에만 실행돼요.
+- **수동 배포**: Vercel 대시보드에서 프로젝트를 만들고 Root Directory를 `service-hub`로 설정한 뒤, `main` 브랜치를 연결해요.

@@ -142,4 +142,10 @@ if has_prefix "kids-music-studio"; then
   fi
 fi
 
+# 2h. service-hub
+if has_prefix "service-hub"; then
+  echo "[pre-commit] Checking service-hub..."
+  (cd service-hub && npm run typecheck)
+fi
+
 echo "[pre-commit] All checks passed."
