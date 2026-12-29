@@ -48,7 +48,7 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | ANY | `/api/*` | 내장 엔진(`127.0.0.1:8000`)으로 그대로 프록시 (스크리너·리포트·타이밍·스케줄러) |
-| GET | `/health` | 게이트웨이 헬스 + 엔진 헬스(`status`, `env`, `dry_run`, `us_market_today`, `kr_market_today`, `engine`) 병합 |
+| GET | `/health` | 게이트웨이 헬스 + 엔진 헬스(`status`, `env`, `dry_run`, `us_market_today`, `kr_market_today`, `engine`) 병합. 엔진 다운 시 503(`ok:false`, `engine:"down"`, `status:"unhealthy"`) |
 
 - 로컬 개발: `bun run dev:engine`(엔진, 8000) + `bun run dev`(게이트웨이, 7860)
 - 엔진 테스트: `bun run test:engine` (= `cd engine && pytest -q`)
@@ -175,11 +175,11 @@ cd web && bun run dev   # http://localhost:5173 (API 프록시 → 7860)
 
 대상 Space: `younginpiniti/api-gateway` (Docker SDK, 포트 7860).
 seedtick `main`에 `api-gateway/**` 변경이 push되면 GitHub Actions
-(`.github/workflows/deploy-api-gateway-hf.yml`, analyzer 배포와 같은 패턴)가
-타입체크·테스트·웹 빌드를 검증한 뒤 이 폴더 내용을 Space 저장소 루트로 동기화해 푸시합니다.
+(`.github/workflows/deploy-api-gateway-hf.yml`)가
+TS 타입체크·테스트·웹 빌드와 엔진 `pytest`·`ruff`를 검증한 뒤 이 폴더 내용을 Space 저장소 루트로 동기화해 푸시합니다.
 푸시하면 HF가 Dockerfile을 다시 빌드해 배포합니다 (Docker가 `web/`를 빌드해 UI를 포함합니다).
 수동 배포가 필요하면 Actions 탭에서 워크플로를 `workflow_dispatch`로 실행하세요.
-필요한 시크릿은 analyzer 배포와 공용인 `HF_TOKEN`(Space 쓰기 권한) 하나이며,
+필요한 시크릿은 `HF_TOKEN`(Space 쓰기 권한) 하나이며,
 `API_GATEWAY_SECRET` 등 앱 시크릿은 Space 환경변수에 그대로 둡니다.
 
 ## 로드맵
@@ -189,5 +189,5 @@ seedtick `main`에 `api-gateway/**` 변경이 push되면 GitHub Actions
 2. **reportist-video 위임 (완료)**: video 화면이 게이트웨이를 직접 호출하던 프롬프트 조립·스트리밍 파싱·자막 변환을
    `video.analyzeHighlights` / `video.refineSubtitles` 잡으로 옮겼고, 화면은 로컬 추출 프레임과 컷 원문만 던집니다.
    모델 목록은 공개 프록시 `GET /models`, 음성 합성은 `video.synthesizeSpeech` 잡(카탈로그 확인·형식/음성 선택·재시도 서버 수행)으로 옮겼고, 설정 화면의 음성 목록 조회는 `llm.speechModels` 잡을 씁니다.
-3. **analyzer 래핑 잡**: screener/datapack/report 단계와 stock·swing 도구를 잡으로 등록해
+3. **분석 엔진 래핑 잡**: screener/datapack/report 단계를 잡으로 등록해
    동일한 계약으로 연결.

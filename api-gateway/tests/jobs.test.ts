@@ -11,6 +11,7 @@ const testEnv: ApiGatewayEnv = {
   upstreamGatewaySecret: 'upstream-secret',
   supabaseUrl: 'http://supabase.test',
   supabaseKey: 'env-service-key',
+  engineUrl: 'http://engine.test',
 };
 
 interface RecordedCall {
@@ -154,6 +155,10 @@ function createFakeFetch(calls: RecordedCall[]): typeof fetch {
           },
         ],
       });
+    }
+
+    if (parsed.origin === 'http://engine.test' && parsed.pathname === '/health') {
+      return jsonResponse({ status: 'healthy', env: 'test', dry_run: true });
     }
 
     if (parsed.pathname.startsWith('/rest/v1/')) {

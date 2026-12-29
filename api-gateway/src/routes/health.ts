@@ -14,7 +14,7 @@ const ENGINE_HEALTH_TIMEOUT_MS = 2000;
 const ENGINE_DOWN_TEXT = '분석 엔진과 연결할 수 없어요';
 
 // 분석 엔진(FastAPI)이 응답하면 시장 개장 여부·환경 정보를 같이 돌려준다.
-// 연결 실패는 게이트웨이 자체 헬스(200)를 막지 않는다.
+// 엔진 연결 실패 시 HTTP 503으로 응답해 service-hub 등 상태 체크가 장애를 인식하게 한다.
 async function fetchEngineHealth(
   engineUrl: string | undefined,
   fetchImpl: typeof fetch
@@ -36,10 +36,11 @@ export function createHealthRoute(
   registry: JobRegistry,
   fetchImpl: typeof fetch = fetch
 ) {
-  return new Elysia().get('/health', async () => {
+  return new Elysia().get('/health', async ({ set }) => {
     const engine = await fetchEngineHealth(env.engineUrl, fetchImpl);
+    if (!engine) set.status = 503;
     return {
-      ok: true,
+      ok: engine !== null,
       service: 'api-gateway',
       jobs: registry.size,
       upstreamConfigured: Boolean(env.upstreamGatewaySecret),

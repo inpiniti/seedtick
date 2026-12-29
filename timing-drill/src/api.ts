@@ -24,9 +24,10 @@ import type {
 // 타이밍 분석 API는 api-gateway(내장 분석 엔진)가 응답해요.
 const DEFAULT_API_GATEWAY_URL = "https://younginpiniti-api-gateway.hf.space";
 
-const configured =
-  import.meta.env.VITE_API_GATEWAY_URL || import.meta.env.VITE_ANALYZER_URL;
-const baseUrl = String(configured || DEFAULT_API_GATEWAY_URL).replace(/\/+$/, "");
+// 폐기된 analyzer 호스트로 조용히 요청이 새지 않도록 VITE_API_GATEWAY_URL만 사용해요.
+const baseUrl = String(
+  import.meta.env.VITE_API_GATEWAY_URL || DEFAULT_API_GATEWAY_URL
+).replace(/\/+$/, "");
 
 type RequestOptions = {
   /** 네트워크 오류·타임아웃·5xx·429처럼 일시적인 실패에 재시도할 횟수. */

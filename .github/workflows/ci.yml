@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Service to verify (all, admin, gateway, engine, chat, game, video)'
+        description: 'Service to verify (all, admin, api_gateway, gateway, engine, timing_drill, service_hub, chat, game, video, kids_music)'
         required: true
         default: 'all'
 
@@ -23,8 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       admin: ${{ steps.filter.outputs.admin }}
+      api_gateway: ${{ steps.filter.outputs.api_gateway }}
       gateway: ${{ steps.filter.outputs.gateway }}
       engine: ${{ steps.filter.outputs.engine }}
+      timing_drill: ${{ steps.filter.outputs.timing_drill }}
+      service_hub: ${{ steps.filter.outputs.service_hub }}
       chat: ${{ steps.filter.outputs.chat }}
       game: ${{ steps.filter.outputs.game }}
       video: ${{ steps.filter.outputs.video }}
@@ -42,7 +45,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TARGET="${{ github.event.inputs.target }}"
-            for svc in admin gateway engine chat game video kids_music; do
+            for svc in admin api_gateway gateway engine timing_drill service_hub chat game video kids_music; do
               if [ "$TARGET" = "all" ] || [ "$TARGET" = "$svc" ]; then
                 echo "$svc=true" >> "$GITHUB_OUTPUT"
               else
@@ -69,7 +72,7 @@ jobs:
           echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
 
           if [ -z "$BASE_SHA" ]; then
-            for svc in admin gateway engine chat game video kids_music; do
+            for svc in admin api_gateway gateway engine timing_drill service_hub chat game video kids_music; do
               echo "$svc=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -87,8 +90,16 @@ jobs:
           }
 
           check_svc admin reportist-admin
+          # api-gateway 루트 TS/웹은 엔진(api-gateway/engine) 변경과 분리해 감지한다.
+          if printf '%s\n' "$CHANGED" | grep -qE '^api-gateway/(src|tests|web)/|^api-gateway/(package\.json|biome\.json|tsconfig\.json|bun\.lock)$'; then
+            echo "api_gateway=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "api_gateway=false" >> "$GITHUB_OUTPUT"
+          fi
           check_svc gateway reportist-ai-gateway
           check_svc engine api-gateway/engine
+          check_svc timing_drill timing-drill
+          check_svc service_hub service-hub
           check_svc chat reportist-chat
           check_svc game reportist-game
           check_svc video reportist-video
@@ -170,6 +181,45 @@ jobs:
             echo "No lintable files changed in reportist-ai-gateway."
           fi
 
+  ci-api-gateway:
+    name: Verify api-gateway (TS proxy + web)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.api_gateway == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        working-directory: api-gateway
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        working-directory: api-gateway
+        run: bun run typecheck
+      - name: Unit tests
+        working-directory: api-gateway
+        run: bun test
+      - name: Build web
+        working-directory: api-gateway
+        run: bun run build:web
+      - name: Biome check changed files (ratchet)
+        env:
+          BASE_SHA: ${{ needs.detect-changes.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.detect-changes.outputs.head_sha }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            echo "Manual dispatch — skipping changed-file biome ratchet."
+            exit 0
+          fi
+          mapfile -t FILES < <(git -c core.quotepath=false diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- 'api-gateway/src/' 'api-gateway/tests/' | grep -E '\.(ts|tsx|js|mjs|json)$' | sed 's|^api-gateway/||' || true)
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            cd api-gateway
+            bunx biome check "${FILES[@]}"
+          else
+            echo "No lintable files changed in api-gateway."
+          fi
+
   ci-engine:
     name: Verify api-gateway engine
     needs: detect-changes
@@ -209,6 +259,50 @@ jobs:
       - name: Unit tests
         working-directory: api-gateway/engine
         run: pytest -q
+
+  ci-timing-drill:
+    name: Verify timing-drill
+    needs: detect-changes
+    if: needs.detect-changes.outputs.timing_drill == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: timing-drill/package-lock.json
+      - name: Install dependencies
+        working-directory: timing-drill
+        run: npm ci
+      - name: Typecheck
+        working-directory: timing-drill
+        run: npm run typecheck
+      - name: Build
+        working-directory: timing-drill
+        run: npm run build
+
+  ci-service-hub:
+    name: Verify service-hub
+    needs: detect-changes
+    if: needs.detect-changes.outputs.service_hub == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: service-hub/package-lock.json
+      - name: Install dependencies
+        working-directory: service-hub
+        run: npm ci
+      - name: Typecheck
+        working-directory: service-hub
+        run: npm run typecheck
+      - name: Build
+        working-directory: service-hub
+        run: npm run build
 
   ci-chat:
     name: Verify reportist-chat

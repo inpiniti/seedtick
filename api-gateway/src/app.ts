@@ -1,7 +1,7 @@
 import { Elysia } from 'elysia';
 import { type ApiGatewayEnv, loadEnv } from './config/env.ts';
 import { createJobRegistry } from './domain/jobs/registry.ts';
-import { createEngineRoute } from './routes/engine.ts';
+import { type EngineRouteOptions, createEngineRoute } from './routes/engine.ts';
 import { createHealthRoute } from './routes/health.ts';
 import { createHypeRoute } from './routes/hype.ts';
 import { createJobsRoute } from './routes/jobs.ts';
@@ -12,6 +12,7 @@ export interface CreateAppOptions {
   env?: ApiGatewayEnv;
   fetchImpl?: typeof fetch;
   webDistDir?: string;
+  engineProxy?: EngineRouteOptions;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -29,7 +30,7 @@ export function createApp(options: CreateAppOptions = {}) {
       return '';
     })
     .use(createHealthRoute(env, registry, options.fetchImpl))
-    .use(createEngineRoute(env, options.fetchImpl))
+    .use(createEngineRoute(env, options.fetchImpl, options.engineProxy))
     .use(createHypeRoute(env, options.fetchImpl))
     .use(createJobsRoute(env, registry))
     .use(createModelsRoute(registry))

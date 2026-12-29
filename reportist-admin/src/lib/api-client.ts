@@ -15,11 +15,16 @@ import {
 import { supabase } from "@/lib/supabase";
 
 // 분석 API는 api-gateway(내장 분석 엔진)가 /api/* 로 응답해요.
-// 기존 NEXT_PUBLIC_ANALYZER_URL도 계속 지원하되, 새 변수를 우선 사용해요.
-const BASE_URL =
-  process.env.NEXT_PUBLIC_API_GATEWAY_URL?.replace(/\/$/, "") ||
-  process.env.NEXT_PUBLIC_ANALYZER_URL?.replace(/\/$/, "") ||
-  "http://localhost:7860";
+// 폐기된 analyzer 호스트로 조용히 요청이 새지 않도록 NEXT_PUBLIC_API_GATEWAY_URL만 사용해요.
+const API_GATEWAY_URL = process.env.NEXT_PUBLIC_API_GATEWAY_URL?.replace(/\/$/, "");
+
+if (process.env.NODE_ENV === "production" && !API_GATEWAY_URL) {
+  console.warn(
+    "[api-client] NEXT_PUBLIC_API_GATEWAY_URL이 설정되지 않아 http://localhost:7860으로 요청합니다."
+  );
+}
+
+const BASE_URL = API_GATEWAY_URL || "http://localhost:7860";
 
 async function request<T>(
   endpoint: string,
@@ -80,7 +85,7 @@ async function request<T>(
   throw new Error("요청이 완료되지 않았습니다.");
 }
 
-/** 관리자 전용 analyzer 호출용 Bearer 토큰 (Supabase 세션) */
+/** 관리자 전용 분석 엔진 호출용 Bearer 토큰 (Supabase 세션) */
 async function getAdminAuthHeaders(): Promise<Record<string, string>> {
   try {
     const token = (await supabase?.auth.getSession())?.data.session?.access_token;

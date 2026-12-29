@@ -1,5 +1,5 @@
 """
-Reportist Analyzer - 메인 FastAPI 애플리케이션 엔트리포인트
+api-gateway 내장 분석 엔진 - 메인 FastAPI 애플리케이션 엔트리포인트
 """
 import logging
 from contextlib import asynccontextmanager
@@ -22,7 +22,7 @@ logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
-logger = logging.getLogger("reportist_analyzer")
+logger = logging.getLogger("api_gateway.engine")
 
 # 성공적인 외부 HTTP 호출은 운영 로그에 불필요한 소음을 만듦.
 # debug 모드일 때만 그대로 남기고, 그 외에는 WARNING 이상만 출력한다.
@@ -40,11 +40,11 @@ logging.getLogger().addHandler(supabase_log_handler)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """애플리케이션 수명 주기 관리 (스케줄러, 워커 시작 및 종료)"""
-    logger.info("🚀 Reportist Analyzer 시작 중...")
+    logger.info("🚀 분석 엔진 시작 중...")
     scheduler_service.start()
     await logo_warmup_service.start()
     yield
-    logger.info("🛑 Reportist Analyzer 종료 중...")
+    logger.info("🛑 분석 엔진 종료 중...")
     scheduler_service.shutdown()
     await logo_warmup_service.stop()
     supabase_log_handler.close()

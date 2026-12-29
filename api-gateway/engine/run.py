@@ -1,5 +1,5 @@
 """
-Reportist Analyzer 간편 CLI 실행 스크립트
+api-gateway 내장 분석 엔진 간편 CLI 실행 스크립트
 
 사용법:
   # 1. 특정 종목 13인 거장 심층 분석 & Supabase DB 저장
@@ -54,7 +54,7 @@ def cmd_analyze(args):
         print(f"✅ [{ticker}] 분석 완료!")
         print(f"• 종합 의견: {report.overall_verdict} (점수: {report.overall_score})")
         print(f"• 13인 표결: {report.vote_summary}")
-        print(f"• 산출물 파일:")
+        print("• 산출물 파일:")
         print(f"  - 데이터팩: docs/report/{report.date}/_data/{ticker}.md")
         print(f"  - 13인요약: docs/report/{report.date}/_data/{ticker}_요약.md")
         print(f"  - 최종보고: docs/report/{report.date}/최종/{ticker}_최종보고서.md")
@@ -85,9 +85,9 @@ def cmd_datapack(args):
 
 def cmd_screen(args):
     """토스 공통 스크리너 실행"""
-    print(f"\n🔍 토스 13인 거장 '공통' 스크리너 조회 중 (미국 주식)...")
-    from app.domains.screener.service import ScreenerService
+    print("\n🔍 토스 13인 거장 '공통' 스크리너 조회 중 (미국 주식)...")
     from app.domains.screener.models import ScreenCriteria
+    from app.domains.screener.service import ScreenerService
 
     async def _run():
         service = ScreenerService()
@@ -135,7 +135,7 @@ def cmd_server(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Reportist Analyzer CLI")
+    parser = argparse.ArgumentParser(description="api-gateway 분석 엔진 CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # analyze

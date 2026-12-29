@@ -102,11 +102,24 @@ api-gateway 컨테이너 안에서만(`127.0.0.1:8000`) 뜨는 FastAPI 엔드포
 모든 호출은 api-gateway의 `/api/*` 프록시를 거칩니다.
 
 ### GET /health
+엔진 프록시가 아닌 **api-gateway 병합 헬스 엔드포인트**예요. 게이트웨이 상태와 함께 내장 분석 엔진(`engine`)의 상태·개장 정보를 합쳐 반환해요.
+엔진이 정상이면 200, 엔진에 연결하지 못하면 503으로 응답해요(본문의 `ok`/`engine`/`status` 필드는 유지).
+
 ```json
-{ "status": "ok", "timestamp": "2026-09-22T09:00:00Z" }
+{
+  "ok": true,
+  "service": "api-gateway",
+  "engine": "up",
+  "status": "healthy",
+  "env": "production",
+  "dry_run": false,
+  "us_market_today": { "is_open": true, "status_text": "정규장" },
+  "kr_market_today": { "is_open": false, "status_text": "휴장" },
+  "timestamp": "2026-09-22T09:00:00Z"
+}
 ```
 
-### POST /screener/run
+### POST /api/screener/run
 스크리닝 수동 실행
 
 **Response (200)**
@@ -276,7 +289,7 @@ DataRoma Grand Portfolio(`https://www.dataroma.com/m/g/portfolio.php?o=c`)를 �
 > **표시 규칙**: 관리자 화면의 종목명은 모든 메뉴에서 한글명으로 통일합니다.
 > `guru_reports.company_name`, 스크리너 `name` 필드 모두 이 캐시를 기준으로 채워집니다.
 
-### POST /report/generate
+### POST /api/report/generate
 단일 종목 리포트 생성
 
 **Request**
@@ -286,7 +299,7 @@ DataRoma Grand Portfolio(`https://www.dataroma.com/m/g/portfolio.php?o=c`)를 �
 
 **Response**: [report-schema.md](./report-schema.md) 참조
 
-### POST /scheduler/trigger
+### POST /api/scheduler/trigger
 수동으로 일일 배치 실행 (테스트/긴급 재실행용)
 
 **Request**

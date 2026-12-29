@@ -77,6 +77,30 @@ EOF
   (cd reportist-ai-gateway && bun run typecheck)
 fi
 
+# 2b-2. api-gateway (TS 프록시·웹). 엔진(api-gateway/engine) 변경은 아래 2c에서만 다룬다.
+API_GATEWAY_ROOT_CHANGED="$(printf '%s\n' "$STAGED_FILES" | grep -E '^api-gateway/(src|tests|web)/|^api-gateway/(package\.json|biome\.json|tsconfig\.json|bun\.lock)$' || true)"
+if [ -n "$API_GATEWAY_ROOT_CHANGED" ]; then
+  echo "[pre-commit] Checking api-gateway..."
+  API_GATEWAY_LINT_FILES="$(printf '%s\n' "$STAGED_FILES" | grep -E '^api-gateway/(src|tests)/.*\.(ts|tsx|js|mjs|json)$' | sed 's|^api-gateway/||' || true)"
+  if [ -n "$API_GATEWAY_LINT_FILES" ]; then
+    (
+      cd api-gateway
+      set --
+      while IFS= read -r f; do
+        [ -n "$f" ] && set -- "$@" "$f"
+      done <<EOF
+$API_GATEWAY_LINT_FILES
+EOF
+      if [ -x ./node_modules/.bin/biome ]; then
+        ./node_modules/.bin/biome check "$@"
+      else
+        bunx biome check "$@"
+      fi
+    )
+  fi
+  (cd api-gateway && bun run typecheck && bun test)
+fi
+
 # 2c. api-gateway/engine (Python 분석 엔진)
 # 순수 이동(R100)은 내용이 같으므로 제외하고, 새 파일/수정 파일만 검사한다(ratchet).
 ENGINE_PY_FILES="$(git -c core.quotepath=false diff --cached --name-status --find-renames --diff-filter=ACMR | awk -F'\t' '$1 !~ /^R100$/ {print $NF}' | grep -E '^api-gateway/engine/.*\.py$' || true)"
@@ -141,10 +165,16 @@ if has_prefix "kids-music-studio"; then
   fi
 fi
 
+# 2g-2. timing-drill
+if has_prefix "timing-drill"; then
+  echo "[pre-commit] Checking timing-drill..."
+  (cd timing-drill && npm run typecheck)
+fi
+
 # 2h. service-hub
 if has_prefix "service-hub"; then
   echo "[pre-commit] Checking service-hub..."
-  (cd service-hub && npm run typecheck)
+  (cd service-hub && npm run typecheck && npm run build)
 fi
 
 echo "[pre-commit] All checks passed."

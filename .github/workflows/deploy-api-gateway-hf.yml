@@ -20,9 +20,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: api-gateway/engine/requirements.txt
 
       # 배포 전에 검증한다. 깨진 코드가 스페이스로 나가지 않게 한다.
       - name: Verify api-gateway
@@ -32,6 +41,31 @@ jobs:
           bun run typecheck
           bun test
           bun run build:web
+
+      - name: Verify analysis engine
+        working-directory: api-gateway/engine
+        run: |
+          pip install -r requirements.txt
+          pip install ruff
+          python -m pytest -q
+
+      - name: Ruff lint changed engine files (ratchet)
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "No base commit — skipping changed-file ruff ratchet."
+            exit 0
+          fi
+          # 순수 이동(R100)은 내용이 같으므로 제외하고, 새 파일/수정 파일만 검사한다(ratchet).
+          mapfile -t FILES < <(git -c core.quotepath=false diff --name-status --find-renames --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" | awk -F'\t' '$1 !~ /^R100$/ {print $NF}' | grep -E '^api-gateway/engine/.*\.py$' | sed 's|^api-gateway/engine/||' || true)
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            cd api-gateway/engine
+            ruff check "${FILES[@]}"
+          else
+            echo "No Python files changed in api-gateway/engine."
+          fi
 
       - name: Deploy to Hugging Face Spaces
         env:

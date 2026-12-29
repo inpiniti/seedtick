@@ -13,7 +13,8 @@ if (!env.upstreamGatewaySecret) {
 }
 
 if (import.meta.main) {
-  const server = Bun.serve({ fetch: app.fetch, port: env.port });
+  // 장시간 분석 요청을 고려해 연결 유휴 타임아웃을 Bun 최대치(255초)로 잡는다.
+  const server = Bun.serve({ fetch: app.fetch, port: env.port, idleTimeout: 255 });
   console.info(`[api-gateway] Server running on http://localhost:${server.port}`);
 
   // 하이프 일일 수집 스케줄러 (HYPE_DAILY_COLLECT=1 일 때만 켠다).
