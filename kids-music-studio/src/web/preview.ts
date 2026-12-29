@@ -29,7 +29,6 @@ export interface PreviewFrame {
   elapsedSec: number;
   totalSec: number;
   cycleTimeSec: number;
-  beatPhase: number;
 }
 
 /** 재생 시각(초)에서 캔버스에 그릴 상태를 계산한다. */
@@ -43,8 +42,6 @@ export function computePreviewFrame(state: PreviewState, timeSec: number): Previ
     prevImageId = prev ? prev.imageId : null;
   }
   const cycleTimeSec = timeline.cycleDurationSec > 0 ? timeSec % timeline.cycleDurationSec : 0;
-  const beatSec = span ? 60 / span.bpm : 0.5;
-  const beatPhase = span ? ((timeSec - span.startSec) % beatSec) / beatSec : 0;
   return {
     imageId: slide?.imageId ?? null,
     prevImageId,
@@ -53,11 +50,10 @@ export function computePreviewFrame(state: PreviewState, timeSec: number): Previ
     elapsedSec: timeSec,
     totalSec: timeline.totalDurationSec,
     cycleTimeSec,
-    beatPhase,
   };
 }
 
-/** 캔버스에 16:9 cover 크롭으로 이미지를 그리고(전환 시 크로스페이드) 상단 타이틀·바운스 모션을 얹는다. */
+/** 캔버스에 16:9 cover 크롭으로 이미지를 고정 배치하고(전환 시 크로스페이드) 상단 타이틀을 얹는다. */
 export function drawPreviewFrame(
   canvas: HTMLCanvasElement,
   frame: PreviewFrame,
@@ -71,19 +67,14 @@ export function drawPreviewFrame(
   ctx.fillStyle = '#fdf6e3';
   ctx.fillRect(0, 0, width, height);
 
-  // 매 박자 아주 부드러운 바운스(0.6% 확대)
-  const bounce = 1 + Math.sin(frame.beatPhase * Math.PI) * 0.006;
-
   const drawCover = (image: HTMLImageElement | undefined, alpha: number) => {
     if (!image) return;
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.translate(width / 2, height / 2);
-    ctx.scale(bounce, bounce);
     const scale = Math.max(width / image.width, height / image.height);
     const drawWidth = image.width * scale;
     const drawHeight = image.height * scale;
-    ctx.drawImage(image, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+    ctx.drawImage(image, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
     ctx.restore();
   };
 

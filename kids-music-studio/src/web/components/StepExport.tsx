@@ -17,7 +17,7 @@ interface Props {
 }
 
 const ENCODER_OPTIONS: Array<{ value: EncoderPreference; label: string; encoderName?: string }> = [
-  { value: 'auto', label: '자동 (하드웨어 우선)' },
+  { value: 'auto', label: '자동 (CPU 우선 · 안정)' },
   { value: 'h264_nvenc', label: 'NVIDIA NVENC', encoderName: 'h264_nvenc' },
   { value: 'h264_qsv', label: 'Intel Quick Sync', encoderName: 'h264_qsv' },
   { value: 'h264_amf', label: 'AMD AMF', encoderName: 'h264_amf' },
@@ -129,7 +129,10 @@ export function StepExport({ project, onProject, onToast, encoders }: Props) {
               onChange={(value) => void patchOutput({ resolution: value })}
             />
           </Field>
-          <Field label="인코더">
+          <Field
+            label="인코더"
+            hint="하드웨어 인코더를 골라도 드라이버가 없어 실패하면 자동으로 CPU로 전환돼요."
+          >
             <select
               className="select"
               value={project.output.encoder}

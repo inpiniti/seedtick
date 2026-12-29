@@ -90,12 +90,37 @@ pub fn encoder_args_for(encoder: &str, available: &[String], crf: i64, bitrate_k
         "h264_qsv" => hardware("h264_qsv", &["-preset", "veryfast", "-global_quality", "23"]).unwrap_or_else(software),
         "h264_amf" => hardware("h264_amf", &["-quality", "speed", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23"]).unwrap_or_else(software),
         "h264_videotoolbox" => hardware("h264_videotoolbox", &["-q:v", "60"]).unwrap_or_else(software),
-        _ => hardware("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "23"])
-            .or_else(|| hardware("h264_qsv", &["-preset", "veryfast", "-global_quality", "23"]))
-            .or_else(|| hardware("h264_amf", &["-quality", "speed", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23"]))
-            .or_else(|| hardware("h264_videotoolbox", &["-q:v", "60"]))
-            .unwrap_or_else(software),
+        // auto: 드라이버 없는 하드웨어 인코더를 고르지 않도록 CPU(libx264)를 우선한다.
+        // libx264가 컴파일 목록에 없을 때만 하드웨어를 시도하고, 그것도 없으면 기존처럼 software로 폴백한다.
+        _ => {
+            if has("libx264") {
+                software()
+            } else {
+                hardware("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "23"])
+                    .or_else(|| hardware("h264_qsv", &["-preset", "veryfast", "-global_quality", "23"]))
+                    .or_else(|| hardware("h264_amf", &["-quality", "speed", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23"]))
+                    .or_else(|| hardware("h264_videotoolbox", &["-q:v", "60"]))
+                    .unwrap_or_else(software)
+            }
+        }
     }
+}
+
+/// 하드웨어 인코더로 인코딩하다 취소가 아닌 오류로 실패하면 CPU(libx264)로 1회 재시도할 인자를 돌려준다.
+/// 이미 libx264이거나 취소된 경우에는 None.
+pub fn fallback_encoder_args(
+    encoder_args: &[String],
+    error: &RenderError,
+    crf: i64,
+    bitrate_kbps: i64,
+) -> Option<Vec<String>> {
+    if matches!(error, RenderError::Cancelled) {
+        return None;
+    }
+    if encoder_name_from_args(encoder_args) == "libx264" {
+        return None;
+    }
+    Some(encoder_args_for("libx264", &[], crf, bitrate_kbps))
 }
 
 pub fn encoder_name_from_args(args: &[String]) -> String {
@@ -242,21 +267,56 @@ impl<'a> RenderPipeline<'a> {
         throw_if_cancelled()?;
         let video_path = work_dir.join("cycle-video.mp4");
         let encoders = self.ffmpeg.encoders().await;
-        let encoder_args = encoder_args_for(
+        let initial_encoder_args = encoder_args_for(
             &output_config.encoder,
             &encoders,
             output_config.crf,
             output_config.bitrate_kbps,
         );
         report("video", 38, "박자에 맞춰 이미지 슬라이드를 만들고 있어요");
-        self.build_cycle_video(timeline, &frame_paths, &video_path, width, height, fps, &encoder_args, options, |pct| {
-            report(
-                "video",
-                (38.0 + pct * 45.0) as u32,
-                "영상을 인코딩하고 있어요",
-            );
-        })
-        .await?;
+        let first_attempt = self
+            .build_cycle_video(timeline, &frame_paths, &video_path, width, height, fps, &initial_encoder_args, options, |pct| {
+                report(
+                    "video",
+                    (38.0 + pct * 45.0) as u32,
+                    "영상을 인코딩하고 있어요",
+                );
+            })
+            .await;
+        // 드라이버·GPU가 없어 하드웨어 인코더가 실패하면 CPU(libx264)로 1회 자동 재시도한다.
+        let encoder_args = match first_attempt {
+            Ok(()) => initial_encoder_args,
+            Err(error) => match fallback_encoder_args(
+                &initial_encoder_args,
+                &error,
+                output_config.crf,
+                output_config.bitrate_kbps,
+            ) {
+                Some(fallback_args) => {
+                    report(
+                        "video",
+                        38,
+                        "하드웨어 인코더를 쓸 수 없어 CPU 인코더로 다시 시도하고 있어요",
+                    );
+                    let retry = self
+                        .build_cycle_video(timeline, &frame_paths, &video_path, width, height, fps, &fallback_args, options, |pct| {
+                            report(
+                                "video",
+                                (38.0 + pct * 45.0) as u32,
+                                "영상을 인코딩하고 있어요",
+                            );
+                        })
+                        .await;
+                    match retry {
+                        Ok(()) => fallback_args,
+                        // 소프트웨어 재시도도 실패하면 원래(하드웨어) 오류 메시지를 반환한다.
+                        Err(RenderError::Cancelled) => return Err(RenderError::Cancelled),
+                        Err(RenderError::Message(_)) => return Err(error),
+                    }
+                }
+                None => return Err(error),
+            },
+        };
 
         // 3. 최종 조립
         throw_if_cancelled()?;
@@ -738,5 +798,50 @@ fn tail(text: &str, length: usize) -> String {
         chars[chars.len() - length..].iter().collect()
     } else {
         trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn available(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn auto_prefers_libx264_over_hardware() {
+        let args = encoder_args_for("auto", &available(&["libx264", "h264_nvenc"]), 20, 8000);
+        assert_eq!(encoder_name_from_args(&args), "libx264");
+    }
+
+    #[test]
+    fn explicit_hardware_missing_from_available_falls_back_to_libx264() {
+        let args = encoder_args_for("h264_nvenc", &available(&["libx264"]), 20, 8000);
+        assert_eq!(encoder_name_from_args(&args), "libx264");
+    }
+
+    #[test]
+    fn explicit_hardware_available_is_used() {
+        let args = encoder_args_for("h264_nvenc", &available(&["libx264", "h264_nvenc"]), 20, 8000);
+        assert_eq!(encoder_name_from_args(&args), "h264_nvenc");
+    }
+
+    #[test]
+    fn fallback_retries_with_libx264_after_encoder_error() {
+        let hw_args = encoder_args_for("h264_nvenc", &available(&["h264_nvenc"]), 20, 8000);
+        let error = RenderError::Message("영상 인코딩에 실패했어요: Cannot load nvcuda.dll".into());
+        let fallback = fallback_encoder_args(&hw_args, &error, 20, 8000).expect("fallback args");
+        assert_eq!(encoder_name_from_args(&fallback), "libx264");
+        assert!(fallback.contains(&"-crf".to_string()));
+    }
+
+    #[test]
+    fn fallback_is_skipped_when_cancelled_or_already_libx264() {
+        let hw_args = encoder_args_for("h264_nvenc", &available(&["h264_nvenc"]), 20, 8000);
+        assert!(fallback_encoder_args(&hw_args, &RenderError::Cancelled, 20, 8000).is_none());
+        let sw_args = encoder_args_for("libx264", &available(&["libx264"]), 20, 8000);
+        let error = RenderError::Message("failed".into());
+        assert!(fallback_encoder_args(&sw_args, &error, 20, 8000).is_none());
     }
 }
