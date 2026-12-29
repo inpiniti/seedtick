@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   BookIcon,
   FlameIcon,
-  MenuIcon,
   MoonIcon,
   SearchIcon,
   SettingsIcon,
@@ -16,7 +15,7 @@ import { navigate, useRoute } from './utils';
 
 type ThemeChoice = 'auto' | 'light' | 'dark';
 
-const NAV = [{ path: '/kb', label: '지식 백과', icon: BookIcon, shortcut: 'Ctrl K' }];
+const NAV = [{ path: '/kb', label: '지식 백과', icon: BookIcon }];
 
 function resolveTheme(choice: ThemeChoice): 'light' | 'dark' {
   if (choice === 'light' || choice === 'dark') return choice;
@@ -26,7 +25,6 @@ function resolveTheme(choice: ThemeChoice): 'light' | 'dark' {
 export function App() {
   const route = useRoute();
   const [searchOpen, setSearchOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeChoice>(
     () => (window.localStorage.getItem('kd-theme') as ThemeChoice | null) ?? 'dark'
   );
@@ -67,12 +65,6 @@ export function App() {
       window.removeEventListener('kd:search', onSearch);
     };
   }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 경로가 바뀔 때마다 메뉴를 닫고 맨 위로 스크롤한다.
-  useEffect(() => {
-    setMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, [route.path]);
 
   // 예전 경로(/drill, /clinic, /dashboard, /tutor, /read/:id 등)는 지식 백과로 보낸다.
   useEffect(() => {
@@ -135,11 +127,12 @@ export function App() {
                     key={item.path}
                     type="button"
                     className={`nav-link ${active ? 'is-active' : ''}`}
+                    aria-label={item.label}
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => navigate(item.path)}
                   >
-                    <Icon width={17} height={17} />
+                    <Icon width={15} height={15} />
                     <span>{item.label}</span>
-                    {item.path === '/kb' && <kbd>{item.shortcut}</kbd>}
                   </button>
                 );
               })}
@@ -148,12 +141,14 @@ export function App() {
             <div className="header-actions">
               <button
                 type="button"
-                className="icon-btn"
+                className="top-search"
                 onClick={() => setSearchOpen(true)}
                 aria-label="지식 검색"
                 title="지식 검색 (Ctrl+K)"
               >
-                <SearchIcon />
+                <SearchIcon width={15} height={15} />
+                <span className="top-search-label">검색</span>
+                <kbd>Ctrl K</kbd>
               </button>
               <button
                 type="button"
@@ -162,54 +157,23 @@ export function App() {
                 aria-label={`테마: ${theme}`}
                 title={`테마: ${theme === 'auto' ? '시스템' : theme === 'light' ? '라이트' : '다크'}`}
               >
-                <ThemeIcon />
+                <ThemeIcon width={18} height={18} />
               </button>
               <button
                 type="button"
-                className="icon-btn"
+                className={`icon-btn ${isActive('/settings') ? 'is-active' : ''}`}
                 onClick={() => navigate('/settings')}
                 aria-label="설정"
+                aria-current={isActive('/settings') ? 'page' : undefined}
                 title="설정"
               >
-                <SettingsIcon />
-              </button>
-              <button
-                type="button"
-                className="icon-btn menu-btn"
-                onClick={() => setMenuOpen((current) => !current)}
-                aria-label="메뉴 열기"
-                aria-expanded={menuOpen}
-              >
-                <MenuIcon />
+                <SettingsIcon width={18} height={18} />
               </button>
             </div>
           </div>
-
-          {menuOpen && (
-            <nav className="mobile-nav" aria-label="모바일 메뉴">
-              {NAV.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.path}
-                    type="button"
-                    className={`mobile-nav-link ${isActive(item.path) ? 'is-active' : ''}`}
-                    onClick={() => navigate(item.path)}
-                  >
-                    <Icon width={18} height={18} /> {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-          )}
         </header>
 
         <main className="main-content">{content}</main>
-
-        <footer className="site-footer">
-          <span>Knowledge Drill · local-first · 10개 GitHub 지식 레포 원문 근거</span>
-          <span>지식 백과에서 개념을 찾고 원문 근거까지 한 번에 확인해요.</span>
-        </footer>
       </div>
 
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />

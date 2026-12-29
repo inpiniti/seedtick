@@ -1,10 +1,16 @@
-import type { AtomDetail, AtomSummary, DomainNode, SearchResult } from '@shared/types';
+import type { AtomDetail, AtomSummary, DomainNode, SearchResult, SourceRef } from '@shared/types';
 import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../api';
-import { EmptyState, ErrorBanner, SectionHeader, Skeleton } from '../components/Common';
-import { BookIcon, ExternalIcon, LayersIcon, SearchIcon } from '../components/Icons';
+import { EmptyState, ErrorBanner, Skeleton } from '../components/Common';
+import { ArrowLeftIcon, BookIcon, ExternalIcon, LayersIcon, SearchIcon } from '../components/Icons';
 import { Markdown } from '../components/Markdown';
 import { DOMAIN_LABELS, difficultyLabel, navigate } from '../utils';
+
+function sourceHref(source: SourceRef): string {
+  return `https://github.com/${source.repo}/blob/${source.commit ?? 'HEAD'}/${source.path}${
+    source.anchor ? source.anchor : ''
+  }`;
+}
 
 export function KnowledgePage({ atomId }: { atomId?: string }) {
   const [domains, setDomains] = useState<DomainNode[]>([]);
@@ -118,55 +124,23 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
     [domains]
   );
 
+  const results = searchResults ?? atoms;
+  const firstSource = detail?.sources[0];
+
   return (
-    <div className="page kb-page">
-      <header className="page-head compact">
-        <div>
-          <p className="eyebrow">지식 백과 · 원문 근거 포함</p>
-          <h1>탁 치면 바로 나오는 전체 정리</h1>
-          <p className="subcopy">
-            {totalAtoms.toLocaleString()}개 지식 카드 · 11개 도메인 · 원문 섹션과 연결된 근거 카드
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => {
-            window.dispatchEvent(new CustomEvent('kd:search'));
-          }}
-        >
-          <SearchIcon width={18} height={18} /> 검색 <kbd>Ctrl K</kbd>
-        </button>
-      </header>
+    <div className={`kb-shell${atomId ? ' has-detail' : ''}`}>
+      <aside className="kb-panel" aria-label="지식 카드 목록">
+        <div className="kb-panel-head">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              <BookIcon width={18} height={18} className="panel-title-icon" />
+              지식 백과
+            </h2>
+            <span className="count-badge">{totalAtoms.toLocaleString()}개</span>
+          </div>
 
-      {error && <ErrorBanner message={error} />}
-
-      <div className="kb-layout">
-        <aside className="kb-domains card">
-          <button
-            type="button"
-            className={`domain-tab ${!selectedDomain ? 'is-active' : ''}`}
-            onClick={() => setSelectedDomain(undefined)}
-          >
-            <span>전체 도메인</span>
-            <em>{totalAtoms}</em>
-          </button>
-          {domainOptions.map((domain) => (
-            <button
-              key={domain.id}
-              type="button"
-              className={`domain-tab ${selectedDomain === domain.id ? 'is-active' : ''}`}
-              onClick={() => setSelectedDomain(domain.id)}
-            >
-              <span>{DOMAIN_LABELS[domain.id] ?? domain.name}</span>
-              <em>{domain.atomCount}</em>
-            </button>
-          ))}
-        </aside>
-
-        <section className="kb-list card">
           <div className="kb-search">
-            <SearchIcon width={18} height={18} />
+            <SearchIcon width={16} height={16} />
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -175,8 +149,32 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
             />
           </div>
 
+          <fieldset className="domain-chips" aria-label="도메인 선택">
+            <button
+              type="button"
+              className={`chip ${!selectedDomain ? 'chip-active' : ''}`}
+              aria-pressed={!selectedDomain}
+              onClick={() => setSelectedDomain(undefined)}
+            >
+              전체 <em>{totalAtoms}</em>
+            </button>
+            {domainOptions.map((domain) => (
+              <button
+                key={domain.id}
+                type="button"
+                className={`chip ${selectedDomain === domain.id ? 'chip-active' : ''}`}
+                aria-pressed={selectedDomain === domain.id}
+                onClick={() => setSelectedDomain(domain.id)}
+              >
+                {DOMAIN_LABELS[domain.id] ?? domain.name} <em>{domain.atomCount}</em>
+              </button>
+            ))}
+          </fieldset>
+
           <div className="kb-list-head">
-            <span>{searchResults ? `검색 결과 ${searchResults.length}개` : `${total}개 카드`}</span>
+            <output>
+              {searchResults ? `검색 결과 ${searchResults.length}개` : `${total}개 카드`}
+            </output>
             {selectedDomain && (
               <button
                 type="button"
@@ -187,12 +185,18 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
               </button>
             )}
           </div>
+        </div>
+
+        <div className="kb-panel-scroll">
+          {error && <ErrorBanner message={error} />}
 
           {loadingList && atoms.length === 0 ? (
-            <Skeleton rows={6} />
-          ) : (searchResults ?? atoms).length === 0 ? (
+            <div className="kb-panel-state">
+              <Skeleton rows={6} />
+            </div>
+          ) : results.length === 0 ? (
             <EmptyState
-              icon={<BookIcon width={24} height={24} />}
+              icon={<BookIcon width={22} height={22} />}
               title="조건에 맞는 카드가 없어요"
               description="다른 도메인을 고르거나 검색어를 줄여 보세요."
             />
@@ -204,6 +208,7 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                       <button
                         type="button"
                         className={atomId === result.atomId ? 'is-active' : ''}
+                        aria-current={atomId === result.atomId ? 'page' : undefined}
                         onClick={() => navigate(`/kb/${encodeURIComponent(result.atomId)}`)}
                       >
                         <strong>{result.title}</strong>
@@ -217,6 +222,7 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                       <button
                         type="button"
                         className={atomId === atom.id ? 'is-active' : ''}
+                        aria-current={atomId === atom.id ? 'page' : undefined}
                         onClick={() => navigate(`/kb/${encodeURIComponent(atom.id)}`)}
                       >
                         <div className="atom-list-title">
@@ -234,38 +240,73 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
           {!searchResults && atoms.length < total && (
             <button
               type="button"
-              className="btn btn-ghost btn-block"
+              className="btn btn-ghost btn-block kb-more"
               onClick={loadMore}
               disabled={loadingList}
             >
               {loadingList ? '불러오는 중…' : `${total - atoms.length}개 더 보기`}
             </button>
           )}
-        </section>
+        </div>
+      </aside>
 
-        <article className="kb-detail card">
-          {loadingDetail ? (
+      <section className="kb-detail-panel" aria-label="지식 카드 상세">
+        {loadingDetail ? (
+          <div className="detail-state">
             <Skeleton rows={8} />
-          ) : !detail ? (
-            <EmptyState
-              icon={<LayersIcon width={26} height={26} />}
-              title="카드를 골라 주세요"
-              description="왼쪽 목록에서 개념을 선택하면 정의·메커니즘·비교표·오개념·출처를 한 번에 볼 수 있어요."
-            />
+          </div>
+        ) : !detail ? (
+          atomId && error ? (
+            <div className="detail-state">
+              <ErrorBanner message={error} />
+            </div>
           ) : (
-            <div className="atom-detail">
-              <div className="detail-head">
-                <div>
+            <div className="detail-state">
+              <EmptyState
+                icon={<LayersIcon width={26} height={26} />}
+                title="카드를 골라 주세요"
+                description="왼쪽 목록에서 개념을 선택하면 정의·메커니즘·비교표·오개념·출처를 한 번에 볼 수 있어요."
+              />
+            </div>
+          )
+        ) : (
+          <>
+            <header className="detail-head">
+              <div className="detail-head-row">
+                <button
+                  type="button"
+                  className="icon-btn kb-back"
+                  onClick={() => navigate('/kb')}
+                  aria-label="목록으로 돌아가기"
+                >
+                  <ArrowLeftIcon width={18} height={18} />
+                </button>
+                <div className="detail-head-main">
                   <span className="eyebrow">{DOMAIN_LABELS[detail.domain] ?? detail.domain}</span>
                   <h1>{detail.title}</h1>
                   {detail.englishTerm && <p className="english-term">{detail.englishTerm}</p>}
                 </div>
+                {firstSource && (
+                  <div className="detail-actions">
+                    <a
+                      className="btn btn-ghost btn-sm detail-source-btn"
+                      href={sourceHref(firstSource)}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      aria-label="원문 보기"
+                    >
+                      <ExternalIcon width={14} height={14} /> <span>원문 보기</span>
+                    </a>
+                  </div>
+                )}
               </div>
 
               <div className="detail-meta">
-                <span>{difficultyLabel(detail.difficulty)}</span>
-                <span>빈출 {detail.frequency}/5</span>
-                <span className="tag">
+                <span className="pill pill-muted">{difficultyLabel(detail.difficulty)}</span>
+                <span className="pill pill-muted">빈출 {detail.frequency}/5</span>
+                <span
+                  className={`pill ${detail.quality === 'curated' ? 'pill-accent' : 'pill-muted'}`}
+                >
                   {detail.quality === 'curated' ? '큐레이션' : '원문 수집'}
                 </span>
               </div>
@@ -279,131 +320,133 @@ export function KnowledgePage({ atomId }: { atomId?: string }) {
                   ))}
                 </div>
               )}
+            </header>
 
-              <section className="detail-section">
-                <h2>1. 한 줄 핵심 정의</h2>
-                <p className="pitch">{detail.elevatorPitch}</p>
-              </section>
-
-              <section className="detail-section">
-                <h2>2. 왜 필요한가</h2>
-                <p>{detail.whyNeeded}</p>
-              </section>
-
-              <section className="detail-section">
-                <h2>3. 내부 동작 메커니즘</h2>
-                <Markdown>{detail.mechanismMd}</Markdown>
-              </section>
-
-              {detail.comparisonMd && (
+            <div className="detail-scroll" key={atomId}>
+              <article className="atom-detail">
                 <section className="detail-section">
-                  <h2>4. 비교표</h2>
-                  <Markdown>{detail.comparisonMd}</Markdown>
+                  <h2>1. 한 줄 핵심 정의</h2>
+                  <p className="pitch">{detail.elevatorPitch}</p>
                 </section>
-              )}
 
-              {detail.codeExampleMd && (
                 <section className="detail-section">
-                  <h2>5. 실전 코드 & 실행 추적</h2>
-                  <Markdown>{detail.codeExampleMd}</Markdown>
+                  <h2>2. 왜 필요한가</h2>
+                  <p>{detail.whyNeeded}</p>
                 </section>
-              )}
 
-              {detail.misconceptions.length > 0 && (
                 <section className="detail-section">
-                  <h2>6. 흔한 오개념</h2>
-                  <ul className="misconception-cards">
-                    {detail.misconceptions.map((item) => (
-                      <li key={item.wrong}>
-                        <strong>❌ {item.wrong}</strong>
-                        <p>✅ {item.actual}</p>
-                        {item.whyConfusing && <span>헷갈리는 이유: {item.whyConfusing}</span>}
-                      </li>
+                  <h2>3. 내부 동작 메커니즘</h2>
+                  <Markdown>{detail.mechanismMd}</Markdown>
+                </section>
+
+                {detail.comparisonMd && (
+                  <section className="detail-section">
+                    <h2>4. 비교표</h2>
+                    <Markdown>{detail.comparisonMd}</Markdown>
+                  </section>
+                )}
+
+                {detail.codeExampleMd && (
+                  <section className="detail-section">
+                    <h2>5. 실전 코드 & 실행 추적</h2>
+                    <Markdown>{detail.codeExampleMd}</Markdown>
+                  </section>
+                )}
+
+                {detail.misconceptions.length > 0 && (
+                  <section className="detail-section">
+                    <h2>6. 흔한 오개념</h2>
+                    <ul className="misconception-cards">
+                      {detail.misconceptions.map((item) => (
+                        <li key={item.wrong}>
+                          <strong>❌ {item.wrong}</strong>
+                          <p>✅ {item.actual}</p>
+                          {item.whyConfusing && <span>헷갈리는 이유: {item.whyConfusing}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {detail.edgeCasesMd && (
+                  <section className="detail-section">
+                    <h2>7. 엣지 케이스</h2>
+                    <Markdown>{detail.edgeCasesMd}</Markdown>
+                  </section>
+                )}
+
+                <section className="detail-section">
+                  <h2>8. 이해 체크포인트</h2>
+                  <ul className="rubric-list">
+                    {detail.rubric.map((item) => (
+                      <li key={item}>{item}</li>
                     ))}
                   </ul>
                 </section>
-              )}
 
-              {detail.edgeCasesMd && (
+                {(detail.prerequisites.length > 0 || detail.related.length > 0) && (
+                  <section className="detail-section">
+                    <h2>9. 연결된 지식 그래프</h2>
+                    <div className="graph-list">
+                      {detail.prerequisites.length > 0 && (
+                        <div>
+                          <span className="label">선수 개념</span>
+                          {detail.prerequisites.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="graph-node"
+                              onClick={() => navigate(`/kb/${encodeURIComponent(item.id)}`)}
+                            >
+                              {item.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {detail.related.length > 0 && (
+                        <div>
+                          <span className="label">연관 개념</span>
+                          {detail.related.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="graph-node"
+                              onClick={() => navigate(`/kb/${encodeURIComponent(item.id)}`)}
+                            >
+                              {item.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
                 <section className="detail-section">
-                  <h2>7. 엣지 케이스</h2>
-                  <Markdown>{detail.edgeCasesMd}</Markdown>
-                </section>
-              )}
-
-              <section className="detail-section">
-                <h2>8. 이해 체크포인트</h2>
-                <ul className="rubric-list">
-                  {detail.rubric.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </section>
-
-              {(detail.prerequisites.length > 0 || detail.related.length > 0) && (
-                <section className="detail-section">
-                  <h2>9. 연결된 지식 그래프</h2>
-                  <div className="graph-list">
-                    {detail.prerequisites.length > 0 && (
-                      <div>
-                        <span className="label">선수 개념</span>
-                        {detail.prerequisites.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="graph-node"
-                            onClick={() => navigate(`/kb/${encodeURIComponent(item.id)}`)}
-                          >
-                            {item.title}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {detail.related.length > 0 && (
-                      <div>
-                        <span className="label">연관 개념</span>
-                        {detail.related.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="graph-node"
-                            onClick={() => navigate(`/kb/${encodeURIComponent(item.id)}`)}
-                          >
-                            {item.title}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                  <h2>10. 원문 출처</h2>
+                  <div className="source-links">
+                    {detail.sources.map((source) => (
+                      <a
+                        key={`${source.repo}-${source.path}-${source.anchor ?? ''}`}
+                        href={sourceHref(source)}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                      >
+                        <ExternalIcon width={14} height={14} /> {source.repo} · {source.path}
+                        {source.anchor ?? ''}
+                      </a>
+                    ))}
                   </div>
+                  <p className="source-note">
+                    원문의 섹션 경로와 줄 앵커를 그대로 보존했어요. 수집 이후에도 GitHub에서 바로
+                    대조할 수 있어요.
+                  </p>
                 </section>
-              )}
-
-              <section className="detail-section">
-                <h2>10. 원문 출처</h2>
-                <div className="source-links">
-                  {detail.sources.map((source) => (
-                    <a
-                      key={`${source.repo}-${source.path}-${source.anchor ?? ''}`}
-                      href={`https://github.com/${source.repo}/blob/${source.commit ?? 'HEAD'}/${source.path}${
-                        source.anchor ? source.anchor : ''
-                      }`}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                    >
-                      <ExternalIcon width={14} height={14} /> {source.repo} · {source.path}
-                      {source.anchor ?? ''}
-                    </a>
-                  ))}
-                </div>
-                <p className="source-note">
-                  원문의 섹션 경로와 줄 앵커를 그대로 보존했어요. 수집 이후에도 GitHub에서 바로
-                  대조할 수 있어요.
-                </p>
-              </section>
+              </article>
             </div>
-          )}
-        </article>
-      </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }
