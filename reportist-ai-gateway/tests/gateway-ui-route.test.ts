@@ -104,11 +104,13 @@ describe('Gateway UI route', () => {
     expect(html).toContain('data-copy-key-provider');
     expect(html).toContain('data-context-copy');
     expect(html).toContain('키 복사하기');
-    // 키는 화면에 펼치지 않는다: 목록은 별칭만(없으면 마스킹), 상세는 마스킹만 보여주고
-    // 전체 키는 복사 버튼(copyKey)이 복사할 때만 쓴다. 화면이 밖으로 나갈 때 대비한다.
+    // 키는 화면에 펼치지 않는다: 목록은 별칭만(없으면 마스킹), 상세는 마스킹만 보여준다.
+    // 목록 응답에는 키 원문이 실리지 않고, 복사 버튼이 단건 공개 API(/reveal)로 받아온다.
     expect(html).not.toContain('displayKey');
     expect(html).not.toContain('key-full');
+    expect(html).not.toContain('key.apiKey');
     expect(html).toContain('function maskedKey(key)');
+    expect(html).toContain("/gateway/keys/' + encodeURIComponent(key.id) + '/reveal'");
     const renderProvidersFn = html.slice(
       html.indexOf('function renderProviders()'),
       html.indexOf('function findKey(')
@@ -138,7 +140,8 @@ describe('Gateway UI route', () => {
       html.indexOf('function copyKey(key, btn)'),
       html.indexOf('function focusEditInput(')
     );
-    expect(copyKeyFn).toContain('copyTextToClipboard(key.apiKey)');
+    expect(copyKeyFn).toContain('copyTextToClipboard(res.apiKey)');
+    expect(copyKeyFn).not.toContain('key.apiKey');
     // 이모지/문자 기호 대신 Lucide 인라인 SVG 아이콘을 쓴다.
     expect(html).not.toContain('💬');
     expect(html).not.toContain('✎');
@@ -474,7 +477,7 @@ describe('Gateway UI route', () => {
     }
   });
 
-  test('GET /gateway/keys 는 인증된 호출에 DB 키 전체와 마스킹을 함께 반환하고 PATCH로 별칭을 바꾼다', async () => {
+  test('GET /gateway/keys 는 인증된 호출에도 키 원문은 싣지 않고 마스킹만 반환하며 PATCH로 별칭을 바꾼다', async () => {
     env.supabaseUrl = 'https://example.supabase.co';
     env.supabaseServiceKey = 'service-role-key';
     const patchBodies: Array<Record<string, unknown>> = [];
@@ -513,7 +516,9 @@ describe('Gateway UI route', () => {
     };
     expect(listJson.authenticated).toBe(true);
     expect(listJson.keys).toHaveLength(1);
-    expect(listJson.keys[0]?.apiKey).toBe('or-test-key-12345678');
+    // 게이트웨이 시크릿을 가진 호출에도 키 원문은 절대 목록 응답에 실리지 않는다.
+    expect(listJson.keys[0]?.apiKey).toBeUndefined();
+    expect(JSON.stringify(listJson)).not.toContain('or-test-key-12345678');
     expect(listJson.keys[0]?.masked).toBe('or-t…5678');
     expect(listJson.keys[0]?.alias).toBe('메인 키');
 
@@ -527,6 +532,75 @@ describe('Gateway UI route', () => {
     expect(patchJson.alias).toBe('새 별칭');
     expect(patchBodies).toHaveLength(1);
     expect(patchBodies[0]?.alias).toBe('새 별칭');
+  });
+
+  test('POST /gateway/keys/:id/reveal 은 시크릿 없이 401을 반환한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    const res = await req('/gateway/keys/key-1/reveal', { method: 'POST' });
+    expect(res.status).toBe(401);
+  });
+
+  test('POST /gateway/keys/:id/reveal 은 인증된 호출에 해당 키 한 개만 no-store로 반환한다', async () => {
+    env.supabaseUrl = 'https://example.supabase.co';
+    env.supabaseServiceKey = 'service-role-key';
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/gateway_api_keys')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'key-1',
+              provider: 'openrouter',
+              alias: '메인 키',
+              api_key: 'or-test-key-12345678',
+              key_hash: '12345678',
+              enabled: true,
+            },
+            {
+              id: 'key-2',
+              provider: 'gemini',
+              alias: '제미나이 키',
+              api_key: 'gemini-other-key-99999999',
+              key_hash: '99999999',
+              enabled: true,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input as never, init);
+    }) as unknown as typeof fetch;
+
+    const res = await req('/gateway/keys/key-1/reveal', {
+      method: 'POST',
+      headers: authHeader(),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const json = (await res.json()) as {
+      id?: string;
+      apiKey?: string;
+      masked?: string;
+    };
+    expect(json.id).toBe('key-1');
+    expect(json.apiKey).toBe('or-test-key-12345678');
+    expect(json.masked).toBeUndefined();
+    expect(JSON.stringify(json)).not.toContain('gemini-other-key-99999999');
+
+    const missingRes = await req('/gateway/keys/no-such-id/reveal', {
+      method: 'POST',
+      headers: authHeader(),
+    });
+    expect(missingRes.status).toBe(404);
+  });
+
+  test('POST /gateway/keys/:id/reveal 은 Supabase 미설정 시 503을 반환한다', async () => {
+    const res = await req('/gateway/keys/key-1/reveal', {
+      method: 'POST',
+      headers: authHeader(),
+    });
+    expect(res.status).toBe(503);
   });
 
   test('PATCH /gateway/keys/:id 는 새 키값과 해시를 저장하고 별칭을 건드리지 않는다', async () => {

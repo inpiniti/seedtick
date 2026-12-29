@@ -1,8 +1,8 @@
 // gateway-ui.ts - 게이트웨이 관리 페이지(/gateway) + 키/로그/테스트 API
 // 페이지는 공개(/gateway 정확 일치만 인증 우회)하고, 읽기 전용 조회(GET 키 목록·모델·로그)도
-// 시크릿 없이 마스킹 정보만 내려준다. 전체 키·테스트 전송·키 쓰기 API는 게이트웨이 시크릿을 요구한다.
-// 전체 키는 인증된 목록 응답에만 실리며, 화면에는 펼치지 않는다: 목록은 마스킹만,
-// 테스트 호출은 서버에서 키를 조회해 실행하고, 전체 키는 복사 버튼이 쓸 때만 쓴다.
+// 시크릿 없이 마스킹 정보만 내려준다. 키 원문은 목록 응답에 절대 싣지 않고(인증 여부 무관),
+// 복사 버튼이 POST /gateway/keys/:id/reveal 로 게이트웨이 시크릿 인증 후 키 한 개만 받는다.
+// 테스트 전송·키 쓰기 API도 게이트웨이 시크릿을 요구한다.
 
 import { Elysia } from 'elysia';
 import { env } from '../config/env.ts';
@@ -245,10 +245,11 @@ export const gatewayUiRoute = new Elysia()
   )
   .get('/gateway/keys', async ({ headers }) => {
     // 오로지 DB(gateway_api_keys)에 저장된 키만 내려준다.
-    // 게이트웨이 시크릿으로 인증된 호출만 전체 키를 함께 실어 보낸다 (복사 버튼이 쓴다).
-    // 인증 없는 읽기 전용 호출은 전체 키를 싣지 않고 마스킹만 내려주므로,
-    // 목록을 시크릿 없이 훑어볼 수는 있어도 키 자체를 가져갈 수는 없다.
-    // 화면에는 전체 키를 절대 펼치지 않는다: 목록은 별칭만, 상세는 마스킹만 보여준다.
+    // 키 원문(api_key)은 인증 여부와 무관하게 목록 응답에 절대 싣지 않는다.
+    // 게이트웨이 시크릿은 여러 클라이언트에 배포되므로, 시크릿을 가진 호출에 전체 키를
+    // 실어 보내면 시크릿이 새는 순간 제공사 키 전체가 한 번에 유출된다.
+    // 목록은 id·제공사·별칭·마스킹·해시만 내려주고, 원문이 꼭 필요한 복사 버튼은
+    // 아래 POST /gateway/keys/:id/reveal 로 한 개씩만 조회한다.
     const authenticated = isGatewayAuthenticated(headers);
     const supabaseRows = await fetchSupabaseKeys();
     // 예전에 제공사가 제거돼도 DB에 남은 키 행(예: cline)이 첫 항목으로 내려오면
@@ -260,13 +261,53 @@ export const gatewayUiRoute = new Elysia()
         id: row.id,
         provider: row.provider,
         alias: row.alias,
-        apiKey: authenticated ? row.api_key : null,
         masked: maskKey(row.api_key),
         hash: row.key_hash,
         enabled: row.enabled,
         source: 'supabase',
       }));
     return { supabaseConfigured: supabaseConfigured(), authenticated, keys };
+  })
+  .post('/gateway/keys/:id/reveal', async ({ params, headers, set }) => {
+    // 키 원문은 복사 버튼처럼 정말 필요할 때 한 개씩만, 게이트웨이 시크릿 인증을 거쳐 내려준다.
+    // 응답이 브라우저·프록시 캐시에 남지 않도록 no-store 를 붙이고, 조회 사실을 요청 로그에 남긴다.
+    if (!isGatewayAuthenticated(headers)) {
+      set.status = 401;
+      return {
+        error: { code: 'UNAUTHORIZED', message: '게이트웨이 시크릿이 필요해요.', type: 'auth_error' },
+      };
+    }
+    if (!supabaseConfigured()) {
+      set.status = 503;
+      return { error: { message: 'Supabase 키 저장소가 설정되지 않았어요.' } };
+    }
+    const rows = await fetchSupabaseKeys();
+    const row = rows?.find((r) => r.id === params.id);
+    if (!row) {
+      set.status = 404;
+      return { error: { message: '키를 찾지 못했어요. 목록을 새로고침해 주세요.' } };
+    }
+    set.headers['Cache-Control'] = 'no-store';
+    set.headers.Pragma = 'no-cache';
+    requestLogService.record({
+      ts: new Date().toISOString(),
+      provider: row.provider,
+      modelId: row.id,
+      keyHash: hashOf(row.api_key),
+      keyAlias: row.alias,
+      status: 'success',
+      httpStatus: 200,
+      category: null,
+      latencyMs: null,
+      source: 'key-reveal',
+      detail: 'single key revealed for copy',
+    });
+    return {
+      id: row.id,
+      provider: row.provider,
+      alias: row.alias,
+      apiKey: row.api_key,
+    };
   })
   .post('/gateway/keys', async ({ body, set }) => {
     const input = body as { provider?: string; alias?: string; apiKey?: string };
@@ -2243,8 +2284,8 @@ function keyStatusDot(key) {
 function keyTitle(key) {
   return key.alias || key.masked;
 }
-// 화면에는 항상 마스킹만 펼친다. 화면이 밖으로 나갈 수 있어 전체 키를 노출하지 않고,
-// 전체 키는 복사 버튼(copyKey)이 key.apiKey로 복사할 때만 쓴다.
+// 화면에는 항상 마스킹만 펼친다. 목록 응답에는 키 원문이 아예 실리지 않고,
+// 복사 버튼(copyKey)이 눌렸을 때만 단건 공개 API로 그 키 하나만 받아 복사한다.
 function maskedKey(key) {
   return key.masked;
 }
@@ -2269,11 +2310,19 @@ function copyTextToClipboard(text) {
   });
 }
 function copyKey(key, btn) {
-  if (!key || !key.apiKey) {
-    toast('전체 키를 복사할 수 없어요. 시크릿을 입력한 뒤 다시 시도해 주세요.', true);
+  if (!key || !key.id) {
+    toast('복사할 키를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요.', true);
     return;
   }
-  copyTextToClipboard(key.apiKey).then(function () {
+  if (!state.secret) {
+    toast('키를 복사하려면 게이트웨이 시크릿을 입력해 주세요.', true);
+    if (window.innerWidth <= 900) setSecretBarOpen(true, true);
+    return;
+  }
+  api('/gateway/keys/' + encodeURIComponent(key.id) + '/reveal', { method: 'POST' }).then(function (res) {
+    if (!res || !res.apiKey) throw new Error('키를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+    return copyTextToClipboard(res.apiKey);
+  }).then(function () {
     toast('키를 복사했어요');
     if (!btn) return;
     btn.innerHTML = CHECK_ICON;
@@ -2287,8 +2336,9 @@ function copyKey(key, btn) {
       btn.title = '키 복사하기';
       btn.setAttribute('aria-label', '키 복사하기');
     }, 1600);
-  }).catch(function () {
-    toast('키 복사에 실패했어요. 복사 버튼을 다시 눌러 주세요.', true);
+  }).catch(function (e) {
+    // api() 가 401·503 등을 사람이 읽을 수 있는 메시지로 던지므로 그대로 보여준다.
+    toast((e && e.message) || '키 복사에 실패했어요. 복사 버튼을 다시 눌러 주세요.', true);
   });
 }
 function focusEditInput(id) {
@@ -4111,7 +4161,8 @@ var API_ENDPOINTS = [
   { id: 'debug-keys', group: '게이트웨이 관리', method: 'GET', path: '/debug/keys', title: '키 인플라이트 현황', desc: '각 제공사 키별 처리 중인 요청 수를 보여줘요.', auth: true, params: [] },
   { id: 'debug-cooldown', group: '게이트웨이 관리', method: 'GET', path: '/debug/cooldown', title: '쿨다운 현황', desc: '지금 쿨다운 중인 키와 모델을 보여줘요.', auth: true, params: [] },
   { id: 'debug-quota', group: '게이트웨이 관리', method: 'GET', path: '/debug/quota', title: '일일 소진 현황', desc: '일일 한도가 소진된 키를 보여줘요.', auth: true, params: [] },
-  { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 목록을 반환해요. 전체 키는 시크릿 인증 시에만 포함돼요.', auth: true, params: [] },
+  { id: 'gw-keys', group: '게이트웨이 관리', method: 'GET', path: '/gateway/keys', title: '등록 키 목록', desc: 'DB에 등록된 키 목록을 반환해요. 키 원문은 응답에 싣지 않고 마스킹·해시만 내려줘요.', auth: true, params: [] },
+  { id: 'gw-key-reveal', group: '게이트웨이 관리', method: 'POST', path: '/gateway/keys/:id/reveal', title: '키 원문 단건 조회', desc: '복사 버튼이 쓰는 단건 조회예요. 게이트웨이 시크릿이 필요하고 키 한 개만 반환해요.', auth: true, params: [{ name: 'id', kind: 'path', label: 'id', placeholder: '키 ID', def: '' }], body: {} },
   { id: 'gw-models', group: '게이트웨이 관리', method: 'GET', path: '/gateway/models', title: '제공자별 모델 목록', desc: '선택한 키로 조회한 제공사 실제 모델 목록이에요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'openrouter|kilo|gemini|orcarouter|vaaya|sandbase|tokenharbor|moonmath|xkiro', def: 'gemini' }, { name: 'keyHash', kind: 'query', label: 'keyHash', placeholder: '키 해시(뒤 8자)', def: '' }, { name: 'refresh', kind: 'query', label: 'refresh', placeholder: '1이면 캐시 갱신', def: '' }] },
   { id: 'gw-logs', group: '게이트웨이 관리', method: 'GET', path: '/gateway/logs', title: '요청 로그', desc: '최근 게이트웨이 요청 로그를 조회해요. 인증 실패(401)는 기본으로 숨겨요.', auth: true, params: [{ name: 'provider', kind: 'query', label: 'provider', placeholder: 'all', def: '' }, { name: 'status', kind: 'query', label: 'status', placeholder: 'success|failure', def: '' }, { name: 'q', kind: 'query', label: 'q', placeholder: '모델·별칭·해시 검색', def: '' }, { name: 'includeAuth', kind: 'query', label: 'includeAuth', placeholder: '1이면 인증 실패(401) 포함', def: '' }, { name: 'limit', kind: 'query', label: 'limit', placeholder: '100', def: '100' }] },
   { id: 'gw-test', group: '게이트웨이 관리', method: 'POST', path: '/gateway/test', title: '키·모델 테스트', desc: '키 테스트 탭이 내부적으로 쓰는 API예요. keyId나 keyHash를 본문에 채워 주세요.', auth: true, params: [], body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', keyId: '', keyHash: '', messages: [{ role: 'user', content: '안녕' }] } },
