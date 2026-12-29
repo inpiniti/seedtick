@@ -146,6 +146,47 @@ describe('RequestLogService', () => {
     expect(service.listRecent(1)).toHaveLength(1);
   });
 
+  test('반복 인증 실패(401)는 같은 경로·사유별로 Supabase 적재를 10분간 생략하고 메모리 버퍼에는 남긴다', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const service = new RequestLogService({
+      persistEnabled: true,
+      supabaseUrl: 'https://example.supabase.co',
+      supabaseServiceKey: 'service-role-key',
+      fetchImpl: (async (_input: unknown, init?: RequestInit) => {
+        calls.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return jsonResponse({}, 201);
+      }) as unknown as typeof fetch,
+    });
+    const authEntry = {
+      ...entry,
+      provider: 'gateway-auth',
+      modelId: '/v1/chat/completions',
+      keyHash: null,
+      keyAlias: null,
+      httpStatus: 401,
+      category: 'unauthorized',
+      latencyMs: null,
+      source: 'auth',
+      detail: 'Authorization header missing or invalid',
+    };
+    service.record(authEntry);
+    service.record(authEntry);
+    service.record({ ...authEntry, detail: 'Invalid gateway secret' });
+    service.record({ ...authEntry, modelId: '/debug/keys' });
+    service.record(entry); // 인증 실패가 아닌 일반 로그는 항상 적재
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toHaveLength(4);
+    expect(calls.map((c) => c.model_id)).toEqual([
+      '/v1/chat/completions',
+      '/v1/chat/completions',
+      '/debug/keys',
+      'openrouter/hy4-flash-free',
+    ]);
+    expect(service.listRecent(10)).toHaveLength(5);
+  });
+
   test('Supabase 행은 snake_case로 POST된다', async () => {
     const calls: Array<{ url: string; method?: string; body?: string }> = [];
     const service = new RequestLogService({

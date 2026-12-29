@@ -24,9 +24,16 @@ export interface RequestLogOptions {
   /** 명시하지 않으면 Supabase 설정 + 테스트 환경 아님으로 판정한다. */
   persistEnabled?: boolean;
   maxBuffer?: number;
+  /**
+   * 인증 실패(401) 로그를 Supabase에 다시 적재하기까지의 최소 간격(ms, 기본 10분).
+   * 공개 URL을 향한 주기적 무인증 프로브가 로그 테이블을 가득 채우지 않게 한다.
+   * 0 이하이면 매 요청마다 적재한다.
+   */
+  authLogMinIntervalMs?: number;
 }
 
 const DEFAULT_MAX_BUFFER = 500;
+const DEFAULT_AUTH_LOG_MIN_INTERVAL_MS = 10 * 60_000;
 
 export class RequestLogService {
   private readonly baseUrl: string;
@@ -34,7 +41,9 @@ export class RequestLogService {
   private readonly fetchImpl: typeof fetch;
   private readonly persistEnabled: boolean;
   private readonly maxBuffer: number;
+  private readonly authLogMinIntervalMs: number;
   private readonly buffer: RequestLogEntry[] = [];
+  private readonly authPersistedAt = new Map<string, number>();
   private warned = false;
 
   constructor(options: RequestLogOptions = {}) {
@@ -42,6 +51,7 @@ export class RequestLogService {
     this.serviceKey = options.supabaseServiceKey ?? env.supabaseServiceKey;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
+    this.authLogMinIntervalMs = options.authLogMinIntervalMs ?? DEFAULT_AUTH_LOG_MIN_INTERVAL_MS;
     this.persistEnabled =
       options.persistEnabled ??
       (Boolean(this.baseUrl && this.serviceKey) && process.env.NODE_ENV !== 'test');
@@ -64,8 +74,24 @@ export class RequestLogService {
     return this.buffer.slice(0, Math.max(1, Math.min(limit, this.maxBuffer)));
   }
 
+  /**
+   * 무인증 외부 프로브로 추정되는 반복 401은 같은 경로·사유별로 일정 간격에 한 번만
+   * Supabase에 적재한다. 인메모리 링 버퍼에는 매 요청을 그대로 남긴다.
+   */
+  private shouldPersistAuthEntry(entry: RequestLogEntry): boolean {
+    if (entry.source !== 'auth') return true;
+    if (this.authLogMinIntervalMs <= 0) return true;
+    const key = `${entry.modelId}|${entry.category ?? ''}|${entry.detail ?? ''}`;
+    const now = Date.now();
+    const last = this.authPersistedAt.get(key);
+    if (last !== undefined && now - last < this.authLogMinIntervalMs) return false;
+    this.authPersistedAt.set(key, now);
+    return true;
+  }
+
   private async persist(entry: RequestLogEntry): Promise<void> {
     if (!this.persistEnabled) return;
+    if (!this.shouldPersistAuthEntry(entry)) return;
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/rest/v1/gateway_request_logs`, {
         method: 'POST',
