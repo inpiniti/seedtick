@@ -56,6 +56,13 @@ export function decideTaskVerificationOutcome(evidence: TaskVerificationEvidence
   status: 'done' | 'failed';
   reason: string;
 } {
+  if (evidence.worktreeDirUnresolved) {
+    return {
+      status: 'failed',
+      reason:
+        '워크트리 경로 확인 불가(worktree_dir_unresolved) — 루트 기준 거짓 PASS를 막기 위해 검증 실패로 처리했어요',
+    };
+  }
   if (evidence.outcome === 'failed') {
     const failedCommands = evidence.commands
       .filter((c) => !c.passed)
@@ -92,6 +99,11 @@ export function summarizeVerification(evidence: TaskVerificationEvidence): strin
       const mark = c.passed ? 'PASS' : c.timedOut ? 'TIMEOUT' : 'FAIL';
       lines.push(`  - [${mark}] \`${c.command}\` (exit ${c.exitCode ?? 'null'})`);
     }
+  }
+  if (evidence.worktreeDirUnresolved) {
+    lines.push('- 검증 경로: 워크트리 경로 확인 불가(worktree_dir_unresolved)');
+  } else if (evidence.worktreeDir) {
+    lines.push(`- 검증 경로(워크트리): \`${evidence.worktreeDir}\``);
   }
   if (evidence.gitAvailable) {
     lines.push(
@@ -195,6 +207,10 @@ export function runShellCommand(
 export interface CollectTaskVerificationOptions {
   workingDir: string;
   commands: string[];
+  /** 격리 워크트리에서 실행된 경우 그 실제 경로(증거 메타데이터) */
+  worktreeDir?: string | null;
+  /** 워크트리 격리가 요청됐지만 경로를 확인하지 못한 경우 true — 거짓 PASS 방지 */
+  worktreeDirUnresolved?: boolean;
   /** 검증 명령 1건당 타임아웃(ms, 기본 120초) */
   commandTimeoutMs?: number;
   runCommand?: ShellCommandRunner;
@@ -215,6 +231,34 @@ export async function collectTaskVerification(
   let gitAvailable = false;
   let changedFiles: string[] = [];
   let diffStat = '';
+
+  if (options.worktreeDirUnresolved) {
+    // 워크트리 실제 경로를 모르면 루트 체크아웃을 기준으로 검증하면 안 된다(거짓 PASS 방지).
+    const commands: TaskVerificationCommandResult[] = options.commands.map((command) => ({
+      command,
+      exitCode: null,
+      passed: false,
+      timedOut: false,
+      durationMs: 0,
+      outputTail:
+        'worktree_dir_unresolved: 워크트리 경로를 확인하지 못해 검증 명령을 실행하지 않았어요.',
+    }));
+    return {
+      version: 1,
+      collectedAt: now(),
+      workspaceDir: options.workingDir,
+      ...(options.worktreeDir ? { worktreeDir: options.worktreeDir } : {}),
+      worktreeDirUnresolved: true,
+      gitAvailable: false,
+      changedFiles: [],
+      diffStat: '',
+      commands,
+      errors: [
+        'worktree_dir_unresolved: 워크트리 격리가 요청됐지만 실제 경로를 확인하지 못해 검증 증거를 수집하지 못했어요.',
+      ],
+      outcome: 'failed',
+    };
+  }
 
   try {
     const statusRes = await run('git status --porcelain', options.workingDir, 15_000);
@@ -274,6 +318,7 @@ export async function collectTaskVerification(
     version: 1,
     collectedAt: now(),
     workspaceDir: options.workingDir,
+    ...(options.worktreeDir ? { worktreeDir: options.worktreeDir } : {}),
     gitAvailable,
     changedFiles,
     diffStat,

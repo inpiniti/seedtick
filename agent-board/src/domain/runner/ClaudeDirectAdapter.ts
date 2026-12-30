@@ -5,6 +5,7 @@ import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
 import { buildChildProcessEnv } from '../security/childEnv.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type { PermissionMode } from '../types.ts';
+import { withExecutedWorkingDir } from './ExecutionAdapter.ts';
 import type {
   ExecutionAdapter,
   RunExecutionRequest,
@@ -424,6 +425,15 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
     }
   }
 
+  private shouldUseWorktree(request: RunExecutionRequest): boolean {
+    const { agent } = request.bundle;
+    return (
+      Boolean(request.worktreeName) &&
+      (agent.worktree_policy === 'always_worktree' ||
+        (agent.worktree_policy === 'isolate_on_write' && agent.permission_mode !== 'read_only'))
+    );
+  }
+
   async execute(request: RunExecutionRequest): Promise<RunExecutionResult> {
     const { agent } = request.bundle;
     const materialized = materializeAgentRunBundle({
@@ -436,16 +446,31 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       env: process.env,
     });
 
+    try {
+      const result = await this.executeMaterialized(request, materialized);
+      return withExecutedWorkingDir(result, {
+        workingDir: request.workingDir,
+        worktreeName: request.worktreeName,
+        shouldWorktree: this.shouldUseWorktree(request),
+      });
+    } finally {
+      // 성공·실패·예외 경로 모두에서 평문 MCP 설정이 남지 않도록 즉시 삭제한다.
+      materialized.cleanup();
+    }
+  }
+
+  private async executeMaterialized(
+    request: RunExecutionRequest,
+    materialized: ReturnType<typeof materializeAgentRunBundle>
+  ): Promise<RunExecutionResult> {
+    const { agent } = request.bundle;
     const extraSecrets = [
       this.env.supabaseServiceRoleKey,
       this.env.aiGatewaySecret,
       this.env.apiToken,
     ].filter(Boolean);
 
-    const shouldWorktree =
-      Boolean(request.worktreeName) &&
-      (agent.worktree_policy === 'always_worktree' ||
-        (agent.worktree_policy === 'isolate_on_write' && agent.permission_mode !== 'read_only'));
+    const shouldWorktree = this.shouldUseWorktree(request);
 
     const effectiveModelId =
       normalizeToolCapableModelId(agent.model_id, 'deepseek-4.1') ?? 'sonnet';
@@ -668,7 +693,6 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       if (onAbort) {
         request.signal?.removeEventListener('abort', onAbort);
       }
-      materialized.cleanup();
     }
   }
 }

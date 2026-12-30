@@ -10,7 +10,7 @@ tags:
 
 ## 스킬 선별 규칙
 1. `skill_search_catalog`로 대상 `role_tags` 및 `language_tags`와 일치하는 `verified` 스킬을 우선 선택한다.
-2. 동일 목적 스킬을 중복 장착하지 않는다. `resolveSkillsForSubagent` 기준으로 역할·언어 자동 매칭은 최대 5개, 명시 지정(`skill_slugs`)을 포함한 총 장착 상한은 최대 6개다. 컨텍스트 오염을 막기 위해 자동 매칭은 `verified` 스킬로만 채운다.
+2. 동일 목적 스킬을 중복 장착하지 않는다. `resolveSkillsForSubagent` 기준으로 명시 지정(`skill_slugs`)은 개수 상한 없이 우선 장착되고, 역할·언어 자동 매칭은 최대 5개까지이되 명시 지정을 포함한 총 장착 수가 6개 이상이면 자동 매칭을 추가하지 않는다. 컨텍스트 오염을 막기 위해 자동 매칭은 `verified` 스킬로만 채운다.
 3. 프로젝트 내부 `.agents/skills/*` 스킬(`repo_local`)과 보드 코어 스킬(`board_core`)은 모노레포 규칙과 직접 맞물리므로 최우선 활용한다. 두 소스만 `verified`로 자동 승격된다.
 4. 외부 소스(`~/.claude/skills`의 `global_claude`, `skill_research_external`로 설치한 `registry` 스킬)는 안전 검사를 통과해도 `community` 등급이며 **자동 장착하지 않는다**. `agent_create_subagent`의 자동 발굴 결과는 카탈로그에 설치만 되고, PM이 내용을 검토한 뒤 `skill_slugs`로 명시적으로 지정한 경우에만 장착된다.
 

@@ -248,6 +248,10 @@ export interface TaskVerificationEvidence {
   version: 1;
   collectedAt: string;
   workspaceDir: string;
+  /** 실제로 검증을 수행한 격리 워크트리 경로(루트 체크아웃 실행이면 null/미정) */
+  worktreeDir?: string | null;
+  /** 워크트리 격리가 요청됐지만 실제 경로를 확인하지 못해 거짓 PASS를 막은 경우 true */
+  worktreeDirUnresolved?: boolean;
   /** git status/diff 증거 수집 가능 여부 */
   gitAvailable: boolean;
   changedFiles: string[];

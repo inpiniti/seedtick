@@ -5,7 +5,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadDaemonEnv } from '../src/config/env.ts';
 import { SupabaseStore } from '../src/domain/db/SupabaseStore.ts';
-import type { ExecutionAdapter } from '../src/domain/runner/ExecutionAdapter.ts';
+import {
+  type ExecutionAdapter,
+  resolveWorktreeDir,
+  withExecutedWorkingDir,
+} from '../src/domain/runner/ExecutionAdapter.ts';
 import { decideAutoCompletion } from '../src/domain/runner/ReviewGate.ts';
 import {
   RunnerDaemon,
@@ -368,16 +372,31 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
     expect(decision.action).toBe('review');
   });
 
-  test('이미 review 상태이거나 마지막 종결 댓글이 result가 아니면 대기한다', () => {
-    const agents = new Map([['a1', agent('workspace_write', 'implementation')]]);
+  test('담당 에이전트를 알 수 없는 태스크는 보수적으로 코드 변경 태스크로 취급한다', () => {
     expect(
       decideAutoCompletion({
-        postStatus: 'review',
-        tasks: [task({})],
-        agentById: agents,
+        postStatus: 'in_progress',
+        tasks: [task({ assigned_agent_id: 'unknown-agent' })],
+        agentById: new Map(),
         lastClosingKind: 'result',
       }).action
-    ).toBe('wait');
+    ).toBe('review');
+  });
+
+  test('이미 review 상태인데 유효한 리뷰 태스크가 없으면 조용히 done으로 닫지 않고 needs_human으로 남긴다', () => {
+    const agents = new Map([['a1', agent('workspace_write', 'implementation')]]);
+    const decision = decideAutoCompletion({
+      postStatus: 'review',
+      tasks: [task({})],
+      agentById: agents,
+      lastClosingKind: 'result',
+    });
+    expect(decision.action).toBe('needs_human');
+    expect(decision.reason).toContain('독립 리뷰');
+  });
+
+  test('마지막 종결 댓글이 result가 아니면 대기한다', () => {
+    const agents = new Map([['a1', agent('workspace_write', 'implementation')]]);
     expect(
       decideAutoCompletion({
         postStatus: 'in_progress',
@@ -386,6 +405,50 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
         lastClosingKind: 'question',
       }).action
     ).toBe('wait');
+  });
+
+  test('쓰기 태스크 완료 전에 만들어진 리뷰 태스크나 같은 에이전트가 수행한 리뷰는 인정하지 않는다', () => {
+    const agents = new Map<string, AgentProfile>([
+      ['a1', agent('workspace_write', 'implementation')],
+      ['a2', agent('read_only', 'review')],
+    ]);
+    // 쓰기 태스크가 02:00에 완료됐는데 리뷰 태스크는 01:00에 생성·완료됨 → 무효
+    const staleReview = task({
+      id: 't2',
+      assigned_agent_id: 'a2',
+      title: '독립 리뷰',
+      created_at: '2026-01-01T01:00:00.000Z',
+      updated_at: '2026-01-01T01:00:00.000Z',
+    });
+    const writeTask = task({
+      updated_at: '2026-01-01T02:00:00.000Z',
+      created_at: '2026-01-01T00:00:00.000Z',
+    });
+    expect(
+      decideAutoCompletion({
+        postStatus: 'review',
+        tasks: [writeTask, staleReview],
+        agentById: agents,
+        lastClosingKind: 'result',
+      }).action
+    ).toBe('needs_human');
+
+    // 쓰기 담당 에이전트가 직접 수행한 "리뷰" 태스크도 독립성이 없어 무효
+    const selfReview = task({
+      id: 't3',
+      assigned_agent_id: 'a1',
+      title: '셀프 리뷰',
+      created_at: '2026-01-01T03:00:00.000Z',
+      updated_at: '2026-01-01T03:00:00.000Z',
+    });
+    expect(
+      decideAutoCompletion({
+        postStatus: 'review',
+        tasks: [writeTask, selfReview],
+        agentById: agents,
+        lastClosingKind: 'result',
+      }).action
+    ).toBe('needs_human');
   });
 });
 
@@ -447,7 +510,7 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
   });
 
   test('검증 명령 통과 시 done으로 승격하고 증거를 저장한다(코드 변경 태스크 없음)', async () => {
-    const { store, writer } = await seedBoardStore();
+    const { store, writer, reviewer } = await seedBoardStore();
     const daemon = new RunnerDaemon(env, store, {
       claudeAdapter: successAdapter,
       ackFallbackDelayMs: 0,
@@ -461,9 +524,14 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
 
     const post = await store.createPost({ title: '검증 통과', body_md: '확인' });
     await store.updatePost(post.id, { status: 'in_progress' });
-    // 담당 에이전트 없는(코드 변경 판정 대상 아님) 태스크
+    // read_only 에이전트 담당(코드 변경 판정 대상 아님) 태스크
     const [task] = await store.createTasks([
-      { post_id: post.id, title: '분석 태스크', description_md: '조사' },
+      {
+        post_id: post.id,
+        title: '분석 태스크',
+        description_md: '조사',
+        assigned_agent_id: reviewer.id,
+      },
     ]);
     if (!task) throw new Error('태스크 생성 실패');
     await store.addComment({
@@ -594,13 +662,18 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
 
     const post = await store.createPost({ title: '리뷰 완료', body_md: '확인' });
     await store.updatePost(post.id, { status: 'in_progress' });
-    const [writeTask, reviewTask] = await store.createTasks([
+    const [writeTask] = await store.createTasks([
       {
         post_id: post.id,
         title: '구현 태스크',
         description_md: '코드 수정',
         assigned_agent_id: writer.id,
       },
+    ]);
+    if (!writeTask) throw new Error('태스크 생성 실패');
+    await store.updateTask(writeTask.id, { status: 'done' });
+    // 독립 리뷰 태스크는 쓰기 태스크 완료 이후에 생성한다.
+    const [reviewTask] = await store.createTasks([
       {
         post_id: post.id,
         title: '독립 리뷰',
@@ -608,8 +681,7 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
         assigned_agent_id: reviewer.id,
       },
     ]);
-    if (!writeTask || !reviewTask) throw new Error('태스크 생성 실패');
-    await store.updateTask(writeTask.id, { status: 'done' });
+    if (!reviewTask) throw new Error('리뷰 태스크 생성 실패');
     await store.addComment({
       post_id: post.id,
       author_type: 'agent',
@@ -632,7 +704,7 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
     expect(detail?.post.status).toBe('done');
   });
 
-  test('review 상태에서 PM이 리뷰 태스크 없이 결과 보고로 종료하면 done으로 폴백한다(무한 대기 방지)', async () => {
+  test('review 상태에서 PM이 리뷰 태스크 없이 결과 보고로 종료해도 조용히 done으로 닫지 않고 needs_human으로 남긴다', async () => {
     const { store, pm, writer } = await seedBoardStore();
     const pmAdapter: ExecutionAdapter = {
       mode: 'claude_direct',
@@ -683,7 +755,10 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
     if (!refreshed) throw new Error('게시글 상세 없음');
     await daemon.dispatchPostToPm(refreshed.post, 'command');
     const detail = await store.getPostDetail(post.id);
-    expect(detail?.post.status).toBe('done');
+    expect(detail?.post.status).toBe('needs_human');
+    const lastComment = detail?.comments[detail.comments.length - 1];
+    expect(lastComment?.comment_kind).toBe('question');
+    expect(lastComment?.body_md).toContain('독립 리뷰');
   });
 });
 
@@ -830,5 +905,196 @@ describe('프롬프트·스키마·MCP 검증 증거 노출', () => {
     expect(saved?.verification_json).toBeTruthy();
     expect(saved?.verification_json?.outcome).toBe('passed');
     expect(JSON.stringify(saved?.verification_json)).not.toContain(syntheticKey);
+  });
+});
+
+describe('P1-1 워크트리 실행 디렉터리 해석 및 검증 증거', () => {
+  const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+  const baseResult = {
+    success: true,
+    executionMode: 'claude_direct' as const,
+    modelUsed: 'sonnet',
+    finalText: '',
+    inputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+  };
+
+  test('resolveWorktreeDir는 git worktree 목록·규약 경로에서 워크트리를 찾고 없으면 null을 돌려준다', () => {
+    const porcelain = [
+      'worktree C:\\repo\\main',
+      'HEAD abc123',
+      '',
+      'worktree C:\\repo\\.claude\\worktrees\\ab-impl-123456',
+      'HEAD def456',
+    ].join('\n');
+    const fromGit = resolveWorktreeDir('C:\\repo\\main', 'ab-impl-123456', {
+      listGitWorktrees: () => porcelain,
+      exists: (p) => p.toLowerCase().replace(/\\/g, '/').endsWith('ab-impl-123456'),
+    });
+    expect(fromGit?.replace(/\\/g, '/').toLowerCase()).toContain('ab-impl-123456');
+
+    const fallback = resolveWorktreeDir('/repo', 'wt-dir', {
+      listGitWorktrees: () => null,
+      exists: (p) => p.replace(/\\/g, '/').endsWith('/.claude/worktrees/wt-dir'),
+    });
+    expect(fallback?.replace(/\\/g, '/')).toContain('/.claude/worktrees/wt-dir');
+
+    expect(resolveWorktreeDir('/repo', 'wt')).toBeNull();
+    expect(
+      resolveWorktreeDir('/repo', 'missing', {
+        listGitWorktrees: () => null,
+        exists: () => false,
+      })
+    ).toBeNull();
+  });
+
+  test('withExecutedWorkingDir는 격리 실행의 워크트리 경로를 싣고, 해석 실패 시 worktreeDirUnresolved를 세운다', () => {
+    const noWorktree = withExecutedWorkingDir(baseResult, {
+      workingDir: '/repo',
+      worktreeName: 'wt',
+      shouldWorktree: false,
+    });
+    expect(noWorktree.worktreeDirUnresolved).toBeUndefined();
+    expect(noWorktree.executedWorkingDir?.replace(/\\/g, '/')).toContain('repo');
+
+    const unresolved = withExecutedWorkingDir(baseResult, {
+      workingDir: '/repo',
+      worktreeName: 'wt',
+      shouldWorktree: true,
+      resolveOptions: { listGitWorktrees: () => null, exists: () => false },
+    });
+    expect(unresolved.worktreeDirUnresolved).toBe(true);
+
+    const resolved = withExecutedWorkingDir(baseResult, {
+      workingDir: '/repo',
+      worktreeName: 'wt',
+      shouldWorktree: true,
+      resolveOptions: {
+        listGitWorktrees: () => null,
+        exists: (p) => p.replace(/\\/g, '/').endsWith('/.claude/worktrees/wt'),
+      },
+    });
+    expect(resolved.worktreeDirUnresolved).toBeUndefined();
+    expect(resolved.executedWorkingDir?.replace(/\\/g, '/')).toContain('/.claude/worktrees/wt');
+  });
+
+  test('collectTaskVerification은 worktreeDirUnresolved면 검증 명령을 실행하지 않고 실패로 판정한다', async () => {
+    let invoked = false;
+    const evidence = await collectTaskVerification({
+      workingDir: '/repo',
+      commands: ['bun test'],
+      worktreeDirUnresolved: true,
+      runCommand: async () => {
+        invoked = true;
+        return okResult();
+      },
+    });
+    expect(invoked).toBe(false);
+    expect(evidence.outcome).toBe('failed');
+    expect(evidence.worktreeDirUnresolved).toBe(true);
+    expect(evidence.errors.join(' ')).toContain('worktree_dir_unresolved');
+    expect(decideTaskVerificationOutcome(evidence).status).toBe('failed');
+    const badge = summarizeTaskVerification(evidence);
+    expect(badge?.tone).toBe('failed');
+    expect(badge?.label).toContain('검증 0/1 통과');
+  });
+
+  test('RunnerDaemon은 어댑터가 보고한 executedWorkingDir에서 검증 증거를 수집한다', async () => {
+    const { store, writer } = await seedBoardStore();
+    const worktreeDir = resolve('C:\\worktrees\\ab-impl-123456');
+    const adapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({ ...baseResult, executedWorkingDir: worktreeDir }),
+    };
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: adapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: ['bun test'],
+      verificationRunner: stubRunner({
+        'git status --porcelain': okResult({ output: ' M src/wt.ts\n' }),
+        'git diff HEAD --stat': okResult({ output: ' 1 file changed' }),
+        'bun test': okResult({ output: '3 pass' }),
+      }),
+    });
+
+    const post = await store.createPost({ title: '워크트리 증거 수집', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 태스크',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    const evidence = detail?.tasks[0]?.verification_json;
+    expect(detail?.tasks[0]?.status).toBe('done');
+    expect(evidence?.outcome).toBe('passed');
+    expect(evidence?.workspaceDir).toBe(worktreeDir);
+    expect(evidence?.worktreeDir).toBe(worktreeDir);
+    expect(evidence?.changedFiles).toEqual(['src/wt.ts']);
+  });
+
+  test('RunnerDaemon은 worktreeDirUnresolved 결과를 거짓 PASS 없이 failed로 강등한다', async () => {
+    const { store, writer } = await seedBoardStore();
+    const adapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({ ...baseResult, worktreeDirUnresolved: true }),
+    };
+    let verifyCalls = 0;
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: adapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: ['bun test'],
+      verificationRunner: async () => {
+        verifyCalls += 1;
+        return okResult();
+      },
+    });
+
+    const post = await store.createPost({ title: '워크트리 미해석', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 태스크',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    const savedTask = detail?.tasks[0];
+    expect(savedTask?.status).toBe('failed');
+    expect(savedTask?.verification_json?.outcome).toBe('failed');
+    expect(savedTask?.verification_json?.worktreeDirUnresolved).toBe(true);
+    expect(savedTask?.result_summary).toContain('워크트리 경로 확인 불가');
+    expect(verifyCalls).toBe(0);
+    expect(detail?.post.status).toBe('in_progress');
   });
 });

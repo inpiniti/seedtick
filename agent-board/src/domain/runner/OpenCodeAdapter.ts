@@ -13,10 +13,11 @@ import { buildChildProcessEnv } from '../security/childEnv.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type { AgentProfile, ReasoningEffort } from '../types.ts';
 import { createRunTimeoutGuard, terminateProcessTree } from './ClaudeDirectAdapter.ts';
-import type {
-  ExecutionAdapter,
-  RunExecutionRequest,
-  RunExecutionResult,
+import {
+  type ExecutionAdapter,
+  type RunExecutionRequest,
+  type RunExecutionResult,
+  withExecutedWorkingDir,
 } from './ExecutionAdapter.ts';
 
 /**
@@ -598,7 +599,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
       writeFileSync(
         join(materialized.runtimeDir, 'opencode.json'),
         JSON.stringify(config, null, 2),
-        'utf8'
+        { encoding: 'utf8', mode: 0o600 }
       );
 
       const shouldWorktree =
@@ -643,9 +644,17 @@ export class OpenCodeAdapter implements ExecutionAdapter {
             apiKey,
             extraSecrets: [...baseSecrets, apiKey],
           });
-          if (outcome.result.success) return outcome.result;
-          lastFailure = outcome.result;
-          if (!outcome.quotaExhausted) return outcome.result;
+          // 실제 작업 디렉터리(워크트리 격리 시 워크트리 경로)를 결과에 실어 검증기가
+          // 루트 체크아웃을 기준으로 거짓 PASS하지 않게 한다.
+          const resultWithDir = withExecutedWorkingDir(outcome.result, {
+            workingDir: request.workingDir,
+            worktreeName: request.worktreeName,
+            shouldWorktree,
+            dataDirs: [this.env.openCodeDataDir],
+          });
+          if (resultWithDir.success) return resultWithDir;
+          lastFailure = resultWithDir;
+          if (!outcome.quotaExhausted) return resultWithDir;
           this.keyRotator.markExhausted(apiKey, modelId);
           try {
             await request.onEvent({

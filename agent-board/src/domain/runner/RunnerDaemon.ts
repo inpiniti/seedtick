@@ -2,6 +2,7 @@
 
 import { hostname, platform } from 'node:os';
 import type { DaemonEnv } from '../../config/env.ts';
+import { purgeAgentRuntimeDir } from '../agents/ProfileMaterializer.ts';
 import {
   buildDefaultMcpServers,
   evaluateMcpHealth,
@@ -80,6 +81,12 @@ function lastAgentClosingCommentKind(
     }
   }
   return null;
+}
+
+/** 두 경로가 같은 디렉터리인지 대소문자·구분자 차이를 무시하고 비교한다. */
+function isSameDirectory(a: string, b: string): boolean {
+  const normalize = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return normalize(a) === normalize(b);
 }
 
 export interface BudgetGuardViolation {
@@ -532,6 +539,13 @@ export class RunnerDaemon {
       runnerKey: this.env.runnerKey,
       workspaceRoot: this.env.workspaceRoot,
     });
+
+    // 이전 비정상 종료로 남은 런타임 설정 파일(MCP env 평문 포함 가능)을 기동 시 즉시 정리한다.
+    if (purgeAgentRuntimeDir(this.env.agentBoardRoot)) {
+      this.logger.info('잔여 런타임 디렉터리 정리 완료', {
+        agentBoardRoot: this.env.agentBoardRoot,
+      });
+    }
 
     const staleRuns = await this.store.cancelStaleRunningRuns(
       this.env.runnerKey,
@@ -1240,8 +1254,19 @@ export class RunnerDaemon {
                 '모든 구현 서브태스크가 완료되어 독립 리뷰 게이트로 넘어갔어요. `read_only` reviewer 서브에이전트로 리뷰 태스크를 만들어 변경 diff와 검증 증거를 확인할게요.',
               run_id: activeRunId,
             });
-          } else {
+          } else if (decision.action === 'done' || refreshed.tasks.length === 0) {
             postPatch.status = 'done';
+          } else if (decision.action === 'needs_human') {
+            postPatch.status = 'needs_human';
+            await this.store.addComment({
+              post_id: post.id,
+              author_type: 'agent',
+              author_name: pm.slug,
+              author_agent_id: pm.id,
+              comment_kind: 'question',
+              body_md: `독립 리뷰 게이트를 통과하지 못해 완료로 닫지 않았어요. ${decision.reason}`,
+              run_id: activeRunId,
+            });
           }
         } else if (
           refreshed.post.status === 'review' &&
@@ -1249,9 +1274,29 @@ export class RunnerDaemon {
           allTasksDone &&
           !hasActiveSubtaskRuns
         ) {
-          // review 상태에서 PM이 리뷰 태스크를 만들지 않고 결과 보고로 종료한 경우에도
-          // 자동화가 무한 대기하지 않도록 done으로 폴백한다.
-          postPatch.status = 'done';
+          // review 상태인데 유효한 독립 리뷰 태스크(쓰기 태스크 완료 후 생성·완료된 read_only reviewer 태스크)가
+          // 없으면 조용히 done으로 닫지 않고 needs_human으로 남겨 사람/PM이 리뷰 태스크를 만들게 한다.
+          const agentById = await this.loadAgentMapForTasks(refreshed.tasks);
+          const decision = decideAutoCompletion({
+            postStatus: refreshed.post.status,
+            tasks: refreshed.tasks,
+            agentById,
+            lastClosingKind,
+          });
+          if (decision.action === 'done') {
+            postPatch.status = 'done';
+          } else if (decision.action === 'needs_human') {
+            postPatch.status = 'needs_human';
+            await this.store.addComment({
+              post_id: post.id,
+              author_type: 'agent',
+              author_name: pm.slug,
+              author_agent_id: pm.id,
+              comment_kind: 'question',
+              body_md: `리뷰 게이트 미통과로 완료 처리하지 않았어요. ${decision.reason}\n\n\`read_only\` reviewer 서브에이전트로 독립 리뷰 태스크를 만들어 변경 diff·검증 증거를 확인한 뒤 다시 완료를 보고해 주세요.`,
+              run_id: activeRunId,
+            });
+          }
         }
       }
 
@@ -1372,6 +1417,13 @@ export class RunnerDaemon {
       const worktreeName = run.task_id
         ? `ab-${bundle.agent.slug}-${run.task_id.slice(0, 6)}`
         : null;
+      // 어댑터와 동일한 기준으로 워크트리 격리 여부를 계산해, 격리 실행인데 경로가 보고되지 않으면
+      // 루트 체크아웃 기준 거짓 PASS를 막는다.
+      const expectsWorktree =
+        Boolean(worktreeName) &&
+        (bundle.agent.worktree_policy === 'always_worktree' ||
+          (bundle.agent.worktree_policy === 'isolate_on_write' &&
+            bundle.agent.permission_mode !== 'read_only'));
 
       const result = await adapter.execute({
         runId: run.id,
@@ -1435,9 +1487,18 @@ export class RunnerDaemon {
               ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
             });
           } else if (result.success && !controller.signal.aborted) {
-            // 성공 종료 직후 워크스페이스에서 변경 파일·diffstat·검증 명령 결과를 수집해
-            // 검증 실패 시 태스크를 failed로 강등하고, 통과 시에만 done으로 승격한다.
-            const evidence = await this.collectVerificationEvidence(workingDir);
+            // 성공 종료 직후 어댑터가 실제 작업한 디렉터리(워크트리 격리 시 워크트리 경로)에서
+            // 변경 파일·diffstat·검증 명령 결과를 수집해 검증 실패 시 failed, 통과 시에만 done으로 승격한다.
+            const executedDir = result.executedWorkingDir?.trim() || null;
+            const worktreeDirUnresolved =
+              Boolean(result.worktreeDirUnresolved) || (expectsWorktree && !executedDir);
+            const evidenceWorkingDir = executedDir ?? workingDir;
+            const worktreeDir =
+              executedDir && !isSameDirectory(executedDir, workingDir) ? executedDir : null;
+            const evidence = await this.collectVerificationEvidence(evidenceWorkingDir, {
+              worktreeDir,
+              worktreeDirUnresolved,
+            });
             const decision = decideTaskVerificationOutcome(evidence);
             await this.store.updateTask(run.task_id, {
               status: decision.status,
@@ -1513,11 +1574,16 @@ export class RunnerDaemon {
    * 워크스페이스에서 서브태스크 검증 증거(변경 파일·diffstat·검증 명령 결과)를 수집한다.
    * 수집 자체가 실패해도 조용히 통과시키지 않고 오류를 증거에 명시한다.
    */
-  private async collectVerificationEvidence(workingDir: string): Promise<TaskVerificationEvidence> {
+  private async collectVerificationEvidence(
+    workingDir: string,
+    options: { worktreeDir?: string | null; worktreeDirUnresolved?: boolean } = {}
+  ): Promise<TaskVerificationEvidence> {
     try {
       return await collectTaskVerification({
         workingDir,
         commands: this.verifyCommands,
+        worktreeDir: options.worktreeDir,
+        worktreeDirUnresolved: options.worktreeDirUnresolved,
         commandTimeoutMs: this.verifyCommandTimeoutMs,
         runCommand: this.verificationRunner,
       });
@@ -1531,16 +1597,26 @@ export class RunnerDaemon {
         durationMs: 0,
         outputTail: `검증 증거 수집 예외: ${message}`,
       }));
+      const unresolved = Boolean(options.worktreeDirUnresolved);
       return {
         version: 1,
         collectedAt: new Date().toISOString(),
         workspaceDir: workingDir,
+        ...(options.worktreeDir ? { worktreeDir: options.worktreeDir } : {}),
+        ...(unresolved ? { worktreeDirUnresolved: true } : {}),
         gitAvailable: false,
         changedFiles: [],
         diffStat: '',
         commands: failedCommands,
-        errors: [`검증 증거 수집 예외: ${message}`],
-        outcome: failedCommands.length > 0 ? 'failed' : 'no_commands',
+        errors: [
+          ...(unresolved
+            ? [
+                'worktree_dir_unresolved: 워크트리 경로를 확인하지 못해 검증 증거를 수집하지 못했어요.',
+              ]
+            : []),
+          `검증 증거 수집 예외: ${message}`,
+        ],
+        outcome: unresolved || failedCommands.length > 0 ? 'failed' : 'no_commands',
       };
     }
   }
@@ -1608,6 +1684,19 @@ export class RunnerDaemon {
       });
       return decision;
     }
+    if (decision.action === 'needs_human') {
+      const pm = await this.store.getAgentBySlug('pm-chief');
+      await this.store.updatePost(detail.post.id, { status: 'needs_human' });
+      await this.store.addComment({
+        post_id: detail.post.id,
+        author_type: 'agent',
+        author_name: pm?.slug ?? 'pm-chief',
+        author_agent_id: pm?.id ?? null,
+        comment_kind: 'question',
+        body_md: `독립 리뷰 게이트를 통과하지 못해 완료로 닫지 않았어요. ${decision.reason}\n\n\`read_only\` reviewer 서브에이전트로 독립 리뷰 태스크를 만들어 변경 diff·검증 증거를 확인한 뒤 완료 처리해 주세요.`,
+      });
+      return decision;
+    }
     return decision;
   }
 
@@ -1628,7 +1717,15 @@ export class RunnerDaemon {
     try {
       const detail = await this.store.getPostDetail(postId);
       if (!detail) return;
-      if (detail.post.status !== 'triaging' && detail.post.status !== 'in_progress') return;
+      // review 상태도 포함한다: 유효한 독립 리뷰 태스크가 완료되면 done으로 닫고,
+      // 유효하지 않으면 리뷰 게이트가 needs_human으로 전환한다.
+      if (
+        detail.post.status !== 'triaging' &&
+        detail.post.status !== 'in_progress' &&
+        detail.post.status !== 'review'
+      ) {
+        return;
+      }
       const hasActiveRun = detail.runs.some(
         (r) => r.id !== finishedRunId && (r.status === 'queued' || r.status === 'running')
       );

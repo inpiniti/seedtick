@@ -1,8 +1,44 @@
 // ProfileMaterializer.ts - DB 에이전트·스킬·MCP 정의를 Claude Code 실행 파일(--agents, --mcp-config)로 컴파일
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentWithCapabilities, McpServerRecord, SkillRecord } from '../types.ts';
+
+/**
+ * 보안 경계 메모(제한 사유):
+ * Claude Code `--mcp-config`와 OpenCode `mcp.servers`의 stdio env는 환경변수 값을 설정 파일에
+ * 직접 적는 스키마만 지원한다(비밀 관리자 참조·플레이스홀더 치환은 CLI가 보장하지 않음).
+ * 또한 에이전트와 MCP 서버는 같은 OS 사용자 권한으로 실행되므로, 에이전트가 결국 사용해야 하는
+ * 키를 파일 없이 전달하는 구조적 우회(예: 데몬만 아는 비밀 저장소)는 성립하지 않는다.
+ * 따라서 런타임 설정 파일의 권한을 최소화(디렉터리 0700, 파일 0600)하고,
+ * 실행 종료 시 성공·실패 경로 모두에서 즉시 삭제하며, 데몬 기동 시 잔여 런타임 디렉터리를 purge한다.
+ */
+const RUNTIME_DIR_MODE = 0o700;
+const RUNTIME_FILE_MODE = 0o600;
+
+export function agentRuntimeRoot(agentBoardRoot: string): string {
+  return join(agentBoardRoot, '.agent-board', 'runtime');
+}
+
+/** 데몬 기동 시 이전 비정상 종료로 남은 런타임 디렉터리(평문 설정 포함 가능)를 정리한다. */
+export function purgeAgentRuntimeDir(agentBoardRoot: string): boolean {
+  const root = agentRuntimeRoot(agentBoardRoot);
+  if (!existsSync(root)) return false;
+  try {
+    rmSync(root, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applyRestrictiveMode(path: string, mode: number): void {
+  try {
+    chmodSync(path, mode);
+  } catch {
+    // Windows 등 chmod를 지원하지 않는 환경에서는 무시한다(파일은 종료 시 즉시 삭제·기동 시 purge).
+  }
+}
 
 export interface MaterializedRunBundle {
   runtimeDir: string;
@@ -127,8 +163,12 @@ function buildMcpEntry(
  * 실행이 끝나면 반드시 `cleanup()`을 호출해 임시 설정 파일을 삭제한다.
  */
 export function materializeAgentRunBundle(options: MaterializeOptions): MaterializedRunBundle {
-  const runtimeDir = join(options.agentBoardRoot, '.agent-board', 'runtime', options.runId);
-  mkdirSync(runtimeDir, { recursive: true });
+  const runtimeRoot = agentRuntimeRoot(options.agentBoardRoot);
+  const runtimeDir = join(runtimeRoot, options.runId);
+  mkdirSync(runtimeRoot, { recursive: true, mode: RUNTIME_DIR_MODE });
+  applyRestrictiveMode(runtimeRoot, RUNTIME_DIR_MODE);
+  mkdirSync(runtimeDir, { recursive: true, mode: RUNTIME_DIR_MODE });
+  applyRestrictiveMode(runtimeDir, RUNTIME_DIR_MODE);
 
   const envSource = options.env ?? process.env;
   const appendSystemPrompt = buildEffectiveSystemPrompt(options.bundle, {
@@ -175,8 +215,25 @@ export function materializeAgentRunBundle(options: MaterializeOptions): Material
   const agentsJsonPath = join(runtimeDir, 'agents.json');
   const mcpConfigPath = join(runtimeDir, 'mcp-config.json');
 
-  writeFileSync(agentsJsonPath, JSON.stringify(agentsPayload, null, 2), 'utf8');
-  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers }, null, 2), 'utf8');
+  try {
+    writeFileSync(agentsJsonPath, JSON.stringify(agentsPayload, null, 2), {
+      encoding: 'utf8',
+      mode: RUNTIME_FILE_MODE,
+    });
+    applyRestrictiveMode(agentsJsonPath, RUNTIME_FILE_MODE);
+    writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers }, null, 2), {
+      encoding: 'utf8',
+      mode: RUNTIME_FILE_MODE,
+    });
+    applyRestrictiveMode(mcpConfigPath, RUNTIME_FILE_MODE);
+  } catch (error) {
+    try {
+      rmSync(runtimeDir, { recursive: true, force: true });
+    } catch {
+      // 정리 실패는 원래 오류를 덮지 않는다.
+    }
+    throw error;
+  }
 
   return {
     runtimeDir,

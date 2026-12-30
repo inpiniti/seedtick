@@ -11,7 +11,11 @@ import {
   enforcePermissionCeiling,
   findBestMatchingAgent,
 } from '../src/domain/agents/AgentFactory.ts';
-import { materializeAgentRunBundle } from '../src/domain/agents/ProfileMaterializer.ts';
+import {
+  agentRuntimeRoot,
+  materializeAgentRunBundle,
+  purgeAgentRuntimeDir,
+} from '../src/domain/agents/ProfileMaterializer.ts';
 import {
   ExternalSkillDiscovery,
   ensureSkillFrontmatter,
@@ -137,6 +141,34 @@ async function seedBasicStore(): Promise<{ store: InMemoryBoardStore; pmId: stri
   }
 
   return { store, pmId: pm.id };
+}
+
+/** 코드 변경이 없는 read_only 분석 서브에이전트를 추가한다(리뷰 게이트 비대상 태스크용). */
+async function seedReadOnlyAnalyst(store: InMemoryBoardStore): Promise<string> {
+  const analyst = await store.upsertAgent({
+    slug: 'analysis-reader',
+    display_name: '읽기 전용 분석가',
+    role_type: 'subagent',
+    specialty_role: 'analysis',
+    languages: ['typescript'],
+    description: '읽기 전용 분석 담당',
+    system_prompt: '코드를 읽고 분석하세요.',
+    execution_mode: 'claude_direct',
+    provider_route: 'ai_gateway',
+    model_id: 'sonnet',
+    fallback_model_id: null,
+    reasoning_effort: 'medium',
+    max_budget_usd: 2,
+    max_turns: 20,
+    permission_mode: 'read_only',
+    allowed_tools: ['Read', 'Grep', 'Glob'],
+    disallowed_tools: [],
+    worktree_policy: 'inherit',
+    lifecycle: 'reusable',
+    status: 'active',
+    created_by: 'system',
+  });
+  return analyst.id;
 }
 
 describe('보안 마스킹 및 스킬 정적 검증', () => {
@@ -284,6 +316,18 @@ describe('AgentFactory 동적 생성, 재사용 및 ProfileMaterializer', () => 
 
     materialized.cleanup();
     expect(existsSync(materialized.runtimeDir)).toBe(false);
+  });
+
+  test('purgeAgentRuntimeDir는 비정상 종료로 남은 런타임 디렉터리(평문 MCP 설정 포함)를 정리한다', () => {
+    const staleDir = join(agentRuntimeRoot(AGENT_BOARD_ROOT), 'stale-run-purge-test');
+    mkdirSync(staleDir, { recursive: true });
+    writeFileSync(join(staleDir, 'mcp-config.json'), '{"mcpServers":{}}', 'utf8');
+
+    expect(purgeAgentRuntimeDir(AGENT_BOARD_ROOT)).toBe(true);
+    expect(existsSync(staleDir)).toBe(false);
+    expect(existsSync(agentRuntimeRoot(AGENT_BOARD_ROOT))).toBe(false);
+    // 이미 없으면 false를 돌려주고 예외를 던지지 않는다.
+    expect(purgeAgentRuntimeDir(AGENT_BOARD_ROOT)).toBe(false);
   });
 });
 
@@ -1297,10 +1341,16 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
       ackFallbackDelayMs: 0,
     });
 
-    // 1) 태스크가 모두 done이면 done으로 자동 전환된다.
+    // 1) 코드 변경이 없는(read_only) 태스크가 모두 done이면 done으로 자동 전환된다.
+    const analystId = await seedReadOnlyAnalyst(store);
     const post = await store.createPost({ title: '자동 완료 전환', body_md: '완료 확인' });
     const [task] = await store.createTasks([
-      { post_id: post.id, title: '태스크 1', description_md: '이미 완료됨' },
+      {
+        post_id: post.id,
+        title: '태스크 1',
+        description_md: '이미 완료됨',
+        assigned_agent_id: analystId,
+      },
     ]);
     if (!task) throw new Error('태스크 생성 실패');
     await store.updateTask(task.id, { status: 'done' });
@@ -1337,10 +1387,16 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
       ackFallbackDelayMs: 0,
     });
 
+    const analystId = await seedReadOnlyAnalyst(store);
     const post = await store.createPost({ title: '서브태스크 완료 정리', body_md: '완료 확인' });
     await store.updatePost(post.id, { status: 'in_progress' });
     const [task] = await store.createTasks([
-      { post_id: post.id, title: '마지막 서브태스크', description_md: '작업' },
+      {
+        post_id: post.id,
+        title: '마지막 서브태스크',
+        description_md: '작업',
+        assigned_agent_id: analystId,
+      },
     ]);
     if (!task) throw new Error('태스크 생성 실패');
     await store.addComment({
