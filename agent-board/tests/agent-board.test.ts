@@ -1479,6 +1479,284 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
     await subtaskDaemon.executeQueuedSubtaskRun(noResultRun);
     expect((await store.getPostDetail(noResultPost.id))?.post.status).toBe('in_progress');
   });
+
+  test('실패·취소된 서브태스크 런은 태스크가 모두 done이어도 부모 게시글을 자동 완료하지 않는다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+
+    const prepare = async (title: string) => {
+      const post = await store.createPost({ title, body_md: '확인' });
+      await store.updatePost(post.id, { status: 'in_progress' });
+      const [task] = await store.createTasks([
+        { post_id: post.id, title: '태스크', description_md: '작업' },
+      ]);
+      if (!task) throw new Error('태스크 생성 실패');
+      await store.addComment({
+        post_id: post.id,
+        author_type: 'agent',
+        author_name: 'kids-music-dev',
+        comment_kind: 'result',
+        body_md: '결과 보고가 있어요.',
+      });
+      const run = await store.createRun({
+        post_id: post.id,
+        task_id: task.id,
+        agent_id: pmId,
+        trigger_source: 'pm_dispatch',
+        execution_mode: 'claude_direct',
+        status: 'queued',
+      });
+      return { post, run };
+    };
+
+    // 1) 실패한 런: 실행 중 태스크가 done으로 바뀌었더라도 auto-done 금지
+    const failedCase = await prepare('실패 런 자동 완료 금지');
+    const failedAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        if (req.taskId) await store.updateTask(req.taskId, { status: 'done' });
+        return {
+          success: false,
+          executionMode: 'claude_direct',
+          modelUsed: 'sonnet',
+          finalText: '',
+          errorMessage: '작업 실패',
+          inputTokens: 1,
+          outputTokens: 1,
+          costUsd: 0,
+        };
+      },
+    };
+    const failedDaemon = new RunnerDaemon(env, store, {
+      claudeAdapter: failedAdapter,
+      ackFallbackDelayMs: 0,
+    });
+    await failedDaemon.executeQueuedSubtaskRun(failedCase.run);
+    const failedDetail = await store.getPostDetail(failedCase.post.id);
+    expect(failedDetail?.runs.find((r) => r.id === failedCase.run.id)?.status).toBe('failed');
+    expect(failedDetail?.tasks[0]?.status).toBe('done');
+    expect(failedDetail?.post.status).toBe('in_progress');
+
+    // 2) 취소된 런(signal aborted): 성공 플래그가 false여도 cancelled 런은 auto-done 금지
+    const cancelledCase = await prepare('취소 런 자동 완료 금지');
+    const cancelledHolder: { daemon?: RunnerDaemon } = {};
+    const cancelledAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        if (req.taskId) await store.updateTask(req.taskId, { status: 'done' });
+        const controllers = (
+          cancelledHolder.daemon as unknown as {
+            activeControllers: Map<string, AbortController>;
+          }
+        ).activeControllers;
+        for (const controller of controllers.values()) controller.abort();
+        return {
+          success: false,
+          executionMode: 'claude_direct',
+          modelUsed: 'sonnet',
+          finalText: '중단됨',
+          errorMessage: '사용자 중단',
+          inputTokens: 1,
+          outputTokens: 1,
+          costUsd: 0,
+        };
+      },
+    };
+    cancelledHolder.daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: cancelledAdapter,
+      ackFallbackDelayMs: 0,
+    });
+    await cancelledHolder.daemon.executeQueuedSubtaskRun(cancelledCase.run);
+    const cancelledDetail = await store.getPostDetail(cancelledCase.post.id);
+    expect(cancelledDetail?.runs.find((r) => r.id === cancelledCase.run.id)?.status).toBe(
+      'cancelled'
+    );
+    expect(cancelledDetail?.tasks[0]?.status).toBe('done');
+    expect(cancelledDetail?.post.status).toBe('in_progress');
+  });
+
+  test('과거 result 댓글 뒤에 최신 question 댓글이 있으면 done으로 자동 전환하지 않는다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+
+    const subtaskAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({
+        success: true,
+        executionMode: 'claude_direct',
+        modelUsed: 'sonnet',
+        finalText: '서브태스크 완료',
+        inputTokens: 1,
+        outputTokens: 1,
+        costUsd: 0,
+      }),
+    };
+    const subtaskDaemon = new RunnerDaemon(env, store, {
+      claudeAdapter: subtaskAdapter,
+      ackFallbackDelayMs: 0,
+    });
+
+    // 1) 서브태스크 경로: 과거 result + 최신 question → in_progress 유지
+    const subtaskPost = await store.createPost({ title: '과거 결과·최신 질문', body_md: '확인' });
+    await store.updatePost(subtaskPost.id, { status: 'in_progress' });
+    const [subtask] = await store.createTasks([
+      { post_id: subtaskPost.id, title: '태스크', description_md: '작업' },
+    ]);
+    if (!subtask) throw new Error('태스크 생성 실패');
+    await store.addComment({
+      post_id: subtaskPost.id,
+      author_type: 'agent',
+      author_name: 'kids-music-dev',
+      comment_kind: 'result',
+      body_md: '이전 라운드에서 완료했어요.',
+    });
+    await store.addComment({
+      post_id: subtaskPost.id,
+      author_type: 'agent',
+      author_name: 'kids-music-dev',
+      comment_kind: 'question',
+      body_md: '추가 확인이 필요해요.',
+    });
+    const subtaskRun = await store.createRun({
+      post_id: subtaskPost.id,
+      task_id: subtask.id,
+      agent_id: pmId,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await subtaskDaemon.executeQueuedSubtaskRun(subtaskRun);
+    const subtaskDetail = await store.getPostDetail(subtaskPost.id);
+    expect(subtaskDetail?.tasks[0]?.status).toBe('done');
+    expect(subtaskDetail?.post.status).toBe('in_progress');
+
+    // 2) PM 디스패치 경로: 과거 라운드 result가 있어도 이번 턴 마지막 종결 댓글이 question이면 in_progress 유지
+    const pmAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        if (req.postId) {
+          await store.updatePost(req.postId, { status: 'in_progress' });
+          await store.addComment({
+            post_id: req.postId,
+            author_type: 'agent',
+            author_name: 'pm-chief',
+            author_agent_id: pmId,
+            comment_kind: 'question',
+            body_md: '확인이 필요해요.',
+          });
+        }
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          modelUsed: 'sonnet',
+          finalText: '질문',
+          inputTokens: 1,
+          outputTokens: 1,
+          costUsd: 0,
+        };
+      },
+    };
+    const pmDaemon = new RunnerDaemon(env, store, {
+      claudeAdapter: pmAdapter,
+      ackFallbackDelayMs: 0,
+    });
+    const pmPost = await store.createPost({ title: '과거 결과·최신 질문 PM', body_md: '확인' });
+    const [pmTask] = await store.createTasks([
+      { post_id: pmPost.id, title: '완료 태스크', description_md: '이미 완료' },
+    ]);
+    if (!pmTask) throw new Error('태스크 생성 실패');
+    await store.updateTask(pmTask.id, { status: 'done' });
+    await store.addComment({
+      post_id: pmPost.id,
+      author_type: 'agent',
+      author_name: 'pm-chief',
+      author_agent_id: pmId,
+      comment_kind: 'result',
+      body_md: '이전 라운드 완료 보고',
+    });
+    await pmDaemon.dispatchPostToPm(pmPost, 'post_created');
+    expect((await store.getPostDetail(pmPost.id))?.post.status).toBe('in_progress');
+  });
+
+  test('서브태스크 경로에서 게시글이 needs_human이면 자동 완료로 덮어쓰지 않는다', async () => {
+    const { store, pmId } = await seedBasicStore();
+    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+    const subtaskAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({
+        success: true,
+        executionMode: 'claude_direct',
+        modelUsed: 'sonnet',
+        finalText: '서브태스크 완료',
+        inputTokens: 1,
+        outputTokens: 1,
+        costUsd: 0,
+      }),
+    };
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: subtaskAdapter,
+      ackFallbackDelayMs: 0,
+    });
+
+    const post = await store.createPost({ title: '사람 할 일 대기 보존', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'needs_human' });
+    const [task] = await store.createTasks([
+      { post_id: post.id, title: '마지막 태스크', description_md: '작업' },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    await store.addComment({
+      post_id: post.id,
+      author_type: 'agent',
+      author_name: 'kids-music-dev',
+      comment_kind: 'result',
+      body_md: '완료했어요.',
+    });
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: pmId,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    expect(detail?.tasks[0]?.status).toBe('done');
+    expect(detail?.post.status).toBe('needs_human');
+  });
+
+  test('에이전트 번들을 찾지 못한 서브태스크 런은 태스크를 failed로 정리한다', async () => {
+    const { store } = await seedBasicStore();
+    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+    const daemon = new RunnerDaemon(env, store, { ackFallbackDelayMs: 0 });
+
+    const post = await store.createPost({ title: '번들 누락 태스크', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      { post_id: post.id, title: '고아 태스크', description_md: '작업' },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: 'missing-agent-profile',
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    expect(detail?.runs.find((r) => r.id === run.id)?.status).toBe('failed');
+    expect(detail?.tasks[0]?.status).toBe('failed');
+    expect(detail?.post.status).toBe('in_progress');
+  });
 });
 
 describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브에이전트 자동 장착', () => {

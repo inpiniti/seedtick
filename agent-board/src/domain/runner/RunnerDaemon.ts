@@ -21,6 +21,7 @@ import type {
   AgentProfile,
   AgentRun,
   BoardCommand,
+  BoardComment,
   BoardPost,
   IBoardStore,
   PostDetailBundle,
@@ -46,6 +47,23 @@ export interface RunnerDaemonOptions {
   includeVideoUnderstanding?: boolean;
   /** 오디오 첨부를 멀티모달 모델로 이해할지 여부 (기본 true) */
   includeAudioUnderstanding?: boolean;
+}
+
+/**
+ * 에이전트 종결 댓글(result|question) 중 가장 마지막 댓글의 종류를 돌려준다.
+ * 과거 라운드의 result 댓글이 최신 question 댓글을 덮지 않도록 "존재 여부"가 아니라 "마지막 종결 댓글"을 판별한다.
+ */
+function lastAgentClosingCommentKind(
+  comments: readonly BoardComment[]
+): BoardComment['comment_kind'] | null {
+  for (let i = comments.length - 1; i >= 0; i -= 1) {
+    const comment = comments[i];
+    if (!comment || comment.author_type !== 'agent') continue;
+    if (comment.comment_kind === 'result' || comment.comment_kind === 'question') {
+      return comment.comment_kind;
+    }
+  }
+  return null;
 }
 
 /** 로스터 필드가 PM 프롬프트에서 한 줄·제한 길이를 넘지 않도록 정리한다(프롬프트 주입 표면 축소). */
@@ -828,15 +846,11 @@ export class RunnerDaemon {
 
       if (refreshed) {
         const newCommentsThisRun = refreshed.comments.slice(commentCountBefore);
-        const hasClosingComment = newCommentsThisRun.some(
-          (c) =>
-            c.author_type === 'agent' &&
-            (c.comment_kind === 'result' || c.comment_kind === 'question')
-        );
-        // PM이 직접 남긴 결과 보고(result) 댓글이 있는지 별도로 판별한다(폴백 댓글 제외).
-        const hasResultComment = newCommentsThisRun.some(
-          (c) => c.author_type === 'agent' && c.comment_kind === 'result'
-        );
+        // 이번 턴의 마지막 에이전트 종결 댓글(result|question)을 기준으로 판별한다.
+        // 과거 라운드의 result 댓글이 최신 question 댓글을 덮지 않도록 존재 여부가 아닌 마지막 종결 댓글을 본다.
+        const lastClosingKind = lastAgentClosingCommentKind(newCommentsThisRun);
+        const hasClosingComment = lastClosingKind !== null;
+        const hasResultComment = lastClosingKind === 'result';
         // 태스크가 없거나 모두 done이면 완료 조건을 만족한다(failed/blocked/todo/running/review 존재 시 false).
         const allTasksDone = refreshed.tasks.every((t) => t.status === 'done');
         // 단순 todo 태스크만 등록되고 실제 큐/실행 중인 서브태스크 런이 없다면 가짜 '작업 중'으로 남기지 않는다.
@@ -976,16 +990,35 @@ export class RunnerDaemon {
   async executeQueuedSubtaskRun(run: AgentRun): Promise<void> {
     const bundle = await this.store.getAgentWithCapabilities(run.agent_id);
     if (!bundle) {
+      const missingReason = '배정된 에이전트 프로필을 찾을 수 없어요.';
       await this.store.updateRun(run.id, {
         status: 'failed',
-        error_message: '배정된 에이전트 프로필을 찾을 수 없어요.',
+        error_message: missingReason,
         finished_at: new Date().toISOString(),
       });
+      // 태스크를 todo/in_progress로 영구 방치하지 않도록 failed로 정리한다.
+      if (run.task_id) {
+        try {
+          const task = await this.store.getTask(run.task_id);
+          if (task && task.status !== 'done') {
+            await this.store.updateTask(run.task_id, {
+              status: 'failed',
+              result_summary: missingReason,
+            });
+          }
+        } catch (error) {
+          this.logger.warn('에이전트 번들 누락 후 태스크 실패 처리 실패', {
+            taskId: run.task_id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
       return;
     }
 
     const controller = new AbortController();
     this.activeControllers.set(run.id, controller);
+    let runCompleted = false;
 
     try {
       // agent_dispatch_task에서 지정한 실행 모드 override(run.execution_mode)를 우선 사용한다.
@@ -1067,6 +1100,9 @@ export class RunnerDaemon {
           });
         }
       }
+
+      // 정상 성공한 런(중단되지 않음)일 때만 부모 게시글 자동 완료를 허용한다.
+      runCompleted = result.success && !controller.signal.aborted;
     } catch (error) {
       const extraSecrets = [
         this.env.supabaseServiceRoleKey,
@@ -1103,16 +1139,19 @@ export class RunnerDaemon {
       }
     } finally {
       this.activeControllers.delete(run.id);
-      await this.autoCompletePostIfAllTasksDone(run.post_id, run.id);
+      // 실패·취소·예외 런은 자동 완료하지 않는다.
+      if (runCompleted) {
+        await this.autoCompletePostIfAllTasksDone(run.post_id, run.id);
+      }
     }
   }
 
   /**
    * 서브태스크 런 종료 후 부모 게시글이 '작업 중'으로 방치되지 않도록 자동 정리한다.
-   * - 게시글이 triaging/in_progress
+   * - 게시글이 triaging/in_progress (needs_human/done/blocked는 보존)
    * - 다른 queued/running 런이 없음
    * - 태스크가 1개 이상이고 모두 done
-   * - 에이전트 result 댓글이 최소 1개 존재
+   * - 마지막 에이전트 종결 댓글(result|question)이 result
    * 위 조건을 모두 만족할 때만 done으로 전환하며, 조건 미달 시 기존 상태를 유지한다.
    */
   private async autoCompletePostIfAllTasksDone(
@@ -1130,10 +1169,8 @@ export class RunnerDaemon {
       if (hasActiveRun) return;
       if (detail.tasks.length === 0) return;
       if (!detail.tasks.every((t) => t.status === 'done')) return;
-      const hasResultComment = detail.comments.some(
-        (c) => c.author_type === 'agent' && c.comment_kind === 'result'
-      );
-      if (!hasResultComment) return;
+      // 과거 라운드의 result 댓글이 최신 question 댓글을 덮지 않도록 마지막 종결 댓글이 result일 때만 전환한다.
+      if (lastAgentClosingCommentKind(detail.comments) !== 'result') return;
       await this.store.updatePost(postId, { status: 'done' });
     } catch (error) {
       this.logger.warn('서브태스크 완료 후 게시글 자동 정리 실패', {
