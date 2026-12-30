@@ -54,6 +54,15 @@ foreach ($dir in $serviceDirs) {
         Write-Host "  + junction: $($dir.Name)/node_modules"
     }
 
+    # 1b. Link nested web/node_modules (e.g. agent-board/web, api-gateway/web) so web builds work immediately
+    $srcWebNodeModules = Join-Path $dir.FullName 'web/node_modules'
+    $dstWebDir = Join-Path $dstServiceDir 'web'
+    $dstWebNodeModules = Join-Path $dstWebDir 'node_modules'
+    if ((Test-Path -LiteralPath $srcWebNodeModules) -and (Test-Path -LiteralPath $dstWebDir) -and -not (Test-Path -LiteralPath $dstWebNodeModules)) {
+        New-Item -ItemType Junction -Path $dstWebNodeModules -Target $srcWebNodeModules | Out-Null
+        Write-Host "  + junction: $($dir.Name)/web/node_modules"
+    }
+
     # 2. Copy git-ignored local .env files (.env, .env.local, .env.development.local)
     if (Test-Path -LiteralPath $dstServiceDir) {
         $envFiles = Get-ChildItem -Path $dir.FullName -File -Force -Filter '.env*' -ErrorAction SilentlyContinue |

@@ -42,7 +42,7 @@ function Invoke-Git {
 
 function Remove-JunctionsSafely([string]$RootDir) {
     if (-not (Test-Path -LiteralPath $RootDir)) { return }
-    # Remove top-level and 1-level nested junctions (e.g. <service>/node_modules) without touching targets
+    # Remove junctions up to 2 levels deep (e.g. <service>/node_modules, <service>/web/node_modules) without touching targets
     $candidates = @()
     $topDirs = Get-ChildItem -LiteralPath $RootDir -Directory -Force -ErrorAction SilentlyContinue
     foreach ($d in $topDirs) {
@@ -54,6 +54,13 @@ function Remove-JunctionsSafely([string]$RootDir) {
             foreach ($sd in $subDirs) {
                 if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                     $candidates += $sd.FullName
+                } else {
+                    $leafDirs = Get-ChildItem -LiteralPath $sd.FullName -Directory -Force -ErrorAction SilentlyContinue
+                    foreach ($ld in $leafDirs) {
+                        if (($ld.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                            $candidates += $ld.FullName
+                        }
+                    }
                 }
             }
         }
