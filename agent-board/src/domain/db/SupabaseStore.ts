@@ -906,6 +906,28 @@ export class SupabaseStore implements IBoardStore {
     return (data as AgentRun[]) ?? [];
   }
 
+  async listRecentTasks(sinceIso: string, limit = 200): Promise<BoardTask[]> {
+    try {
+      const { data, error } = await this.client
+        .from('ab_tasks')
+        .select('*')
+        .gte('updated_at', sinceIso)
+        .order('updated_at', { ascending: false })
+        .limit(limit);
+      if (error) {
+        // ab_tasks.verification_json 등 스키마 미적용(42703/PGRST205/42P01) 환경에서는 조용히 빈 목록으로 폴백한다.
+        if (isMissingRelationError(error)) return [];
+        throw new Error(error.message);
+      }
+      return ((data as BoardTask[]) ?? []).map(normalizeTaskRow);
+    } catch (err) {
+      logger.warn('최근 태스크 조회 실패 — 빈 목록으로 폴백', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return [];
+    }
+  }
+
   async sumRunCostUsdSince(sinceIso: string): Promise<number> {
     try {
       const { data, error } = await this.client

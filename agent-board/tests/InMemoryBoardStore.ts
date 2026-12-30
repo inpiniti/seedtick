@@ -568,6 +568,13 @@ export class InMemoryBoardStore implements IBoardStore {
       .slice(0, limit);
   }
 
+  async listRecentTasks(sinceIso: string, limit = 200): Promise<BoardTask[]> {
+    const since = new Date(sinceIso).getTime();
+    return [...this.tasks.values()]
+      .filter((t) => new Date(t.updated_at).getTime() >= since)
+      .slice(0, limit);
+  }
+
   async sumRunCostUsdSince(sinceIso: string): Promise<number> {
     const since = new Date(sinceIso).getTime();
     let total = 0;

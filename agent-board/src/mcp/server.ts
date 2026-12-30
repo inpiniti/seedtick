@@ -9,7 +9,11 @@ import { matchSkillsForRoleAndLanguages } from '../domain/capabilities/SkillScan
 import { SupabaseStore } from '../domain/db/SupabaseStore.ts';
 import { collectDocumentSnapshots } from '../domain/documents/documentSnapshots.ts';
 import { createLogger } from '../domain/logger.ts';
-import { maskSecrets, scanSkillSecurity } from '../domain/security/secretMasker.ts';
+import {
+  collectEnvSecretValues,
+  maskSecrets,
+  scanSkillSecurity,
+} from '../domain/security/secretMasker.ts';
 import type {
   AgentRoleType,
   BoardTask,
@@ -32,19 +36,6 @@ export interface McpCallerContext {
 }
 
 const mcpLogger = createLogger('mcp-server');
-
-const ENV_SECRET_KEY_RE = /(SECRET|TOKEN|PASSWORD|API_KEY)/i;
-
-/** process.env에서 시크릿성 키의 값만 모아 문서 스냅샷 마스킹에 사용한다(값은 로그로 남기지 않는다). */
-function collectEnvSecretValues(): string[] {
-  const values = new Set<string>();
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!value || !ENV_SECRET_KEY_RE.test(key)) continue;
-    const trimmed = value.trim();
-    if (trimmed.length >= 8) values.add(trimmed);
-  }
-  return [...values];
-}
 
 export interface McpToolDefinition {
   name: string;
@@ -384,7 +375,8 @@ export class BoardMcpHandler {
 
       case 'board_add_comment': {
         const postId = String(args.post_id ?? '');
-        const bodyMd = maskSecrets(String(args.body_md ?? ''));
+        const envSecrets = collectEnvSecretValues();
+        const bodyMd = maskSecrets(String(args.body_md ?? ''), envSecrets);
         if (!postId || !bodyMd.trim()) throw new Error('post_id와 body_md가 필요합니다.');
         const comment = await this.store.addComment({
           post_id: postId,
@@ -410,7 +402,7 @@ export class BoardMcpHandler {
             agentBoardRoot: this.caller.agentBoardRoot,
             // 워크트리 격리 실행에서는 에이전트가 작업 중인 cwd의 최신 파일을 우선 스냅샷한다.
             extraRoots: [process.cwd()],
-            extraSecrets: collectEnvSecretValues(),
+            extraSecrets: envSecrets,
           });
           if (documents.length > 0) {
             await this.store.addDocuments(documents);
@@ -429,6 +421,7 @@ export class BoardMcpHandler {
       case 'board_update_task': {
         const taskId = String(args.task_id ?? '');
         const status = String(args.status ?? 'running') as TaskStatus;
+        const envSecrets = collectEnvSecretValues();
         let verificationJson: BoardTask['verification_json'] | undefined;
         if (
           args.verification_json &&
@@ -437,7 +430,7 @@ export class BoardMcpHandler {
         ) {
           try {
             verificationJson = JSON.parse(
-              maskSecrets(JSON.stringify(args.verification_json))
+              maskSecrets(JSON.stringify(args.verification_json), envSecrets)
             ) as BoardTask['verification_json'];
           } catch {
             verificationJson = undefined;
@@ -446,7 +439,7 @@ export class BoardMcpHandler {
         return this.store.updateTask(taskId, {
           status,
           ...(typeof args.result_summary === 'string'
-            ? { result_summary: maskSecrets(args.result_summary) }
+            ? { result_summary: maskSecrets(args.result_summary, envSecrets) }
             : {}),
           ...(typeof args.worktree_branch === 'string'
             ? { worktree_branch: args.worktree_branch }
@@ -570,12 +563,10 @@ export class BoardMcpHandler {
               args.lifecycle === 'ephemeral' || args.lifecycle === 'reusable'
                 ? args.lifecycle
                 : 'reusable',
+            // 자동 발굴된 외부(community) 스킬은 자동 장착하지 않는다.
+            // PM이 필요하면 이후 명시적으로 skill_slugs에 지정해 장착한다.
             skill_slugs:
-              explicitSkillSlugs && explicitSkillSlugs.length > 0
-                ? explicitSkillSlugs
-                : autoDiscoveredSkills.length > 0
-                  ? autoDiscoveredSkills
-                  : undefined,
+              explicitSkillSlugs && explicitSkillSlugs.length > 0 ? explicitSkillSlugs : undefined,
             mcp_slugs: Array.isArray(args.mcp_slugs) ? args.mcp_slugs.map(String) : undefined,
           },
           'pm'
@@ -787,11 +778,13 @@ export class BoardMcpHandler {
         const toolName = String(params.name ?? '');
         const toolArgs = (params.arguments ?? {}) as Record<string, unknown>;
         const output = await this.callTool(toolName, toolArgs);
+        // 모든 도구 응답 텍스트는 env 시크릿 값과 패턴 기준으로 마스킹해 내보낸다.
+        const outputText = maskSecrets(JSON.stringify(output, null, 2), collectEnvSecretValues());
         return {
           jsonrpc: '2.0',
           id,
           result: {
-            content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
+            content: [{ type: 'text', text: outputText }],
           },
         };
       }
@@ -806,7 +799,10 @@ export class BoardMcpHandler {
         id,
         error: {
           code: -32000,
-          message: error instanceof Error ? error.message : String(error),
+          message: maskSecrets(
+            error instanceof Error ? error.message : String(error),
+            collectEnvSecretValues()
+          ),
         },
       };
     }

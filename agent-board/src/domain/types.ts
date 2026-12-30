@@ -669,6 +669,8 @@ export interface IBoardStore {
     >
   ): Promise<AgentRun>;
   listRecentRuns(sinceIso: string, limit?: number): Promise<AgentRun[]>;
+  /** 지정 시각 이후 갱신된 서브태스크 목록(2주 회고의 검증 실패 비율 산출용). 미지원 스토어는 생략 가능. */
+  listRecentTasks?(sinceIso: string, limit?: number): Promise<BoardTask[]>;
   /** 지정 시각 이후 생성된 런들의 비용 합계(USD) */
   sumRunCostUsdSince(sinceIso: string): Promise<number>;
   /** 특정 게시글의 누적 실행 비용 합계(USD) */

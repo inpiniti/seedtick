@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DaemonEnv } from '../../config/env.ts';
 import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
+import { buildChildProcessEnv } from '../security/childEnv.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type { AgentProfile, ReasoningEffort } from '../types.ts';
 import { createRunTimeoutGuard, terminateProcessTree } from './ClaudeDirectAdapter.ts';
@@ -694,8 +695,8 @@ export class OpenCodeAdapter implements ExecutionAdapter {
       worktreeName: params.shouldWorktree ? request.worktreeName : null,
     });
 
-    const childEnv: Record<string, string | undefined> = {
-      ...process.env,
+    // process.env를 통째로 상속하지 않고 allowlist + OpenCode 실행에 필요한 값만 넘긴다.
+    const childEnv: Record<string, string | undefined> = buildChildProcessEnv(process.env, {
       OPENCODE_CONFIG_DIR: materialized.runtimeDir,
       OPENCODE_API_KEY: apiKey,
       XDG_DATA_HOME: this.env.openCodeDataDir,
@@ -703,7 +704,7 @@ export class OpenCodeAdapter implements ExecutionAdapter {
       ANTHROPIC_BASE_URL: undefined,
       ANTHROPIC_AUTH_TOKEN: undefined,
       ANTHROPIC_API_KEY: undefined,
-    };
+    });
 
     let sessionId: string | null = resumeSessionId;
     let modelUsed: string | null = effectiveModelId;

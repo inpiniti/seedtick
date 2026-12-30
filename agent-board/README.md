@@ -4,7 +4,9 @@
 
 - **웹 UI (`web/`)**: Vercel 배포용 Vite + React 19 + Tailwind CSS v4 (Toss Design System)
 - **로컬 러너 데몬 (`src/`)**: Bun + Elysia + TypeScript + Biome — Outbound로 Supabase Realtime 구독 + 주기적 폴링으로 새 글/댓글/명령을 감지해 `Claude Code` 직접 하네스 또는 `T3 Code` 스레드로 실행
-- **모델 라우팅**: 모든 PM·서브에이전트 호출을 무조건 `reportist-ai-gateway`(`/v1/messages`, `/v1/models`)로 라우팅 고정
+- **모델 라우팅**: 실행 모드에 따라 경로가 달라집니다. `claude_direct`는 항상 `reportist-ai-gateway`(`/v1/messages`, `/v1/models`) 경유로 고정되고, `opencode`는 OpenCode Zen 직통(무료 모델 허용목록 + 키 로테이션)을 사용합니다. `auto`(기본 실행 모드)는 OpenCode CLI가 있으면 OpenCode 직통을 우선하고, 없으면 Claude 경유로 폴백합니다. `t3_code`는 T3 Code 스레드가 있으면 위임하고 없으면 Claude 경유로 폴백합니다.
+- **자식 프로세스 환경변수 경계**: Claude/OpenCode CLI에는 allowlist(`PATH`, `HOME`, `SystemRoot`, 로케일 등)와 어댑터가 주입하는 provider 자격증명만 전달하며, `SUPABASE_SERVICE_ROLE_KEY`·`GATEWAY_SUPABASE_SERVICE_ROLE_KEY`·`GITHUB_PERSONAL_ACCESS_TOKEN` 같은 인프라 시크릿은 상속하지 않습니다.
+- **입력/출력 보안 경계**: 게시글 본문·댓글·첨부 요약은 프롬프트에서 `<untrusted_input>` 블록으로 감싸 지시가 아닌 참고 데이터로 명시하고, MCP 응답·댓글·검증 증거에는 `.env` 시크릿 값·토큰 패턴 마스킹을 적용합니다.
 - **Board MCP 서버 (`src/mcp/server.ts`)**: `claude_direct`와 `t3_code` 양쪽 에이전트가 공통으로 사용하는 게시판·서브에이전트 팩토리 MCP
 - **2주 주기 자가 업그레이드**: 14일마다 로컬 스킬/MCP/최근 실행 회고를 점검해 변경 없으면 조용히 종료(`no_changes`), 개선점이 있으면 스냅샷 자동 백업 후 반영하고 웹에서 1클릭 롤백 지원
 
@@ -94,6 +96,15 @@ bun run daemon:uninstall # 상시 실행 중지 및 해제
 ```powershell
 claude mcp add agent-board -- bun C:/Users/user/repositories/seedtick/agent-board/src/mcp/server.ts
 ```
+
+---
+
+## 실행 가드레일 (검증 증거 · 예산 상한 · 리뷰 게이트)
+
+- **검증 증거 (`AGENT_BOARD_VERIFY_COMMANDS`)**: 서브태스크가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat을 수집하고, 이 환경변수에 줄바꿈 또는 `;;`로 등록한 검증 명령을 실행해 결과를 `ab_tasks.verification_json`에 기록합니다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed` 처리됩니다. 예: `AGENT_BOARD_VERIFY_COMMANDS="bun run typecheck\nbun test"`.
+- **예산·실행 횟수 상한**: 시스템 설정의 `daily_budget_usd`(당일 누적 비용), `post_budget_usd`(게시글당 누적 비용), `max_subtask_runs_per_post`(게시글당 서브태스크 실행 횟수)가 설정되어 있으면 한도 도달 시 신규 큐 런을 차단하고 게시글에 안내 댓글을 남깁니다(`0`/`null`은 제한 없음). 마이그레이션은 `supabase/migrations/20261230_add_budget_guards.sql`입니다.
+- **독립 리뷰 게이트**: 파일 수정이 포함된 태스크가 완료되면 게시글을 바로 `done`으로 닫지 않고 `review` 상태를 거쳐, `read_only` 권한의 reviewer 서브에이전트가 변경 diff·검증 증거·누락 테스트를 확인한 뒤 완료 처리합니다.
+- **Self-upgrade 회고**: 2주 주기 점검은 최근 14일 실행 데이터(실패 원인 top-N, 에이전트·모델별 성공률, 비용 추이, `verification_json` 기준 검증 실패 비율)를 멱등 회고 섹션으로 교체 갱신하며, 점검 자체는 tick 폴링을 막지 않도록 백그라운드에서 실행됩니다.
 
 ---
 

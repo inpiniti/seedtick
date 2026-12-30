@@ -124,7 +124,7 @@ function sha256(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-function scanDirectory(dirPath: string, sourceType: SkillSourceType): UpsertSkillInput[] {
+export function scanDirectory(dirPath: string, sourceType: SkillSourceType): UpsertSkillInput[] {
   if (!existsSync(dirPath)) return [];
   let entries: string[];
   try {
@@ -167,6 +167,9 @@ function scanDirectory(dirPath: string, sourceType: SkillSourceType): UpsertSkil
       languages: fm.languages,
     });
     const security = scanSkillSecurity(raw);
+    // 신뢰 경계: 워크스페이스/레포 내부(repo_local, board_core)만 자동으로 verified 승격한다.
+    // ~/.claude/skills 같은 외부(global_claude) 소스는 안전 검사를 통과해도 community까지만 허용한다.
+    const isTrustedLocalSource = sourceType === 'repo_local' || sourceType === 'board_core';
 
     discovered.push({
       slug,
@@ -180,7 +183,7 @@ function scanDirectory(dirPath: string, sourceType: SkillSourceType): UpsertSkil
       version: fm.version ?? '1.0.0',
       content_hash: sha256(raw),
       content_preview: raw.slice(0, 2000),
-      trust_level: security.safe ? 'verified' : 'blocked',
+      trust_level: security.safe ? (isTrustedLocalSource ? 'verified' : 'community') : 'blocked',
       security_notes: security.findings.length > 0 ? security.findings.join('\n') : null,
       enabled: security.safe,
       last_checked_at: now,

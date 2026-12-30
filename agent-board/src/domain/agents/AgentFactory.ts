@@ -329,9 +329,20 @@ function resolveSkillsForSubagent(
     }
   }
 
-  for (const matched of matchSkillsForRoleAndLanguages(allSkills, role, languages, 5)) {
-    if (chosen.size >= 6) break;
+  // 자동 매칭은 verified 스킬만 허용한다(community 외부 스킬 자동 장착 금지).
+  // 자동 매칭 최대 5개 + 명시 지정 포함 총 최대 6개.
+  let autoMatched = 0;
+  for (const matched of matchSkillsForRoleAndLanguages(
+    allSkills,
+    role,
+    languages,
+    Math.max(5, allSkills.length)
+  )) {
+    if (matched.trust_level !== 'verified') continue;
+    if (chosen.has(matched.slug)) continue;
+    if (chosen.size >= 6 || autoMatched >= 5) break;
     chosen.set(matched.slug, matched);
+    autoMatched += 1;
   }
   return [...chosen.values()];
 }

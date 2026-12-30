@@ -2,6 +2,8 @@
 
 import { evaluateMcpHealth, scanLocalSkills } from '../capabilities/SkillScanner.ts';
 import type {
+  AgentRun,
+  BoardTask,
   ConfigSnapshot,
   ConfigSnapshotPayload,
   IBoardStore,
@@ -18,6 +20,136 @@ export interface UpgradeDependencies {
 }
 
 const RETROSPECTIVE_RULE_MARKER = '[자가 업그레이드 규칙: 실패 패턴 보강]';
+export const RETROSPECTIVE_SECTION_START = '<!-- AGENT_BOARD_RETRO_START -->';
+export const RETROSPECTIVE_SECTION_END = '<!-- AGENT_BOARD_RETRO_END -->';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 실패한 실행의 error_message를 사람이 읽을 수 있는 원인 카테고리로 분류한다. */
+export function classifyRunFailure(errorMessage: string | null | undefined): string {
+  const text = (errorMessage ?? '').toLowerCase();
+  if (!text.trim()) return '원인 미기록';
+  if (/quota|rate limit|too many requests|\b429\b|쿼터|free usage/i.test(text)) {
+    return '쿼터/속도 제한';
+  }
+  if (/timeout|timed out|시간 초과|무응답|idle/i.test(text)) return '타임아웃/무응답';
+  if (/max.?turns?|budget|예산|턴 한도/i.test(text)) return '예산/턴 한도';
+  if (/unauthorized|forbidden|\b401\b|\b403\b|auth|인증|권한|permission/i.test(text)) {
+    return '인증/권한';
+  }
+  if (/검증|verification|verify/i.test(text)) return '검증 실패';
+  if (/network|econn|fetch failed|socket|\b5\d\d\b|게이트웨이|gateway/i.test(text)) {
+    return '네트워크/게이트웨이';
+  }
+  return '기타';
+}
+
+function formatUsdValue(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return '$0';
+  return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`;
+}
+
+/** 최근 기간의 실행·검증 데이터를 멱등 회고 섹션 문자열로 요약한다. */
+export function buildRetrospectiveSection(input: {
+  runs: AgentRun[];
+  tasks: BoardTask[];
+  intervalDays: number;
+  now: Date;
+  agentSlugById?: Map<string, string>;
+}): string {
+  const { runs, tasks, intervalDays, now, agentSlugById } = input;
+
+  // (1) 실패 원인 카테고리 top-N
+  const failedRuns = runs.filter((r) => r.status === 'failed');
+  const categoryCounts = new Map<string, number>();
+  for (const run of failedRuns) {
+    const category = classifyRunFailure(run.error_message);
+    categoryCounts.set(category, (categoryCounts.get(category) ?? 0) + 1);
+  }
+  const topCategories = [...categoryCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const failureLine =
+    failedRuns.length === 0
+      ? '실패 없음'
+      : `${failedRuns.length}건 — ${topCategories.map(([c, n]) => `${c} ${n}건`).join(', ')}`;
+
+  // (2) 에이전트·모델별 성공률
+  const stats = new Map<string, { success: number; total: number }>();
+  for (const run of runs) {
+    if (run.status !== 'completed' && run.status !== 'failed') continue;
+    const agentLabel = agentSlugById?.get(run.agent_id) ?? run.agent_id.slice(0, 8);
+    const modelLabel = run.model_used ?? '모델 미기록';
+    const key = `${agentLabel}(${modelLabel})`;
+    const current = stats.get(key) ?? { success: 0, total: 0 };
+    current.total += 1;
+    if (run.status === 'completed') current.success += 1;
+    stats.set(key, current);
+  }
+  const rateSegments = [...stats.entries()]
+    .sort((a, b) => b[1].total - a[1].total)
+    .slice(0, 5)
+    .map(([key, value]) => {
+      const rate = Math.round((value.success / Math.max(1, value.total)) * 100);
+      return `${key} ${value.success}/${value.total} (${rate}%)`;
+    });
+  const rateLine = rateSegments.length > 0 ? rateSegments.join(', ') : '표본 없음';
+
+  // (3) 비용 합계 및 전반/후반 추이
+  let totalCost = 0;
+  let firstHalfCost = 0;
+  let secondHalfCost = 0;
+  const midpoint = now.getTime() - (intervalDays * DAY_MS) / 2;
+  for (const run of runs) {
+    const cost = Number.isFinite(run.cost_usd) ? run.cost_usd : 0;
+    totalCost += cost;
+    if (new Date(run.created_at).getTime() >= midpoint) secondHalfCost += cost;
+    else firstHalfCost += cost;
+  }
+  const costLine = `합계 ${formatUsdValue(totalCost)} (전반 ${formatUsdValue(firstHalfCost)} → 후반 ${formatUsdValue(secondHalfCost)})`;
+
+  // (4) verification_json 기준 검증 실패 비율
+  const verifiedTasks = tasks.filter((t) => t.verification_json != null);
+  const failedVerification = verifiedTasks.filter((task) => {
+    const evidence = task.verification_json;
+    if (!evidence) return false;
+    if (evidence.outcome) return evidence.outcome === 'failed';
+    return Array.isArray(evidence.commands) && evidence.commands.some((c) => !c.passed);
+  });
+  const verificationLine =
+    verifiedTasks.length === 0
+      ? '검증 데이터 없음'
+      : `${failedVerification.length}/${verifiedTasks.length} (${Math.round((failedVerification.length / verifiedTasks.length) * 100)}%)`;
+
+  return [
+    RETROSPECTIVE_SECTION_START,
+    RETROSPECTIVE_RULE_MARKER,
+    `#### 최근 ${intervalDays}일 실행 회고 (${now.toISOString().slice(0, 10)} 갱신)`,
+    `- 실패 원인 상위: ${failureLine}`,
+    `- 에이전트·모델별 성공률: ${rateLine}`,
+    `- 비용: ${costLine}`,
+    `- 검증 실패 비율: ${verificationLine}`,
+    '- 서브에이전트 배정 전 대상 파일 경로와 실행 명령을 명확히 지정해 실패 재시도를 줄이세요.',
+    '- 동일 태스크가 1회 실패하면 원인을 분석해 더 적합한 모델이나 전문 서브에이전트로 전환하세요.',
+    RETROSPECTIVE_SECTION_END,
+  ].join('\n');
+}
+
+/** PM 시스템 프롬프트에서 이전 회고 섹션을 찾아 최신 섹션으로 멱등 교체한다. */
+export function applyRetrospectiveSection(systemPrompt: string, section: string): string {
+  const startIdx = systemPrompt.indexOf(RETROSPECTIVE_SECTION_START);
+  const endIdx = systemPrompt.indexOf(RETROSPECTIVE_SECTION_END);
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    const before = systemPrompt.slice(0, startIdx);
+    const after = systemPrompt.slice(endIdx + RETROSPECTIVE_SECTION_END.length);
+    return `${before}${section}${after}`;
+  }
+  // 이전 버전(고정 마커 1회 append)으로 남은 섹션은 끝에서부터 교체한다.
+  const legacyIdx = systemPrompt.indexOf(RETROSPECTIVE_RULE_MARKER);
+  if (legacyIdx !== -1) {
+    const before = systemPrompt.slice(0, legacyIdx).trimEnd();
+    return before ? `${before}\n\n${section}` : section;
+  }
+  const base = systemPrompt.trimEnd();
+  return base ? `${base}\n\n${section}` : section;
+}
 
 export class BiweeklyUpgradeService {
   private readonly scanSkillsFn: () => UpsertSkillInput[];
@@ -205,16 +337,26 @@ export class BiweeklyUpgradeService {
     const intervalDays = Math.max(1, settings.upgrade_interval_days || 14);
     const nextCheckAt = new Date(now.getTime() + intervalDays * 24 * 60 * 60 * 1000).toISOString();
 
-    const [existingSkills, existingMcps, pmAgent, recentRuns, claudeVersion] = await Promise.all([
-      this.store.listSkills({ enabledOnly: false }),
-      this.store.listMcpServers({ enabledOnly: false }),
-      this.store.getAgentBySlug('pm-chief'),
-      this.store.listRecentRuns(
-        new Date(now.getTime() - intervalDays * 24 * 60 * 60 * 1000).toISOString(),
-        200
-      ),
-      this.getClaudeVersionFn(),
-    ]);
+    const sinceIso = new Date(now.getTime() - intervalDays * DAY_MS).toISOString();
+    const [existingSkills, existingMcps, pmAgent, recentRuns, claudeVersion, allAgents] =
+      await Promise.all([
+        this.store.listSkills({ enabledOnly: false }),
+        this.store.listMcpServers({ enabledOnly: false }),
+        this.store.getAgentBySlug('pm-chief'),
+        this.store.listRecentRuns(sinceIso, 200),
+        this.getClaudeVersionFn(),
+        this.store.listAgents({ includeArchived: true }),
+      ]);
+
+    let recentTasks: BoardTask[] = [];
+    if (this.store.listRecentTasks) {
+      try {
+        recentTasks = await this.store.listRecentTasks(sinceIso, 500);
+      } catch {
+        // 회고용 태스크 조회 실패는 업그레이드 점검 전체를 막지 않는다.
+        recentTasks = [];
+      }
+    }
 
     const discoveredSkills = this.scanSkillsFn();
     const existingBySlug = new Map(existingSkills.map((s) => [s.slug, s]));
@@ -300,22 +442,32 @@ export class BiweeklyUpgradeService {
       }
     }
 
-    // 4) 최근 14일 실행 회고: 실패율이 높고 반복 실패가 3건 이상이면 PM 규칙 자가 업글
+    // 4) 최근 14일 실행 회고: run·검증 데이터 요약을 매 주기 최신으로 멱등 갱신한다.
     const failedRuns = recentRuns.filter((r) => r.status === 'failed');
-    const needsPmRetroRule =
-      pmAgent !== null &&
-      failedRuns.length >= 3 &&
-      failedRuns.length / Math.max(1, recentRuns.length) >= 0.3 &&
-      !pmAgent.system_prompt.includes(RETROSPECTIVE_RULE_MARKER);
-
-    if (needsPmRetroRule) {
-      findings.push({
-        category: 'pm_retrospective',
-        target: 'pm-chief',
-        severity: 'important',
-        summary: `최근 ${intervalDays}일간 실패 실행이 ${failedRuns.length}/${recentRuns.length}건 발생해 PM에 사전 검증·재시도 가드레일을 보강해요.`,
-        action: 'update_pm_prompt',
+    const verifiedTasks = recentTasks.filter((t) => t.verification_json != null);
+    let retrospectiveSection: string | null = null;
+    let needsPmRetroRule = false;
+    if (pmAgent && (recentRuns.length > 0 || recentTasks.length > 0)) {
+      const agentSlugById = new Map(allAgents.map((a) => [a.id, a.slug]));
+      retrospectiveSection = buildRetrospectiveSection({
+        runs: recentRuns,
+        tasks: recentTasks,
+        intervalDays,
+        now,
+        agentSlugById,
       });
+      needsPmRetroRule =
+        applyRetrospectiveSection(pmAgent.system_prompt, retrospectiveSection) !==
+        pmAgent.system_prompt;
+      if (needsPmRetroRule) {
+        findings.push({
+          category: 'pm_retrospective',
+          target: 'pm-chief',
+          severity: 'important',
+          summary: `최근 ${intervalDays}일 실행 회고(실패 ${failedRuns.length}/${recentRuns.length}건, 검증 태스크 ${verifiedTasks.length}건)를 PM에 반영해요.`,
+          action: 'update_pm_prompt',
+        });
+      }
     }
 
     // 5) 별다른 새로운 변경이나 개선점이 없으면 조용히 종료 (No-Op Fast Exit)
@@ -368,20 +520,19 @@ export class BiweeklyUpgradeService {
         await this.store.setAgentSkills(pmAgent.id, [...nextSkillIds], true);
       }
 
-      // 6c) PM 회고 기반 시스템 프롬프트 자가 업그레이드
-      if (pmAgent && needsPmRetroRule) {
-        const upgradedPrompt = [
-          pmAgent.system_prompt.trim(),
-          '',
-          RETROSPECTIVE_RULE_MARKER,
-          '- 서브에이전트 배정 전 대상 파일 경로와 실행 명령을 명확히 지정해 실패 재시도를 줄이세요.',
-          '- 동일 태스크가 1회 실패하면 원인을 분석해 더 적합한 모델이나 전문 서브에이전트로 전환하세요.',
-        ].join('\n');
+      // 6c) PM 회고 기반 시스템 프롬프트 자가 업그레이드 (기존 회고 섹션은 멱등 교체)
+      if (pmAgent && needsPmRetroRule && retrospectiveSection) {
+        const upgradedPrompt = applyRetrospectiveSection(
+          pmAgent.system_prompt,
+          retrospectiveSection
+        );
         await this.store.updateAgent(pmAgent.id, {
           system_prompt: upgradedPrompt,
           version: pmAgent.version + 1,
         });
-        appliedChanges.push(`pm-chief 시스템 프롬프트 v${pmAgent.version + 1} 자가 업그레이드`);
+        appliedChanges.push(
+          `pm-chief 시스템 프롬프트 v${pmAgent.version + 1} 회고 반영 업그레이드`
+        );
       }
     }
 

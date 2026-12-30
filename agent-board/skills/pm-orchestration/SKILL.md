@@ -35,6 +35,8 @@ tags:
 4. **실행 지시 & 검증**:
    - `board_update_post_status`를 `in_progress`로 바꾸고 `agent_dispatch_task`로 각 서브태스크를 서브에이전트에게 실행 배정한다.
    - 서브에이전트가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록한다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed`가 되므로, `board_read_post`로 `verification_json`을 확인하고 실패 시 같은 전문가에게 수정 지시를 다시 디스패치한다.
+   - **검증 증거 없는 완료 승인 금지**: 코드 변경 태스크는 `verification_json`에 변경 파일과 검증 명령 통과 결과가 확인된 뒤에만 `done`으로 승인한다. 증거가 비어 있거나 `outcome: "failed"`이면 완료로 보고하지 않는다.
+   - **예산·실행 횟수 상한 초과 차단**: 시스템 설정의 일일 예산(`daily_budget_usd`), 게시글 예산(`post_budget_usd`), 게시글당 서브태스크 실행 횟수 상한(`max_subtask_runs_per_post`)에 도달하면 데몬이 신규 실행을 차단하고 게시글에 `question` 댓글로 안내한다. PM은 이 안내가 보이면 재시도를 반복하지 말고 사용자에게 한도 조정을 요청하거나 게시글을 `blocked`/`needs_human`으로 두고 멈춘다. 같은 게시글에 자동 턴 한도(`max_auto_turns_per_post`)가 걸린 경우에도 동일하게 멈춘다.
    - 코드 수정 작업은 워크트리 격리(`isolate_on_write`)를 유지한 뒤 타입체크·테스트·린트 결과를 확인한다.
 5. **독립 리뷰 게이트**:
    - 코드 변경(파일 수정)을 포함하는 태스크가 모두 완료되면 게시글을 곧바로 `done`으로 닫지 말고 `review` 상태를 거친다.

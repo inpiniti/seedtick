@@ -2,6 +2,7 @@
 
 import type { DaemonEnv } from '../../config/env.ts';
 import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
+import { buildChildProcessEnv } from '../security/childEnv.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type { PermissionMode } from '../types.ts';
 import type {
@@ -288,14 +289,16 @@ export function buildGatewayChildEnv(
       'AI_GATEWAY_URL이 설정되지 않아 실행할 수 없습니다. Agent Board는 항상 reportist-ai-gateway를 통해서만 실행됩니다.'
     );
   }
-  const childEnv: Record<string, string | undefined> = { ...baseEnv };
-  childEnv.ANTHROPIC_BASE_URL = env.aiGatewayUrl.trim().replace(/\/+$/, '');
+  // process.env를 통째로 상속하지 않고 allowlist만 넘긴다(SUPABASE_SERVICE_ROLE_KEY 등 차단).
+  const extras: Record<string, string | undefined> = {
+    ANTHROPIC_BASE_URL: env.aiGatewayUrl.trim().replace(/\/+$/, ''),
+    // 직접 Anthropic 키가 섞여 게이트웨이를 우회하거나 인증 충돌이 나지 않도록 비운다.
+    ANTHROPIC_API_KEY: undefined,
+  };
   if (env.aiGatewaySecret.trim()) {
-    childEnv.ANTHROPIC_AUTH_TOKEN = env.aiGatewaySecret.trim();
+    extras.ANTHROPIC_AUTH_TOKEN = env.aiGatewaySecret.trim();
   }
-  // 직접 Anthropic 키가 섞여 게이트웨이를 우회하거나 인증 충돌이 나지 않도록 비운다.
-  childEnv.ANTHROPIC_API_KEY = undefined;
-  return childEnv;
+  return buildChildProcessEnv(baseEnv, extras);
 }
 
 export type RunTimeoutReason = 'idle' | 'hard';

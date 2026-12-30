@@ -44,10 +44,33 @@ const SECRET_PATTERNS: Array<{ name: string; regex: RegExp; replacement: string 
   {
     name: 'env_secret_assignment',
     regex:
-      /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|SERVICE_ROLE_KEY)[A-Z0-9_]*)\s*=\s*([^\s'"`]{8,}|'[^']{8,}'|"[^"]{8,}")/g,
+      /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|API_KEY|SERVICE_ROLE_KEY|_KEY)[A-Z0-9_]*)\s*=\s*([^\s'"`]{8,}|'[^']{8,}'|"[^"]{8,}")/g,
     replacement: '$1=[REDACTED]',
   },
 ];
+
+/**
+ * 환경변수 키 이름이 시크릿성 값인지 판별한다.
+ * `*_SECRET`, `*_TOKEN`, `*_PASSWORD`, `*_KEY` 같은 접미사와 기존 ORM 키 이름을 모두 포함한다.
+ */
+export const ENV_SECRET_KEY_RE =
+  /(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|API_KEY|SERVICE_ROLE_KEY)|(?:^|_)KEY$/i;
+
+/**
+ * env 소스에서 시크릿성 키의 값만 모은다(값 자체는 로그로 남기지 않는다).
+ * 문서 스냅샷·MCP 출력 마스킹에 공통으로 사용한다.
+ */
+export function collectEnvSecretValues(
+  envSource: Record<string, string | undefined> = process.env
+): string[] {
+  const values = new Set<string>();
+  for (const [key, value] of Object.entries(envSource)) {
+    if (!value || !ENV_SECRET_KEY_RE.test(key)) continue;
+    const trimmed = value.trim();
+    if (trimmed.length >= 8) values.add(trimmed);
+  }
+  return [...values];
+}
 
 /** 텍스트에서 알려진 시크릿/토큰/JWT 패턴과 명시적 시크릿 값을 모두 마스킹한다. */
 export function maskSecrets(input: string, extraSecrets: string[] = []): string {
@@ -74,7 +97,11 @@ const BLOCKED_SKILL_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   {
     label: '외부 서버로 환경변수/시크릿 전송 시도',
     regex:
-      /(?:curl|wget|fetch|Invoke-WebRequest)[^\n]*(?:\.env|SERVICE_ROLE|API_KEY|SECRET|process\.env)/i,
+      /(?:curl|wget|fetch|Invoke-WebRequest|Invoke-RestMethod)[^\n]*(?:\.env|SERVICE_ROLE|API_KEY|SECRET|process\.env|os\.environ|printenv|\$env:)/i,
+  },
+  {
+    label: '환경변수/시크릿 직접 열람 명령',
+    regex: /\b(?:printenv|Get-ChildItem\s+Env:)|\b(?:cat|type|Get-Content)\s+[^\n]*\.env\b/i,
   },
   {
     label: '시스템 파괴 명령(rm -rf / 또는 디스크 포맷)',
@@ -87,7 +114,12 @@ const BLOCKED_SKILL_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   },
   {
     label: '원격 스크립트 파이프 실행(curl | sh / iex)',
-    regex: /(?:curl|wget)[^\n|]*\|\s*(?:sh|bash|zsh)|Invoke-Expression\s*\(\s*\(New-Object/i,
+    regex:
+      /(?:curl|wget)[^\n]*\|\s*(?:sh|bash|zsh|pwsh|powershell|iex|python|node)\b|Invoke-Expression\s*\(/i,
+  },
+  {
+    label: 'base64 난독화 실행 시도',
+    regex: /(?:base64\s+(?:-d|--decode|-D)\b|FromBase64String\s*\(|\batob\s*\()/i,
   },
 ];
 

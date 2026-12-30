@@ -65,14 +65,24 @@ export function createDaemonApp(params: {
           set.status = 401;
           return { error: '인증 토큰이 올바르지 않습니다.' };
         }
-        const roleHeader = request.headers.get('x-agent-role');
-        const slugHeader = request.headers.get('x-agent-slug') ?? 'pm-chief';
-        const role = roleHeader === 'subagent' ? 'subagent' : 'pm';
+        // 신원·권한은 헤더가 아니라 DB에 등록된 에이전트 레코드에서만 결정한다.
+        // - x-agent-role 헤더나 헤더 누락 시 기본 pm-chief로 승격하지 않는다(권한 상승 방지).
+        // - API 토큰이 설정돼 있으면 위 verifyAuth에서 강제하고, 미설정이어도 등록되지 않은 slug는 거부한다.
+        const slugHeader = (request.headers.get('x-agent-slug') ?? '').trim();
+        if (!slugHeader) {
+          set.status = 403;
+          return { error: 'x-agent-slug 헤더로 등록된 에이전트를 지정해야 합니다.' };
+        }
         const agent = await store.getAgentBySlug(slugHeader);
+        if (!agent) {
+          set.status = 403;
+          return { error: `등록되지 않은 에이전트입니다: ${slugHeader}` };
+        }
+        const role = agent.role_type;
 
         const handler = new BoardMcpHandler(store, {
-          agentId: agent?.id ?? null,
-          agentSlug: slugHeader,
+          agentId: agent.id,
+          agentSlug: agent.slug,
           role,
           runId: request.headers.get('x-run-id'),
           agentBoardRoot: env.agentBoardRoot,
