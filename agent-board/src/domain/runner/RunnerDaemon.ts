@@ -833,6 +833,12 @@ export class RunnerDaemon {
             c.author_type === 'agent' &&
             (c.comment_kind === 'result' || c.comment_kind === 'question')
         );
+        // PM이 직접 남긴 결과 보고(result) 댓글이 있는지 별도로 판별한다(폴백 댓글 제외).
+        const hasResultComment = newCommentsThisRun.some(
+          (c) => c.author_type === 'agent' && c.comment_kind === 'result'
+        );
+        // 태스크가 없거나 모두 done이면 완료 조건을 만족한다(failed/blocked/todo/running/review 존재 시 false).
+        const allTasksDone = refreshed.tasks.every((t) => t.status === 'done');
         // 단순 todo 태스크만 등록되고 실제 큐/실행 중인 서브태스크 런이 없다면 가짜 '작업 중'으로 남기지 않는다.
         const hasActiveSubtaskRuns = refreshed.runs.some(
           (r) => r.id !== activeRunId && (r.status === 'queued' || r.status === 'running')
@@ -898,6 +904,15 @@ export class RunnerDaemon {
           postPatch.status = 'blocked';
           // 조기 중단된 세션은 다음 재실행 때 오염된 컨텍스트를 재사용하지 않도록 초기화한다.
           postPatch.pm_session_id = null;
+        } else if (
+          stillMarkedWorking &&
+          hasResultComment &&
+          allTasksDone &&
+          !hasActiveSubtaskRuns
+        ) {
+          // PM이 result 댓글로 완료를 보고했고 남은 활성 서브태스크 런·미완료 태스크가 없으면
+          // 가짜 '작업 중' 상태를 done으로 정리한다(question 댓글만 있으면 건드리지 않는다).
+          postPatch.status = 'done';
         }
       }
 
@@ -1088,6 +1103,43 @@ export class RunnerDaemon {
       }
     } finally {
       this.activeControllers.delete(run.id);
+      await this.autoCompletePostIfAllTasksDone(run.post_id, run.id);
+    }
+  }
+
+  /**
+   * 서브태스크 런 종료 후 부모 게시글이 '작업 중'으로 방치되지 않도록 자동 정리한다.
+   * - 게시글이 triaging/in_progress
+   * - 다른 queued/running 런이 없음
+   * - 태스크가 1개 이상이고 모두 done
+   * - 에이전트 result 댓글이 최소 1개 존재
+   * 위 조건을 모두 만족할 때만 done으로 전환하며, 조건 미달 시 기존 상태를 유지한다.
+   */
+  private async autoCompletePostIfAllTasksDone(
+    postId: string | null,
+    finishedRunId: string
+  ): Promise<void> {
+    if (!postId) return;
+    try {
+      const detail = await this.store.getPostDetail(postId);
+      if (!detail) return;
+      if (detail.post.status !== 'triaging' && detail.post.status !== 'in_progress') return;
+      const hasActiveRun = detail.runs.some(
+        (r) => r.id !== finishedRunId && (r.status === 'queued' || r.status === 'running')
+      );
+      if (hasActiveRun) return;
+      if (detail.tasks.length === 0) return;
+      if (!detail.tasks.every((t) => t.status === 'done')) return;
+      const hasResultComment = detail.comments.some(
+        (c) => c.author_type === 'agent' && c.comment_kind === 'result'
+      );
+      if (!hasResultComment) return;
+      await this.store.updatePost(postId, { status: 'done' });
+    } catch (error) {
+      this.logger.warn('서브태스크 완료 후 게시글 자동 정리 실패', {
+        postId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
