@@ -2064,7 +2064,13 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
 
   test('이중 타임아웃 감시기는 스트림 활동 중 Idle 타이머를 리셋하고, 무응답 또는 전체 상한 도달 시 정확히 구분해 중단한다', async () => {
     const defaultEnv = loadDaemonEnv({}, AGENT_BOARD_ROOT);
-    expect(defaultEnv.defaultRunTimeoutMs).toBe(3_600_000);
+    expect(defaultEnv.defaultRunTimeoutMs).toBe(14_400_000);
+    expect(
+      loadDaemonEnv({ DEFAULT_RUN_TIMEOUT_MS: '86400000' }, AGENT_BOARD_ROOT).defaultRunTimeoutMs
+    ).toBe(86_400_000);
+    expect(
+      loadDaemonEnv({ DEFAULT_RUN_TIMEOUT_MS: '999999999' }, AGENT_BOARD_ROOT).defaultRunTimeoutMs
+    ).toBe(86_400_000);
     expect(defaultEnv.runIdleTimeoutMs).toBe(480_000);
     expect(loadDaemonEnv({ RUN_IDLE_TIMEOUT_MS: '0' }, AGENT_BOARD_ROOT).runIdleTimeoutMs).toBe(0);
 

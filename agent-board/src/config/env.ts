@@ -23,7 +23,7 @@ export interface DaemonEnv {
   heartbeatIntervalMs: number;
   capabilitySyncIntervalMs: number;
   maxConcurrency: number;
-  /** 전체 실행 최대 상한(ms, 기본 60분) */
+  /** 전체 실행 최대 상한(ms, 기본 4시간). PM 장기 오케스트레이션을 고려해 24시간까지 설정 가능 */
   defaultRunTimeoutMs: number;
   /** 원본 스트림 출력이 전혀 없을 때 무응답 중단 기준(ms, 기본 8분, 0이면 비활성) */
   runIdleTimeoutMs: number;
@@ -83,9 +83,9 @@ export function loadDaemonEnv(
     maxConcurrency: parseIntOrDefault(source.MAX_CONCURRENCY, 3, 1, 20),
     defaultRunTimeoutMs: parseIntOrDefault(
       source.DEFAULT_RUN_TIMEOUT_MS,
-      3_600_000,
+      14_400_000,
       10_000,
-      7_200_000
+      86_400_000
     ),
     runIdleTimeoutMs:
       (source.RUN_IDLE_TIMEOUT_MS ?? '').trim() === '0'
