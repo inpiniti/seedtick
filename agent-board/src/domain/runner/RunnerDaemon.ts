@@ -26,6 +26,7 @@ import type {
   BoardTask,
   IBoardStore,
   PostDetailBundle,
+  SystemSettings,
   TaskVerificationEvidence,
 } from '../types.ts';
 import { BiweeklyUpgradeService } from '../upgrade/BiweeklyUpgradeService.ts';
@@ -79,6 +80,73 @@ function lastAgentClosingCommentKind(
     }
   }
   return null;
+}
+
+export interface BudgetGuardViolation {
+  kind: 'daily_budget' | 'post_budget' | 'subtask_limit';
+  message: string;
+}
+
+export function formatUsd(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return '$0';
+  return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`;
+}
+
+/** 서버 로컬 기준 당일 00:00 시각을 ISO 문자열로 반환한다. */
+export function startOfLocalDayIso(now = new Date()): string {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+}
+
+/** 예산·서브태스크 실행 횟수 상한을 판정한다. null/0은 제한 없음으로 해석한다. */
+export function evaluateBudgetGuard(input: {
+  settings: Pick<
+    SystemSettings,
+    'daily_budget_usd' | 'post_budget_usd' | 'max_subtask_runs_per_post'
+  >;
+  dailyCostUsd: number;
+  postCostUsd: number;
+  subtaskRunCount: number;
+}): BudgetGuardViolation | null {
+  const dailyLimit = input.settings.daily_budget_usd;
+  if (typeof dailyLimit === 'number' && dailyLimit > 0 && input.dailyCostUsd >= dailyLimit) {
+    return {
+      kind: 'daily_budget',
+      message: `당일 누적 비용(${formatUsd(input.dailyCostUsd)})이 일일 예산 상한(${formatUsd(dailyLimit)})에 도달해 실행을 멈췄어요.`,
+    };
+  }
+  const postLimit = input.settings.post_budget_usd;
+  if (typeof postLimit === 'number' && postLimit > 0 && input.postCostUsd >= postLimit) {
+    return {
+      kind: 'post_budget',
+      message: `이 게시글 누적 비용(${formatUsd(input.postCostUsd)})이 게시글 예산 상한(${formatUsd(postLimit)})에 도달해 실행을 멈췄어요.`,
+    };
+  }
+  const maxSubtaskRuns = input.settings.max_subtask_runs_per_post;
+  if (
+    typeof maxSubtaskRuns === 'number' &&
+    maxSubtaskRuns > 0 &&
+    input.subtaskRunCount >= maxSubtaskRuns
+  ) {
+    return {
+      kind: 'subtask_limit',
+      message: `이 게시글의 서브태스크 실행 횟수(${input.subtaskRunCount}회)가 상한(${maxSubtaskRuns}회)에 도달해 실행을 멈췄어요.`,
+    };
+  }
+  return null;
+}
+
+function buildRunSummary(result: {
+  finalText: string;
+  pending?: boolean;
+  usageTracked?: boolean;
+}): string | null {
+  const notes: string[] = [];
+  if (result.pending) notes.push('위임 접수(완료 대기)');
+  if (result.usageTracked === false) notes.push('토큰·비용 미집계');
+  const text = [result.finalText.trim(), notes.length > 0 ? `[${notes.join(' · ')}]` : '']
+    .filter(Boolean)
+    .join('\n');
+  return text.slice(0, 1500) || null;
 }
 
 /** 로스터 필드가 PM 프롬프트에서 한 줄·제한 길이를 넘지 않도록 정리한다(프롬프트 주입 표면 축소). */
@@ -606,12 +674,25 @@ export class RunnerDaemon {
       }
 
       const maxConcurrency = Math.min(this.env.maxConcurrency, settings.max_concurrency);
+      const guardContext: { settings: SystemSettings; dailyCostUsd: number | null } = {
+        settings,
+        dailyCostUsd: null,
+      };
 
       // 1) PM이 큐에 넣은 서브태스크 런 우선 실행
       const queuedRuns = await this.store.listQueuedRuns(maxConcurrency);
       for (const run of queuedRuns) {
         if (this.activeControllers.size >= maxConcurrency) break;
         if (this.activeControllers.has(run.id)) continue;
+        const violation = await this.checkExecutionBudget(
+          guardContext,
+          run.post_id,
+          Boolean(run.task_id)
+        );
+        if (violation) {
+          await this.blockGuardedRun(run, violation);
+          continue;
+        }
         void this.executeQueuedSubtaskRun(run).catch((err) => {
           this.logger.error('서브태스크 비동기 실행 오류', {
             runId: run.id,
@@ -645,6 +726,26 @@ export class RunnerDaemon {
             });
             continue;
           }
+          const budgetViolation = await this.checkExecutionBudget(guardContext, post.id, false);
+          if (budgetViolation) {
+            this.logger.warn('예산 한도 도달 — PM 자동 디스패치 중단', {
+              postId: post.id,
+              kind: budgetViolation.kind,
+            });
+            const pm = await this.store.getAgentBySlug('pm-chief');
+            await this.store.updatePost(post.id, {
+              last_dispatched_at: new Date().toISOString(),
+            });
+            await this.store.addComment({
+              post_id: post.id,
+              author_type: 'agent',
+              author_name: pm?.slug ?? 'pm-chief',
+              author_agent_id: pm?.id ?? null,
+              comment_kind: 'question',
+              body_md: `${budgetViolation.message}\n\n한도를 조정하거나 댓글·실행 요청으로 다시 시작해 주세요.`,
+            });
+            continue;
+          }
           void this.dispatchPostToPm(post, 'post_created').catch((err) => {
             this.logger.error('PM 자동 디스패치 비동기 오류', {
               postId: post.id,
@@ -669,6 +770,95 @@ export class RunnerDaemon {
       });
     } finally {
       this.tickInFlight = false;
+    }
+  }
+
+  /**
+   * 일일/게시글 예산 및 서브태스크 실행 횟수 상한을 조회·판정한다.
+   * 상한이 모두 비활성(null/0)이면 조회 없이 통과시켜 기존 동작을 유지한다.
+   */
+  private async checkExecutionBudget(
+    context: { settings: SystemSettings; dailyCostUsd: number | null },
+    postId: string | null,
+    includeSubtaskCount: boolean
+  ): Promise<BudgetGuardViolation | null> {
+    const { settings } = context;
+    const dailyLimit =
+      typeof settings.daily_budget_usd === 'number' && settings.daily_budget_usd > 0
+        ? settings.daily_budget_usd
+        : null;
+    const postLimit =
+      typeof settings.post_budget_usd === 'number' && settings.post_budget_usd > 0
+        ? settings.post_budget_usd
+        : null;
+    const subtaskLimit =
+      includeSubtaskCount &&
+      typeof settings.max_subtask_runs_per_post === 'number' &&
+      settings.max_subtask_runs_per_post > 0
+        ? settings.max_subtask_runs_per_post
+        : null;
+    if (dailyLimit === null && postLimit === null && subtaskLimit === null) return null;
+
+    if (dailyLimit !== null && context.dailyCostUsd === null) {
+      context.dailyCostUsd = await this.store.sumRunCostUsdSince(startOfLocalDayIso());
+    }
+    const dailyCostUsd = context.dailyCostUsd ?? 0;
+    const postCostUsd =
+      postLimit !== null && postId ? await this.store.sumPostRunCostUsd(postId) : 0;
+    const subtaskRunCount =
+      subtaskLimit !== null && postId ? await this.store.countSubtaskRunsForPost(postId) : 0;
+
+    return evaluateBudgetGuard({ settings, dailyCostUsd, postCostUsd, subtaskRunCount });
+  }
+
+  /** 상한 초과로 차단된 큐 런을 failed로 정리하고 게시글에 안내 댓글을 남긴다. */
+  private async blockGuardedRun(run: AgentRun, violation: BudgetGuardViolation): Promise<void> {
+    this.logger.warn('예산/실행 횟수 한도 도달 — 큐 런 차단', {
+      runId: run.id,
+      postId: run.post_id,
+      taskId: run.task_id,
+      kind: violation.kind,
+    });
+    await this.store.updateRun(run.id, {
+      status: 'failed',
+      error_message: violation.message.slice(0, 1500),
+      summary: `[한도 도달] ${violation.kind}`,
+      finished_at: new Date().toISOString(),
+    });
+    if (run.task_id) {
+      try {
+        const task = await this.store.getTask(run.task_id);
+        if (task && task.status !== 'done') {
+          await this.store.updateTask(run.task_id, {
+            status: 'blocked',
+            result_summary: violation.message.slice(0, 1000),
+          });
+        }
+      } catch (error) {
+        this.logger.warn('차단된 런의 태스크 상태 갱신 실패', {
+          taskId: run.task_id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (run.post_id) {
+      try {
+        const pm = await this.store.getAgentBySlug('pm-chief');
+        await this.store.addComment({
+          post_id: run.post_id,
+          author_type: 'agent',
+          author_name: pm?.slug ?? 'pm-chief',
+          author_agent_id: pm?.id ?? null,
+          comment_kind: 'question',
+          body_md: `${violation.message}\n\n한도를 조정하거나 댓글·실행 요청으로 다시 시작해 주세요.`,
+          run_id: run.id,
+        });
+      } catch (error) {
+        this.logger.warn('차단 안내 댓글 작성 실패', {
+          postId: run.post_id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 
@@ -841,20 +1031,22 @@ export class RunnerDaemon {
       }
 
       await this.store.updateRun(activeRunId, {
-        status: execResult.success
-          ? 'completed'
-          : controller.signal.aborted
-            ? 'cancelled'
-            : 'failed',
+        status: execResult.pending
+          ? 'running'
+          : execResult.success
+            ? 'completed'
+            : controller.signal.aborted
+              ? 'cancelled'
+              : 'failed',
         claude_session_id: execResult.sessionId ?? null,
         t3_thread_id: execResult.t3ThreadId ?? null,
         model_used: execResult.modelUsed ?? pm.model_id,
         input_tokens: execResult.inputTokens,
         output_tokens: execResult.outputTokens,
         cost_usd: execResult.costUsd,
-        summary: execResult.finalText.slice(0, 1500) || null,
+        summary: buildRunSummary(execResult),
         error_message: execResult.errorMessage ?? null,
-        finished_at: new Date().toISOString(),
+        finished_at: execResult.pending ? null : new Date().toISOString(),
       });
 
       await this.store.updateAgent(pm.id, {
@@ -886,7 +1078,22 @@ export class RunnerDaemon {
         const stillMarkedWorking =
           refreshed.post.status === 'triaging' || refreshed.post.status === 'in_progress';
 
-        if (!execResult.success) {
+        if (execResult.pending) {
+          // 외부 런타임(T3 Code 등)에 위임만 접수된 경우 완료/실패로 단정하지 않고
+          // 작업 중 상태를 유지한 채 사람이 T3에서 완료·비용을 확인하도록 안내한다.
+          await this.store.addComment({
+            post_id: post.id,
+            author_type: 'agent',
+            author_name: pm.slug,
+            author_agent_id: pm.id,
+            comment_kind: 'status_update',
+            body_md: maskSecrets(
+              execResult.finalText.trim() ||
+                '작업을 외부 런타임에 위임했어요. 완료 여부와 토큰·비용은 해당 런타임에서 확인해 주세요.'
+            ),
+            run_id: activeRunId,
+          });
+        } else if (!execResult.success) {
           // 초반 계획 댓글 유무와 관계없이 실패/중단 사유를 반드시 보고하고 가짜 '작업 중' 상태를 해제한다.
           const errDetail = execResult.errorMessage ?? '알 수 없는 오류';
           const tailNote = execResult.finalText.trim()
@@ -1128,29 +1335,44 @@ export class RunnerDaemon {
       });
 
       await this.store.updateRun(run.id, {
-        status: result.success ? 'completed' : controller.signal.aborted ? 'cancelled' : 'failed',
+        status: result.pending
+          ? 'running'
+          : result.success
+            ? 'completed'
+            : controller.signal.aborted
+              ? 'cancelled'
+              : 'failed',
         claude_session_id: result.sessionId ?? null,
         t3_thread_id: result.t3ThreadId ?? null,
         model_used: result.modelUsed ?? bundle.agent.model_id,
         input_tokens: result.inputTokens,
         output_tokens: result.outputTokens,
         cost_usd: result.costUsd,
-        summary: result.finalText.slice(0, 1500) || null,
+        summary: buildRunSummary(result),
         error_message: result.errorMessage ?? null,
-        finished_at: new Date().toISOString(),
+        finished_at: result.pending ? null : new Date().toISOString(),
       });
 
       await this.store.updateAgent(bundle.agent.id, {
         usage_count: bundle.agent.usage_count + 1,
         last_used_at: new Date().toISOString(),
-        ...(bundle.agent.lifecycle === 'ephemeral' && result.success ? { status: 'archived' } : {}),
+        ...(bundle.agent.lifecycle === 'ephemeral' && result.success && !result.pending
+          ? { status: 'archived' }
+          : {}),
       });
 
       if (run.task_id) {
         const currentTask = await this.store.getTask(run.task_id);
         if (currentTask && currentTask.status === 'running') {
           const baseSummary = result.finalText || result.errorMessage || '';
-          if (result.success && !controller.signal.aborted) {
+          if (result.pending) {
+            // 위임 접수만으로 태스크를 done으로 승격하지 않고 running을 유지한다.
+            await this.store.updateTask(run.task_id, {
+              status: 'running',
+              result_summary: buildRunSummary(result)?.slice(0, 1000) ?? baseSummary.slice(0, 1000),
+              ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
+            });
+          } else if (result.success && !controller.signal.aborted) {
             // 성공 종료 직후 워크스페이스에서 변경 파일·diffstat·검증 명령 결과를 수집해
             // 검증 실패 시 태스크를 failed로 강등하고, 통과 시에만 done으로 승격한다.
             const evidence = await this.collectVerificationEvidence(workingDir);
@@ -1180,8 +1402,8 @@ export class RunnerDaemon {
         }
       }
 
-      // 정상 성공한 런(중단되지 않음)일 때만 부모 게시글 자동 완료를 허용한다.
-      runCompleted = result.success && !controller.signal.aborted;
+      // 정상 성공한 런(중단·위임 대기 아님)일 때만 부모 게시글 자동 완료를 허용한다.
+      runCompleted = result.success && !result.pending && !controller.signal.aborted;
     } catch (error) {
       const extraSecrets = [
         this.env.supabaseServiceRoleKey,

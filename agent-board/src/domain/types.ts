@@ -65,6 +65,12 @@ export interface SystemSettings {
   paused: boolean;
   max_concurrency: number;
   max_auto_turns_per_post: number;
+  /** 당일 누적 비용 상한(USD). null/0이면 제한 없음 */
+  daily_budget_usd: number | null;
+  /** 게시글 1건 누적 비용 상한(USD). null/0이면 제한 없음 */
+  post_budget_usd: number | null;
+  /** 게시글 1건당 서브태스크 실행 횟수 상한. 0이면 제한 없음 */
+  max_subtask_runs_per_post: number;
   upgrade_interval_days: number;
   auto_apply_upgrades: boolean;
   default_execution_mode: ExecutionMode;
@@ -663,6 +669,12 @@ export interface IBoardStore {
     >
   ): Promise<AgentRun>;
   listRecentRuns(sinceIso: string, limit?: number): Promise<AgentRun[]>;
+  /** 지정 시각 이후 생성된 런들의 비용 합계(USD) */
+  sumRunCostUsdSince(sinceIso: string): Promise<number>;
+  /** 특정 게시글의 누적 실행 비용 합계(USD) */
+  sumPostRunCostUsd(postId: string): Promise<number>;
+  /** 특정 게시글의 서브태스크 실행 횟수(취소된 런 제외) */
+  countSubtaskRunsForPost(postId: string): Promise<number>;
   listQueuedRuns(limit?: number): Promise<AgentRun[]>;
   /** 이전 비정상 종료로 남아 있는 running 상태 런을 정리하고 대상 목록을 반환한다. */
   cancelStaleRunningRuns(

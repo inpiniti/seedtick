@@ -49,6 +49,7 @@ import type {
   PostType,
   Priority,
   RunEvent,
+  SystemSettings,
 } from '../types';
 import {
   InlineBody,
@@ -75,6 +76,7 @@ import {
 interface BoardViewProps {
   posts: BoardPost[];
   agents: AgentProfile[];
+  settings: SystemSettings;
   selectedPostId: string | null;
   onSelectPost: (postId: string | null) => void;
   postDetail: {
@@ -164,6 +166,7 @@ function DocumentChips({
 export function BoardView({
   posts,
   agents,
+  settings,
   selectedPostId,
   onSelectPost,
   postDetail,
@@ -229,6 +232,18 @@ export function BoardView({
     () => posts.filter((post) => post.status === 'needs_human').length,
     [posts]
   );
+
+  // 게시글 상세 상단의 간단 사용량 요약(런 비용 합계·턴·상한). 미집계(T3 위임 등)는 별도로 표시한다.
+  const postUsage = useMemo(() => {
+    const runs = postDetail?.runs ?? [];
+    let costUsd = 0;
+    let untracked = false;
+    for (const run of runs) {
+      if (Number.isFinite(run.cost_usd)) costUsd += run.cost_usd;
+      if (run.summary?.includes('토큰·비용 미집계')) untracked = true;
+    }
+    return { costUsd, untracked };
+  }, [postDetail?.runs]);
 
   // 상태 변경은 중복 요청을 막고, 실패해도 버튼이 잠긴 채 남지 않도록 finally에서 해제한다.
   const handleStatusChange = async (postId: string, nextStatus: PostStatus) => {
@@ -523,6 +538,29 @@ export function BoardView({
                 <h1 className="text-xl font-bold text-[#ececf1]">{selectedPost.title}</h1>
                 <PostStatusBadge status={selectedPost.status} />
               </div>
+
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#8a8a93]">
+                <span>
+                  비용 ${postUsage.costUsd.toFixed(4)}
+                  {postUsage.untracked ? ' (일부 미집계)' : ''}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  턴 {selectedPost.auto_turn_count}/{settings.max_auto_turns_per_post}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  게시글 예산{' '}
+                  {settings.post_budget_usd != null ? `$${settings.post_budget_usd}` : '제한 없음'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  일일 예산{' '}
+                  {settings.daily_budget_usd != null
+                    ? `$${settings.daily_budget_usd}`
+                    : '제한 없음'}
+                </span>
+              </p>
 
               <InlineBody
                 body={selectedPost.body_md || '작성된 본문이 없어요.'}

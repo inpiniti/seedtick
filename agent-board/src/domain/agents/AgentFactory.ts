@@ -45,8 +45,35 @@ export interface SubagentBlueprint {
 
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
 const WORKSPACE_WRITE_TOOLS = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'];
+const RESTRICTED_TOOLS = new Set(['edit', 'write', 'bash', 'multiedit']);
 const MAX_SUBAGENT_BUDGET_USD = 15;
 const MAX_SUBAGENT_TURNS = 60;
+
+const TOOL_NAME_MAP: Record<string, string> = {
+  read: 'Read',
+  grep: 'Grep',
+  glob: 'Glob',
+  edit: 'Edit',
+  write: 'Write',
+  bash: 'Bash',
+  multiedit: 'MultiEdit',
+  webfetch: 'WebFetch',
+  websearch: 'WebSearch',
+  task: 'Task',
+  todowrite: 'TodoWrite',
+  todoread: 'TodoRead',
+};
+
+/**
+ * 도구명을 Claude Code 표준 표기로 정규화한다.
+ * 소문자 `write`/`bash`가 `Write`/`Bash` 필터를 우회하지 못하도록 대소문자를 통일한다.
+ */
+export function normalizeToolName(tool: string): string {
+  const trimmed = tool.trim();
+  if (!trimmed) return '';
+  if (trimmed.toLowerCase().startsWith('mcp__')) return trimmed;
+  return TOOL_NAME_MAP[trimmed.toLowerCase()] ?? trimmed;
+}
 
 export function normalizeSlug(raw: string): string {
   const cleaned = raw
@@ -115,32 +142,39 @@ export function enforcePermissionCeiling(input: {
   maxTurns: number;
   worktreePolicy: WorktreePolicy;
 } {
-  const roleLower = input.specialtyRole.toLowerCase();
-  // 보안 감사·코드 리뷰 전문가는 기본적으로 읽기 전용을 유지한다.
-  const effectivePermission: PermissionMode =
-    (roleLower === 'security' || roleLower === 'audit' || roleLower === 'reviewer') &&
-    input.permissionMode === 'full_tools'
-      ? 'read_only'
-      : input.permissionMode;
+  const roleLower = input.specialtyRole.trim().toLowerCase();
+  // 보안 감사·코드 리뷰 전문가는 요청 권한과 무관하게 항상 읽기 전용으로 강제한다.
+  const isReadOnlyRole =
+    roleLower.includes('security') || roleLower.includes('audit') || roleLower.includes('review');
+  const effectivePermission: PermissionMode = isReadOnlyRole ? 'read_only' : input.permissionMode;
+
+  const requestedAllowed = (
+    input.allowedTools ?? (effectivePermission === 'read_only' ? READ_ONLY_TOOLS : [])
+  )
+    .map(normalizeToolName)
+    .filter(Boolean);
 
   let allowedTools: string[];
   if (effectivePermission === 'read_only') {
-    const requested = input.allowedTools ?? READ_ONLY_TOOLS;
-    allowedTools = requested.filter(
-      (tool) => !['Edit', 'Write', 'Bash', 'MultiEdit'].includes(tool)
-    );
+    allowedTools = [
+      ...new Set(requestedAllowed.filter((tool) => !RESTRICTED_TOOLS.has(tool.toLowerCase()))),
+    ];
     if (allowedTools.length === 0) allowedTools = [...READ_ONLY_TOOLS];
   } else {
     allowedTools =
-      input.allowedTools && input.allowedTools.length > 0
-        ? [...new Set(input.allowedTools)]
-        : [...WORKSPACE_WRITE_TOOLS];
+      requestedAllowed.length > 0 ? [...new Set(requestedAllowed)] : [...WORKSPACE_WRITE_TOOLS];
   }
 
-  const disallowedTools = [...new Set(input.disallowedTools ?? [])];
+  const disallowedTools = [
+    ...new Set((input.disallowedTools ?? []).map(normalizeToolName).filter(Boolean)),
+  ];
   if (effectivePermission === 'read_only') {
-    for (const blocked of ['Edit', 'Write', 'Bash']) {
-      if (!disallowedTools.includes(blocked)) disallowedTools.push(blocked);
+    const blockedLower = new Set(disallowedTools.map((tool) => tool.toLowerCase()));
+    for (const blocked of ['Edit', 'Write', 'Bash', 'MultiEdit']) {
+      if (!blockedLower.has(blocked.toLowerCase())) {
+        disallowedTools.push(blocked);
+        blockedLower.add(blocked.toLowerCase());
+      }
     }
   }
 

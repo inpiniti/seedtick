@@ -34,6 +34,10 @@ export interface RunExecutionResult {
   outputTokens: number;
   costUsd: number;
   errorMessage?: string | null;
+  /** 요청 접수만 되고 실제 작업 완료는 외부(예: T3 Code 스레드)에서 확인해야 함 */
+  pending?: boolean;
+  /** 토큰·비용이 이 실행 결과에 집계되지 않았는지 여부(false면 UI/보고에서 0원으로 오인하지 않게 표시) */
+  usageTracked?: boolean;
 }
 
 export interface ExecutionAdapter {

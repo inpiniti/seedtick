@@ -26,6 +26,9 @@ export interface SystemSettings {
   paused: boolean;
   max_concurrency: number;
   max_auto_turns_per_post: number;
+  daily_budget_usd: number | null;
+  post_budget_usd: number | null;
+  max_subtask_runs_per_post: number;
   upgrade_interval_days: number;
   auto_apply_upgrades: boolean;
   default_execution_mode: ExecutionMode;

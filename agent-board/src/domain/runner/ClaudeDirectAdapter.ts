@@ -223,6 +223,7 @@ export function buildClaudeArgs(params: {
   fallbackModelId: string | null;
   reasoningEffort: string;
   maxBudgetUsd?: number | null;
+  maxTurns?: number | null;
   permissionMode?: PermissionMode;
   allowedTools: string[];
   disallowedTools: string[];
@@ -252,6 +253,9 @@ export function buildClaudeArgs(params: {
 
   if (typeof params.maxBudgetUsd === 'number' && params.maxBudgetUsd > 0) {
     args.push('--max-budget-usd', String(params.maxBudgetUsd));
+  }
+  if (typeof params.maxTurns === 'number' && params.maxTurns > 0) {
+    args.push('--max-turns', String(Math.round(params.maxTurns)));
   }
 
   if (params.fallbackModelId?.trim()) {
@@ -452,8 +456,9 @@ export class ClaudeDirectAdapter implements ExecutionAdapter {
       modelId: effectiveModelId,
       fallbackModelId: effectiveFallbackModelId,
       reasoningEffort: agent.reasoning_effort,
-      // 무료 reportist-ai-gateway 환경이므로 Claude CLI 추정 비용 상한(--max-budget-usd)을 적용하지 않는다.
-      maxBudgetUsd: null,
+      // 에이전트 프로필의 예산·턴 상한을 Claude CLI 실행 인자로 그대로 전달한다.
+      maxBudgetUsd: agent.max_budget_usd > 0 ? agent.max_budget_usd : null,
+      maxTurns: agent.max_turns > 0 ? agent.max_turns : null,
       permissionMode: agent.permission_mode,
       allowedTools: materialized.effectiveAllowedTools,
       disallowedTools: agent.disallowed_tools,

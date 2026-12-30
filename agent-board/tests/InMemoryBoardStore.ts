@@ -47,6 +47,9 @@ export class InMemoryBoardStore implements IBoardStore {
     paused: false,
     max_concurrency: 3,
     max_auto_turns_per_post: 8,
+    daily_budget_usd: null,
+    post_budget_usd: null,
+    max_subtask_runs_per_post: 0,
     upgrade_interval_days: 14,
     auto_apply_upgrades: true,
     default_execution_mode: 'claude_direct',
@@ -563,6 +566,35 @@ export class InMemoryBoardStore implements IBoardStore {
     return [...this.runs.values()]
       .filter((r) => new Date(r.created_at).getTime() >= since)
       .slice(0, limit);
+  }
+
+  async sumRunCostUsdSince(sinceIso: string): Promise<number> {
+    const since = new Date(sinceIso).getTime();
+    let total = 0;
+    for (const run of this.runs.values()) {
+      if (new Date(run.created_at).getTime() >= since) {
+        total += Number.isFinite(run.cost_usd) ? run.cost_usd : 0;
+      }
+    }
+    return total;
+  }
+
+  async sumPostRunCostUsd(postId: string): Promise<number> {
+    let total = 0;
+    for (const run of this.runs.values()) {
+      if (run.post_id === postId) {
+        total += Number.isFinite(run.cost_usd) ? run.cost_usd : 0;
+      }
+    }
+    return total;
+  }
+
+  async countSubtaskRunsForPost(postId: string): Promise<number> {
+    let count = 0;
+    for (const run of this.runs.values()) {
+      if (run.post_id === postId && run.task_id && run.status !== 'cancelled') count += 1;
+    }
+    return count;
   }
 
   async listQueuedRuns(limit = 10): Promise<AgentRun[]> {

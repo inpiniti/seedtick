@@ -2,11 +2,32 @@
 
 import type { DaemonEnv } from '../../config/env.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
+import type { PermissionMode } from '../types.ts';
 import type {
   ExecutionAdapter,
   RunExecutionRequest,
   RunExecutionResult,
 } from './ExecutionAdapter.ts';
+
+/** T3 Code ACP 브릿지가 지원하는 런타임 모드 목록 */
+export const T3_RUNTIME_MODES = [
+  'approval-required',
+  'auto-accept-edits',
+  'auto',
+  'full-access',
+] as const;
+export type T3RuntimeMode = (typeof T3_RUNTIME_MODES)[number];
+
+/**
+ * 에이전트 권한 모드를 T3 Code runtimeMode로 매핑한다.
+ * T3에는 read-only 전용 모드가 없어 가장 보수적인 approval-required(편집 시 승인 필요)로 매핑하고,
+ * workspace_write는 auto-accept-edits, full_tools는 full-access로 허용한다.
+ */
+export function mapT3RuntimeMode(mode?: PermissionMode): T3RuntimeMode {
+  if (mode === 'read_only') return 'approval-required';
+  if (mode === 'full_tools') return 'full-access';
+  return 'auto-accept-edits';
+}
 
 interface T3BridgeResponse {
   threadId?: string;
@@ -92,7 +113,7 @@ export class T3CodeAdapter implements ExecutionAdapter {
           {
             title,
             prompt: request.prompt,
-            runtimeMode: 'auto-accept-edits',
+            runtimeMode: mapT3RuntimeMode(agent.permission_mode),
             ...(this.env.t3ProjectId ? { target: { projectId: this.env.t3ProjectId } } : {}),
           },
         ],
@@ -114,13 +135,17 @@ export class T3CodeAdapter implements ExecutionAdapter {
 
       return {
         success: true,
+        // 스레드 생성은 작업 위임 접수일 뿐 완료가 아니므로 데몬이 즉시 done으로 승격하지 않게 표시한다.
+        pending: true,
+        // 토큰·비용은 T3 Code 내부에서 발생하므로 게시판의 0은 '0원'이 아니라 '미집계'이다.
+        usageTracked: false,
         executionMode: 't3_code',
         t3ThreadId: threadId,
         modelUsed: agent.model_id,
         finalText: maskSecrets(
           threadId
-            ? `T3 Code 스레드(${threadId})에서 작업을 시작했어요.`
-            : 'T3 Code 스레드에 작업을 위임했어요.',
+            ? `T3 Code 스레드(${threadId})에 작업을 위임했어요. 완료 여부와 비용은 T3 Code에서 확인해 주세요.`
+            : 'T3 Code 스레드에 작업을 위임했어요. 완료 여부와 비용은 T3 Code에서 확인해 주세요.',
           extraSecrets
         ),
         inputTokens: 0,

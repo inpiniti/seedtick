@@ -89,12 +89,46 @@ export function isMissingDocumentTableError(
 
 const logger = createLogger('supabase-store');
 
+const BUDGET_SETTINGS_KEYS = new Set([
+  'daily_budget_usd',
+  'post_budget_usd',
+  'max_subtask_runs_per_post',
+]);
+
+function asNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+/** ab_system_settings 행을 SystemSettings로 정규화한다. 예산 컬럼이 아직 없으면 null/0(제한 없음)으로 채운다. */
+function normalizeSystemSettings(row: Partial<SystemSettings>): SystemSettings {
+  return {
+    ...(row as SystemSettings),
+    daily_budget_usd: asNullableNumber(row.daily_budget_usd),
+    post_budget_usd: asNullableNumber(row.post_budget_usd),
+    max_subtask_runs_per_post: Math.max(
+      0,
+      Math.round(asNullableNumber(row.max_subtask_runs_per_post) ?? 0)
+    ),
+  };
+}
+
 /** ab_tasks 행을 BoardTask로 정규화한다. verification_json 컬럼이 아직 없으면 null로 채운다. */
 function normalizeTaskRow(row: BoardTask): BoardTask {
   return {
     ...row,
     verification_json: row.verification_json ?? null,
   };
+}
+
+function sumCostRows(rows: Array<{ cost_usd?: unknown }>): number {
+  let total = 0;
+  for (const row of rows) {
+    const num = Number(row.cost_usd);
+    if (Number.isFinite(num)) total += num;
+  }
+  return total;
 }
 
 export class SupabaseStore implements IBoardStore {
@@ -162,7 +196,7 @@ export class SupabaseStore implements IBoardStore {
       .eq('id', 'default')
       .maybeSingle();
     throwIfError(error, 'getSystemSettings');
-    if (data) return data as SystemSettings;
+    if (data) return normalizeSystemSettings(data as Partial<SystemSettings>);
 
     const inserted = await this.client
       .from('ab_system_settings')
@@ -170,7 +204,7 @@ export class SupabaseStore implements IBoardStore {
       .select('*')
       .single();
     throwIfError(inserted.error, 'getSystemSettings.insert');
-    return inserted.data as SystemSettings;
+    return normalizeSystemSettings(inserted.data as Partial<SystemSettings>);
   }
 
   async updateSystemSettings(
@@ -182,8 +216,31 @@ export class SupabaseStore implements IBoardStore {
       .eq('id', 'default')
       .select('*')
       .single();
+    if (error) {
+      // 예산 가드 컬럼 마이그레이션 전(42703/PGRST204 등)에는 신규 필드를 제외하고 재시도해 기존 기능을 유지한다.
+      const touchesBudgetKeys = Object.keys(patch).some((key) => BUDGET_SETTINGS_KEYS.has(key));
+      if (touchesBudgetKeys && isMissingRelationError(error)) {
+        const legacyPatch = Object.fromEntries(
+          Object.entries(patch).filter(([key]) => !BUDGET_SETTINGS_KEYS.has(key))
+        );
+        if (Object.keys(legacyPatch).length === 0) {
+          logger.warn('예산 설정 컬럼이 아직 없어 변경을 건너뛰고 기존 설정을 유지합니다', {
+            keys: Object.keys(patch),
+          });
+          return this.getSystemSettings();
+        }
+        const retry = await this.client
+          .from('ab_system_settings')
+          .update(legacyPatch)
+          .eq('id', 'default')
+          .select('*')
+          .single();
+        throwIfError(retry.error, 'updateSystemSettings');
+        return normalizeSystemSettings(retry.data as Partial<SystemSettings>);
+      }
+    }
     throwIfError(error, 'updateSystemSettings');
-    return data as SystemSettings;
+    return normalizeSystemSettings(data as Partial<SystemSettings>);
   }
 
   async getDefaultWorkspace(): Promise<Workspace | null> {
@@ -847,6 +904,67 @@ export class SupabaseStore implements IBoardStore {
       .limit(limit);
     throwIfError(error, 'listRecentRuns');
     return (data as AgentRun[]) ?? [];
+  }
+
+  async sumRunCostUsdSince(sinceIso: string): Promise<number> {
+    try {
+      const { data, error } = await this.client
+        .from('ab_runs')
+        .select('cost_usd')
+        .gte('created_at', sinceIso);
+      if (error) {
+        if (isMissingRelationError(error)) return 0;
+        throw new Error(error.message);
+      }
+      return sumCostRows((data as Array<{ cost_usd?: unknown }>) ?? []);
+    } catch (err) {
+      logger.warn('당일 비용 집계 실패 — 0으로 폴백', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return 0;
+    }
+  }
+
+  async sumPostRunCostUsd(postId: string): Promise<number> {
+    try {
+      const { data, error } = await this.client
+        .from('ab_runs')
+        .select('cost_usd')
+        .eq('post_id', postId);
+      if (error) {
+        if (isMissingRelationError(error)) return 0;
+        throw new Error(error.message);
+      }
+      return sumCostRows((data as Array<{ cost_usd?: unknown }>) ?? []);
+    } catch (err) {
+      logger.warn('게시글 비용 집계 실패 — 0으로 폴백', {
+        postId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return 0;
+    }
+  }
+
+  async countSubtaskRunsForPost(postId: string): Promise<number> {
+    try {
+      const { count, error } = await this.client
+        .from('ab_runs')
+        .select('id', { count: 'exact', head: true })
+        .eq('post_id', postId)
+        .not('task_id', 'is', null)
+        .neq('status', 'cancelled');
+      if (error) {
+        if (isMissingRelationError(error)) return 0;
+        throw new Error(error.message);
+      }
+      return count ?? 0;
+    } catch (err) {
+      logger.warn('서브태스크 실행 수 집계 실패 — 0으로 폴백', {
+        postId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return 0;
+    }
   }
 
   async listQueuedRuns(limit = 10): Promise<AgentRun[]> {

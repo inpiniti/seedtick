@@ -792,6 +792,7 @@ export function App() {
           <BoardView
             posts={data.posts}
             agents={data.agents}
+            settings={data.settings}
             selectedPostId={selectedPostId}
             onSelectPost={setSelectedPostId}
             postDetail={postDetail}

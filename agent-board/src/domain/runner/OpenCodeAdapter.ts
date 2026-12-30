@@ -362,6 +362,8 @@ export function buildOpenCodeArgs(params: {
   resumeSessionId?: string | null;
   worktreeName?: string | null;
 }): string[] {
+  // OpenCode CLI에는 --max-turns/--max-budget-usd 같은 상한 플래그가 없어
+  // 예산·턴 상한은 runOnce의 스트림 처리에서 step_finish 누적값으로 직접 차단한다.
   const args: string[] = [
     'run',
     // --standalone: 실행마다 개인 서버를 띄워 런타임 설정을 확실히 반영한다 (백그라운드 서비스 캐시 우회).
@@ -710,6 +712,8 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     let inputTokens = 0;
     let outputTokens = 0;
     let costUsd = 0;
+    let stepCount = 0;
+    const limitState: { message: string | null } = { message: null };
     let timeoutGuard: ReturnType<typeof createRunTimeoutGuard> | null = null;
     let onAbort: (() => void) | null = null;
 
@@ -800,6 +804,18 @@ export class OpenCodeAdapter implements ExecutionAdapter {
           inputTokens += parsed.inputTokens ?? 0;
           outputTokens += parsed.outputTokens ?? 0;
           costUsd += parsed.costUsd ?? 0;
+          stepCount += 1;
+          if (limitState.message === null && agent.max_turns > 0 && stepCount > agent.max_turns) {
+            limitState.message = `최대 턴 한도(${agent.max_turns})에 도달해 실행을 중단했어요.`;
+            killProc();
+          } else if (
+            limitState.message === null &&
+            agent.max_budget_usd > 0 &&
+            costUsd > agent.max_budget_usd
+          ) {
+            limitState.message = `예산 한도($${agent.max_budget_usd})에 도달해 실행을 중단했어요.`;
+            killProc();
+          }
         }
         if (parsed.finalText) finalText = parsed.finalText;
         if (parsed.errorDetail) resultError = parsed.errorDetail;
@@ -852,6 +868,10 @@ export class OpenCodeAdapter implements ExecutionAdapter {
 
       if (request.signal?.aborted) {
         return failure('사용자 요청 또는 일시정지로 실행을 취소했어요.', stderrText);
+      }
+
+      if (limitState.message) {
+        return failure(limitState.message, stderrText);
       }
 
       if (exitCode !== 0 || resultError) {

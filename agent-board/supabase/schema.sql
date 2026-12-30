@@ -29,6 +29,10 @@ create table if not exists public.ab_system_settings (
   paused boolean not null default false,
   max_concurrency integer not null default 3 check (max_concurrency between 1 and 20),
   max_auto_turns_per_post integer not null default 8 check (max_auto_turns_per_post between 1 and 50),
+  -- 비용·실행 횟수 상한(모두 additive, null/0이면 제한 없음)
+  daily_budget_usd double precision check (daily_budget_usd is null or daily_budget_usd >= 0),
+  post_budget_usd double precision check (post_budget_usd is null or post_budget_usd >= 0),
+  max_subtask_runs_per_post integer not null default 0 check (max_subtask_runs_per_post >= 0),
   upgrade_interval_days integer not null default 14 check (upgrade_interval_days between 1 and 90),
   auto_apply_upgrades boolean not null default true,
   default_execution_mode text not null default 'opencode'
@@ -38,6 +42,14 @@ create table if not exists public.ab_system_settings (
   ai_gateway_url text not null default '',
   updated_at timestamptz not null default now()
 );
+
+-- 기존 DB에도 예산 가드 컬럼을 멱등하게 추가한다(별도 마이그레이션: 20261230_add_budget_guards.sql).
+alter table public.ab_system_settings
+  add column if not exists daily_budget_usd double precision check (daily_budget_usd is null or daily_budget_usd >= 0);
+alter table public.ab_system_settings
+  add column if not exists post_budget_usd double precision check (post_budget_usd is null or post_budget_usd >= 0);
+alter table public.ab_system_settings
+  add column if not exists max_subtask_runs_per_post integer not null default 0 check (max_subtask_runs_per_post >= 0);
 
 -- 2. 관리 대상 워크스페이스(프로젝트/레포지토리)
 create table if not exists public.ab_workspaces (
