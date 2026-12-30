@@ -343,6 +343,7 @@ export class InMemoryBoardStore implements IBoardStore {
         worktree_branch: null,
         t3_thread_id: null,
         result_summary: null,
+        verification_json: null,
         order_index: item.order_index ?? idx,
         created_at: now,
         updated_at: now,
@@ -364,6 +365,7 @@ export class InMemoryBoardStore implements IBoardStore {
         | 'worktree_branch'
         | 't3_thread_id'
         | 'result_summary'
+        | 'verification_json'
       >
     >
   ): Promise<BoardTask> {

@@ -191,6 +191,27 @@ export interface BoardDocument {
   created_at: string;
 }
 
+export interface TaskVerificationCommandResult {
+  command: string;
+  exitCode: number | null;
+  passed: boolean;
+  timedOut?: boolean;
+  durationMs?: number;
+  outputTail?: string;
+}
+
+export interface TaskVerificationEvidence {
+  version?: number;
+  collectedAt?: string;
+  workspaceDir?: string;
+  gitAvailable?: boolean;
+  changedFiles?: string[];
+  diffStat?: string;
+  commands?: TaskVerificationCommandResult[];
+  errors?: string[];
+  outcome?: 'passed' | 'failed' | 'no_commands';
+}
+
 export interface BoardTask {
   id: string;
   post_id: string;
@@ -202,6 +223,7 @@ export interface BoardTask {
   worktree_branch: string | null;
   t3_thread_id: string | null;
   result_summary: string | null;
+  verification_json?: TaskVerificationEvidence | null;
   order_index: number;
 }
 

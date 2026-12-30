@@ -36,6 +36,7 @@ import {
   writeNewPostDraft,
 } from '../drafts';
 import { TONES } from '../theme';
+import { summarizeTaskVerification } from '../verificationSummary';
 import type {
   AgentProfile,
   AgentRun,
@@ -664,6 +665,33 @@ export function BoardView({
                                   {task.worktree_branch}
                                 </span>
                               ) : null}
+                              {(() => {
+                                const badge = summarizeTaskVerification(task.verification_json);
+                                if (!badge) return null;
+                                const color =
+                                  badge.tone === 'passed'
+                                    ? '#3ecf8e'
+                                    : badge.tone === 'failed'
+                                      ? '#ff6b6b'
+                                      : '#9a9aa3';
+                                return (
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                    style={{
+                                      color,
+                                      backgroundColor:
+                                        badge.tone === 'passed'
+                                          ? 'rgba(62, 207, 142, 0.12)'
+                                          : badge.tone === 'failed'
+                                            ? 'rgba(255, 107, 107, 0.12)'
+                                            : 'rgba(154, 154, 163, 0.12)',
+                                    }}
+                                    title="데몬이 수집한 하네스 검증 증거 요약"
+                                  >
+                                    {badge.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>

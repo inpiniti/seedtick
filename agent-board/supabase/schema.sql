@@ -231,6 +231,8 @@ create table if not exists public.ab_tasks (
   worktree_branch text,
   t3_thread_id text,
   result_summary text,
+  -- 하네스 검증 증거(변경 파일·diffstat·검증 명령 결과). 데몬이 서브태스크 종료 직후 기록
+  verification_json jsonb,
   order_index integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

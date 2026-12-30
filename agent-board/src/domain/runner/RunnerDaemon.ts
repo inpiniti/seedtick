@@ -23,14 +23,23 @@ import type {
   BoardCommand,
   BoardComment,
   BoardPost,
+  BoardTask,
   IBoardStore,
   PostDetailBundle,
+  TaskVerificationEvidence,
 } from '../types.ts';
 import { BiweeklyUpgradeService } from '../upgrade/BiweeklyUpgradeService.ts';
 import { ClaudeDirectAdapter } from './ClaudeDirectAdapter.ts';
 import type { ExecutionAdapter } from './ExecutionAdapter.ts';
 import { OpenCodeAdapter } from './OpenCodeAdapter.ts';
+import { type AutoCompletionDecision, decideAutoCompletion } from './ReviewGate.ts';
 import { T3CodeAdapter } from './T3CodeAdapter.ts';
+import {
+  type ShellCommandRunner,
+  buildTaskResultSummary,
+  collectTaskVerification,
+  decideTaskVerificationOutcome,
+} from './Verifier.ts';
 
 export interface RunnerDaemonOptions {
   claudeAdapter?: ExecutionAdapter;
@@ -47,6 +56,12 @@ export interface RunnerDaemonOptions {
   includeVideoUnderstanding?: boolean;
   /** 오디오 첨부를 멀티모달 모델로 이해할지 여부 (기본 true) */
   includeAudioUnderstanding?: boolean;
+  /** 서브태스크 종료 후 실행할 검증 명령 override (미지정 시 env.verifyCommands 사용) */
+  verifyCommands?: string[];
+  /** 검증 명령 1건당 타임아웃(ms) */
+  verifyCommandTimeoutMs?: number;
+  /** 검증 증거 수집용 셸 명령 실행기 override (테스트 주입용) */
+  verificationRunner?: ShellCommandRunner;
 }
 
 /**
@@ -156,7 +171,9 @@ export function buildPmPrompt(
     '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`). 단, 에이전트 작업은 끝났지만 사람이 추가로 실행해야 할 일(SQL 실행, 서버 재기동, 환경 변수 설정 등)이 남아 있으면 `done` 대신 `needs_human`으로 두고, 댓글에 사람이 할 일을 체크리스트로 적으세요. 사람은 그 일을 마친 뒤 게시글을 `done`으로 바꿉니다.',
     '2. 실제 작업은 위 오케스트레이션 원칙에 따라 서브태스크를 만들고 `agent_dispatch_task`로 서브에이전트에게 배정하세요. 서브태스크 없이 PM이 모든 구현을 직접 처리하지 마세요.',
     '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
-    '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.'
+    '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.',
+    '5. **검증 증거 기반 완료**: 서브태스크가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록하고, 검증 명령이 실패하면 태스크를 `failed`로 처리합니다. PM은 `board_read_post`로 각 태스크의 `verification_json`(변경 파일·검증 명령 통과 여부)을 확인한 뒤 완료를 보고하세요. 검증 증거가 없거나 실패한 태스크를 완료로 보고하지 마세요.',
+    "6. **독립 리뷰 게이트**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 게시글을 곧바로 `done`으로 닫지 말고 `status='review'` 상태를 거치세요. `read_only` 권한의 reviewer 서브에이전트(예: specialty_role에 review 포함, 없으면 `agent_create_subagent`로 생성)에게 독립 리뷰 태스크를 만들고 `agent_dispatch_task`로 실행해 변경 diff·검증 증거·누락된 테스트·회귀 위험을 확인하게 하세요. 리뷰 태스크까지 `done`이 되고 결과 댓글을 남기면 게시글을 `done`으로 전환하세요."
   );
 
   return lines.join('\n');
@@ -187,7 +204,8 @@ export function buildSubtaskPrompt(
     '## 완료 규칙',
     '1. 맡은 범위만 정확히 구현/분석하고 검증(타입체크·테스트·린트 등)을 수행하세요.',
     '2. 완료 후 `board_update_task`로 상태를 `done`(또는 실패 시 `failed`)으로 갱신하고 결과 요약을 기록하세요.',
-    '3. 핵심 변경·발견 사항을 `board_add_comment`로 짧고 명료하게 보고하세요.',
+    '3. 가능하면 변경 파일·검증 명령 결과를 `board_update_task`의 `verification_json`에 남기세요. 데몬도 서브태스크 종료 직후 워크스페이스에서 변경 파일 목록·diffstat(`git status`/`git diff --stat`)과 설정된 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `verification_json`에 기록합니다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed` 처리되니, 완료 전에 타입체크·테스트·린트를 직접 실행해 통과를 확인하세요.',
+    '4. 핵심 변경·발견 사항을 `board_add_comment`로 짧고 명료하게 보고하세요.',
   ].join('\n');
 }
 
@@ -213,6 +231,9 @@ export class RunnerDaemon {
   private readonly mediaFetchImpl: typeof fetch | undefined;
   private readonly includeVideoUnderstanding: boolean;
   private readonly includeAudioUnderstanding: boolean;
+  private readonly verifyCommands: string[];
+  private readonly verifyCommandTimeoutMs: number;
+  private readonly verificationRunner: ShellCommandRunner | undefined;
 
   constructor(
     private readonly env: DaemonEnv,
@@ -229,6 +250,9 @@ export class RunnerDaemon {
     this.mediaFetchImpl = options.mediaFetchImpl;
     this.includeVideoUnderstanding = options.includeVideoUnderstanding ?? true;
     this.includeAudioUnderstanding = options.includeAudioUnderstanding ?? true;
+    this.verifyCommands = options.verifyCommands ?? env.verifyCommands ?? [];
+    this.verifyCommandTimeoutMs = options.verifyCommandTimeoutMs ?? 120_000;
+    this.verificationRunner = options.verificationRunner;
     this.upgradeService =
       options.upgradeService ??
       new BiweeklyUpgradeService(
@@ -925,7 +949,39 @@ export class RunnerDaemon {
           !hasActiveSubtaskRuns
         ) {
           // PM이 result 댓글로 완료를 보고했고 남은 활성 서브태스크 런·미완료 태스크가 없으면
-          // 가짜 '작업 중' 상태를 done으로 정리한다(question 댓글만 있으면 건드리지 않는다).
+          // 코드 변경 태스크 유무에 따라 done 또는 review 게이트로 정리한다.
+          const agentById = await this.loadAgentMapForTasks(refreshed.tasks);
+          const decision = decideAutoCompletion({
+            postStatus: refreshed.post.status,
+            tasks: refreshed.tasks,
+            agentById,
+            lastClosingKind,
+          });
+          if (decision.action === 'review') {
+            postPatch.status = 'review';
+            // 다음 tick에서 PM이 독립 리뷰 태스크를 만들도록 자동 디스패치 대상으로 표시한다.
+            postPatch.last_human_activity_at = new Date().toISOString();
+            await this.store.addComment({
+              post_id: post.id,
+              author_type: 'agent',
+              author_name: pm.slug,
+              author_agent_id: pm.id,
+              comment_kind: 'status_update',
+              body_md:
+                '모든 구현 서브태스크가 완료되어 독립 리뷰 게이트로 넘어갔어요. `read_only` reviewer 서브에이전트로 리뷰 태스크를 만들어 변경 diff와 검증 증거를 확인할게요.',
+              run_id: activeRunId,
+            });
+          } else {
+            postPatch.status = 'done';
+          }
+        } else if (
+          refreshed.post.status === 'review' &&
+          hasResultComment &&
+          allTasksDone &&
+          !hasActiveSubtaskRuns
+        ) {
+          // review 상태에서 PM이 리뷰 태스크를 만들지 않고 결과 보고로 종료한 경우에도
+          // 자동화가 무한 대기하지 않도록 done으로 폴백한다.
           postPatch.status = 'done';
         }
       }
@@ -1093,11 +1149,34 @@ export class RunnerDaemon {
       if (run.task_id) {
         const currentTask = await this.store.getTask(run.task_id);
         if (currentTask && currentTask.status === 'running') {
-          await this.store.updateTask(run.task_id, {
-            status: result.success ? 'done' : 'failed',
-            result_summary: (result.finalText || result.errorMessage || '').slice(0, 1000),
-            ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
-          });
+          const baseSummary = result.finalText || result.errorMessage || '';
+          if (result.success && !controller.signal.aborted) {
+            // 성공 종료 직후 워크스페이스에서 변경 파일·diffstat·검증 명령 결과를 수집해
+            // 검증 실패 시 태스크를 failed로 강등하고, 통과 시에만 done으로 승격한다.
+            const evidence = await this.collectVerificationEvidence(workingDir);
+            const decision = decideTaskVerificationOutcome(evidence);
+            await this.store.updateTask(run.task_id, {
+              status: decision.status,
+              result_summary: buildTaskResultSummary(
+                `${baseSummary}${decision.status === 'failed' ? `\n\n판정: ${decision.reason}` : ''}`,
+                evidence
+              ),
+              verification_json: evidence,
+              ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
+            });
+            if (decision.status === 'failed') {
+              this.logger.warn('하네스 검증 실패로 서브태스크를 failed 처리', {
+                taskId: run.task_id,
+                reason: decision.reason,
+              });
+            }
+          } else {
+            await this.store.updateTask(run.task_id, {
+              status: 'failed',
+              result_summary: baseSummary.slice(0, 1000),
+              ...(result.t3ThreadId ? { t3_thread_id: result.t3ThreadId } : {}),
+            });
+          }
         }
       }
 
@@ -1147,12 +1226,115 @@ export class RunnerDaemon {
   }
 
   /**
+   * 워크스페이스에서 서브태스크 검증 증거(변경 파일·diffstat·검증 명령 결과)를 수집한다.
+   * 수집 자체가 실패해도 조용히 통과시키지 않고 오류를 증거에 명시한다.
+   */
+  private async collectVerificationEvidence(workingDir: string): Promise<TaskVerificationEvidence> {
+    try {
+      return await collectTaskVerification({
+        workingDir,
+        commands: this.verifyCommands,
+        commandTimeoutMs: this.verifyCommandTimeoutMs,
+        runCommand: this.verificationRunner,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const failedCommands = this.verifyCommands.map((command) => ({
+        command,
+        exitCode: null,
+        passed: false,
+        timedOut: false,
+        durationMs: 0,
+        outputTail: `검증 증거 수집 예외: ${message}`,
+      }));
+      return {
+        version: 1,
+        collectedAt: new Date().toISOString(),
+        workspaceDir: workingDir,
+        gitAvailable: false,
+        changedFiles: [],
+        diffStat: '',
+        commands: failedCommands,
+        errors: [`검증 증거 수집 예외: ${message}`],
+        outcome: failedCommands.length > 0 ? 'failed' : 'no_commands',
+      };
+    }
+  }
+
+  /** 태스크 담당 에이전트 프로필을 조회해 맵으로 돌려준다(리뷰 게이트 판정용). */
+  private async loadAgentMapForTasks(
+    tasks: readonly BoardTask[]
+  ): Promise<Map<string, AgentProfile>> {
+    const ids = [
+      ...new Set(tasks.map((t) => t.assigned_agent_id).filter((id): id is string => Boolean(id))),
+    ];
+    const map = new Map<string, AgentProfile>();
+    for (const id of ids) {
+      try {
+        const agent = await this.store.getAgentById(id);
+        if (agent) map.set(id, agent);
+      } catch {
+        // 에이전트 조회 실패는 리뷰 게이트 판정에서 '담당자 미상'으로 취급한다.
+      }
+    }
+    return map;
+  }
+
+  /**
+   * 모든 태스크가 done일 때 게시글 자동 완료/리뷰 게이트 전환을 판정해 적용한다.
+   * - 코드 변경(write 권한) 태스크가 있고 독립 리뷰 태스크가 없으면 status='review'로 두고
+   *   PM이 리뷰 태스크를 만들도록 자동 디스패치 대상으로 표시한다(무한 대기 방지: auto_turn_count 상한).
+   * - 조건 미달 시 아무 것도 하지 않는다.
+   */
+  private async applyAutoCompletionGate(
+    detail: PostDetailBundle,
+    lastClosingKind: BoardComment['comment_kind'] | null
+  ): Promise<AutoCompletionDecision | null> {
+    if (detail.tasks.length === 0) return null;
+    if (!detail.tasks.every((t) => t.status === 'done')) return null;
+    if (lastClosingKind !== 'result') return null;
+
+    const agentById = await this.loadAgentMapForTasks(detail.tasks);
+    const decision = decideAutoCompletion({
+      postStatus: detail.post.status,
+      tasks: detail.tasks,
+      agentById,
+      lastClosingKind,
+    });
+
+    if (decision.action === 'done') {
+      await this.store.updatePost(detail.post.id, { status: 'done' });
+      return decision;
+    }
+    if (decision.action === 'review') {
+      const pm = await this.store.getAgentBySlug('pm-chief');
+      await this.store.updatePost(detail.post.id, {
+        status: 'review',
+        // 다음 tick에서 PM이 자동 디스패치되어 독립 리뷰 태스크를 만들도록 활동 시각을 갱신한다.
+        last_human_activity_at: new Date().toISOString(),
+      });
+      await this.store.addComment({
+        post_id: detail.post.id,
+        author_type: 'agent',
+        author_name: pm?.slug ?? 'pm-chief',
+        author_agent_id: pm?.id ?? null,
+        comment_kind: 'status_update',
+        body_md:
+          '모든 구현 서브태스크가 완료되어 독립 리뷰 게이트로 넘어갔어요. `read_only` reviewer 서브에이전트로 리뷰 태스크를 만들어 변경 diff와 검증 증거를 확인한 뒤 최종 완료로 전환할게요.',
+      });
+      return decision;
+    }
+    return decision;
+  }
+
+  /**
    * 서브태스크 런 종료 후 부모 게시글이 '작업 중'으로 방치되지 않도록 자동 정리한다.
    * - 게시글이 triaging/in_progress (needs_human/done/blocked는 보존)
    * - 다른 queued/running 런이 없음
    * - 태스크가 1개 이상이고 모두 done
    * - 마지막 에이전트 종결 댓글(result|question)이 result
-   * 위 조건을 모두 만족할 때만 done으로 전환하며, 조건 미달 시 기존 상태를 유지한다.
+   * - 코드 변경 태스크가 있으면 독립 리뷰 태스크 완료 전까지 review 상태를 경유한다
+   * 위 조건을 모두 만족할 때만 전환하며, 조건 미달 시 기존 상태를 유지한다.
    */
   private async autoCompletePostIfAllTasksDone(
     postId: string | null,
@@ -1168,10 +1350,10 @@ export class RunnerDaemon {
       );
       if (hasActiveRun) return;
       if (detail.tasks.length === 0) return;
-      if (!detail.tasks.every((t) => t.status === 'done')) return;
       // 과거 라운드의 result 댓글이 최신 question 댓글을 덮지 않도록 마지막 종결 댓글이 result일 때만 전환한다.
-      if (lastAgentClosingCommentKind(detail.comments) !== 'result') return;
-      await this.store.updatePost(postId, { status: 'done' });
+      const closingKind = lastAgentClosingCommentKind(detail.comments);
+      if (closingKind !== 'result') return;
+      await this.applyAutoCompletionGate(detail, closingKind);
     } catch (error) {
       this.logger.warn('서브태스크 완료 후 게시글 자동 정리 실패', {
         postId,

@@ -89,6 +89,14 @@ export function isMissingDocumentTableError(
 
 const logger = createLogger('supabase-store');
 
+/** ab_tasks 행을 BoardTask로 정규화한다. verification_json 컬럼이 아직 없으면 null로 채운다. */
+function normalizeTaskRow(row: BoardTask): BoardTask {
+  return {
+    ...row,
+    verification_json: row.verification_json ?? null,
+  };
+}
+
 export class SupabaseStore implements IBoardStore {
   private readonly client: SupabaseClient;
 
@@ -318,7 +326,7 @@ export class SupabaseStore implements IBoardStore {
     return {
       post: postRes.data as BoardPost,
       comments: (commentsRes.data as BoardComment[]) ?? [],
-      tasks: (tasksRes.data as BoardTask[]) ?? [],
+      tasks: ((tasksRes.data as BoardTask[]) ?? []).map((t) => normalizeTaskRow(t)),
       runs: (runsRes.data as AgentRun[]) ?? [],
       attachments: attachmentsRes.error ? [] : ((attachmentsRes.data as BoardAttachment[]) ?? []),
     };
@@ -549,6 +557,7 @@ export class SupabaseStore implements IBoardStore {
         | 'worktree_branch'
         | 't3_thread_id'
         | 'result_summary'
+        | 'verification_json'
       >
     >
   ): Promise<BoardTask> {
@@ -558,8 +567,32 @@ export class SupabaseStore implements IBoardStore {
       .eq('id', taskId)
       .select('*')
       .single();
+    if (error && patch.verification_json !== undefined && isMissingRelationError(error)) {
+      // ab_tasks.verification_json 컬럼이 아직 적용되지 않은 환경에서는
+      // 증거 저장을 건너뛰고 나머지 필드만 갱신해 기존 기능이 죽지 않도록 한다.
+      logger.warn(
+        'ab_tasks.verification_json 컬럼이 아직 적용되지 않아 증거 저장 없이 태스크를 갱신합니다.',
+        { taskId }
+      );
+      const rest = Object.fromEntries(
+        Object.entries(patch).filter(([key]) => key !== 'verification_json')
+      ) as Partial<typeof patch>;
+      if (Object.keys(rest).length === 0) {
+        const current = await this.getTask(taskId);
+        if (current) return current;
+        throwIfError(error, 'updateTask');
+      }
+      const retry = await this.client
+        .from('ab_tasks')
+        .update(rest)
+        .eq('id', taskId)
+        .select('*')
+        .single();
+      throwIfError(retry.error, 'updateTask');
+      return normalizeTaskRow(retry.data as BoardTask);
+    }
     throwIfError(error, 'updateTask');
-    return data as BoardTask;
+    return normalizeTaskRow(data as BoardTask);
   }
 
   async getTask(taskId: string): Promise<BoardTask | null> {
@@ -569,7 +602,7 @@ export class SupabaseStore implements IBoardStore {
       .eq('id', taskId)
       .maybeSingle();
     throwIfError(error, 'getTask');
-    return (data as BoardTask | null) ?? null;
+    return data ? normalizeTaskRow(data as BoardTask) : null;
   }
 
   async listAgents(filter?: {

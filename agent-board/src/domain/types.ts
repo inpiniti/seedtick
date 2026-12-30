@@ -226,6 +226,33 @@ export interface BoardComment {
   created_at: string;
 }
 
+/** 서브태스크 검증 명령 1건의 실행 결과 */
+export interface TaskVerificationCommandResult {
+  command: string;
+  exitCode: number | null;
+  passed: boolean;
+  timedOut: boolean;
+  durationMs: number;
+  /** 출력 마지막 구간(잘림) */
+  outputTail: string;
+}
+
+/** 서브태스크 종료 직후 데몬이 수집한 검증 증거 (ab_tasks.verification_json) */
+export interface TaskVerificationEvidence {
+  version: 1;
+  collectedAt: string;
+  workspaceDir: string;
+  /** git status/diff 증거 수집 가능 여부 */
+  gitAvailable: boolean;
+  changedFiles: string[];
+  diffStat: string;
+  commands: TaskVerificationCommandResult[];
+  /** 증거 수집 과정에서 발생한 오류(수집 불가 사유 포함) */
+  errors: string[];
+  /** passed: 모든 검증 명령 통과, failed: 하나 이상 실패, no_commands: 검증 명령 미설정 */
+  outcome: 'passed' | 'failed' | 'no_commands';
+}
+
 export interface BoardTask {
   id: string;
   post_id: string;
@@ -239,6 +266,8 @@ export interface BoardTask {
   worktree_branch: string | null;
   t3_thread_id: string | null;
   result_summary: string | null;
+  /** 데몬이 수집한 검증 증거(변경 파일·diffstat·검증 명령 결과). 스키마 미적용 시 null */
+  verification_json: TaskVerificationEvidence | null;
   order_index: number;
   created_at: string;
   updated_at: string;
@@ -572,6 +601,7 @@ export interface IBoardStore {
         | 'worktree_branch'
         | 't3_thread_id'
         | 'result_summary'
+        | 'verification_json'
       >
     >
   ): Promise<BoardTask>;

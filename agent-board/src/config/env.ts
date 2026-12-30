@@ -1,6 +1,7 @@
 // env.ts - Agent Board 로컬 러너 데몬 환경변수 로더
 
 import { resolve } from 'node:path';
+import { parseVerifyCommands } from '../domain/runner/Verifier.ts';
 
 export interface DaemonEnv {
   supabaseUrl: string;
@@ -34,6 +35,11 @@ export interface DaemonEnv {
   openCodeDataDir: string;
   t3AcpMcpCall: string;
   t3ProjectId: string;
+  /**
+   * 서브태스크 종료 직후 데몬이 워크스페이스에서 실행할 검증 명령 목록.
+   * AGENT_BOARD_VERIFY_COMMANDS 환경변수(줄바꿈 또는 `;;` 구분). 미설정 시 빈 배열(자동 검증 없음).
+   */
+  verifyCommands: string[];
 }
 
 function parseIntOrDefault(
@@ -92,6 +98,7 @@ export function loadDaemonEnv(
       source.OPENCODE_DATA_DIR?.trim() || resolve(agentBoardRoot, '.agent-board', 'opencode-data'),
     t3AcpMcpCall: (source.T3_ACP_MCP_CALL ?? '').trim(),
     t3ProjectId: (source.T3_PROJECT_ID ?? '').trim(),
+    verifyCommands: parseVerifyCommands(source.AGENT_BOARD_VERIFY_COMMANDS),
   };
 }
 

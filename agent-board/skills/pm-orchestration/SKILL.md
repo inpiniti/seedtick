@@ -34,8 +34,13 @@ tags:
    - 적합한 에이전트가 없을 때만 `skill_search_catalog`로 역할·언어별 스킬을 찾은 뒤 `agent_create_subagent`로 새 전문 에이전트를 생성한다.
 4. **실행 지시 & 검증**:
    - `board_update_post_status`를 `in_progress`로 바꾸고 `agent_dispatch_task`로 각 서브태스크를 서브에이전트에게 실행 배정한다.
-   - 서브에이전트 결과물을 검수하고, 코드 수정 작업은 워크트리 격리(`isolate_on_write`)를 유지한 뒤 타입체크·테스트·린트 결과를 확인한다. 실패 시 같은 전문가에게 수정 지시를 다시 디스패치한다.
-5. **최종 보고**:
+   - 서브에이전트가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록한다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed`가 되므로, `board_read_post`로 `verification_json`을 확인하고 실패 시 같은 전문가에게 수정 지시를 다시 디스패치한다.
+   - 코드 수정 작업은 워크트리 격리(`isolate_on_write`)를 유지한 뒤 타입체크·테스트·린트 결과를 확인한다.
+5. **독립 리뷰 게이트**:
+   - 코드 변경(파일 수정)을 포함하는 태스크가 모두 완료되면 게시글을 곧바로 `done`으로 닫지 말고 `review` 상태를 거친다.
+   - `read_only` 권한의 reviewer 서브에이전트(예: `specialty_role`에 review 포함, 없으면 `agent_create_subagent`로 생성)에게 독립 리뷰 태스크를 만들고 `agent_dispatch_task`로 실행해 변경 diff·검증 증거(`verification_json`)·누락된 테스트·회귀 위험을 확인하게 한다.
+   - 리뷰 태스크까지 `done`이 되고 결과 댓글을 남기면 게시글을 `done`으로 전환한다.
+6. **최종 보고**:
    - 완료된 결과(변경 파일, 검증 결과, 다음 안내)를 `comment_kind: "result"` 댓글로 한국어 해요체로 정리하고 상태를 `done`으로 전환한다.
    - 사람이 실행해야 할 일(SQL 실행, 서버 재기동 등)이 남아 있으면 `done` 대신 `board_update_post_status`로 `needs_human`을 기록하고, 댓글에 사람이 할 일을 체크리스트로 적는다. 사람은 그 일을 마친 뒤 게시글을 `done`으로 바꿀 수 있다.
    - 외부 자격증명이나 핵심 비즈니스 결정이 빠진 경우에만 `blocked`로 전환하고 질문한다.

@@ -12,6 +12,7 @@ import { createLogger } from '../domain/logger.ts';
 import { maskSecrets, scanSkillSecurity } from '../domain/security/secretMasker.ts';
 import type {
   AgentRoleType,
+  BoardTask,
   CommentKind,
   ConcreteExecutionMode,
   ExecutionMode,
@@ -98,7 +99,7 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'board_update_task',
     description:
-      '서브태스크의 상태(todo/running/review/done/failed/blocked)와 결과 요약을 업데이트합니다.',
+      '서브태스크의 상태(todo/running/review/done/failed/blocked)와 결과 요약을 업데이트합니다. 변경 파일·검증 명령 결과 같은 검증 증거는 verification_json에 기록할 수 있으며, 데몬이 수집한 증거도 이 필드에 저장됩니다.',
     inputSchema: {
       type: 'object',
       required: ['task_id', 'status'],
@@ -110,6 +111,11 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         result_summary: { type: 'string' },
         worktree_branch: { type: 'string' },
+        verification_json: {
+          type: 'object',
+          description:
+            '검증 증거(예: { changedFiles, diffStat, commands: [{ command, passed, exitCode }] }). 저장 시 시크릿은 마스킹됩니다.',
+        },
       },
     },
   },
@@ -423,6 +429,20 @@ export class BoardMcpHandler {
       case 'board_update_task': {
         const taskId = String(args.task_id ?? '');
         const status = String(args.status ?? 'running') as TaskStatus;
+        let verificationJson: BoardTask['verification_json'] | undefined;
+        if (
+          args.verification_json &&
+          typeof args.verification_json === 'object' &&
+          !Array.isArray(args.verification_json)
+        ) {
+          try {
+            verificationJson = JSON.parse(
+              maskSecrets(JSON.stringify(args.verification_json))
+            ) as BoardTask['verification_json'];
+          } catch {
+            verificationJson = undefined;
+          }
+        }
         return this.store.updateTask(taskId, {
           status,
           ...(typeof args.result_summary === 'string'
@@ -431,6 +451,7 @@ export class BoardMcpHandler {
           ...(typeof args.worktree_branch === 'string'
             ? { worktree_branch: args.worktree_branch }
             : {}),
+          ...(verificationJson !== undefined ? { verification_json: verificationJson } : {}),
         });
       }
 
