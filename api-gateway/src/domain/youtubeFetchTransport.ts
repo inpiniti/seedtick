@@ -1,6 +1,6 @@
 // 유튜브 페이지 fetch 전송 계층.
-// HF Space 같은 클라우드 IP에서는 YouTube가 소켓을 ECONNRESET으로 끊는 경우가 있어,
-// 직접 fetch 실패 시 curl 서브프로세스 → 외부 리더 릴레이(r.jina.ai) 순으로 자동 폴백한다.
+// HF Space 같은 클라우드 IP에서는 YouTube가 소켓을 ECONNRESET/타임아웃으로 끊는 경우가 있어,
+// 직접 fetch 실패 시 curl 서브프로세스 → 릴레이(hype-archive Vercel 함수, 기본) 순으로 자동 폴백한다.
 // 한 번 성공한 전송 방식을 기억해 이후 요청은 그 방식부터 시도한다.
 
 export type YoutubeTransport = 'direct' | 'curl' | 'relay';
@@ -21,27 +21,40 @@ export type CurlSpawn = (args: string[], signal: AbortSignal) => Promise<CurlRes
 
 export interface CreateYoutubeTransportFetchOptions {
   mode?: YoutubeFetchMode;
-  /** 릴레이 base URL. 미지정 시 릴레이 비활성. (예: https://r.jina.ai/) */
+  /**
+   * 릴레이 URL.
+   * - `{url}` 템플릿을 포함하면 쿼리형 커스텀 릴레이: GET/POST·자막 URL 모두 전달하고 본문/헤더를 그대로 넘긴다.
+   * - 템플릿이 없으면 Jina Reader 스타일: base URL 뒤에 원본 URL을 붙이고 GET만 지원한다(자막 제외).
+   */
   relayUrl?: string;
+  /** 릴레이 인증 토큰 (선택. Authorization: Bearer로 전달) */
   relayApiKey?: string;
   directTimeoutMs?: number;
   curlTimeoutMs?: number;
   relayTimeoutMs?: number;
-  /** 릴레이 요청 최소 간격(ms). 0이면 간격 제한 없음. 미지정 시 키 유무에 따라 자동. */
+  /** 릴레이 요청 최소 간격(ms). 0이면 간격 제한 없음. 미지정 시 템플릿 릴레이는 0, Jina는 자동. */
   relayMinIntervalMs?: number;
   spawnCurl?: CurlSpawn;
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal | null) => Promise<void>;
 }
 
-const DEFAULT_DIRECT_TIMEOUT_MS = 7_000;
-const DEFAULT_CURL_TIMEOUT_MS = 7_000;
-const DEFAULT_RELAY_TIMEOUT_MS = 20_000;
+const DEFAULT_DIRECT_TIMEOUT_MS = 6_000;
+const DEFAULT_CURL_TIMEOUT_MS = 6_000;
+const DEFAULT_RELAY_TIMEOUT_MS = 24_000;
 // r.jina.ai 무인증 한도(약 20회/분) 이하로 간격을 둔다.
 const DEFAULT_RELAY_INTERVAL_MS = 3_300;
 const RELAY_KEY_INTERVAL_MS = 200;
 const TRANSPORTS: YoutubeTransport[] = ['direct', 'curl', 'relay'];
 const YOUTUBE_HOST_RE = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i;
+// 릴레이 인증 헤더가 유튜브로 새지 않도록 전달하면 안 되는 헤더.
+const SKIPPED_FORWARD_HEADERS = new Set([
+  'authorization',
+  'host',
+  'content-length',
+  'accept-encoding',
+  'connection',
+]);
 
 export function isYoutubeUrl(url: string): boolean {
   try {
@@ -91,6 +104,19 @@ function headerEntries(headers: RequestInit['headers']): Array<[string, string]>
   return Object.entries(headers).map(([key, value]) => [key, String(value)]);
 }
 
+function forwardHeaders(
+  headers: RequestInit['headers'],
+  relayApiKey?: string
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of headerEntries(headers)) {
+    if (SKIPPED_FORWARD_HEADERS.has(key.toLowerCase())) continue;
+    out[key] = value;
+  }
+  if (relayApiKey) out.authorization = `Bearer ${relayApiKey}`;
+  return out;
+}
+
 function bodyToString(body: RequestInit['body']): string | undefined {
   if (body === undefined || body === null) return undefined;
   if (typeof body === 'string') return body;
@@ -132,17 +158,21 @@ export function createYoutubeTransportFetch(
   options: CreateYoutubeTransportFetchOptions = {}
 ): YoutubeTransportFetch {
   const mode = options.mode ?? 'auto';
+  const relayIsTemplate = Boolean(options.relayUrl?.includes('{url}'));
   const relayBase = options.relayUrl
-    ? options.relayUrl.endsWith('/')
+    ? relayIsTemplate
       ? options.relayUrl
-      : `${options.relayUrl}/`
+      : options.relayUrl.endsWith('/')
+        ? options.relayUrl
+        : `${options.relayUrl}/`
     : undefined;
   const relayApiKey = options.relayApiKey;
   const directTimeoutMs = options.directTimeoutMs ?? DEFAULT_DIRECT_TIMEOUT_MS;
   const curlTimeoutMs = options.curlTimeoutMs ?? DEFAULT_CURL_TIMEOUT_MS;
   const relayTimeoutMs = options.relayTimeoutMs ?? DEFAULT_RELAY_TIMEOUT_MS;
   const relayIntervalMs =
-    options.relayMinIntervalMs ?? (relayApiKey ? RELAY_KEY_INTERVAL_MS : DEFAULT_RELAY_INTERVAL_MS);
+    options.relayMinIntervalMs ??
+    (relayIsTemplate ? 0 : relayApiKey ? RELAY_KEY_INTERVAL_MS : DEFAULT_RELAY_INTERVAL_MS);
   const runCurl = options.spawnCurl ?? spawnCurl;
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? wait;
@@ -199,28 +229,45 @@ export function createYoutubeTransportFetch(
     relayBaseUrl: string
   ): Promise<Response> {
     const method = (init?.method ?? 'GET').toUpperCase();
-    if (method !== 'GET') throw new Error('relay transport supports GET only');
     if (relayIntervalMs > 0) {
       const waitMs = nextRelayAt - now();
       if (waitMs > 0) await sleep(waitMs, init?.signal);
       nextRelayAt = Math.max(now(), nextRelayAt) + relayIntervalMs;
     }
-    const headers: Record<string, string> = {
-      'X-Return-Format': 'html',
-      accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
-    };
-    if (relayApiKey) headers.authorization = `Bearer ${relayApiKey}`;
+    let requestUrl: string;
+    let requestMethod: string;
+    let requestHeaders: Record<string, string>;
+    let requestBody: RequestInit['body'];
+    if (relayIsTemplate) {
+      requestUrl = relayBaseUrl.replace('{url}', encodeURIComponent(url));
+      requestMethod = method;
+      requestHeaders = forwardHeaders(init?.headers, relayApiKey);
+      requestBody = method === 'GET' || method === 'HEAD' ? undefined : init?.body;
+    } else {
+      // Jina Reader: 경로 뒤에 원본 URL을 그대로 붙인다. 커스텀 UA를 보내면 403이 나므로 최소 헤더만 보낸다.
+      requestUrl = `${relayBaseUrl}${url}`;
+      requestMethod = 'GET';
+      requestHeaders = {
+        'X-Return-Format': 'html',
+        accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+      };
+      if (relayApiKey) requestHeaders.authorization = `Bearer ${relayApiKey}`;
+      requestBody = undefined;
+    }
     const signal = withTimeout(init?.signal, relayTimeoutMs);
-    const response = await baseFetch(`${relayBaseUrl}${url}`, {
-      method: 'GET',
-      headers,
+    const response = await baseFetch(requestUrl, {
+      method: requestMethod,
+      headers: requestHeaders,
+      ...(requestBody !== undefined ? { body: requestBody } : {}),
       signal,
     });
     const text = await response.text();
     return new Response(text, {
       status: response.status,
       statusText: response.statusText,
-      headers: { 'content-type': 'text/html; charset=utf-8' },
+      headers: {
+        'content-type': response.headers.get('content-type') ?? 'text/html; charset=utf-8',
+      },
     });
   }
 
@@ -243,10 +290,14 @@ export function createYoutubeTransportFetch(
 
     const method = (init?.method ?? 'GET').toUpperCase();
     const isCaptionUrl = url.includes('/api/timedtext');
-    const relayAllowed = Boolean(relayBase) && method === 'GET' && !isCaptionUrl;
-    // 캡션 URL은 릴레이가 지원하지 않는다. 이미 릴레이로 전환된 환경에서는 바로 포기해
-    // 영상마다 14초씩 낭비하지 않고 설명란 폴백으로 넘어간다.
-    if (isCaptionUrl && (preferred === 'relay' || mode === 'relay')) {
+    // 커스텀 템플릿 릴레이는 GET/POST와 자막 URL을 모두 전달할 수 있고,
+    // Jina 스타일 릴레이는 GET만 지원하며 timedtext는 422로 실패한다.
+    const relayAllowed =
+      Boolean(relayBase) &&
+      (relayIsTemplate || method === 'GET') &&
+      (!isCaptionUrl || relayIsTemplate);
+    // Jina 릴레이로 이미 전환된 환경에서는 자막 URL을 바로 포기해 설명란 폴백으로 넘어간다.
+    if (isCaptionUrl && !relayAllowed && (preferred === 'relay' || mode === 'relay')) {
       throw new Error(`YouTube caption URL skipped: relay does not support timedtext (${url})`);
     }
 

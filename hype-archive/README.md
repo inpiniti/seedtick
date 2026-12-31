@@ -17,6 +17,7 @@
 | 일괄 수집 잡 | api-gateway `youtube.hypeCollectDaily` | 리더보드 수집 → 전용 Supabase 저장 → 요약 없는 영상에 AI 요약 생성까지 서버에서 수행 |
 | 스케줄러 | api-gateway 프로세스 내 타이머 | 매일 23:50 KST. `HYPE_DAILY_COLLECT=1`일 때만 켜짐 (서버가 잠든 경우 누락될 수 있어 외부 cron이 잡을 호출하는 방식도 가능) |
 | DB | `supabase/schema.sql` | 전용 Supabase 프로젝트용 `videos` / `snapshots` / `snapshot_entries` |
+| 유튜브 릴레이 | `api/relay.js` (Vercel 서버리스 함수) | HF Space에서 YouTube 직접 접속이 차단될 때 `GET/POST /api/relay?url=<원본 URL>`로 대신 받아옵니다. 호스트·경로를 유튜브 수집 경로로만 제한해요 |
 
 요약은 원문을 복제하지 않고 구조화 분석으로 재가공합니다. 자료가 자막이면 `captions`, 자막 본문을 못 가져오면 설명란 기반 `description`으로 출처를 표기합니다.
 

@@ -27,9 +27,11 @@ export interface ApiGatewayEnv {
   hypeLlmModel?: string;
   /** 유튜브 fetch 전송 방식 (auto=직접→curl→릴레이, 기본 auto) */
   youtubeFetchMode?: YoutubeFetchMode;
-  /** 유튜브 GET 릴레이 base URL (기본 https://r.jina.ai/, off/none/0이면 비활성) */
+  /** 유튜브 릴레이 URL. `{url}` 템플릿이면 쿼리형 커스텀 릴레이, 아니면 Jina Reader base URL */
   youtubeRelayUrl?: string;
-  /** 릴레이(Jina Reader) API 키 (선택, 있으면 속도 제한이 완화된다) */
+  /** 릴레이 인증 토큰 (선택. Authorization: Bearer로 전달) */
+  youtubeRelayToken?: string;
+  /** Jina Reader API 키 (선택, YOUTUBE_RELAY_TOKEN 미지정 시 릴레이 토큰으로 사용) */
   jinaApiKey?: string;
   /** FRED API 키 (macro.fredSeries 필수) */
   fredApiKey?: string;
@@ -62,7 +64,9 @@ export function hypeSupabaseConfig(env: ApiGatewayEnv): { url: string; key: stri
 
 export const DEFAULT_UPSTREAM_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
 export const DEFAULT_ENGINE_URL = 'http://127.0.0.1:8000';
-export const DEFAULT_YOUTUBE_RELAY_URL = 'https://r.jina.ai/';
+// 하이프 아카이브 Vercel 프로젝트에 함께 배포되는 유튜브 릴레이 함수.
+// HF Space IP는 YouTube가 막지만 Vercel 함수에서는 정상 접근된다.
+export const DEFAULT_YOUTUBE_RELAY_URL = 'https://hype-archive.vercel.app/api/relay?url={url}';
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): ApiGatewayEnv {
   const parsedPort = source.PORT ? Number.parseInt(source.PORT, 10) : 7860;
@@ -98,8 +102,11 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       const raw = source.YOUTUBE_RELAY_URL?.trim();
       if (raw && /^(off|none|0|false)$/i.test(raw)) return undefined;
       const base = raw || DEFAULT_YOUTUBE_RELAY_URL;
+      // 템플릿({url})은 쿼리형 커스텀 릴레이, 그 외에는 경로 뒤에 원본 URL을 붙이는 Jina 스타일이다.
+      if (base.includes('{url}')) return base;
       return base.endsWith('/') ? base : `${base}/`;
     })(),
+    youtubeRelayToken: source.YOUTUBE_RELAY_TOKEN?.trim() || undefined,
     jinaApiKey: source.JINA_API_KEY?.trim() || undefined,
     fredApiKey: source.FRED_API_KEY?.trim() || undefined,
     eiaApiKey: source.EIA_API_KEY?.trim() || undefined,

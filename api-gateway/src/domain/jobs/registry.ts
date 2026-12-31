@@ -65,7 +65,7 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
     : createYoutubeTransportFetch(fetchImpl, {
         mode: deps.env.youtubeFetchMode,
         relayUrl: deps.env.youtubeRelayUrl,
-        relayApiKey: deps.env.jinaApiKey,
+        relayApiKey: deps.env.youtubeRelayToken ?? deps.env.jinaApiKey,
       });
   return new JobRegistry(
     [

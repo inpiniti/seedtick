@@ -132,9 +132,11 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
   반환값은 `{ snapshotDate, capturedAt, country, boardCount, entryCount, videoCount, summariesCreated, summariesFailed, summariesSkipped, transport? }`입니다.
   `HYPE_DAILY_COLLECT=1`이면 프로세스 내 스케줄러가 매일 23:50(KST)에 이 잡을 실행합니다.
   (HF Space가 잠든 경우 타이머가 누락될 수 있으니, 확실하게는 외부 cron이 `POST /jobs/youtube.hypeCollectDaily/execute`를 호출하세요.)
-  유튜브 fetch는 직접 연결(`direct`)이 실패하면 `curl` → GET 릴레이(`relay`, 기본 `https://r.jina.ai/`) 순으로
-  자동 폴백하고(`YOUTUBE_FETCH_MODE=auto`), 성공한 방식을 `transport`로 돌려줍니다.
-  릴레이를 끄려면 `YOUTUBE_RELAY_URL=off`, 속도 제한 완화가 필요하면 `JINA_API_KEY`를 설정하세요.
+  유튜브 fetch는 직접 연결(`direct`)이 실패하면 `curl` → 릴레이(`relay`) 순으로 자동 폴백하고
+  (`YOUTUBE_FETCH_MODE=auto`), 성공한 방식을 `transport`로 돌려줍니다. 기본 릴레이는 `hype-archive` Vercel
+  프로젝트의 `api/relay.js`(`https://hype-archive.vercel.app/api/relay?url={url}`)입니다.
+  직접 fetch/curl이 되는 환경에서는 릴레이를 쓰지 않고, 릴레이를 끄려면 `YOUTUBE_RELAY_URL=off`로 설정하세요.
+  Jina Reader처럼 경로 뒤에 URL을 붙이는 릴레이도 `YOUTUBE_RELAY_URL=https://r.jina.ai/`로 쓸 수 있습니다(GET 전용).
 
 ### Supabase 접속 정보
 
