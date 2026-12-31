@@ -52,6 +52,7 @@ import {
   buildTaskResultSummary,
   collectTaskVerification,
   decideTaskVerificationOutcome,
+  runShellCommand,
 } from './Verifier.ts';
 
 export interface RunnerDaemonOptions {
@@ -79,6 +80,8 @@ export interface RunnerDaemonOptions {
   verifyCommandTimeoutMs?: number;
   /** 검증 증거 수집용 셸 명령 실행기 override (테스트 주입용) */
   verificationRunner?: ShellCommandRunner;
+  /** 워크스페이스 HEAD sha 조회용 셸 명령 실행기 override (테스트 주입용) */
+  headRunner?: ShellCommandRunner;
 }
 
 /**
@@ -417,6 +420,7 @@ export class RunnerDaemon {
   private readonly verifyCommands: string[];
   private readonly verifyCommandTimeoutMs: number;
   private readonly verificationRunner: ShellCommandRunner | undefined;
+  private readonly headRunner: ShellCommandRunner | undefined;
 
   constructor(
     private readonly env: DaemonEnv,
@@ -437,6 +441,7 @@ export class RunnerDaemon {
     this.verifyCommands = options.verifyCommands ?? env.verifyCommands ?? [];
     this.verifyCommandTimeoutMs = options.verifyCommandTimeoutMs ?? 120_000;
     this.verificationRunner = options.verificationRunner;
+    this.headRunner = options.headRunner;
     this.upgradeService =
       options.upgradeService ??
       new BiweeklyUpgradeService(
@@ -1522,6 +1527,10 @@ export class RunnerDaemon {
           (bundle.agent.worktree_policy === 'isolate_on_write' &&
             bundle.agent.permission_mode !== 'read_only'));
 
+      // 워크트리 격리 실행이 시작되기 직전 워크스페이스 루트의 HEAD를 캡처해,
+      // 에이전트가 실행 중 스스로 머지·워크트리 정리한 경우를 판별할 수 있게 한다.
+      const baseHead = expectsWorktree ? await this.resolveGitHead(workingDir) : null;
+
       const result = await adapter.execute({
         runId: run.id,
         bundle,
@@ -1588,14 +1597,32 @@ export class RunnerDaemon {
             // 성공 종료 직후 어댑터가 실제 작업한 디렉터리(워크트리 격리 시 워크트리 경로)에서
             // 변경 파일·diffstat·검증 명령 결과를 수집해 검증 실패 시 failed, 통과 시에만 done으로 승격한다.
             const executedDir = result.executedWorkingDir?.trim() || null;
-            const worktreeDirUnresolved =
+            let worktreeDirUnresolved =
               Boolean(result.worktreeDirUnresolved) || (expectsWorktree && !executedDir);
-            const evidenceWorkingDir = executedDir ?? workingDir;
-            const worktreeDir =
+            let evidenceWorkingDir = executedDir ?? workingDir;
+            let worktreeDir =
               executedDir && !isSameDirectory(executedDir, workingDir) ? executedDir : null;
+            let worktreeRemovedAfterMerge = false;
+            let mergedHead: string | null = null;
+            // 에이전트가 실행 중 워크트리를 main에 머지하고 정리하면 워크트리 경로가 사라진다.
+            // 루트 HEAD가 실행 전 baseHead와 달라졌을 때만 머지 반영으로 인정하고 루트에서 검증한다.
+            // HEAD가 그대로면 기존처럼 worktree_dir_unresolved로 실패 처리해 거짓 PASS를 막는다.
+            if (worktreeDirUnresolved && expectsWorktree && baseHead) {
+              const currentHead = await this.resolveGitHead(workingDir);
+              if (currentHead && currentHead !== baseHead) {
+                worktreeRemovedAfterMerge = true;
+                mergedHead = currentHead;
+                worktreeDirUnresolved = false;
+                evidenceWorkingDir = workingDir;
+                worktreeDir = null;
+              }
+            }
             const evidence = await this.collectVerificationEvidence(evidenceWorkingDir, {
               worktreeDir,
               worktreeDirUnresolved,
+              worktreeRemovedAfterMerge,
+              mergedHead,
+              baseHead,
             });
             const decision = decideTaskVerificationOutcome(evidence);
             await this.store.updateTask(run.task_id, {
@@ -1674,13 +1701,32 @@ export class RunnerDaemon {
     }
   }
 
+  /** 워크스페이스 루트의 현재 HEAD sha를 조회한다(실패·비-git이면 null). */
+  private async resolveGitHead(dir: string): Promise<string | null> {
+    try {
+      const runner = this.headRunner ?? runShellCommand;
+      const res = await runner('git rev-parse HEAD', dir, 10_000);
+      if (res.exitCode !== 0 || res.timedOut) return null;
+      const sha = res.output.trim().split(/\s+/)[0] ?? '';
+      return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * 워크스페이스에서 서브태스크 검증 증거(변경 파일·diffstat·검증 명령 결과)를 수집한다.
    * 수집 자체가 실패해도 조용히 통과시키지 않고 오류를 증거에 명시한다.
    */
   private async collectVerificationEvidence(
     workingDir: string,
-    options: { worktreeDir?: string | null; worktreeDirUnresolved?: boolean } = {}
+    options: {
+      worktreeDir?: string | null;
+      worktreeDirUnresolved?: boolean;
+      worktreeRemovedAfterMerge?: boolean;
+      mergedHead?: string | null;
+      baseHead?: string | null;
+    } = {}
   ): Promise<TaskVerificationEvidence> {
     try {
       return await collectTaskVerification({
@@ -1688,6 +1734,9 @@ export class RunnerDaemon {
         commands: this.verifyCommands,
         worktreeDir: options.worktreeDir,
         worktreeDirUnresolved: options.worktreeDirUnresolved,
+        worktreeRemovedAfterMerge: options.worktreeRemovedAfterMerge,
+        mergedHead: options.mergedHead,
+        baseHead: options.baseHead,
         commandTimeoutMs: this.verifyCommandTimeoutMs,
         runCommand: this.verificationRunner,
       });
@@ -1708,6 +1757,9 @@ export class RunnerDaemon {
         workspaceDir: workingDir,
         ...(options.worktreeDir ? { worktreeDir: options.worktreeDir } : {}),
         ...(unresolved ? { worktreeDirUnresolved: true } : {}),
+        ...(options.worktreeRemovedAfterMerge ? { worktreeRemovedAfterMerge: true } : {}),
+        ...(options.mergedHead ? { mergedHead: options.mergedHead } : {}),
+        ...(options.baseHead ? { baseHead: options.baseHead } : {}),
         gitAvailable: false,
         changedFiles: [],
         diffStat: '',

@@ -252,6 +252,12 @@ export interface TaskVerificationEvidence {
   worktreeDir?: string | null;
   /** 워크트리 격리가 요청됐지만 실제 경로를 확인하지 못해 거짓 PASS를 막은 경우 true */
   worktreeDirUnresolved?: boolean;
+  /** 실행 중 서브에이전트가 워크트리를 main에 머지하고 정리해 루트에서 검증한 경우 true */
+  worktreeRemovedAfterMerge?: boolean;
+  /** 워크트리 머지 반영 후 워크스페이스 루트의 HEAD sha (worktreeRemovedAfterMerge일 때) */
+  mergedHead?: string;
+  /** 실행 시작 시점의 워크스페이스 루트 HEAD sha */
+  baseHead?: string;
   /** git status/diff 증거 수집 가능 여부 */
   gitAvailable: boolean;
   changedFiles: string[];

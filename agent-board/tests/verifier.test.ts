@@ -1590,4 +1590,146 @@ describe('P1-1 워크트리 실행 디렉터리 해석 및 검증 증거', () =>
     expect(verifyCalls).toBe(0);
     expect(detail?.post.status).toBe('in_progress');
   });
+
+  test('collectTaskVerification은 머지 후 정리 플래그와 mergedHead를 증거에 기록한다', async () => {
+    const evidence = await collectTaskVerification({
+      workingDir: '/repo',
+      commands: ['bun test'],
+      worktreeRemovedAfterMerge: true,
+      mergedHead: 'abc1234',
+      baseHead: '0000001',
+      runCommand: stubRunner({
+        'git status --porcelain': okResult({ output: '' }),
+        'git diff HEAD --stat': okResult({ output: ' 1 file changed' }),
+        'bun test': okResult({ output: 'pass' }),
+      }),
+    });
+    expect(evidence.worktreeRemovedAfterMerge).toBe(true);
+    expect(evidence.mergedHead).toBe('abc1234');
+    expect(evidence.baseHead).toBe('0000001');
+    expect(decideTaskVerificationOutcome(evidence).status).toBe('done');
+    expect(summarizeVerification(evidence)).toContain('머지 후 정리');
+  });
+
+  test('RunnerDaemon은 워크트리가 머지 후 사라지고 루트 HEAD가 전진하면 루트에서 검증하고 플래그를 남긴다', async () => {
+    const { store, writer } = await seedBoardStore();
+    await store.updateAgent(writer.id, { worktree_policy: 'always_worktree' });
+    const heads = ['1111111', '2222222'];
+    let headCalls = 0;
+    const adapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({
+        ...baseResult,
+        executedWorkingDir: WORKSPACE_ROOT,
+        worktreeDirUnresolved: true,
+      }),
+    };
+    const verifyDirs: string[] = [];
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: adapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: ['bun test'],
+      headRunner: async () => {
+        const output = heads[Math.min(headCalls, heads.length - 1)] ?? '';
+        headCalls += 1;
+        return okResult({ output: `${output}\n` });
+      },
+      verificationRunner: async (command, cwd) => {
+        verifyDirs.push(cwd);
+        if (command === 'git status --porcelain') {
+          return okResult({ output: ' M agent-board/src/a.ts\n' });
+        }
+        if (command === 'git diff HEAD --stat') return okResult({ output: ' 1 file changed' });
+        return okResult({ output: '3 pass' });
+      },
+    });
+
+    const post = await store.createPost({ title: '머지 후 워크트리 정리', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 태스크',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    const savedTask = detail?.tasks[0];
+    expect(headCalls).toBeGreaterThanOrEqual(2);
+    expect(savedTask?.status).toBe('done');
+    expect(savedTask?.verification_json?.worktreeRemovedAfterMerge).toBe(true);
+    expect(savedTask?.verification_json?.mergedHead).toBe('2222222');
+    expect(savedTask?.verification_json?.worktreeDirUnresolved).toBeUndefined();
+    expect(savedTask?.verification_json?.workspaceDir).toBe(WORKSPACE_ROOT);
+    expect(savedTask?.verification_json?.changedFiles).toEqual(['agent-board/src/a.ts']);
+    expect(verifyDirs.every((dir) => dir === WORKSPACE_ROOT)).toBe(true);
+  });
+
+  test('RunnerDaemon은 워크트리가 사라졌지만 루트 HEAD가 그대로면 worktree_dir_unresolved로 failed 처리한다', async () => {
+    const { store, writer } = await seedBoardStore();
+    await store.updateAgent(writer.id, { worktree_policy: 'always_worktree' });
+    const adapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async () => ({
+        ...baseResult,
+        executedWorkingDir: WORKSPACE_ROOT,
+        worktreeDirUnresolved: true,
+      }),
+    };
+    let verifyCalls = 0;
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: adapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: ['bun test'],
+      headRunner: async () => okResult({ output: '1111111\n' }),
+      verificationRunner: async () => {
+        verifyCalls += 1;
+        return okResult();
+      },
+    });
+
+    const post = await store.createPost({ title: '머지 증거 없음', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 태스크',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    const savedTask = detail?.tasks[0];
+    expect(savedTask?.status).toBe('failed');
+    expect(savedTask?.verification_json?.worktreeDirUnresolved).toBe(true);
+    expect(savedTask?.verification_json?.worktreeRemovedAfterMerge).toBeUndefined();
+    expect(savedTask?.verification_json?.outcome).toBe('failed');
+    expect(savedTask?.result_summary).toContain('worktree_dir_unresolved');
+    expect(verifyCalls).toBe(0);
+  });
 });

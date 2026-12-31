@@ -102,6 +102,9 @@ export function summarizeVerification(evidence: TaskVerificationEvidence): strin
   }
   if (evidence.worktreeDirUnresolved) {
     lines.push('- 검증 경로: 워크트리 경로 확인 불가(worktree_dir_unresolved)');
+  } else if (evidence.worktreeRemovedAfterMerge) {
+    const merged = evidence.mergedHead ? ` (mergedHead: ${evidence.mergedHead})` : '';
+    lines.push(`- 검증 경로: 워크트리가 머지 후 정리되어 워크스페이스 루트에서 검증${merged}`);
   } else if (evidence.worktreeDir) {
     lines.push(`- 검증 경로(워크트리): \`${evidence.worktreeDir}\``);
   }
@@ -211,6 +214,12 @@ export interface CollectTaskVerificationOptions {
   worktreeDir?: string | null;
   /** 워크트리 격리가 요청됐지만 경로를 확인하지 못한 경우 true — 거짓 PASS 방지 */
   worktreeDirUnresolved?: boolean;
+  /** 서브에이전트가 워크트리를 main에 머지·정리해 워크스페이스 루트에서 검증하는 경우 true */
+  worktreeRemovedAfterMerge?: boolean;
+  /** 머지 반영 후 워크스페이스 루트 HEAD sha */
+  mergedHead?: string | null;
+  /** 실행 시작 시점의 워크스페이스 루트 HEAD sha */
+  baseHead?: string | null;
   /** 검증 명령 1건당 타임아웃(ms, 기본 120초) */
   commandTimeoutMs?: number;
   runCommand?: ShellCommandRunner;
@@ -319,6 +328,9 @@ export async function collectTaskVerification(
     collectedAt: now(),
     workspaceDir: options.workingDir,
     ...(options.worktreeDir ? { worktreeDir: options.worktreeDir } : {}),
+    ...(options.worktreeRemovedAfterMerge ? { worktreeRemovedAfterMerge: true } : {}),
+    ...(options.mergedHead ? { mergedHead: options.mergedHead } : {}),
+    ...(options.baseHead ? { baseHead: options.baseHead } : {}),
     gitAvailable,
     changedFiles,
     diffStat,
