@@ -371,6 +371,29 @@ export interface UpgradeCheckRecord {
   created_at: string;
 }
 
+/** PM 정기 기술 소식 레이더가 수집·게시한 항목 이력 (ab_radar_items). */
+export interface RadarItemRecord {
+  id: string;
+  source: string;
+  title: string;
+  url: string;
+  summary: string;
+  score: number;
+  tags: string[];
+  posted_post_id: string | null;
+  first_seen_at: string;
+}
+
+export interface UpsertRadarItemInput {
+  source: string;
+  title: string;
+  url: string;
+  summary: string;
+  score: number;
+  tags?: string[];
+  posted_post_id?: string | null;
+}
+
 export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
 
 export interface BoardAttachment {
@@ -721,4 +744,8 @@ export interface IBoardStore {
       Pick<UpgradeCheckRecord, 'status' | 'summary' | 'report_post_id' | 'error_message'>
     >
   ): Promise<UpgradeCheckRecord>;
+
+  // PM 기술 소식 레이더 이력 (선택 구현: ab_radar_items 테이블 미적용 환경은 생략/빈 목록 폴백)
+  listRadarItems?(limit?: number): Promise<RadarItemRecord[]>;
+  upsertRadarItems?(items: UpsertRadarItemInput[]): Promise<void>;
 }

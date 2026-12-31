@@ -26,6 +26,7 @@ import type {
   PostDetailBundle,
   PostStatus,
   PostType,
+  RadarItemRecord,
   RunEvent,
   RunEventType,
   RunStatus,
@@ -36,6 +37,7 @@ import type {
   UpgradeCheckRecord,
   UpsertAgentInput,
   UpsertMcpServerInput,
+  UpsertRadarItemInput,
   UpsertSkillInput,
   Workspace,
 } from '../src/domain/types.ts';
@@ -74,6 +76,7 @@ export class InMemoryBoardStore implements IBoardStore {
   commands = new Map<string, BoardCommand>();
   snapshots = new Map<string, ConfigSnapshot>();
   upgradeChecks: UpgradeCheckRecord[] = [];
+  radarItems: RadarItemRecord[] = [];
   attachments: BoardAttachment[] = [];
   attachmentBytes = new Map<string, Uint8Array>();
   documents: BoardDocument[] = [];
@@ -733,5 +736,30 @@ export class InMemoryBoardStore implements IBoardStore {
     const updated: UpgradeCheckRecord = { ...existing, ...patch };
     this.upgradeChecks[idx] = updated;
     return updated;
+  }
+
+  async listRadarItems(limit = 500): Promise<RadarItemRecord[]> {
+    return [...this.radarItems]
+      .sort((a, b) => b.first_seen_at.localeCompare(a.first_seen_at))
+      .slice(0, limit);
+  }
+
+  async upsertRadarItems(items: UpsertRadarItemInput[]): Promise<void> {
+    const now = new Date().toISOString();
+    for (const item of items) {
+      const existing = this.radarItems.find((r) => r.url === item.url);
+      if (existing) continue;
+      this.radarItems.push({
+        id: randomUUID(),
+        source: item.source,
+        title: item.title,
+        url: item.url,
+        summary: item.summary,
+        score: item.score,
+        tags: item.tags ?? [],
+        posted_post_id: item.posted_post_id ?? null,
+        first_seen_at: now,
+      });
+    }
   }
 }

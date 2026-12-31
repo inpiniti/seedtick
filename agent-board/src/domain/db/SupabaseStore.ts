@@ -27,6 +27,7 @@ import type {
   PostDetailBundle,
   PostStatus,
   PostType,
+  RadarItemRecord,
   RunEventType,
   RunStatus,
   RunTriggerSource,
@@ -36,6 +37,7 @@ import type {
   UpgradeCheckRecord,
   UpsertAgentInput,
   UpsertMcpServerInput,
+  UpsertRadarItemInput,
   UpsertSkillInput,
   Workspace,
 } from '../types.ts';
@@ -85,6 +87,21 @@ export function isMissingDocumentTableError(
   const message = (error.message ?? '').toLowerCase();
   if (message.includes('could not find the table')) return true;
   return message.includes('relation') && message.includes('ab_documents');
+}
+
+/**
+ * ab_radar_items 테이블 미적용 오류만 좁게 판별한다.
+ * (PGRST205/42P01, 메시지에 'could not find the table' 또는 relation + ab_radar_items)
+ */
+export function isMissingRadarTableError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = (error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST205' || code === '42P01') return true;
+  const message = (error.message ?? '').toLowerCase();
+  if (message.includes('could not find the table')) return true;
+  return message.includes('relation') && message.includes('ab_radar_items');
 }
 
 const logger = createLogger('supabase-store');
@@ -1127,5 +1144,36 @@ export class SupabaseStore implements IBoardStore {
       .single();
     throwIfError(error, 'updateUpgradeCheck');
     return data as UpgradeCheckRecord;
+  }
+
+  /** ab_radar_items 이력 조회. 테이블 미적용(PGRST205/42P01) 환경에서는 빈 목록으로 폴백한다. */
+  async listRadarItems(limit = 500): Promise<RadarItemRecord[]> {
+    const { data, error } = await this.client
+      .from('ab_radar_items')
+      .select('*')
+      .order('first_seen_at', { ascending: false })
+      .limit(limit);
+    if (error && isMissingRadarTableError(error)) return [];
+    throwIfError(error, 'listRadarItems');
+    return (data as RadarItemRecord[]) ?? [];
+  }
+
+  /** 수집 항목 이력 저장. 테이블 미적용(PGRST205/42P01) 환경에서는 조용히 건너뛴다(메모리·게시글 폴백). */
+  async upsertRadarItems(items: UpsertRadarItemInput[]): Promise<void> {
+    if (items.length === 0) return;
+    const rows = items.map((item) => ({
+      source: item.source,
+      title: item.title,
+      url: item.url,
+      summary: item.summary,
+      score: item.score,
+      tags: item.tags ?? [],
+      posted_post_id: item.posted_post_id ?? null,
+    }));
+    const { error } = await this.client
+      .from('ab_radar_items')
+      .upsert(rows, { onConflict: 'url', ignoreDuplicates: true });
+    if (error && isMissingRadarTableError(error)) return;
+    throwIfError(error, 'upsertRadarItems');
   }
 }

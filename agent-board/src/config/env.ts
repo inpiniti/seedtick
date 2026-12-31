@@ -1,6 +1,7 @@
 // env.ts - Agent Board 로컬 러너 데몬 환경변수 로더
 
 import { resolve } from 'node:path';
+import { parsePmRadarEnabled, parsePmRadarIntervalHours } from '../domain/radar/RadarService.ts';
 import { parseVerifyCommands } from '../domain/runner/Verifier.ts';
 
 export interface DaemonEnv {
@@ -28,6 +29,10 @@ export interface DaemonEnv {
   /** 원본 스트림 출력이 전혀 없을 때 무응답 중단 기준(ms, 기본 8분, 0이면 비활성) */
   runIdleTimeoutMs: number;
   upgradeIntervalDays: number;
+  /** PM 정기 기술 소식 레이더 활성화 여부 (PM_RADAR_ENABLED=false로 비활성화, 기본 true) */
+  pmRadarEnabled: boolean;
+  /** PM 기술 소식 레이더 점검 주기(시간, 1~720, 기본 168=7일) */
+  pmRadarIntervalHours: number;
   claudeBin: string;
   /** OpenCode CLI 실행 파일 (B안: Zen 직통 실행용, 기본 'opencode') */
   opencodeBin: string;
@@ -92,6 +97,8 @@ export function loadDaemonEnv(
         ? 0
         : parseIntOrDefault(source.RUN_IDLE_TIMEOUT_MS, 480_000, 10_000, 3_600_000),
     upgradeIntervalDays: parseIntOrDefault(source.UPGRADE_INTERVAL_DAYS, 14, 1, 90),
+    pmRadarEnabled: parsePmRadarEnabled(source.PM_RADAR_ENABLED),
+    pmRadarIntervalHours: parsePmRadarIntervalHours(source.PM_RADAR_INTERVAL_HOURS),
     claudeBin: (source.CLAUDE_BIN ?? 'claude').trim() || 'claude',
     opencodeBin: (source.OPENCODE_BIN ?? 'opencode').trim() || 'opencode',
     openCodeDataDir:

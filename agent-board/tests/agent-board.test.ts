@@ -916,7 +916,7 @@ describe('RunnerDaemon 완전 자동 디스패치, 무한 루프 방지 및 Kill
       },
     };
 
-    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+    const env = loadDaemonEnv({ PM_RADAR_ENABLED: 'false' }, AGENT_BOARD_ROOT);
     const daemon = new RunnerDaemon(env, store, { claudeAdapter: fakeAdapter });
 
     const post = await store.createPost({

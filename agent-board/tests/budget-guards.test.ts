@@ -208,7 +208,7 @@ describe('RunnerDaemon 예산 차단 및 T3 위임 대기', () => {
         };
       },
     };
-    const env = loadDaemonEnv({}, AGENT_BOARD_ROOT);
+    const env = loadDaemonEnv({ PM_RADAR_ENABLED: 'false' }, AGENT_BOARD_ROOT);
     const daemon = new RunnerDaemon(env, store, { claudeAdapter: fakeAdapter });
 
     const post = await store.createPost({ title: '예산 차단 글', body_md: '실행되면 안 됨' });

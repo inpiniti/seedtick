@@ -389,6 +389,19 @@ create table if not exists public.ab_documents (
   created_at timestamptz not null default now()
 );
 
+-- 20. PM 정기 기술 소식 레이더 수집·게시 이력 (중복 게시 방지용)
+create table if not exists public.ab_radar_items (
+  id uuid primary key default gen_random_uuid(),
+  source text not null,
+  title text not null,
+  url text not null unique,
+  summary text not null default '',
+  score integer not null default 0,
+  tags text[] not null default '{}',
+  posted_post_id uuid references public.ab_posts (id) on delete set null,
+  first_seen_at timestamptz not null default now()
+);
+
 -- =============================================================================
 -- 인덱스
 -- =============================================================================
@@ -406,6 +419,7 @@ create index if not exists idx_ab_run_events_run_seq on public.ab_run_events (ru
 create index if not exists idx_ab_commands_status_created on public.ab_commands (status, created_at asc);
 create index if not exists idx_ab_agents_role_status on public.ab_agents (role_type, status);
 create index if not exists idx_ab_upgrade_checks_next on public.ab_upgrade_checks (next_check_at desc);
+create index if not exists idx_ab_radar_items_first_seen on public.ab_radar_items (first_seen_at desc);
 
 -- =============================================================================
 -- updated_at 트리거
@@ -463,7 +477,8 @@ begin
     'ab_config_snapshots',
     'ab_upgrade_checks',
     'ab_attachments',
-    'ab_documents'
+    'ab_documents',
+    'ab_radar_items'
   ]
   loop
     execute format('alter table public.%I enable row level security;', tbl);

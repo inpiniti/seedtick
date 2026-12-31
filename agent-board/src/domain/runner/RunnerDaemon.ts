@@ -17,6 +17,7 @@ import {
   resolveInlineAttachmentTokens,
   understandAttachments,
 } from '../media/attachments.ts';
+import { RadarService } from '../radar/RadarService.ts';
 import { maskSecrets } from '../security/secretMasker.ts';
 import type {
   AgentProfile,
@@ -49,6 +50,10 @@ export interface RunnerDaemonOptions {
   t3Adapter?: ExecutionAdapter;
   gatewayClient?: GatewayModelClient;
   upgradeService?: BiweeklyUpgradeService;
+  /** PM 정기 기술 소식 레더 서비스 override (테스트 주입용) */
+  radarService?: RadarService;
+  /** 기술 소식 레더 출처 수집용 fetch 구현 override (테스트 주입용) */
+  radarFetchImpl?: typeof fetch;
   logger?: Logger;
   /** PM이 지정 시간 내에 첫 댓글을 남기지 않으면 데몬이 대신 접수 확인 댓글을 게시한다 (기본 15초, 0 이하면 비활성). */
   ackFallbackDelayMs?: number;
@@ -337,6 +342,7 @@ export class RunnerDaemon {
   private readonly t3Adapter: ExecutionAdapter;
   private readonly gatewayClient: GatewayModelClient;
   readonly upgradeService: BiweeklyUpgradeService;
+  readonly radarService: RadarService;
   private readonly logger: Logger;
 
   private readonly activeControllers = new Map<string, AbortController>();
@@ -348,6 +354,7 @@ export class RunnerDaemon {
   private unsubscribeRealtime: (() => Promise<void>) | null = null;
   private tickInFlight = false;
   private upgradeCheckInFlight = false;
+  private radarCheckInFlight = false;
   private running = false;
   private cachedClaudeVersion: string | null = null;
   private readonly ackFallbackDelayMs: number;
@@ -385,6 +392,13 @@ export class RunnerDaemon {
           getClaudeVersion: async () => this.resolveClaudeVersion(),
         }
       );
+    this.radarService =
+      options.radarService ??
+      new RadarService(store, {
+        logger: this.logger,
+        fetchImpl: options.radarFetchImpl,
+        intervalHours: env.pmRadarIntervalHours,
+      });
   }
 
   /**
@@ -821,6 +835,11 @@ export class RunnerDaemon {
       if (!this.upgradeCheckInFlight) {
         void this.runScheduledUpgradeCheck();
       }
+
+      // 4) PM 정기 기술 소식 레더 — tick 폴링을 막지 않도록 백그라운드로 실행
+      if (!this.radarCheckInFlight) {
+        void this.runScheduledRadarCheck();
+      }
     } catch (error) {
       this.logger.error('워치독 tick 실행 오류', {
         error: error instanceof Error ? error.message : String(error),
@@ -848,6 +867,32 @@ export class RunnerDaemon {
       });
     } finally {
       this.upgradeCheckInFlight = false;
+    }
+  }
+
+  /**
+   * 예정된 PM 기술 소식 레더 점검을 백그라운드에서 1회만 실행한다
+   * (tick 비블로킹, 중복 방지 플래그, 실패해도 데몬 tick을 막지 않음).
+   */
+  async runScheduledRadarCheck(): Promise<void> {
+    if (!this.env.pmRadarEnabled || this.radarCheckInFlight) return;
+    this.radarCheckInFlight = true;
+    try {
+      if (!(await this.radarService.isDue())) return;
+      this.logger.info('PM 기술 소식 레더 점검 시각 도래 — 수집 시작');
+      const result = await this.radarService.run();
+      this.logger.info('PM 기술 소식 레더 점검 완료', {
+        created: result.created,
+        postId: result.postId,
+        selected: result.selectedItems.length,
+        failures: result.failures.length,
+      });
+    } catch (error) {
+      this.logger.warn('백그라운드 기술 소식 레더 오류', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.radarCheckInFlight = false;
     }
   }
 
