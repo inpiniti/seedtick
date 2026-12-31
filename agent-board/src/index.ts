@@ -116,14 +116,22 @@ async function main(): Promise<void> {
     void shutdown();
   });
   process.on('unhandledRejection', (reason) => {
+    const message = reason instanceof Error ? reason.stack || reason.message : String(reason);
     logger.error('처리되지 않은 Promise 거부 감지 (데몬 유지)', {
-      error: reason instanceof Error ? reason.stack || reason.message : String(reason),
+      error: message,
     });
+    void daemon
+      .reportDaemonError('DAEMON_UNHANDLED_REJECTION', message, { level: 'ERROR' })
+      .catch(() => {});
   });
   process.on('uncaughtException', (err) => {
+    const message = err.stack || err.message;
     logger.error('처리되지 않은 예외 감지', {
-      error: err.stack || err.message,
+      error: message,
     });
+    void daemon
+      .reportDaemonError('DAEMON_UNCAUGHT_EXCEPTION', message, { level: 'CRITICAL' })
+      .catch(() => {});
   });
 }
 

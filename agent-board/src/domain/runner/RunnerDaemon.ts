@@ -10,6 +10,12 @@ import {
   scanLocalSkills,
 } from '../capabilities/SkillScanner.ts';
 import { type RealtimeBoardEvent, SupabaseStore } from '../db/SupabaseStore.ts';
+import { ErrorMonitorService } from '../error-monitor/ErrorMonitorService.ts';
+import {
+  type ErrorLogsSource,
+  SupabaseErrorLogsSource,
+  resolveErrorMonitorSupabaseConfig,
+} from '../error-monitor/errorLogsSource.ts';
 import { GatewayModelClient } from '../gateway/GatewayModelClient.ts';
 import { type Logger, createLogger } from '../logger.ts';
 import {
@@ -65,6 +71,10 @@ export interface RunnerDaemonOptions {
   radarService?: RadarService;
   /** 기술 소식 레더 출처 수집용 fetch 구현 override (테스트 주입용) */
   radarFetchImpl?: typeof fetch;
+  /** 에러 로그 모니터 서비스 override (테스트 주입용) */
+  errorMonitorService?: ErrorMonitorService;
+  /** 에러 로그 데이터 소스 override (테스트 주입용, null이면 미설정으로 간주) */
+  errorMonitorSource?: ErrorLogsSource | null;
   logger?: Logger;
   /** PM이 지정 시간 내에 첫 댓글을 남기지 않으면 데몬이 대신 접수 확인 댓글을 게시한다 (기본 15초, 0 이하면 비활성). */
   ackFallbackDelayMs?: number;
@@ -397,6 +407,7 @@ export class RunnerDaemon {
   private readonly agentFactory: AgentFactory;
   readonly upgradeService: BiweeklyUpgradeService;
   readonly radarService: RadarService;
+  readonly errorMonitorService: ErrorMonitorService;
   private readonly logger: Logger;
 
   private readonly activeControllers = new Map<string, AbortController>();
@@ -411,6 +422,7 @@ export class RunnerDaemon {
   private tickInFlight = false;
   private upgradeCheckInFlight = false;
   private radarCheckInFlight = false;
+  private errorMonitorCheckInFlight = false;
   private running = false;
   private cachedClaudeVersion: string | null = null;
   private readonly ackFallbackDelayMs: number;
@@ -457,6 +469,33 @@ export class RunnerDaemon {
         logger: this.logger,
         fetchImpl: options.radarFetchImpl,
         intervalHours: env.pmRadarIntervalHours,
+      });
+
+    let defaultErrorMonitorSource: ErrorLogsSource | null = null;
+    if (options.errorMonitorSource !== undefined) {
+      defaultErrorMonitorSource = options.errorMonitorSource;
+    } else {
+      const config = resolveErrorMonitorSupabaseConfig({
+        errorMonitorSupabaseUrl: env.errorMonitorSupabaseUrl,
+        errorMonitorSupabaseServiceRoleKey: env.errorMonitorSupabaseServiceRoleKey,
+        supabaseUrl: env.supabaseUrl,
+        supabaseServiceRoleKey: env.supabaseServiceRoleKey,
+        gatewaySupabaseUrl: env.gatewaySupabaseUrl,
+        gatewaySupabaseServiceRoleKey: env.gatewaySupabaseServiceRoleKey,
+      });
+      if (config) {
+        defaultErrorMonitorSource = new SupabaseErrorLogsSource(config.url, config.serviceRoleKey);
+      }
+    }
+    this.errorMonitorService =
+      options.errorMonitorService ??
+      new ErrorMonitorService(store, {
+        logger: this.logger,
+        source: defaultErrorMonitorSource,
+        intervalMinutes: env.errorMonitorIntervalMinutes,
+        lookbackHours: env.errorMonitorLookbackHours,
+        cooldownHours: env.errorMonitorCooldownHours,
+        maxPostsPerScan: env.errorMonitorMaxPostsPerScan,
       });
   }
 
@@ -655,6 +694,8 @@ export class RunnerDaemon {
 
     // 즉시 1회 점검 후 주기 폴링 시작
     void this.tick();
+    // 시작 직후 1회 에러 로그 스캔 — 데몬 시작을 지연시키지 않게 백그라운드로 실행
+    void this.runScheduledErrorMonitorCheck();
     this.pollTimer = setInterval(() => {
       void this.tick();
     }, this.env.pollIntervalMs);
@@ -914,6 +955,11 @@ export class RunnerDaemon {
       if (!this.radarCheckInFlight) {
         void this.runScheduledRadarCheck();
       }
+
+      // 5) 에러 로그 모니터링 — tick 폴링을 막지 않도록 백그라운드로 실행
+      if (!this.errorMonitorCheckInFlight) {
+        void this.runScheduledErrorMonitorCheck();
+      }
     } catch (error) {
       this.logger.error('워치독 tick 실행 오류', {
         error: error instanceof Error ? error.message : String(error),
@@ -968,6 +1014,47 @@ export class RunnerDaemon {
     } finally {
       this.radarCheckInFlight = false;
     }
+  }
+
+  /**
+   * 예정된 에러 로그 모니터링 스캔을 백그라운드에서 1회만 실행한다
+   * (tick 비블로킹, 중복 방지 플래그, 실패해도 데몬 tick을 막지 않음).
+   */
+  async runScheduledErrorMonitorCheck(): Promise<void> {
+    if (!this.env.errorMonitorEnabled || this.errorMonitorCheckInFlight) return;
+    this.errorMonitorCheckInFlight = true;
+    try {
+      if (!(await this.errorMonitorService.isDue())) return;
+      const result = await this.errorMonitorService.run();
+      this.logger.info('에러 로그 모니터링 스캔 완료', {
+        created: result.created,
+        createdCount: result.createdCount,
+        postIds: result.postIds,
+        totalGroups: result.totalGroups,
+        skippedReason: result.skippedReason,
+      });
+    } catch (error) {
+      this.logger.warn('백그라운드 에러 로그 모니터 오류', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.errorMonitorCheckInFlight = false;
+    }
+  }
+
+  /** 데몬 치명 오류를 error_logs에 최소 기록한다(실패·미설정 시 조용히 무시). */
+  async reportDaemonError(
+    code: string,
+    message: string,
+    options: { level?: 'ERROR' | 'CRITICAL'; context?: Record<string, unknown> } = {}
+  ): Promise<boolean> {
+    if (!this.env.errorMonitorEnabled) return false;
+    return this.errorMonitorService.recordDaemonError({
+      code,
+      message,
+      level: options.level,
+      context: options.context,
+    });
   }
 
   /**

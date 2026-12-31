@@ -20,6 +20,8 @@ import type {
   CreateDocumentInput,
   CreatePostInput,
   CreateTaskInput,
+  ErrorIncidentRecord,
+  ErrorMonitorStateRecord,
   GatewayModel,
   IBoardStore,
   McpServerRecord,
@@ -36,6 +38,7 @@ import type {
   SystemSettings,
   UpgradeCheckRecord,
   UpsertAgentInput,
+  UpsertErrorIncidentInput,
   UpsertMcpServerInput,
   UpsertRadarItemInput,
   UpsertSkillInput,
@@ -77,6 +80,8 @@ export class InMemoryBoardStore implements IBoardStore {
   snapshots = new Map<string, ConfigSnapshot>();
   upgradeChecks: UpgradeCheckRecord[] = [];
   radarItems: RadarItemRecord[] = [];
+  errorIncidentRecords: ErrorIncidentRecord[] = [];
+  errorMonitorState: ErrorMonitorStateRecord | null = null;
   attachments: BoardAttachment[] = [];
   attachmentBytes = new Map<string, Uint8Array>();
   documents: BoardDocument[] = [];
@@ -761,5 +766,43 @@ export class InMemoryBoardStore implements IBoardStore {
         first_seen_at: now,
       });
     }
+  }
+
+  async listErrorIncidentRecords(limit = 500): Promise<ErrorIncidentRecord[]> {
+    return [...this.errorIncidentRecords]
+      .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at))
+      .slice(0, limit);
+  }
+
+  async upsertErrorIncidentRecords(records: UpsertErrorIncidentInput[]): Promise<void> {
+    const now = new Date().toISOString();
+    for (const record of records) {
+      const existing = this.errorIncidentRecords.find((r) => r.group_key === record.group_key);
+      if (existing) {
+        Object.assign(existing, record, { updated_at: now });
+        continue;
+      }
+      this.errorIncidentRecords.push({
+        id: randomUUID(),
+        ...record,
+        updated_at: now,
+      });
+    }
+  }
+
+  async getErrorMonitorState(): Promise<ErrorMonitorStateRecord | null> {
+    return this.errorMonitorState;
+  }
+
+  async saveErrorMonitorState(input: {
+    last_scan_at: string;
+    last_error_log_at?: string | null;
+  }): Promise<void> {
+    this.errorMonitorState = {
+      id: 'default',
+      last_scan_at: input.last_scan_at,
+      last_error_log_at: input.last_error_log_at ?? null,
+      updated_at: new Date().toISOString(),
+    };
   }
 }

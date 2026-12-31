@@ -21,6 +21,8 @@ import type {
   CreateDocumentInput,
   CreatePostInput,
   CreateTaskInput,
+  ErrorIncidentRecord,
+  ErrorMonitorStateRecord,
   GatewayModel,
   IBoardStore,
   McpServerRecord,
@@ -36,6 +38,7 @@ import type {
   SystemSettings,
   UpgradeCheckRecord,
   UpsertAgentInput,
+  UpsertErrorIncidentInput,
   UpsertMcpServerInput,
   UpsertRadarItemInput,
   UpsertSkillInput,
@@ -102,6 +105,24 @@ export function isMissingRadarTableError(
   const message = (error.message ?? '').toLowerCase();
   if (message.includes('could not find the table')) return true;
   return message.includes('relation') && message.includes('ab_radar_items');
+}
+
+/**
+ * 에러 로그 모니터 테이블(ab_error_incidents/ab_error_monitor_state) 미적용 오류만 좁게 판별한다.
+ * (PGRST205/42P01, 메시지에 'could not find the table' 또는 relation + ab_error_*)
+ */
+export function isMissingErrorMonitorTableError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = (error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST205' || code === '42P01') return true;
+  const message = (error.message ?? '').toLowerCase();
+  if (message.includes('could not find the table')) return true;
+  return (
+    message.includes('relation') &&
+    (message.includes('ab_error_incidents') || message.includes('ab_error_monitor_state'))
+  );
 }
 
 const logger = createLogger('supabase-store');
@@ -1175,5 +1196,62 @@ export class SupabaseStore implements IBoardStore {
       .upsert(rows, { onConflict: 'url', ignoreDuplicates: true });
     if (error && isMissingRadarTableError(error)) return;
     throwIfError(error, 'upsertRadarItems');
+  }
+
+  /** ab_error_incidents 이력 조회. 테이블 미적용(PGRST205/42P01) 환경에서는 빈 목록으로 폴백한다. */
+  async listErrorIncidentRecords(limit = 500): Promise<ErrorIncidentRecord[]> {
+    const { data, error } = await this.client
+      .from('ab_error_incidents')
+      .select('*')
+      .order('last_seen_at', { ascending: false })
+      .limit(limit);
+    if (error && isMissingErrorMonitorTableError(error)) return [];
+    throwIfError(error, 'listErrorIncidentRecords');
+    return (data as ErrorIncidentRecord[]) ?? [];
+  }
+
+  /** 에러 알림 이력 저장. 테이블 미적용 환경에서는 조용히 건너뛴다(메모리·게시글 폴백). */
+  async upsertErrorIncidentRecords(records: UpsertErrorIncidentInput[]): Promise<void> {
+    if (records.length === 0) return;
+    const now = new Date().toISOString();
+    const rows = records.map((record) => ({
+      ...record,
+      updated_at: now,
+    }));
+    const { error } = await this.client
+      .from('ab_error_incidents')
+      .upsert(rows, { onConflict: 'group_key' });
+    if (error && isMissingErrorMonitorTableError(error)) return;
+    throwIfError(error, 'upsertErrorIncidentRecords');
+  }
+
+  /** 에러 모니터 마지막 스캔 워터마크 조회. 테이블 미적용 환경에서는 null로 폴백한다. */
+  async getErrorMonitorState(): Promise<ErrorMonitorStateRecord | null> {
+    const { data, error } = await this.client
+      .from('ab_error_monitor_state')
+      .select('*')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (error && isMissingErrorMonitorTableError(error)) return null;
+    throwIfError(error, 'getErrorMonitorState');
+    return (data as ErrorMonitorStateRecord | null) ?? null;
+  }
+
+  /** 에러 모니터 마지막 스캔 워터마크 저장. 테이블 미적용 환경에서는 조용히 건너뛴다. */
+  async saveErrorMonitorState(input: {
+    last_scan_at: string;
+    last_error_log_at?: string | null;
+  }): Promise<void> {
+    const { error } = await this.client.from('ab_error_monitor_state').upsert(
+      {
+        id: 'default',
+        last_scan_at: input.last_scan_at,
+        last_error_log_at: input.last_error_log_at ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error && isMissingErrorMonitorTableError(error)) return;
+    throwIfError(error, 'saveErrorMonitorState');
   }
 }

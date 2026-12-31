@@ -402,6 +402,28 @@ create table if not exists public.ab_radar_items (
   first_seen_at timestamptz not null default now()
 );
 
+-- 21. 에러 로그 모니터 알림 이력 (code/메시지 fingerprint별 쿨다운·중복 알림 방지)
+create table if not exists public.ab_error_incidents (
+  id uuid primary key default gen_random_uuid(),
+  group_key text not null unique,
+  code text not null default '',
+  fingerprint text not null default '',
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  last_notified_at timestamptz,
+  last_notified_post_id uuid references public.ab_posts (id) on delete set null,
+  notify_count integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+-- 22. 에러 로그 모니터 마지막 스캔 워터마크 (단일 행 id='default')
+create table if not exists public.ab_error_monitor_state (
+  id text primary key default 'default',
+  last_scan_at timestamptz,
+  last_error_log_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
 -- =============================================================================
 -- 인덱스
 -- =============================================================================
@@ -420,6 +442,8 @@ create index if not exists idx_ab_commands_status_created on public.ab_commands 
 create index if not exists idx_ab_agents_role_status on public.ab_agents (role_type, status);
 create index if not exists idx_ab_upgrade_checks_next on public.ab_upgrade_checks (next_check_at desc);
 create index if not exists idx_ab_radar_items_first_seen on public.ab_radar_items (first_seen_at desc);
+create index if not exists idx_ab_error_incidents_last_seen on public.ab_error_incidents (last_seen_at desc);
+create index if not exists idx_ab_error_incidents_last_notified on public.ab_error_incidents (last_notified_at desc);
 
 -- =============================================================================
 -- updated_at 트리거
@@ -478,7 +502,9 @@ begin
     'ab_upgrade_checks',
     'ab_attachments',
     'ab_documents',
-    'ab_radar_items'
+    'ab_radar_items',
+    'ab_error_incidents',
+    'ab_error_monitor_state'
   ]
   loop
     execute format('alter table public.%I enable row level security;', tbl);

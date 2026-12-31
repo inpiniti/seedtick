@@ -1,6 +1,13 @@
 // env.ts - Agent Board 로컬 러너 데몬 환경변수 로더
 
 import { resolve } from 'node:path';
+import {
+  parseErrorMonitorCooldownHours,
+  parseErrorMonitorEnabled,
+  parseErrorMonitorIntervalMinutes,
+  parseErrorMonitorLookbackHours,
+  parseErrorMonitorMaxPostsPerScan,
+} from '../domain/error-monitor/ErrorMonitorService.ts';
 import { parsePmRadarEnabled, parsePmRadarIntervalHours } from '../domain/radar/RadarService.ts';
 import { parseVerifyCommands } from '../domain/runner/Verifier.ts';
 
@@ -39,6 +46,19 @@ export interface DaemonEnv {
   pmRadarEnabled: boolean;
   /** PM 기술 소식 레이더 점검 주기(시간, 1~720, 기본 168=7일) */
   pmRadarIntervalHours: number;
+  /** 에러 로그 모니터링 활성화 여부 (ERROR_MONITOR_ENABLED=false로 비활성화, 기본 true) */
+  errorMonitorEnabled: boolean;
+  /** 에러 로그 스캔 간격(분, 5~1440, 기본 60) */
+  errorMonitorIntervalMinutes: number;
+  /** error_logs 조회 기간(시간, 1~168, 기본 24) */
+  errorMonitorLookbackHours: number;
+  /** 같은 code 재게시 금지 쿨다운(시간, 1~168, 기본 6) */
+  errorMonitorCooldownHours: number;
+  /** 스캔당 게시글 상한(1~10, 기본 3; 초과 시 요약 1건) */
+  errorMonitorMaxPostsPerScan: number;
+  /** error_logs 전용 Supabase (미설정 시 SUPABASE_* → GATEWAY_SUPABASE_* 폴백) */
+  errorMonitorSupabaseUrl: string;
+  errorMonitorSupabaseServiceRoleKey: string;
   claudeBin: string;
   /** OpenCode CLI 실행 파일 (B안: Zen 직통 실행용, 기본 'opencode') */
   opencodeBin: string;
@@ -124,6 +144,19 @@ export function loadDaemonEnv(
     upgradeIntervalDays: parseIntOrDefault(source.UPGRADE_INTERVAL_DAYS, 14, 1, 90),
     pmRadarEnabled: parsePmRadarEnabled(source.PM_RADAR_ENABLED),
     pmRadarIntervalHours: parsePmRadarIntervalHours(source.PM_RADAR_INTERVAL_HOURS),
+    errorMonitorEnabled: parseErrorMonitorEnabled(source.ERROR_MONITOR_ENABLED),
+    errorMonitorIntervalMinutes: parseErrorMonitorIntervalMinutes(
+      source.ERROR_MONITOR_INTERVAL_MINUTES
+    ),
+    errorMonitorLookbackHours: parseErrorMonitorLookbackHours(source.ERROR_MONITOR_LOOKBACK_HOURS),
+    errorMonitorCooldownHours: parseErrorMonitorCooldownHours(source.ERROR_MONITOR_COOLDOWN_HOURS),
+    errorMonitorMaxPostsPerScan: parseErrorMonitorMaxPostsPerScan(
+      source.ERROR_MONITOR_MAX_POSTS_PER_SCAN
+    ),
+    errorMonitorSupabaseUrl: (source.ERROR_MONITOR_SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
+    errorMonitorSupabaseServiceRoleKey: (
+      source.ERROR_MONITOR_SUPABASE_SERVICE_ROLE_KEY ?? ''
+    ).trim(),
     claudeBin: (source.CLAUDE_BIN ?? 'claude').trim() || 'claude',
     opencodeBin: (source.OPENCODE_BIN ?? 'opencode').trim() || 'opencode',
     openCodeDataDir:

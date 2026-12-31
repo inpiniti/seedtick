@@ -400,6 +400,39 @@ export interface UpsertRadarItemInput {
   posted_post_id?: string | null;
 }
 
+/** 에러 로그 모니터가 code(또는 메시지 fingerprint)별로 기록하는 알림 이력 (ab_error_incidents). */
+export interface ErrorIncidentRecord {
+  id: string;
+  group_key: string;
+  code: string;
+  fingerprint: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_notified_at: string | null;
+  last_notified_post_id: string | null;
+  notify_count: number;
+  updated_at: string;
+}
+
+export interface UpsertErrorIncidentInput {
+  group_key: string;
+  code: string;
+  fingerprint: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_notified_at: string | null;
+  last_notified_post_id: string | null;
+  notify_count: number;
+}
+
+/** 에러 로그 모니터의 마지막 스캔 워터마크 (ab_error_monitor_state, id='default'). */
+export interface ErrorMonitorStateRecord {
+  id: string;
+  last_scan_at: string | null;
+  last_error_log_at: string | null;
+  updated_at: string;
+}
+
 export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
 
 export interface BoardAttachment {
@@ -754,4 +787,13 @@ export interface IBoardStore {
   // PM 기술 소식 레이더 이력 (선택 구현: ab_radar_items 테이블 미적용 환경은 생략/빈 목록 폴백)
   listRadarItems?(limit?: number): Promise<RadarItemRecord[]>;
   upsertRadarItems?(items: UpsertRadarItemInput[]): Promise<void>;
+
+  // 에러 로그 모니터 알림 이력·워터마크 (선택 구현: 테이블 미적용 환경은 게시글·메모리 폴백)
+  listErrorIncidentRecords?(limit?: number): Promise<ErrorIncidentRecord[]>;
+  upsertErrorIncidentRecords?(records: UpsertErrorIncidentInput[]): Promise<void>;
+  getErrorMonitorState?(): Promise<ErrorMonitorStateRecord | null>;
+  saveErrorMonitorState?(input: {
+    last_scan_at: string;
+    last_error_log_at?: string | null;
+  }): Promise<void>;
 }
