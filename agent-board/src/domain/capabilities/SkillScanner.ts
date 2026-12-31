@@ -217,34 +217,81 @@ export function scanLocalSkills(options: {
   return [...bySlug.values()];
 }
 
+/** PM·오케스트레이션 전용 스킬 slug 목록 (서브에이전트 자동 장착·주입 대상에서 제외). */
+export const PM_ONLY_SKILL_SLUGS = new Set([
+  'pm-orchestration',
+  'subagent-factory',
+  'biweekly-upgrade-auditor',
+  'skill-curator',
+]);
+
+const PM_ONLY_ROLES = new Set(['orchestrator', 'pm', 'delegation', 'upgrade']);
+
+const COMPATIBLE_SECONDARY_ROLES: Record<string, readonly string[]> = {
+  frontend: ['design'],
+  design: ['frontend'],
+  review: ['security', 'testing', 'debugging'],
+  security: ['review'],
+  testing: ['debugging'],
+  debugging: ['testing'],
+  implementation: ['debugging', 'testing', 'frontend', 'backend'],
+  backend: ['debugging', 'testing', 'security'],
+};
+
+/** PM 오케스트레이터 전용 스킬인지 판별한다(서브에이전트에 주입하면 토큰 낭비·역할 혼동을 유발). */
+export function isPmOnlySkill(
+  skill: Pick<SkillRecord, 'slug' | 'source_type' | 'role_tags'>
+): boolean {
+  if (skill.source_type === 'board_core') return true;
+  if (PM_ONLY_SKILL_SLUGS.has(skill.slug.toLowerCase())) return true;
+  if (skill.role_tags.length === 0) return false;
+  return skill.role_tags.every((tag) => PM_ONLY_ROLES.has(tag.toLowerCase()));
+}
+
 /** 역할 및 언어 태그에 가장 잘 맞는 검증된 스킬 목록을 점수순으로 반환한다. */
 export function matchSkillsForRoleAndLanguages(
   skills: SkillRecord[],
   specialtyRole: string,
   languages: string[],
-  maxSkills = 5
+  maxSkills = 5,
+  options: { excludePmOnly?: boolean } = {}
 ): SkillRecord[] {
-  const targetRole = specialtyRole.trim().toLowerCase();
+  const targetRole = specialtyRole.trim().toLowerCase() || 'general';
   const targetLangs = new Set(languages.map((l) => l.trim().toLowerCase()).filter(Boolean));
+  const compatibleRoles = COMPATIBLE_SECONDARY_ROLES[targetRole] ?? [];
 
   const scored = skills
-    .filter((skill) => skill.enabled && skill.trust_level !== 'blocked')
+    .filter((skill) => {
+      if (!skill.enabled || skill.trust_level === 'blocked') return false;
+      if (options.excludePmOnly && isPmOnlySkill(skill)) return false;
+      return true;
+    })
     .map((skill) => {
-      let score = 0;
+      let roleScore = 0;
+      let langScore = 0;
       const roleSet = new Set(skill.role_tags.map((t) => t.toLowerCase()));
       const langSet = new Set(skill.language_tags.map((t) => t.toLowerCase()));
 
-      if (roleSet.has(targetRole)) score += 10;
-      if (targetRole === 'frontend' && roleSet.has('design')) score += 4;
-      if (targetRole === 'design' && roleSet.has('frontend')) score += 4;
-      if (targetRole === 'orchestrator' && skill.source_type === 'board_core') score += 8;
+      if (roleSet.has(targetRole)) roleScore += 10;
+      else if (compatibleRoles.some((compat) => roleSet.has(compat))) roleScore += 4;
+      else if (roleSet.has('general')) roleScore += 3;
+      if (targetRole === 'orchestrator' && skill.source_type === 'board_core') roleScore += 8;
 
       for (const lang of targetLangs) {
-        if (langSet.has(lang)) score += 5;
+        if (langSet.has(lang)) langScore += 5;
       }
 
-      if (skill.trust_level === 'verified') score += 2;
-      if (skill.source_type === 'repo_local' || skill.source_type === 'board_core') score += 1;
+      // 특정 역할이 지정된 경우 역할 관련성이 전혀 없는 스킬이 언어 1개(예: typescript)만 겹친다는
+      // 이유로 자동 장착되는 오염(예: expo-react-native, add-domain 등)을 차단한다.
+      if (targetRole !== 'general' && roleScore === 0) {
+        return { skill, score: 0 };
+      }
+
+      let score = roleScore + langScore;
+      if (score > 0) {
+        if (skill.trust_level === 'verified') score += 2;
+        if (skill.source_type === 'repo_local' || skill.source_type === 'board_core') score += 1;
+      }
 
       return { skill, score };
     })

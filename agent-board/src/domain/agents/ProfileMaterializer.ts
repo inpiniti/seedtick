@@ -2,6 +2,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isPmOnlySkill } from '../capabilities/SkillScanner.ts';
 import type { AgentWithCapabilities, McpServerRecord, SkillRecord } from '../types.ts';
 
 /**
@@ -60,16 +61,22 @@ export interface MaterializeOptions {
   env?: Record<string, string | undefined>;
 }
 
-function readSkillBody(skill: SkillRecord): string {
+/** 단일 스킬 본문 인라인 주입 상한(문자 수). 초과분은 로컬 경로 참조로 대체해 시스템 프롬프트 비대화를 막는다. */
+export const MAX_SINGLE_SKILL_CHARS = 3_000;
+/** 에이전트 1회 실행당 인라인 주입하는 전체 스킬 본문 총량 상한(문자 수). */
+export const MAX_TOTAL_SKILL_CHARS = 9_000;
+
+function readSkillBody(skill: SkillRecord, limit = MAX_SINGLE_SKILL_CHARS): string {
+  let raw = skill.content_preview;
   if (skill.local_path && existsSync(skill.local_path)) {
     try {
-      const full = readFileSync(skill.local_path, 'utf8');
-      return full.slice(0, 6000);
+      raw = readFileSync(skill.local_path, 'utf8');
     } catch {
-      return skill.content_preview;
+      raw = skill.content_preview;
     }
   }
-  return skill.content_preview;
+  if (raw.length <= limit) return raw;
+  return `${raw.slice(0, limit)}\n... (이하 생략 — 상세 지침이 필요할 때만 위 경로의 SKILL.md를 직접 읽으세요)`;
 }
 
 /** 에이전트 시스템 프롬프트 + 장착된 검증 스킬 지침 + 게시판/MCP 컨텍스트를 조합한다. */
@@ -94,11 +101,30 @@ export function buildEffectiveSystemPrompt(
     '- 시크릿 값(.env, API 키, 서비스 롤 키 등)은 절대로 댓글이나 로그에 출력하지 마세요.',
   ];
 
-  const activeSkills = skills.filter((s) => s.enabled && s.trust_level !== 'blocked');
+  // 서브에이전트에는 기존 DB 연결이 남아 있더라도 PM 전용 오케스트레이션 스킬을 주입하지 않는다.
+  const activeSkills = skills.filter(
+    (s) =>
+      s.enabled &&
+      s.trust_level !== 'blocked' &&
+      !(agent.role_type === 'subagent' && isPmOnlySkill(s))
+  );
   if (activeSkills.length > 0) {
     sections.push('', '## 장착된 스킬 지침');
+    let remainingBudget = MAX_TOTAL_SKILL_CHARS;
     for (const skill of activeSkills) {
-      const body = readSkillBody(skill).trim();
+      if (remainingBudget <= 0) {
+        sections.push(
+          `### Skill: ${skill.name} (${skill.slug})`,
+          skill.local_path
+            ? `경로: ${skill.local_path} (필요 시 직접 읽어 참고하세요)`
+            : skill.description,
+          ''
+        );
+        continue;
+      }
+      const perSkillLimit = Math.min(MAX_SINGLE_SKILL_CHARS, remainingBudget);
+      const body = readSkillBody(skill, perSkillLimit).trim();
+      remainingBudget -= Math.min(body.length, perSkillLimit);
       sections.push(
         `### Skill: ${skill.name} (${skill.slug})`,
         skill.local_path ? `경로: ${skill.local_path}` : '',

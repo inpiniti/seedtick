@@ -22,6 +22,7 @@ import type {
   ExecutionMode,
   IBoardStore,
   PermissionMode,
+  PostDetailBundle,
   PostStatus,
   TaskStatus,
 } from '../domain/types.ts';
@@ -60,12 +61,24 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'board_read_post',
     description:
-      '특정 게시글의 본문, 댓글 스레드, 서브태스크, 실행 이력, 첨부 미디어(이미지·영상·오디오) 메타데이터를 모두 조회합니다.',
+      '특정 게시글의 본문, 최근 댓글 스레드, 서브태스크, 최근 실행 이력, 첨부 미디어 메타데이터를 조회합니다. 기본적으로 토큰 절약을 위해 최근 댓글 15건·최근 실행 8건으로 요약 반환하며, 전체 이력이 꼭 필요할 때만 full=true를 지정하세요.',
     inputSchema: {
       type: 'object',
       required: ['post_id'],
       properties: {
         post_id: { type: 'string' },
+        comment_limit: {
+          type: 'number',
+          description: '반환할 최근 댓글 수(기본 15, 최대 100)',
+        },
+        run_limit: {
+          type: 'number',
+          description: '반환할 최근 실행 이력 수(기본 8, 최대 30)',
+        },
+        full: {
+          type: 'boolean',
+          description: 'true면 댓글·실행 이력을 생략 없이 전체 반환합니다(토큰 사용량 큼).',
+        },
       },
     },
   },
@@ -291,6 +304,81 @@ const POST_STATUS_VALUES: readonly PostStatus[] = [
   'cancelled',
 ];
 
+const DEFAULT_READ_POST_COMMENT_LIMIT = 15;
+const DEFAULT_READ_POST_RUN_LIMIT = 8;
+const COMPACT_COMMENT_BODY_LIMIT = 3_000;
+const COMPACT_TASK_SUMMARY_LIMIT = 1_500;
+const COMPACT_RUN_SUMMARY_LIMIT = 400;
+
+function trimCompactText(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}... (생략됨, full=true로 전체 조회)`;
+}
+
+/**
+ * 긴 게시글(댓글 수십 건·실행 수십 건)의 `board_read_post` 응답이 매 호출마다 수만 토큰을 소모하지 않도록
+ * 최근 댓글·최근 실행 이력 위주로 경량화한다. `full: true`면 원본 전체를 그대로 반환한다.
+ */
+export function compactPostDetailBundle(
+  detail: PostDetailBundle,
+  options: { commentLimit?: number; runLimit?: number; full?: boolean } = {}
+): PostDetailBundle & {
+  total_comments: number;
+  omitted_comments: number;
+  total_runs: number;
+  omitted_runs: number;
+} {
+  if (options.full === true) {
+    return {
+      ...detail,
+      total_comments: detail.comments.length,
+      omitted_comments: 0,
+      total_runs: detail.runs.length,
+      omitted_runs: 0,
+    };
+  }
+
+  const commentLimit = Math.min(
+    100,
+    Math.max(1, Math.round(options.commentLimit ?? DEFAULT_READ_POST_COMMENT_LIMIT))
+  );
+  const runLimit = Math.min(
+    30,
+    Math.max(1, Math.round(options.runLimit ?? DEFAULT_READ_POST_RUN_LIMIT))
+  );
+
+  const slicedComments = detail.comments.slice(-commentLimit).map((c) => ({
+    ...c,
+    body_md: trimCompactText(c.body_md, COMPACT_COMMENT_BODY_LIMIT),
+  }));
+  const compactTasks = detail.tasks.map((t) => ({
+    ...t,
+    result_summary:
+      typeof t.result_summary === 'string'
+        ? trimCompactText(t.result_summary, COMPACT_TASK_SUMMARY_LIMIT)
+        : t.result_summary,
+  }));
+  const slicedRuns = detail.runs.slice(0, runLimit).map((r) => ({
+    ...r,
+    summary:
+      typeof r.summary === 'string'
+        ? trimCompactText(r.summary, COMPACT_RUN_SUMMARY_LIMIT)
+        : r.summary,
+  }));
+
+  return {
+    post: detail.post,
+    comments: slicedComments,
+    tasks: compactTasks,
+    runs: slicedRuns,
+    attachments: detail.attachments,
+    total_comments: detail.comments.length,
+    omitted_comments: Math.max(0, detail.comments.length - slicedComments.length),
+    total_runs: detail.runs.length,
+    omitted_runs: Math.max(0, detail.runs.length - slicedRuns.length),
+  };
+}
+
 /**
  * ab_posts.status check 제약에 아직 `needs_human`이 반영되지 않은(마이그레이션 미적용)
  * 환경에서 상태 저장이 실패한 오류인지 판별한다.
@@ -370,7 +458,11 @@ export class BoardMcpHandler {
         const postId = String(args.post_id ?? '');
         const detail = await this.store.getPostDetail(postId);
         if (!detail) throw new Error(`게시글을 찾을 수 없습니다: ${postId}`);
-        return detail;
+        return compactPostDetailBundle(detail, {
+          commentLimit: typeof args.comment_limit === 'number' ? args.comment_limit : undefined,
+          runLimit: typeof args.run_limit === 'number' ? args.run_limit : undefined,
+          full: args.full === true,
+        });
       }
 
       case 'board_add_comment': {

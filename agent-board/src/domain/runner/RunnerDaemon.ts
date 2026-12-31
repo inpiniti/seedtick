@@ -35,11 +35,13 @@ import type {
 } from '../types.ts';
 import { BiweeklyUpgradeService } from '../upgrade/BiweeklyUpgradeService.ts';
 import { ClaudeDirectAdapter } from './ClaudeDirectAdapter.ts';
-import type { ExecutionAdapter } from './ExecutionAdapter.ts';
+import { type ExecutionAdapter, pruneStaleOpenCodeWorktrees } from './ExecutionAdapter.ts';
 import { OpenCodeAdapter } from './OpenCodeAdapter.ts';
 import {
   type AutoCompletionDecision,
+  MAX_AUTO_REVIEW_RETRIES,
   areAllEffectiveTasksDone,
+  countFailedReadOnlyReviewTasks,
   decideAutoCompletion,
   isReadOnlyReviewTask,
   isWriteCapableTask,
@@ -94,6 +96,26 @@ function lastAgentClosingCommentKind(
     }
   }
   return null;
+}
+
+/** 단일 PM 턴의 입력 토큰이 이 임계치를 넘으면 다음 라운드에 세션을 초기화해 컨텍스트 누적 폭증을 막는다. */
+export const PM_SESSION_RESET_TOKEN_THRESHOLD = 120_000;
+
+/**
+ * 서브태스크 완료·실패 후 PM을 깨울 때 `last_human_activity_at > last_dispatched_at`가
+ * 밀리초 단위 동시 실행에서도 항상 성립하도록 다음 깨움 시각을 계산한다.
+ */
+function nextWakeTimestampIso(lastDispatchedAt: string | null | undefined): string {
+  const dispatchedMs = lastDispatchedAt ? Date.parse(lastDispatchedAt) : Number.NaN;
+  const nowMs = Date.now();
+  const targetMs = Number.isFinite(dispatchedMs) ? Math.max(nowMs, dispatchedMs + 1) : nowMs;
+  return new Date(targetMs).toISOString();
+}
+
+/** 프롬프트 내 본문·댓글 길이를 안전하게 절단한다. */
+function truncatePromptText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}\n... (이하 생략, 전체 원문이 꼭 필요할 때만 board_read_post(full=true)로 조회하세요)`;
 }
 
 /** 두 경로가 같은 디렉터리인지 대소문자·구분자 차이를 무시하고 비교한다. */
@@ -252,7 +274,10 @@ export function buildPmPrompt(
     '### 본문',
     wrapUntrustedInput(
       'post',
-      resolveInlineAttachmentTokens(post.body_md, attachments) || '(본문 없음)'
+      truncatePromptText(
+        resolveInlineAttachmentTokens(post.body_md, attachments) || '(본문 없음)',
+        6000
+      )
     ),
   ];
 
@@ -269,17 +294,20 @@ export function buildPmPrompt(
     lines.push('', '### 현재 서브태스크');
     for (const t of tasks) {
       lines.push(
-        `- [${t.status}] (${t.id}) ${t.title}${t.result_summary ? ` — ${t.result_summary}` : ''}`
+        `- [${t.status}] (${t.id}) ${t.title}${t.result_summary ? ` — ${truncatePromptText(t.result_summary, 400)}` : ''}`
       );
     }
   }
 
   if (comments.length > 0) {
     lines.push('', '### 최근 댓글 스레드');
-    for (const c of comments.slice(-12)) {
+    for (const c of comments.slice(-10)) {
       lines.push(`- [${c.author_type}:${c.author_name}] (${c.comment_kind})`);
       lines.push(
-        wrapUntrustedInput('comment', resolveInlineAttachmentTokens(c.body_md, attachments))
+        wrapUntrustedInput(
+          'comment',
+          truncatePromptText(resolveInlineAttachmentTokens(c.body_md, attachments), 2000)
+        )
       );
     }
   }
@@ -288,20 +316,22 @@ export function buildPmPrompt(
 
   lines.push(
     '',
-    '## 오케스트레이션 원칙 (서브에이전트 위임이 기본값)',
-    '- 짧은 질문·현황 안내처럼 1~2줄로 끝나는 응답만 PM이 직접 처리하세요.',
-    '- 코드 수정·버그 수정·기능 구현·조사/분석·UI 다듬기·테스트/검증처럼 실제 작업이 필요한 요청은 **PM이 혼자 끝내지 말고 서브태스크로 분해해 전문 서브에이전트에게 위임**하세요. 위임이 기본값이며, 그래야 PM 컨텍스트·토큰을 아끼고 산출물 품질을 높일 수 있어요.',
-    '- 위임 절차: ① `agent_list_roster`로 기존 서브에이전트 확인(위 로스터 참고) → ② 역할·언어에 맞는 전문가가 없을 때만 `skill_search_catalog` + `agent_create_subagent`로 생성(재사용 우선) → ③ `board_create_tasks`로 완료 조건이 분명한 서브태스크를 만들고 `assigned_agent_slug` 지정 → ④ `agent_dispatch_task`로 각 서브태스크를 실행 배정 → ⑤ 서브에이전트 결과를 검수·통합하고 타입체크·테스트·린트를 확인한 뒤 최종 보고.',
-    '- PM은 대규모 코드 수정을 직접 떠안지 말고 위임·검수·통합·최종 보고에 집중하세요. 서브에이전트가 실패하면 원인을 확인해 같은 전문가에게 수정 지시를 다시 디스패치하세요.',
+    '## 오케스트레이션 원칙 (효율 우선 · 이벤트 기반 비동기 위임)',
+    '- **경량 직접 처리(Fast-Path)**: 짧은 질문·현황 안내·외부 설정/사람 조치 안내만 필요한 조사 건, 또는 **1~2개 파일의 소규모 국소 수정**은 서브에이전트를 왕복시키지 말고 PM이 직접 빠르게 확인·수정·검증·보고하세요.',
+    '- **표준 위임 처리**: 여러 파일 수정·새 기능 구현·전문 영역(UI/보안/리뷰) 작업은 서브태스크로 분해해 전문 서브에이전트에게 위임하세요. 위임할 작업이라면 PM이 코드를 깊이 사전 탐색하지 말고 대상 서비스·핵심 경로만 빠르게 특정해 즉시 배정하세요(PM·서브에이전트 이중 탐색 방지).',
+    '- **절대 `Start-Sleep`/`sleep` 대기 폴링 금지**: `agent_dispatch_task`로 서브태스크를 배정했으면 완료를 기다리며 `Start-Sleep`/`sleep`을 실행하거나 `board_read_post`를 반복 호출하지 마세요. 배정 직후 짧은 안내 댓글(`status_update`)만 남기고 **즉시 턴을 종료**하세요. 배정한 서브태스크가 모두 완료되거나 실패하면 데몬이 PM을 자동으로 다시 깨워 검수·통합·최종 보고를 이어갑니다.',
+    '- **중복 통합검증 금지**: 구현 서브에이전트가 이미 해당 서비스의 검증(`typecheck`·`test`·`lint`·`build`)을 통과해 `verification_json`에 증거를 남겼다면, 단일 서비스 변경에 별도 `integration-qa` 태스크를 또 띄워 같은 명령을 재실행하지 마세요. `integration-qa`는 2개 이상 서비스에 걸친 통합 변경이나 브랜치 병합 검증에만 사용하세요.',
+    '- **위임 절차**: ① 위 로스터 요약을 먼저 확인(필요할 때만 `agent_list_roster` 호출) → ② 맞는 전문가가 없을 때만 `skill_search_catalog` + `agent_create_subagent`로 생성(재사용 우선) → ③ `board_create_tasks`로 완료 조건이 분명한 서브태스크 생성(읽기 전용 조사는 반드시 `read_only` 에이전트에 배정) → ④ `agent_dispatch_task`로 배정 후 즉시 턴 종료 → ⑤ 서브태스크 종료로 자동 재개된 턴에서 결과를 검수하고 최종 보고.',
+    '- 프롬프트에 이미 게시글 본문·최근 댓글·서브태스크 상태가 포함되어 있으니 시작하자마자 습관적으로 `board_read_post`를 중복 호출하지 마세요.',
     '',
     '## 실행 및 소통 규칙 (무응답 금지)',
     '0. **즉시 소통 우선**: 코드 분석이나 파일 수정에 오래 들어가기 전에, 가장 먼저 `board_add_comment`로 2~3줄짜리 짧은 접수·계획 댓글(`plan` 또는 `normal`)을 남겨 사용자가 기다리지 않게 하세요.',
     '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`). 단, 에이전트 작업은 끝났지만 사람이 추가로 실행해야 할 일(SQL 실행, 서버 재기동, 환경 변수 설정 등)이 남아 있으면 `done` 대신 `needs_human`으로 두세요. 사람은 그 일을 마친 뒤 게시글을 `done`으로 바꿉니다.',
-    '2. 실제 작업은 위 오케스트레이션 원칙에 따라 서브태스크를 만들고 `agent_dispatch_task`로 서브에이전트에게 배정하세요. 서브태스크 없이 PM이 모든 구현을 직접 처리하지 마세요.',
+    '2. 위 오케스트레이션 원칙에 따라 경량 작업은 직접 완결하고, 규모가 있는 작업은 서브태스크를 만들고 `agent_dispatch_task`로 배정한 뒤 기다리지 말고 즉시 턴을 종료하세요.',
     '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
     '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.',
-    '5. **검증 증거 기반 완료**: 서브태스크가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록하고, 검증 명령이 실패하면 태스크를 `failed`로 처리합니다. PM은 `board_read_post`로 각 태스크의 `verification_json`(변경 파일·검증 명령 통과 여부)을 확인한 뒤 완료를 보고하세요. 검증 증거가 없거나 실패한 태스크를 완료로 보고하지 마세요.',
-    "6. **독립 리뷰 게이트(내부 자동 처리)**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 내부 검토(`status='review'`)를 거쳐 최종 완료합니다. PM이 `read_only` reviewer 서브에이전트에게 리뷰 태스크를 직접 배정해도 되고, 모든 구현 태스크가 완료되고 결과 보고를 남기면 데몬이 자동으로 `read_only` 독립 리뷰 태스크를 생성·실행한 뒤 통과 시 `done`으로 마무리합니다. 리뷰 태스크가 결함을 발견해 `failed`로 끝나면 PM이 자동으로 수정 태스크로 보완하세요. **내부 검증·독립 리뷰는 절대 사용자에게 떠넘기지 말고(`needs_human`·`question` 금지), `needs_human`은 API 키·환경변수·시크릿·SQL·외부 설정처럼 사람이 직접 해야 하는 조치에만 사용하세요.**",
+    '5. **검증 증거 기반 완료**: 서브태스크가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록하고, 검증 명령이 실패하면 태스크를 `failed`로 처리합니다. PM은 재개된 턴에서 각 태스크의 `verification_json`(변경 파일·검증 명령 통과 여부)을 확인한 뒤 완료를 보고하세요. 검증 증거가 없거나 실패한 태스크를 완료로 보고하지 마세요.',
+    "6. **독립 리뷰 게이트(내부 자동 처리)**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 내부 검토(`status='review'`)를 거쳐 최종 완료합니다. 모든 구현 태스크가 완료되고 최종 `result` 보고를 남기면 데몬이 자동으로 `read_only` 독립 리뷰 태스크를 1회 생성·실행한 뒤 통과 시 `done`으로 마무리하므로, PM이 구현 직후 별도 수동 리뷰 태스크를 중복 배정할 필요는 없습니다. 리뷰 태스크가 결함을 발견해 `failed`로 끝나면 데몬이 PM을 자동으로 깨우므로 수정 태스크로 보완하세요. **내부 검증·독립 리뷰는 절대 사용자에게 떠넘기지 말고(`needs_human`·`question` 금지), `needs_human`은 API 키·환경변수·시크릿·SQL·외부 설정처럼 사람이 직접 해야 하는 조치에만 사용하세요.**",
     '7. **사람 할 일 단일 보고(PM 최종 취합)**: 사람이 직접 실행해야 할 일(SQL 실행, 환경 변수·시크릿 설정, 서버 재기동, 배포, 수동 확인 등)은 서브에이전트별 댓글에 흩어 두지 말고, 모든 서브태스크의 `result_summary`·댓글·이전 라운드 보고를 확인해 중복·이미 처리된 항목을 제거한 뒤 최종 `result` 댓글의 `## 사람이 해 주실 일` 섹션에 체크리스트로 한 번만 정리하세요. 중간 `plan`·`status_update` 댓글에는 사람 할 일 체크리스트를 반복하지 말고, 서브에이전트가 별도 사용자용 체크리스트를 만들지 않도록 `board_update_task`의 `result_summary`에 `사람 조치: ...`로만 남기게 지시하세요.'
   );
 
@@ -329,7 +359,10 @@ export function buildSubtaskPrompt(
     `- 제목: ${safeTitle}`,
     wrapUntrustedInput(
       'post',
-      resolveInlineAttachmentTokens(detail.post.body_md, detail.attachments)
+      truncatePromptText(
+        resolveInlineAttachmentTokens(detail.post.body_md, detail.attachments),
+        4000
+      )
     ),
     ...buildUntrustedAttachmentLines(detail.attachments, mediaUnderstanding, '## 첨부 미디어'),
     '',
@@ -339,15 +372,15 @@ export function buildSubtaskPrompt(
     `- 지시 내용: ${task?.description_md || '(상위 게시글 참고)'}`,
     '',
     '## 완료 규칙',
-    '1. 맡은 범위만 정확히 구현/분석하고 검증(타입체크·테스트·린트 등)을 수행하세요.',
+    '1. 맡은 범위만 정확히 구현/분석하고 검증(타입체크·테스트·린트 등)을 수행하세요. 무관한 외부 패키지 소스나 전체 모노레포를 넓게 탐색해 토큰을 낭비하지 마세요.',
     '2. 완료 후 `board_update_task`로 상태를 `done`(또는 실패 시 `failed`)으로 갱신하고 결과 요약을 기록하세요.',
     '3. 가능하면 변경 파일·검증 명령 결과를 `board_update_task`의 `verification_json`에 남기세요. 데몬도 서브태스크 종료 직후 워크스페이스에서 변경 파일 목록·diffstat(`git status`/`git diff --stat`)과 설정된 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `verification_json`에 기록합니다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed` 처리되니, 완료 전에 타입체크·테스트·린트를 직접 실행해 통과를 확인하세요.',
-    '4. 핵심 변경·발견 사항을 `board_add_comment`로 짧고 명료하게 보고하세요.',
+    '4. 핵심 변경·발견 사항을 `board_add_comment`(`comment_kind: "status_update"`)로 짧고 명료하게 보고하세요(최종 사용자 보고용 `result` 댓글은 PM이 취합해 작성합니다).',
     '5. 사람이 직접 해야 할 후속 조치(SQL 마이그레이션, 환경 변수·시크릿 설정, 서버 재기동 등)가 있으면 댓글에 별도 "사람 할 일" 체크리스트를 만들지 말고, `board_update_task`의 `result_summary`에 `사람 조치: ...`로 짧게 남겨 PM이 최종 보고에서 한 번만 취합하게 하세요.',
   ];
   if (isInternalReviewer) {
     lines.push(
-      '6. 이 태스크는 PM을 위한 내부 자동 검토입니다. 사용자에게 내부 리뷰 절차를 묻는 `question` 댓글을 남기지 말고, 문제가 없으면 `status_update` 댓글과 함께 태스크를 `done`으로, 수정이 필요한 결함·회귀·테스트 누락이 있으면 구체적인 보완 사항을 `result_summary`와 `status_update` 댓글에 적어 태스크를 `failed`로 갱신하세요(PM이 자동으로 후속 수정합니다).'
+      '6. 이 태스크는 PM을 위한 내부 자동 검토입니다. 사용자에게 내부 리뷰 절차를 묻는 `question` 댓글을 남기지 마세요. **실제 버그·회귀·보안 결함·요구사항 누락·테스트/빌드 실패(P0/P1)가 있을 때만** 구체적인 수정 포인트를 `result_summary`와 `status_update` 댓글에 적어 태스크를 `failed`로 갱신하세요(PM이 자동으로 후속 수정합니다). 사소한 스타일·네이밍·선택적 리팩토링(nit)은 댓글로만 참고 남기고 태스크를 `done`으로 통과시키세요.'
     );
   }
   return lines.join('\n');
@@ -365,6 +398,7 @@ export class RunnerDaemon {
 
   private readonly activeControllers = new Map<string, AbortController>();
   private readonly activePostIds = new Set<string>();
+  private readonly pendingPmWakeupPostIds = new Set<string>();
   private readonly reviewEnqueueInFlight = new Set<string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -580,6 +614,21 @@ export class RunnerDaemon {
     if (purgeAgentRuntimeDir(this.env.agentBoardRoot)) {
       this.logger.info('잔여 런타임 디렉터리 정리 완료', {
         agentBoardRoot: this.env.agentBoardRoot,
+      });
+    }
+
+    // 오래된 빈 detached OpenCode 워크트리가 디스크·git 성능을 저하시키지 않도록 기동 시 안전 정리한다.
+    try {
+      const pruned = pruneStaleOpenCodeWorktrees(this.env.workspaceRoot, this.env.openCodeDataDir);
+      if (pruned.removed.length > 0) {
+        this.logger.info('오래된 빈 OpenCode 워크트리 자동 정리 완료', {
+          removedCount: pruned.removed.length,
+          skippedCount: pruned.skipped,
+        });
+      }
+    } catch (error) {
+      this.logger.warn('OpenCode 워크트리 정리 건너뜀', {
+        error: error instanceof Error ? error.message : String(error),
       });
     }
 
@@ -1039,6 +1088,7 @@ export class RunnerDaemon {
     if (!bundle) return null;
 
     this.activePostIds.add(post.id);
+    this.pendingPmWakeupPostIds.delete(post.id);
     let run: AgentRun | null = null;
     try {
       const adapter = await this.pickAdapter(pm.execution_mode);
@@ -1154,8 +1204,9 @@ export class RunnerDaemon {
           workingDir,
           postId: post.id,
           resumeSessionId: post.pm_session_id,
-          timeoutMs: this.env.defaultRunTimeoutMs,
+          timeoutMs: this.env.pmRunTimeoutMs,
           idleTimeoutMs: this.env.runIdleTimeoutMs,
+          maxTokens: this.env.runMaxTokens,
           signal: controller.signal,
           onEvent: async (ev) => {
             seq += 1;
@@ -1279,22 +1330,35 @@ export class RunnerDaemon {
             postPatch.pm_session_id = null;
           }
         } else if (stillMarkedWorking && !hasClosingComment && !hasActiveSubtaskRuns) {
-          // 초반 계획 댓글만 남기고 완료/질문 보고나 진행 중인 서브태스크 런 없이 세션이 끝난 경우
-          const closingBody =
-            execResult.finalText.trim() ||
-            'PM 세션이 완료 보고 전에 종료되어 작업을 잠시 멈췄어요. 이어서 진행하려면 댓글을 남기거나 실행 요청을 눌러 주세요.';
-          await this.store.addComment({
-            post_id: post.id,
-            author_type: 'agent',
-            author_name: pm.slug,
-            author_agent_id: pm.id,
-            comment_kind: 'question',
-            body_md: maskSecrets(closingBody),
-            run_id: activeRunId,
-          });
-          postPatch.status = 'blocked';
-          // 조기 중단된 세션은 다음 재실행 때 오염된 컨텍스트를 재사용하지 않도록 초기화한다.
-          postPatch.pm_session_id = null;
+          if (this.pendingPmWakeupPostIds.delete(post.id)) {
+            // PM이 서브태스크를 배정하고 턴을 마치기 직전에 서브태스크가 이미 끝난 경우:
+            // 오류로 blocked 처리하지 않고 다음 턴에서 PM이 결과를 이어받아 보고하도록 자동 깨운다.
+            postPatch.last_human_activity_at = nextWakeTimestampIso(
+              refreshed.post.last_dispatched_at
+            );
+            if (this.running && refreshed.post.auto_dispatch_pm) {
+              queueMicrotask(() => {
+                void this.tick();
+              });
+            }
+          } else {
+            // 초반 계획 댓글만 남기고 완료/질문 보고나 진행 중인 서브태스크 런 없이 세션이 끝난 경우
+            const closingBody =
+              execResult.finalText.trim() ||
+              'PM 세션이 완료 보고 전에 종료되어 작업을 잠시 멈췄어요. 이어서 진행하려면 댓글을 남기거나 실행 요청을 눌러 주세요.';
+            await this.store.addComment({
+              post_id: post.id,
+              author_type: 'agent',
+              author_name: pm.slug,
+              author_agent_id: pm.id,
+              comment_kind: 'question',
+              body_md: maskSecrets(closingBody),
+              run_id: activeRunId,
+            });
+            postPatch.status = 'blocked';
+            // 조기 중단된 세션은 다음 재실행 때 오염된 컨텍스트를 재사용하지 않도록 초기화한다.
+            postPatch.pm_session_id = null;
+          }
         } else if (
           (stillMarkedWorking || refreshed.post.status === 'review' || pmClosedAsDoneThisRun) &&
           hasResultComment &&
@@ -1316,6 +1380,16 @@ export class RunnerDaemon {
               agentById: taskAgents,
             });
           }
+        }
+
+        // 컨텍스트가 과도하게 누적된 PM 세션이나 완료된 게시글은 다음 라운드에 신선한 세션으로 시작해
+        // 수백만 캐시 토큰 재전송·응답 지연을 막는다.
+        if (
+          execResult.success &&
+          (postPatch.status === 'done' ||
+            execResult.inputTokens >= PM_SESSION_RESET_TOKEN_THRESHOLD)
+        ) {
+          postPatch.pm_session_id = null;
         }
       }
 
@@ -1402,6 +1476,9 @@ export class RunnerDaemon {
           });
         }
       }
+      if (run.post_id) {
+        await this.wakeUpPmAfterSubtasksIfNeeded(run.post_id, run.id, run.task_id, null);
+      }
       return;
     }
 
@@ -1453,8 +1530,9 @@ export class RunnerDaemon {
         postId: run.post_id,
         taskId: run.task_id,
         worktreeName,
-        timeoutMs: this.env.defaultRunTimeoutMs,
+        timeoutMs: this.env.subtaskRunTimeoutMs,
         idleTimeoutMs: this.env.runIdleTimeoutMs,
+        maxTokens: this.env.runMaxTokens,
         signal: controller.signal,
         onEvent: async (ev) => {
           seq += 1;
@@ -1588,10 +1666,10 @@ export class RunnerDaemon {
       if (runCompleted) {
         await this.autoCompletePostIfAllTasksDone(run.post_id, run.id);
       }
-      // 내부 자동 리뷰 태스크가 결함 발견 또는 실행 실패로 failed 종료되면
-      // 사람에게 넘기지 않고 PM을 자동으로 깨워 후속 수정을 이어가게 한다.
-      if (!controller.signal.aborted && !runPending && run.post_id && run.task_id) {
-        await this.handleFailedReviewTaskIfNeeded(run.post_id, run.id, run.task_id, bundle.agent);
+      // 이번 배치의 서브태스크가 모두 종료됐는데 게시글이 아직 닫히지 않았다면
+      // PM을 이벤트 기반으로 자동 깨워 후속 검수·실패 복구·최종 보고를 이어가게 한다.
+      if (!controller.signal.aborted && !runPending && run.post_id) {
+        await this.wakeUpPmAfterSubtasksIfNeeded(run.post_id, run.id, run.task_id, bundle.agent);
       }
     }
   }
@@ -1704,10 +1782,10 @@ export class RunnerDaemon {
           '코드 변경 태스크 완료 후 변경 diff, 검증 증거, 테스트 누락 및 회귀 위험을 독립적으로 검토하는 읽기 전용 리뷰어입니다.',
         system_prompt: [
           '당신은 Agent Board의 읽기 전용 독립 코드 리뷰어입니다.',
-          '코드를 직접 수정하지 말고 변경된 파일·git diff·각 서브태스크의 verification_json(검증 명령 통과 여부)·테스트 누락·회귀/보안 위험을 독립적으로 검토하세요.',
+          '코드를 직접 수정하지 말고 변경된 파일·git diff·각 서브태스크의 verification_json(검증 명령 통과 여부)·회귀/보안 위험을 독립적으로 검토하세요.',
           '이 작업은 PM을 위한 내부 자동 검토이므로 사용자에게 리뷰 절차를 묻는 question 댓글을 남기지 마세요.',
-          '문제가 없으면 핵심 확인 사항을 짧게 한국어 해요체 status_update 댓글로 정리하고 태스크를 done으로 마치세요.',
-          '수정이 꼭 필요한 결함·회귀·검증 실패가 발견되면 구체적인 원인과 수정 포인트를 result_summary와 status_update 댓글에 남기고 태스크를 failed로 표시해 PM이 자동으로 후속 수정하게 하세요.',
+          '실제 버그·회귀·보안 결함·요구사항 누락·테스트/빌드 실패(P0/P1)가 발견된 경우에만 구체적인 원인과 수정 포인트를 result_summary와 status_update 댓글에 남기고 태스크를 failed로 표시해 PM이 자동으로 후속 수정하게 하세요.',
+          '사소한 스타일·네이밍·선택적 리팩토링(nit)은 status_update 댓글에 참고로만 남기고 태스크는 done으로 통과시키세요.',
         ].join('\n'),
         permission_mode: 'read_only',
         lifecycle: 'reusable',
@@ -1737,9 +1815,9 @@ export class RunnerDaemon {
       '',
       '### 검토 기준',
       '1. 변경 diff와 각 태스크의 `verification_json`(타입체크·테스트·린트 통과 여부)을 확인하세요.',
-      '2. 명백한 버그·회귀·보안 취약점·누락된 테스트가 없는지 점검하세요.',
-      '3. 치명적인 문제가 없으면 `status_update` 댓글로 짧게 확인 결과를 남기고 태스크를 `done`으로 완료하세요.',
-      '4. 수정이 필요한 결함이 있으면 구체적인 수정 포인트를 `result_summary`와 `status_update` 댓글에 남기고 태스크를 `failed`로 표시하세요(사용자에게 `question`을 남기지 마세요).'
+      '2. 실제 버그·회귀·보안 취약점·요구사항 누락·테스트/빌드 실패(P0/P1)가 있는지 점검하세요.',
+      '3. 치명적인 결함이 없으면 `status_update` 댓글로 짧게 확인 결과를 남기고 태스크를 `done`으로 완료하세요(사소한 스타일·선택적 개선 nit은 코멘트로만 참고 남기고 통과).',
+      '4. 반드시 수정이 필요한 P0/P1 결함이 있으면 구체적인 수정 포인트를 `result_summary`와 `status_update` 댓글에 남기고 태스크를 `failed`로 표시하세요(사용자에게 `question`을 남기지 마세요).'
     );
     return lines.join('\n');
   }
@@ -1880,52 +1958,139 @@ export class RunnerDaemon {
   }
 
   /**
-   * 내부 자동 리뷰 태스크가 결함 발견·실행 오류 등으로 failed 종료됐을 때
-   * review 상태에 멈추거나 사람에게 넘기지 않고 PM을 자동으로 깨워 후속 수정하게 한다.
+   * 서브태스크 배치가 모두 종료(완료 또는 실패)되었는데 게시글이 아직 닫히지 않았을 때
+   * PM을 이벤트 기반으로 자동 깨워 후속 검수·실패 복구·최종 보고를 이어가게 한다.
+   * - PM이 `Start-Sleep` 폴링 없이 배정 직후 즉시 턴을 종료해도 자동으로 후속 라운드가 이어진다.
+   * - 서브태스크가 실패한 채 게시글이 `in_progress`에 영구 방치되는 좀비 상태를 막는다.
+   * - 자동 리뷰 실패 핑퐁이 MAX_AUTO_REVIEW_RETRIES 이상 반복되거나 자동 턴 한도에 도달하면 `blocked`로 안전 중단한다.
    */
-  private async handleFailedReviewTaskIfNeeded(
+  private async wakeUpPmAfterSubtasksIfNeeded(
     postId: string,
     finishedRunId: string,
-    taskId: string,
-    agent: AgentProfile
+    taskId: string | null,
+    agent: AgentProfile | null
   ): Promise<void> {
     try {
-      const finishedTask = await this.store.getTask(taskId);
-      if (!finishedTask || finishedTask.status !== 'failed') return;
-      if (!isReadOnlyReviewTask(finishedTask, agent)) return;
-
       const detail = await this.store.getPostDetail(postId);
-      if (!detail || detail.post.status !== 'review') return;
+      if (!detail) return;
+      if (
+        detail.post.status !== 'triaging' &&
+        detail.post.status !== 'in_progress' &&
+        detail.post.status !== 'review'
+      ) {
+        return;
+      }
 
-      const hasActiveRun = detail.runs.some(
-        (r) => r.id !== finishedRunId && (r.status === 'queued' || r.status === 'running')
+      // 다른 서브태스크 런이 아직 남아 있으면 전체 배치가 끝날 때까지 기다린다.
+      const hasOtherActiveSubtaskRun = detail.runs.some(
+        (r) =>
+          r.id !== finishedRunId &&
+          Boolean(r.task_id) &&
+          (r.status === 'queued' || r.status === 'running')
       );
-      if (hasActiveRun) return;
+      if (hasOtherActiveSubtaskRun) return;
 
-      const pm = await this.store.getAgentBySlug('pm-chief');
+      if (this.activePostIds.has(postId)) {
+        // PM이 배정 턴을 마무리하기 직전에 서브태스크 배치가 먼저 끝난 경우, PM 턴 종료 시점에 재개한다.
+        this.pendingPmWakeupPostIds.add(postId);
+        return;
+      }
+
+      const hasOtherActivePmRun = detail.runs.some(
+        (r) =>
+          r.id !== finishedRunId && !r.task_id && (r.status === 'queued' || r.status === 'running')
+      );
+      if (hasOtherActivePmRun) return;
+
+      const finishedTask = taskId ? (detail.tasks.find((t) => t.id === taskId) ?? null) : null;
+      const taskAgents =
+        detail.tasks.length > 0 ? await this.loadAgentMapForTasks(detail.tasks) : new Map();
+
+      // 1) 내부 자동 독립 리뷰가 결함 발견·오류로 failed 종료된 경우
+      if (
+        finishedTask &&
+        finishedTask.status === 'failed' &&
+        agent &&
+        isReadOnlyReviewTask(finishedTask, agent) &&
+        detail.post.status === 'review'
+      ) {
+        const pm = await this.store.getAgentBySlug('pm-chief');
+        const failedReviewCount = countFailedReadOnlyReviewTasks(detail.tasks, taskAgents);
+        if (failedReviewCount >= MAX_AUTO_REVIEW_RETRIES) {
+          await this.store.updatePost(postId, { status: 'blocked' });
+          await this.store.addComment({
+            post_id: postId,
+            author_type: 'agent',
+            author_name: pm?.slug ?? 'pm-chief',
+            author_agent_id: pm?.id ?? null,
+            comment_kind: 'question',
+            body_md: `내부 자동 검토에서 수정 필요 항목이 연속 ${failedReviewCount}회 발견되어 무한 반복을 막기 위해 잠시 멈췄어요. 직전 검토 댓글을 확인한 뒤 진행 방향을 알려 주세요.`,
+          });
+          return;
+        }
+
+        await this.store.updatePost(postId, {
+          status: 'in_progress',
+          ...(detail.post.auto_dispatch_pm
+            ? { last_human_activity_at: nextWakeTimestampIso(detail.post.last_dispatched_at) }
+            : {}),
+        });
+        await this.store.addComment({
+          post_id: postId,
+          author_type: 'agent',
+          author_name: pm?.slug ?? 'pm-chief',
+          author_agent_id: pm?.id ?? null,
+          comment_kind: 'status_update',
+          body_md:
+            '내부 자동 검토에서 보완이 필요한 항목이 확인되어 PM이 자동으로 이어서 수정할게요.',
+        });
+
+        if (this.running && detail.post.auto_dispatch_pm) {
+          queueMicrotask(() => {
+            void this.tick();
+          });
+        }
+        return;
+      }
+
+      // 2) 일반 서브태스크가 완료·실패했는데 게시글이 아직 닫히지 않은 경우
+      // 정상 완료 후 에이전트가 사람에게 question을 남긴 상태라면 사람 응답을 기다린다.
+      const finishedRun = detail.runs.find((r) => r.id === finishedRunId);
+      const runSucceeded = finishedRun?.status === 'completed';
+      const taskFailed = finishedTask?.status === 'failed' || !runSucceeded;
+      if (!taskFailed && lastAgentClosingCommentKind(detail.comments) === 'question') {
+        return;
+      }
+
+      if (!detail.post.auto_dispatch_pm) return;
+
+      const settings = await this.store.getSystemSettings();
+      if (detail.post.auto_turn_count >= settings.max_auto_turns_per_post) {
+        const pm = await this.store.getAgentBySlug('pm-chief');
+        await this.store.updatePost(postId, { status: 'blocked' });
+        await this.store.addComment({
+          post_id: postId,
+          author_type: 'agent',
+          author_name: pm?.slug ?? 'pm-chief',
+          author_agent_id: pm?.id ?? null,
+          comment_kind: 'question',
+          body_md: `서브태스크 실행이 끝났지만 연속 자동 실행 한도(${settings.max_auto_turns_per_post}회)에 도달해 잠시 멈췄어요. 계속 진행하려면 댓글을 남기거나 'PM에게 실행 요청하기'를 눌러 주세요.`,
+        });
+        return;
+      }
+
       await this.store.updatePost(postId, {
-        status: 'in_progress',
-        ...(detail.post.auto_dispatch_pm
-          ? { last_human_activity_at: new Date().toISOString() }
-          : {}),
-      });
-      await this.store.addComment({
-        post_id: postId,
-        author_type: 'agent',
-        author_name: pm?.slug ?? 'pm-chief',
-        author_agent_id: pm?.id ?? null,
-        comment_kind: 'status_update',
-        body_md:
-          '내부 자동 검토에서 보완이 필요한 항목이 확인되어 PM이 자동으로 이어서 수정할게요.',
+        last_human_activity_at: nextWakeTimestampIso(detail.post.last_dispatched_at),
+        ...(detail.post.status === 'review' ? { status: 'in_progress' } : {}),
       });
 
-      if (this.running && detail.post.auto_dispatch_pm) {
+      if (this.running) {
         queueMicrotask(() => {
           void this.tick();
         });
       }
     } catch (error) {
-      this.logger.warn('실패한 내부 리뷰 태스크 PM 자동 복구 실패', {
+      this.logger.warn('서브태스크 종료 후 PM 자동 깨움 실패', {
         postId,
         taskId,
         error: error instanceof Error ? error.message : String(error),

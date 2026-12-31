@@ -419,7 +419,9 @@ export function buildOpenCodeArgs(params: {
     args.push('--session', resumeSessionId);
   }
   if (params.worktreeName?.trim()) {
-    args.push('--worktree', params.worktreeName.trim());
+    // `opencode run --worktree[=name]`은 선택 인자 문법이므로 `=` 결합으로 전달해야
+    // 지정 이름으로 워크트리가 생성되고 이름이 positional message로 오해되지 않는다.
+    args.push(`--worktree=${params.worktreeName.trim()}`);
   }
   if (
     params.reasoningEffort === 'high' ||
@@ -1094,6 +1096,12 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     let costUsd = 0;
     let stepCount = 0;
     const effectiveMaxSteps = resolveOpenCodeMaxSteps(agent.max_turns, this.stepsPerTurn);
+    const effectiveMaxTokens =
+      typeof request.maxTokens === 'number' &&
+      Number.isFinite(request.maxTokens) &&
+      request.maxTokens > 0
+        ? Math.round(request.maxTokens)
+        : 0;
     const limitState: { message: string | null } = { message: null };
     let timeoutGuard: ReturnType<typeof createRunTimeoutGuard> | null = null;
     let onAbort: (() => void) | null = null;
@@ -1207,6 +1215,14 @@ export class OpenCodeAdapter implements ExecutionAdapter {
             costUsd > agent.max_budget_usd
           ) {
             limitState.message = `예산 한도($${agent.max_budget_usd})에 도달해 실행을 중단했어요.`;
+            killProc();
+          } else if (
+            limitState.message === null &&
+            effectiveMaxTokens > 0 &&
+            inputTokens + outputTokens > effectiveMaxTokens &&
+            !isTerminalOpenCodeStepReason(parsed.stepReason)
+          ) {
+            limitState.message = `단일 실행 토큰 상한(${effectiveMaxTokens.toLocaleString()}토큰)에 도달해 실행을 중단했어요.`;
             killProc();
           }
         }

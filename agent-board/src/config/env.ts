@@ -24,8 +24,14 @@ export interface DaemonEnv {
   heartbeatIntervalMs: number;
   capabilitySyncIntervalMs: number;
   maxConcurrency: number;
-  /** 전체 실행 최대 상한(ms, 기본 4시간). PM 장기 오케스트레이션을 고려해 24시간까지 설정 가능 */
+  /** 전체 실행 최대 상한(ms, 기본 4시간). 명시 지정 시 PM·서브태스크 타임아웃 기본 폴백으로도 사용 */
   defaultRunTimeoutMs: number;
+  /** PM 1턴 실행 제한 시간(ms, 기본 20분 — 이벤트 기반 깨움 전환으로 장시간 sleep 대기 불필요) */
+  pmRunTimeoutMs: number;
+  /** 서브태스크 1회 실행 제한 시간(ms, 기본 20분) */
+  subtaskRunTimeoutMs: number;
+  /** 단일 실행 누적 토큰 상한(input+output, 기본 400,000, 0이면 무제한 — 무료 모델 폭주 방지) */
+  runMaxTokens: number;
   /** 원본 스트림 출력이 전혀 없을 때 무응답 중단 기준(ms, 기본 8분, 0이면 비활성) */
   runIdleTimeoutMs: number;
   upgradeIntervalDays: number;
@@ -63,6 +69,14 @@ export function loadDaemonEnv(
   agentBoardRoot = resolve(import.meta.dir, '../..')
 ): DaemonEnv {
   const defaultWorkspaceRoot = resolve(agentBoardRoot, '..');
+  const hasExplicitDefaultTimeout = Boolean((source.DEFAULT_RUN_TIMEOUT_MS ?? '').trim());
+  const defaultRunTimeoutMs = parseIntOrDefault(
+    source.DEFAULT_RUN_TIMEOUT_MS,
+    14_400_000,
+    10_000,
+    86_400_000
+  );
+  const perRunFallbackMs = hasExplicitDefaultTimeout ? defaultRunTimeoutMs : 1_200_000;
   return {
     supabaseUrl: (source.SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
     supabaseServiceRoleKey: (source.SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
@@ -86,12 +100,23 @@ export function loadDaemonEnv(
       3600000
     ),
     maxConcurrency: parseIntOrDefault(source.MAX_CONCURRENCY, 3, 1, 20),
-    defaultRunTimeoutMs: parseIntOrDefault(
-      source.DEFAULT_RUN_TIMEOUT_MS,
-      14_400_000,
+    defaultRunTimeoutMs,
+    pmRunTimeoutMs: parseIntOrDefault(
+      source.PM_RUN_TIMEOUT_MS,
+      perRunFallbackMs,
       10_000,
       86_400_000
     ),
+    subtaskRunTimeoutMs: parseIntOrDefault(
+      source.SUBTASK_RUN_TIMEOUT_MS,
+      perRunFallbackMs,
+      10_000,
+      86_400_000
+    ),
+    runMaxTokens:
+      (source.RUN_MAX_TOKENS ?? '').trim() === '0'
+        ? 0
+        : parseIntOrDefault(source.RUN_MAX_TOKENS, 400_000, 10_000, 5_000_000),
     runIdleTimeoutMs:
       (source.RUN_IDLE_TIMEOUT_MS ?? '').trim() === '0'
         ? 0

@@ -1,6 +1,6 @@
 // AgentFactory.ts - 동적 서브에이전트 로스터 재사용 매칭, 권한 상한 검증 및 생성/갱신
 
-import { matchSkillsForRoleAndLanguages } from '../capabilities/SkillScanner.ts';
+import { isPmOnlySkill, matchSkillsForRoleAndLanguages } from '../capabilities/SkillScanner.ts';
 import { normalizeToolCapableModelId } from '../runner/ClaudeDirectAdapter.ts';
 import {
   normalizeOpenCodeFallbackModelId,
@@ -329,18 +329,20 @@ function resolveSkillsForSubagent(
     }
   }
 
-  // 자동 매칭은 verified 스킬만 허용한다(community 외부 스킬 자동 장착 금지).
-  // 자동 매칭 최대 5개 + 명시 지정 포함 총 최대 6개.
+  // 자동 매칭은 verified + 비PM 전용 스킬만 허용한다(community 외부 스킬·PM 코어 스킬 자동 장착 금지).
+  // 토큰 비대화를 막기 위해 자동 매칭은 최대 3개, 명시 지정 포함 총 최대 4개로 제한한다.
   let autoMatched = 0;
   for (const matched of matchSkillsForRoleAndLanguages(
     allSkills,
     role,
     languages,
-    Math.max(5, allSkills.length)
+    Math.max(3, allSkills.length),
+    { excludePmOnly: true }
   )) {
     if (matched.trust_level !== 'verified') continue;
+    if (isPmOnlySkill(matched)) continue;
     if (chosen.has(matched.slug)) continue;
-    if (chosen.size >= 6 || autoMatched >= 5) break;
+    if (chosen.size >= 4 || autoMatched >= 3) break;
     chosen.set(matched.slug, matched);
     autoMatched += 1;
   }

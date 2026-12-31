@@ -40,6 +40,23 @@ function parseTime(value: string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** 동일 게시글에서 자동 독립 리뷰 실패 후 재시도할 최대 횟수 (무한 리뷰↔수정 핑퐁 방지) */
+export const MAX_AUTO_REVIEW_RETRIES = 2;
+
+/** 게시글에 누적된 실패(failed) read_only 리뷰 태스크 수를 센다. */
+export function countFailedReadOnlyReviewTasks(
+  tasks: readonly BoardTask[],
+  agentById: ReadonlyMap<string, AgentProfile>
+): number {
+  let count = 0;
+  for (const task of tasks) {
+    if (task.status !== 'failed') continue;
+    const agent = task.assigned_agent_id ? agentById.get(task.assigned_agent_id) : null;
+    if (isReadOnlyReviewTask(task, agent)) count += 1;
+  }
+  return count;
+}
+
 /**
  * 후속 수정 쓰기 태스크 완료 또는 후속 통과 리뷰 완료로 대체된 과거 실패 리뷰 태스크인지 판별한다.
  * 리뷰 실패를 보완·재검토한 뒤, 과거 실패 리뷰가 새 리뷰·완료를 영구 차단하지 않게 한다.

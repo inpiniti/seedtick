@@ -1,7 +1,7 @@
 // ExecutionAdapter.ts - Claude Code 직접 실행 & T3 Code 연동 공통 어댑터 계약
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import type { AgentWithCapabilities, ConcreteExecutionMode, RunEventType } from '../types.ts';
 
@@ -18,6 +18,8 @@ export interface RunExecutionRequest {
   timeoutMs: number;
   /** 스트림 출력이 전혀 없을 때 무응답으로 중단하는 기준(ms, 0 또는 미지정 시 비활성) */
   idleTimeoutMs?: number;
+  /** 단일 실행 누적 토큰(input+output) 상한 (0 또는 미지정 시 무제한, 무료 모델 폭주 방지) */
+  maxTokens?: number;
   signal?: AbortSignal;
   onEvent: (event: {
     eventType: RunEventType;
@@ -162,4 +164,147 @@ export function withExecutedWorkingDir(
     };
   }
   return { ...result, executedWorkingDir: resolved };
+}
+
+export interface PruneWorktreesOptions {
+  /** 이 시간(ms)보다 오래된 깨끗한 detached 워크트리만 정리한다 (기본 12시간). */
+  maxAgeMs?: number;
+  now?: () => number;
+  listGitWorktrees?: (workingDir: string) => string | null;
+  getStatusPorcelain?: (worktreeDir: string) => string | null;
+  removeWorktree?: (workingDir: string, worktreeDir: string) => boolean;
+  pruneGitWorktrees?: (workingDir: string) => void;
+  getMtimeMs?: (path: string) => number | null;
+}
+
+interface ParsedGitWorktree {
+  path: string;
+  detached: boolean;
+}
+
+function parsePorcelainWorktrees(output: string): ParsedGitWorktree[] {
+  const entries: ParsedGitWorktree[] = [];
+  let current: ParsedGitWorktree | null = null;
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (current) entries.push(current);
+      current = null;
+      continue;
+    }
+    if (line.startsWith('worktree ')) {
+      if (current) entries.push(current);
+      current = { path: line.slice('worktree '.length).trim(), detached: false };
+    } else if (current && line === 'detached') {
+      current.detached = true;
+    }
+  }
+  if (current) entries.push(current);
+  return entries;
+}
+
+function defaultGetStatusPorcelain(worktreeDir: string): string | null {
+  try {
+    const res = spawnSync('git', ['-C', worktreeDir, 'status', '--porcelain'], {
+      encoding: 'utf8',
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    return res.status === 0 ? (res.stdout ?? '') : null;
+  } catch {
+    return null;
+  }
+}
+
+function defaultRemoveWorktree(workingDir: string, worktreeDir: string): boolean {
+  try {
+    const res = spawnSync('git', ['-C', workingDir, 'worktree', 'remove', worktreeDir], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      windowsHide: true,
+    });
+    return res.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function defaultPruneGitWorktrees(workingDir: string): void {
+  try {
+    spawnSync('git', ['-C', workingDir, 'worktree', 'prune'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      windowsHide: true,
+    });
+  } catch {
+    // 정리 실패 무시
+  }
+}
+
+function normalizePathPrefix(path: string): string {
+  return resolve(path).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * OpenCode 데이터 디렉터리 아래에 누적된 오래된 빈/깨끗한 detached 워크트리를 안전하게 정리한다.
+ * - `<openCodeDataDir>/opencode/worktree/` 하위 경로만 대상으로 삼는다.
+ * - detached HEAD이고, 마지막 수정 시각이 `maxAgeMs`보다 오래되었으며,
+ *   `git status --porcelain`이 완전히 깨끗한 워크트리만 삭제한다(작업 중인 변경은 절대 건드리지 않음).
+ */
+export function pruneStaleOpenCodeWorktrees(
+  workingDir: string,
+  openCodeDataDir: string,
+  options: PruneWorktreesOptions = {}
+): { removed: string[]; skipped: number } {
+  const maxAgeMs = options.maxAgeMs ?? 12 * 60 * 60 * 1000;
+  const now = options.now ?? Date.now;
+  const listRaw = (options.listGitWorktrees ?? defaultListGitWorktrees)(workingDir);
+  if (!listRaw) return { removed: [], skipped: 0 };
+
+  const worktreeBasePrefix = `${normalizePathPrefix(join(openCodeDataDir, 'opencode', 'worktree'))}/`;
+  const getStatus = options.getStatusPorcelain ?? defaultGetStatusPorcelain;
+  const remove = options.removeWorktree ?? defaultRemoveWorktree;
+  const prune = options.pruneGitWorktrees ?? defaultPruneGitWorktrees;
+  const getMtimeMs =
+    options.getMtimeMs ??
+    ((path: string): number | null => {
+      try {
+        return statSync(path).mtimeMs;
+      } catch {
+        return null;
+      }
+    });
+
+  const removed: string[] = [];
+  let skipped = 0;
+  const currentTime = now();
+
+  for (const entry of parsePorcelainWorktrees(listRaw)) {
+    const normalizedPath = normalizePathPrefix(entry.path);
+    if (!normalizedPath.startsWith(worktreeBasePrefix)) continue;
+    if (!entry.detached) {
+      skipped += 1;
+      continue;
+    }
+    const mtime = getMtimeMs(entry.path);
+    if (mtime === null || currentTime - mtime < maxAgeMs) {
+      skipped += 1;
+      continue;
+    }
+    const porcelain = getStatus(entry.path);
+    if (porcelain === null || porcelain.trim().length > 0) {
+      skipped += 1;
+      continue;
+    }
+    if (remove(workingDir, entry.path)) {
+      removed.push(entry.path);
+    } else {
+      skipped += 1;
+    }
+  }
+
+  if (removed.length > 0) {
+    prune(workingDir);
+  }
+  return { removed, skipped };
 }

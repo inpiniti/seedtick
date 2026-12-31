@@ -530,7 +530,8 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
 
     const roster = await store.listAgents({ roleType: 'subagent', includeArchived: false });
     const prompt = buildPmPrompt(detail, [], roster);
-    expect(prompt).toContain('## 오케스트레이션 원칙 (서브에이전트 위임이 기본값)');
+    expect(prompt).toContain('## 오케스트레이션 원칙 (효율 우선 · 이벤트 기반 비동기 위임)');
+    expect(prompt).toContain('Start-Sleep');
     expect(prompt).toContain('### 현재 서브에이전트 로스터');
     expect(prompt).toContain('agent_dispatch_task');
     expect(prompt).toContain('ts-implementer');
