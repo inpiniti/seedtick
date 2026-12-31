@@ -290,45 +290,55 @@ describe('AgentFactory 동적 생성, 재사용 및 ProfileMaterializer', () => 
       system_prompt: '테스트 지침',
     });
 
-    const materialized = materializeAgentRunBundle({
-      agentBoardRoot: AGENT_BOARD_ROOT,
-      runId: 'test-run-materialize-1',
-      bundle: result,
-      callerRole: 'subagent',
-      postId: 'post-1',
-      env: {
-        SUPABASE_URL: 'https://demo.supabase.co',
-        SUPABASE_SERVICE_ROLE_KEY: 'dummy-key',
-      },
-    });
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-materialize-'));
+    try {
+      const materialized = materializeAgentRunBundle({
+        agentBoardRoot: tmpRoot,
+        runId: 'test-run-materialize-1',
+        bundle: result,
+        callerRole: 'subagent',
+        postId: 'post-1',
+        env: {
+          SUPABASE_URL: 'https://demo.supabase.co',
+          SUPABASE_SERVICE_ROLE_KEY: 'dummy-key',
+        },
+      });
 
-    expect(existsSync(materialized.agentsJsonPath)).toBe(true);
-    expect(existsSync(materialized.mcpConfigPath)).toBe(true);
-    expect(materialized.effectiveAllowedTools).toContain('mcp__agent-board__*');
-    const agentsJson = JSON.parse(readFileSync(materialized.agentsJsonPath, 'utf8')) as Record<
-      string,
-      { tools?: string[] }
-    >;
-    expect(agentsJson['test-css-worker']?.tools).toBeUndefined();
-    const mcpJson = JSON.parse(readFileSync(materialized.mcpConfigPath, 'utf8')) as {
-      mcpServers: Record<string, { env?: Record<string, string> }>;
-    };
-    expect(mcpJson.mcpServers['agent-board']?.env?.AGENT_BOARD_CALLER_ROLE).toBe('subagent');
+      expect(existsSync(materialized.agentsJsonPath)).toBe(true);
+      expect(existsSync(materialized.mcpConfigPath)).toBe(true);
+      expect(materialized.effectiveAllowedTools).toContain('mcp__agent-board__*');
+      const agentsJson = JSON.parse(readFileSync(materialized.agentsJsonPath, 'utf8')) as Record<
+        string,
+        { tools?: string[] }
+      >;
+      expect(agentsJson['test-css-worker']?.tools).toBeUndefined();
+      const mcpJson = JSON.parse(readFileSync(materialized.mcpConfigPath, 'utf8')) as {
+        mcpServers: Record<string, { env?: Record<string, string> }>;
+      };
+      expect(mcpJson.mcpServers['agent-board']?.env?.AGENT_BOARD_CALLER_ROLE).toBe('subagent');
 
-    materialized.cleanup();
-    expect(existsSync(materialized.runtimeDir)).toBe(false);
+      materialized.cleanup();
+      expect(existsSync(materialized.runtimeDir)).toBe(false);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   test('purgeAgentRuntimeDir는 비정상 종료로 남은 런타임 디렉터리(평문 MCP 설정 포함)를 정리한다', () => {
-    const staleDir = join(agentRuntimeRoot(AGENT_BOARD_ROOT), 'stale-run-purge-test');
-    mkdirSync(staleDir, { recursive: true });
-    writeFileSync(join(staleDir, 'mcp-config.json'), '{"mcpServers":{}}', 'utf8');
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-runtime-purge-'));
+    try {
+      const staleDir = join(agentRuntimeRoot(tmpRoot), 'stale-run-purge-test');
+      mkdirSync(staleDir, { recursive: true });
+      writeFileSync(join(staleDir, 'mcp-config.json'), '{"mcpServers":{}}', 'utf8');
 
-    expect(purgeAgentRuntimeDir(AGENT_BOARD_ROOT)).toBe(true);
-    expect(existsSync(staleDir)).toBe(false);
-    expect(existsSync(agentRuntimeRoot(AGENT_BOARD_ROOT))).toBe(false);
-    // 이미 없으면 false를 돌려주고 예외를 던지지 않는다.
-    expect(purgeAgentRuntimeDir(AGENT_BOARD_ROOT)).toBe(false);
+      expect(purgeAgentRuntimeDir(tmpRoot)).toBe(true);
+      expect(existsSync(staleDir)).toBe(false);
+      expect(existsSync(agentRuntimeRoot(tmpRoot))).toBe(false);
+      // 이미 없으면 false를 돌려주고 예외를 던지지 않는다.
+      expect(purgeAgentRuntimeDir(tmpRoot)).toBe(false);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1941,39 +1951,42 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
       return new Response('not found', { status: 404 });
     }) as unknown as typeof fetch;
 
-    const tmpRoot = resolve(AGENT_BOARD_ROOT, '.agent-board', 'test-external-skills');
-    const handler = new BoardMcpHandler(
-      store,
-      {
-        agentId: pmId,
-        agentSlug: 'pm-chief',
-        role: 'pm',
-        runId: 'run-pm-external',
-        agentBoardRoot: tmpRoot,
-      },
-      undefined,
-      { discovery: new ExternalSkillDiscovery({ fetchImpl: fakeFetch }) }
-    );
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-external-skills-'));
+    try {
+      const handler = new BoardMcpHandler(
+        store,
+        {
+          agentId: pmId,
+          agentSlug: 'pm-chief',
+          role: 'pm',
+          runId: 'run-pm-external',
+          agentBoardRoot: tmpRoot,
+        },
+        undefined,
+        { discovery: new ExternalSkillDiscovery({ fetchImpl: fakeFetch }) }
+      );
 
-    const research = (await handler.callTool('skill_research_external', {
-      query: 'css tokens',
-      limit: 2,
-      include_web: false,
-      install: true,
-    })) as { candidates: Array<{ slug: string }>; installed: Array<{ slug: string }> };
-    expect(research.candidates[0]?.slug).toBe('css-tokens');
-    expect(research.installed.some((i) => i.slug === 'css-tokens')).toBe(true);
+      const research = (await handler.callTool('skill_research_external', {
+        query: 'css tokens',
+        limit: 2,
+        include_web: false,
+        install: true,
+      })) as { candidates: Array<{ slug: string }>; installed: Array<{ slug: string }> };
+      expect(research.candidates[0]?.slug).toBe('css-tokens');
+      expect(research.installed.some((i) => i.slug === 'css-tokens')).toBe(true);
 
-    // 카탈로그에 없는 역할이면 외부 스킬을 자동 발굴해 서브에이전트에 장착한다.
-    const created = (await handler.callTool('agent_create_subagent', {
-      display_name: 'CSS 토큰 전문가',
-      specialty_role: 'design',
-      languages: ['css'],
-      description: '디자인 토큰 정리',
-      system_prompt: '토큰을 정리하세요.',
-    })) as { attached_skills: string[] };
-    expect(created.attached_skills.length).toBeGreaterThan(0);
-    rmSync(tmpRoot, { recursive: true, force: true });
+      // 카탈로그에 없는 역할이면 외부 스킬을 자동 발굴해 서브에이전트에 장착한다.
+      const created = (await handler.callTool('agent_create_subagent', {
+        display_name: 'CSS 토큰 전문가',
+        specialty_role: 'design',
+        languages: ['css'],
+        description: '디자인 토큰 정리',
+        system_prompt: '토큰을 정리하세요.',
+      })) as { attached_skills: string[] };
+      expect(created.attached_skills.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   test('도구 미지원 opencode/* 모델 지정은 도구 지원 모델로 교정하고 missing_env 선택 MCP는 런타임에서 제외한다', async () => {
@@ -2043,24 +2056,29 @@ describe('외부 스킬 발굴(skills.sh·GitHub·웹 검색) 및 동적 서브�
       enabled: true,
       last_checked_at: new Date().toISOString(),
     });
-    const materialized = materializeAgentRunBundle({
-      agentBoardRoot: AGENT_BOARD_ROOT,
-      runId: 'test-mcp-filter',
-      bundle: {
-        agent: result.agent,
-        skills: [],
-        mcps: [boardMcp, missingEnvMcp],
-      },
-      callerRole: 'subagent',
-      env: { SUPABASE_URL: 'https://example.supabase.co' },
-    });
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agent-board-mcp-filter-'));
     try {
-      const mcpConfig = JSON.parse(readFileSync(materialized.mcpConfigPath, 'utf8')) as {
-        mcpServers: Record<string, unknown>;
-      };
-      expect(Object.keys(mcpConfig.mcpServers)).toEqual(['agent-board']);
+      const materialized = materializeAgentRunBundle({
+        agentBoardRoot: tmpRoot,
+        runId: 'test-mcp-filter',
+        bundle: {
+          agent: result.agent,
+          skills: [],
+          mcps: [boardMcp, missingEnvMcp],
+        },
+        callerRole: 'subagent',
+        env: { SUPABASE_URL: 'https://example.supabase.co' },
+      });
+      try {
+        const mcpConfig = JSON.parse(readFileSync(materialized.mcpConfigPath, 'utf8')) as {
+          mcpServers: Record<string, unknown>;
+        };
+        expect(Object.keys(mcpConfig.mcpServers)).toEqual(['agent-board']);
+      } finally {
+        materialized.cleanup();
+      }
     } finally {
-      materialized.cleanup();
+      rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 

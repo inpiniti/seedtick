@@ -695,7 +695,9 @@ export function BoardView({
                                   ? 'T3 Code'
                                   : task.execution_mode === 'opencode'
                                     ? 'OpenCode 직통'
-                                    : 'Claude 직접'}
+                                    : task.execution_mode === 'auto'
+                                      ? '자동 선택'
+                                      : 'Claude 직접'}
                               </span>
                               {task.worktree_branch ? (
                                 <span className="inline-flex items-center gap-1">

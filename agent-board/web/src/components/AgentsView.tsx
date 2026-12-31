@@ -454,7 +454,9 @@ export function AgentsView({
                         ? 'T3 Code'
                         : agent.execution_mode === 'opencode'
                           ? 'OpenCode 직통'
-                          : 'Claude 직접'}
+                          : agent.execution_mode === 'auto'
+                            ? '자동 선택'
+                            : 'Claude 직접'}
                     </span>
                     <span>· 스킬 {(agentSkillMap[agent.id] ?? []).length}개</span>
                   </div>
