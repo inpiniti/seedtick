@@ -129,9 +129,12 @@ Reportist AI Gateway의 LLM API와 Supabase CRUD를 **잡(Job)** 단위로 래�
   자막 본문이 비면 `source`는 `description`이고 `captionText`는 빈 문자열입니다.
 - `youtube.hypeCollectDaily`: 리더보드를 수집해 전용 Supabase(`HYPE_SUPABASE_*` 우선, 없으면 `SUPABASE_*`)에
   `videos`/`snapshots`/`snapshot_entries`로 저장하고, 요약 없는 영상에 자막·설명란 기반 AI 요약을 생성해 저장합니다.
-  반환값은 `{ snapshotDate, capturedAt, country, boardCount, entryCount, videoCount, summariesCreated, summariesFailed, summariesSkipped }`입니다.
+  반환값은 `{ snapshotDate, capturedAt, country, boardCount, entryCount, videoCount, summariesCreated, summariesFailed, summariesSkipped, transport? }`입니다.
   `HYPE_DAILY_COLLECT=1`이면 프로세스 내 스케줄러가 매일 23:50(KST)에 이 잡을 실행합니다.
   (HF Space가 잠든 경우 타이머가 누락될 수 있으니, 확실하게는 외부 cron이 `POST /jobs/youtube.hypeCollectDaily/execute`를 호출하세요.)
+  유튜브 fetch는 직접 연결(`direct`)이 실패하면 `curl` → GET 릴레이(`relay`, 기본 `https://r.jina.ai/`) 순으로
+  자동 폴백하고(`YOUTUBE_FETCH_MODE=auto`), 성공한 방식을 `transport`로 돌려줍니다.
+  릴레이를 끄려면 `YOUTUBE_RELAY_URL=off`, 속도 제한 완화가 필요하면 `JINA_API_KEY`를 설정하세요.
 
 ### Supabase 접속 정보
 

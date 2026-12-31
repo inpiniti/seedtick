@@ -15,7 +15,13 @@ export function createHypeRoute(env: ApiGatewayEnv, fetchImpl?: typeof fetch) {
   const toErrorResponse = (set: { status?: number | string }, cause: unknown) => {
     if (cause instanceof JobError) {
       set.status = cause.status;
-      return { error: { code: cause.code, message: cause.message } };
+      return {
+        error: {
+          code: cause.code,
+          message: cause.message,
+          ...(cause.details !== undefined ? { details: cause.details } : {}),
+        },
+      };
     }
     set.status = 500;
     return {

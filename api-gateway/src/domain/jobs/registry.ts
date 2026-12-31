@@ -4,10 +4,11 @@ import { SupabaseClient } from '../clients/SupabaseClient.ts';
 import { type GatewayModel, normalizeGatewayModels } from '../modelCatalog.ts';
 import type { JobDefinition } from '../types.ts';
 import { type JobCatalogEntry, toCatalogEntry } from '../types.ts';
+import { createYoutubeTransportFetch } from '../youtubeFetchTransport.ts';
 import { createLlmJobs } from './llmJobs.ts';
 import { createOpenbbJobs } from './openbbJobs.ts';
-import { createSupabaseJob } from './supabaseJob.ts';
 import { createStockJobs } from './stockJobs.ts';
+import { createSupabaseJob } from './supabaseJob.ts';
 import { createVideoJobs } from './videoJobs.ts';
 import { createYoutubeJobs } from './youtubeJobs.ts';
 
@@ -57,6 +58,15 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
     fetchImpl,
   });
   const supabase = new SupabaseClient({ fetchImpl });
+  // 운영(주입 fetch 없음)에서는 유튜브 전용 전송 폴백(직접→curl→릴레이)을 씌운다.
+  // 테스트에서 fetchImpl을 주입할 때는 그대로 사용해 네트워크 의존을 없앤다.
+  const youtubeTransport = deps.fetchImpl
+    ? undefined
+    : createYoutubeTransportFetch(fetchImpl, {
+        mode: deps.env.youtubeFetchMode,
+        relayUrl: deps.env.youtubeRelayUrl,
+        relayApiKey: deps.env.jinaApiKey,
+      });
   return new JobRegistry(
     [
       ...createLlmJobs(gateway, fetchImpl),
@@ -64,7 +74,12 @@ export function createJobRegistry(deps: RegistryDeps): JobRegistry {
       ...createStockJobs(deps.env, fetchImpl),
       ...createOpenbbJobs(deps.env, fetchImpl),
       createSupabaseJob(supabase, deps.env),
-      ...createYoutubeJobs(fetchImpl, { gateway, supabase, env: deps.env }),
+      ...createYoutubeJobs(youtubeTransport?.fetchImpl ?? fetchImpl, {
+        gateway,
+        supabase,
+        env: deps.env,
+        ...(youtubeTransport ? { transportLabel: () => youtubeTransport.getLastTransport() } : {}),
+      }),
     ],
     gateway
   );

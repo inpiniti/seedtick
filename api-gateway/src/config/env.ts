@@ -1,3 +1,5 @@
+export type YoutubeFetchMode = 'auto' | 'direct' | 'curl' | 'relay';
+
 export interface ApiGatewayEnv {
   port: number;
   nodeEnv: string;
@@ -23,6 +25,12 @@ export interface ApiGatewayEnv {
   hypeSummaryLimit?: number;
   /** 하이프 요약 생성에 쓸 LLM 모델 (미지정 시 게이트웨이 기본 모델) */
   hypeLlmModel?: string;
+  /** 유튜브 fetch 전송 방식 (auto=직접→curl→릴레이, 기본 auto) */
+  youtubeFetchMode?: YoutubeFetchMode;
+  /** 유튜브 GET 릴레이 base URL (기본 https://r.jina.ai/, off/none/0이면 비활성) */
+  youtubeRelayUrl?: string;
+  /** 릴레이(Jina Reader) API 키 (선택, 있으면 속도 제한이 완화된다) */
+  jinaApiKey?: string;
   /** FRED API 키 (macro.fredSeries 필수) */
   fredApiKey?: string;
   /** EIA API 키 (macro.eiaSeries 필수) */
@@ -54,6 +62,7 @@ export function hypeSupabaseConfig(env: ApiGatewayEnv): { url: string; key: stri
 
 export const DEFAULT_UPSTREAM_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
 export const DEFAULT_ENGINE_URL = 'http://127.0.0.1:8000';
+export const DEFAULT_YOUTUBE_RELAY_URL = 'https://r.jina.ai/';
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): ApiGatewayEnv {
   const parsedPort = source.PORT ? Number.parseInt(source.PORT, 10) : 7860;
@@ -80,6 +89,18 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       return Number.isFinite(parsed) ? Math.min(200, Math.max(0, parsed)) : 20;
     })(),
     hypeLlmModel: source.HYPE_LLM_MODEL?.trim() || undefined,
+    youtubeFetchMode: (() => {
+      const raw = source.YOUTUBE_FETCH_MODE?.trim().toLowerCase();
+      if (raw === 'direct' || raw === 'curl' || raw === 'relay' || raw === 'auto') return raw;
+      return 'auto';
+    })(),
+    youtubeRelayUrl: (() => {
+      const raw = source.YOUTUBE_RELAY_URL?.trim();
+      if (raw && /^(off|none|0|false)$/i.test(raw)) return undefined;
+      const base = raw || DEFAULT_YOUTUBE_RELAY_URL;
+      return base.endsWith('/') ? base : `${base}/`;
+    })(),
+    jinaApiKey: source.JINA_API_KEY?.trim() || undefined,
     fredApiKey: source.FRED_API_KEY?.trim() || undefined,
     eiaApiKey: source.EIA_API_KEY?.trim() || undefined,
     blsApiKey: source.BLS_API_KEY?.trim() || undefined,

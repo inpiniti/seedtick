@@ -39,7 +39,7 @@ jobs:
           API_GATEWAY_SECRET: ${{ secrets.API_GATEWAY_SECRET }}
         run: |
           BODY_FILE="$(mktemp)"
-          STATUS="$(curl -sS --max-time 240 -o "$BODY_FILE" -w '%{http_code}' \
+          STATUS="$(curl -sS --max-time 420 -o "$BODY_FILE" -w '%{http_code}' \
             -X POST https://younginpiniti-api-gateway.hf.space/jobs/youtube.hypeCollectDaily/execute \
             -H "Authorization: Bearer ${API_GATEWAY_SECRET}" \
             -H 'Content-Type: application/json' \

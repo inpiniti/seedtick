@@ -14,8 +14,9 @@ import { optBoolean, optEnum, optInteger, optString, reqString } from '../valida
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-// 요청당 기본 타임아웃(20~30초)과 재시도 지연(초기 1회 + 최대 2회 재시도).
-const PAGE_TIMEOUT_MS = 25_000;
+// 요청당 기본 타임아웃과 재시도 지연(초기 1회 + 최대 2회 재시도).
+// 직접 fetch→curl→릴레이 폴백 체인 전체를 한 번의 시도 안에 담을 수 있게 40초로 둔다.
+const PAGE_TIMEOUT_MS = 40_000;
 const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
 const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 const RETRYABLE_ERROR_CODES = new Set([
@@ -577,23 +578,26 @@ export async function collectHypeLeaderboard(
   );
   const shelves = parseHypeFeedShelves(feedData);
 
-  const boards: HypeBoard[] = [];
-  for (const shelf of shelves) {
-    if (scope === 'overall' && shelf.board !== 'overall') continue;
-    if (scope === 'topics' && shelf.board !== 'topic') continue;
-    let board = shelf;
-    if (includePlaylists && shelf.playlistId) {
-      try {
-        const playlistUrl = `https://www.youtube.com/playlist?list=${shelf.playlistId}&gl=${country}&hl=${locale}`;
-        const playlistHtml = await fetchPageText(fetchImpl, playlistUrl, signal, fetchOptions);
-        const entries = parsePlaylistEntries(extractJsonVar(playlistHtml, 'ytInitialData'));
-        if (entries.length > 0) board = { ...shelf, source: 'playlist', entries };
-      } catch {
-        // 플레이리스트 실패 시 선반 초기 표시분으로 폴백한다.
+  // 플레이리스트 HTML은 서로 독립이라 병렬로 받는다. (릴레이 사용 시 전송 계층이 간격을 조율한다.)
+  const maybeBoards = await Promise.all(
+    shelves.map(async (shelf): Promise<HypeBoard | null> => {
+      if (scope === 'overall' && shelf.board !== 'overall') return null;
+      if (scope === 'topics' && shelf.board !== 'topic') return null;
+      let board = shelf;
+      if (includePlaylists && shelf.playlistId) {
+        try {
+          const playlistUrl = `https://www.youtube.com/playlist?list=${shelf.playlistId}&gl=${country}&hl=${locale}`;
+          const playlistHtml = await fetchPageText(fetchImpl, playlistUrl, signal, fetchOptions);
+          const entries = parsePlaylistEntries(extractJsonVar(playlistHtml, 'ytInitialData'));
+          if (entries.length > 0) board = { ...shelf, source: 'playlist', entries };
+        } catch {
+          // 플레이리스트 실패 시 선반 초기 표시분으로 폴백한다.
+        }
       }
-    }
-    boards.push(board);
-  }
+      return board;
+    })
+  );
+  const boards = maybeBoards.filter((board): board is HypeBoard => board !== null);
 
   return {
     sourceUrl,
@@ -732,6 +736,8 @@ export interface YoutubeJobsDeps {
   gateway?: GatewayClient;
   supabase?: SupabaseClient;
   env?: ApiGatewayEnv;
+  /** 마지막으로 성공한 유튜브 전송 방식 표시(운영 폴백 추적용) */
+  transportLabel?: () => string | undefined;
 }
 
 export function createYoutubeJobs(
@@ -872,6 +878,7 @@ export function createYoutubeJobs(
         summariesCreated: { type: 'integer' },
         summariesFailed: { type: 'integer' },
         summariesSkipped: { type: 'integer' },
+        transport: { type: 'string', description: '사용한 유튜브 전송 방식 (direct/curl/relay)' },
       },
     },
     async run(input, ctx) {
@@ -1008,53 +1015,67 @@ export function createYoutubeJobs(
             .slice(0, summaryLimit);
           summariesSkipped = videoRows.length - summarizedIds.size - targets.length;
 
-          for (const video of targets) {
-            const videoId = String(video.video_id);
-            try {
-              const transcript = await fetchVideoTranscript(
-                fetchImpl,
-                { videoId, locale, maxCaptionChars: 12000 },
-                ctx.signal
-              );
-              const llmResult = await gateway.postJson('/v1/chat/completions', {
-                messages: [
-                  { role: 'system', content: HYPE_SUMMARY_SYSTEM_PROMPT },
-                  {
-                    role: 'user',
-                    content: buildHypeSummaryPrompt({
-                      title: transcript.title || String(video.title ?? ''),
-                      channelName: transcript.channelName ?? (video.channel_name as string | null),
-                      description: transcript.description,
-                      captionText: transcript.captionText,
-                      source: transcript.source,
-                    }),
+          // 영상별 요약은 서로 독립이라 소규모 워커 풀로 병렬 처리한다.
+          // (전송 계층의 릴레이 간격 제한과 LLM 호출 대기가 서로 겹쳐 전체 시간을 줄인다.)
+          const SUMMARY_CONCURRENCY = 3;
+          let nextTargetIndex = 0;
+          const summarizeNext = async (): Promise<void> => {
+            while (true) {
+              if (ctx.signal?.aborted) return;
+              const index = nextTargetIndex;
+              nextTargetIndex += 1;
+              const video = targets[index];
+              if (!video) return;
+              const videoId = String(video.video_id);
+              try {
+                const transcript = await fetchVideoTranscript(
+                  fetchImpl,
+                  { videoId, locale, maxCaptionChars: 12000 },
+                  ctx.signal
+                );
+                const llmResult = await gateway.postJson('/v1/chat/completions', {
+                  messages: [
+                    { role: 'system', content: HYPE_SUMMARY_SYSTEM_PROMPT },
+                    {
+                      role: 'user',
+                      content: buildHypeSummaryPrompt({
+                        title: transcript.title || String(video.title ?? ''),
+                        channelName:
+                          transcript.channelName ?? (video.channel_name as string | null),
+                        description: transcript.description,
+                        captionText: transcript.captionText,
+                        source: transcript.source,
+                      }),
+                    },
+                  ],
+                  ...(model ? { model } : {}),
+                });
+                const choice = asRecord(asArray(asRecord(llmResult)?.choices)[0]);
+                const message = asRecord(choice?.message);
+                const text = typeof message?.content === 'string' ? message.content : '';
+                const summary = parseHypeSummaryJson(text);
+                await crud('update', 'videos', {
+                  filters: { video_id: videoId },
+                  values: {
+                    description: transcript.description || null,
+                    caption_language: transcript.captionLanguage,
+                    summary_source: transcript.source,
+                    summary_core: summary.core,
+                    summary_timeline: summary.timeline,
+                    summary_hype_factors: summary.hypeFactors,
+                    summary_keywords: summary.keywords,
+                    summarized_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
                   },
-                ],
-                ...(model ? { model } : {}),
-              });
-              const choice = asRecord(asArray(asRecord(llmResult)?.choices)[0]);
-              const message = asRecord(choice?.message);
-              const text = typeof message?.content === 'string' ? message.content : '';
-              const summary = parseHypeSummaryJson(text);
-              await crud('update', 'videos', {
-                filters: { video_id: videoId },
-                values: {
-                  description: transcript.description || null,
-                  caption_language: transcript.captionLanguage,
-                  summary_source: transcript.source,
-                  summary_core: summary.core,
-                  summary_timeline: summary.timeline,
-                  summary_hype_factors: summary.hypeFactors,
-                  summary_keywords: summary.keywords,
-                  summarized_at: new Date().toISOString(),
-                  updated_at: new Date().toISOString(),
-                },
-              });
-              summariesCreated += 1;
-            } catch {
-              summariesFailed += 1;
+                });
+                summariesCreated += 1;
+              } catch {
+                summariesFailed += 1;
+              }
             }
-          }
+          };
+          const workerCount = Math.min(SUMMARY_CONCURRENCY, targets.length);
+          await Promise.all(Array.from({ length: workerCount }, () => summarizeNext()));
         }
       }
 
@@ -1068,6 +1089,7 @@ export function createYoutubeJobs(
         summariesCreated,
         summariesFailed,
         summariesSkipped: Math.max(0, summariesSkipped),
+        ...(deps.transportLabel ? { transport: deps.transportLabel() } : {}),
       };
     },
   };
