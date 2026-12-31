@@ -8,7 +8,7 @@
     "dev:web": "vite --host 127.0.0.1",
     "dev:api": "cargo run -p kids-music-backend",
     "build": "vite build",
-    "build:desktop": "vite build && bunx tauri build",
+    "build:desktop": "node scripts/build-desktop.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "test": "bun test",
     "check": "bun run typecheck && bun test && bun run build",

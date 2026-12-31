@@ -69,8 +69,11 @@ bun run build:desktop
 `src-tauri/build.rs`가 빌드 시 `node_modules/ffmpeg-static`의 FFmpeg 바이너리를 `src-tauri/resources/`로 복사하고,
 Tauri가 이를 앱 리소스로 함께 번들해요(별도 FFmpeg 설치 불필요).
 
-> 참고: Windows에서 GNU 툴체인(MinGW)으로 빌드할 때는 `C:\Users\<사용자>\.mingw64\bin`(MinGW-w64)이 PATH에 있어야 해요.
-> MSVC 빌드 도구가 있으면 `rustup default stable-x86_64-pc-windows-msvc`로 그대로 빌드할 수 있어요.
+`scripts/build-desktop.mjs`가 빌드 전에 Rust 툴체인을 자동으로 찾아요. 셸 PATH에 `cargo`가 없어도
+`PATH` → `%CARGO_HOME%\bin` → `%USERPROFILE%\.cargo\bin` 순으로 탐색해 PATH 앞에 붙이고, Windows GNU 툴체인이 활성이면
+WinLibs(WinGet 패키지)·`C:\msys64\mingw64\bin`·`C:\mingw64\bin`·`%USERPROFILE%\.mingw64\bin`에서 `gcc.exe`를 찾아 PATH에 추가해요.
+그래도 `cargo를 찾지 못했어요` 오류가 나면 [rustup.rs](https://rustup.rs)에서 Rust를 설치하고 `~/.cargo/bin`(Windows: `%USERPROFILE%\.cargo\bin`)을 PATH에 추가하세요.
+GCC를 못 찾으면 MinGW-w64(WinLibs/MSYS2)를 설치하거나 `rustup default stable-x86_64-pc-windows-msvc`로 MSVC 툴체인을 쓰면 돼요.
 
 ### 검증
 
@@ -119,7 +122,7 @@ kids-music-studio/
 3. **최종 조립** — 1사이클 영상/오디오를 스트림 복사로 N회 반복 결합해 길이만 늘려요. `목표 시간` 모드는 정확히 목표 길이에서 자르고
    마지막 1.8초 동안 페이드아웃해요.
 
-인코더는 `자동(하드웨어 우선)`이 기본이며 NVENC / Quick Sync / AMF / VideoToolbox를 순서대로 탐색하고, 없으면 `libx264`로 폴백해요.
+인코더는 `자동(CPU 우선)`이 기본이며 `libx264`로 인코딩해요. 하드웨어 인코더(NVENC / Quick Sync / AMF / VideoToolbox)는 직접 선택했을 때만 쓰고, 초기화에 실패하면(예: `nvcuda.dll` 로드 실패) 자동으로 `libx264`로 폴백해요.
 
 ### Rust가 맡는 일 (TS 서버 대비)
 
