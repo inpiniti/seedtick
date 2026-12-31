@@ -100,7 +100,8 @@ export function resolveLoginEmail(
 }
 
 function readProcessEnv(): LoginEnv {
-  const env = process.env;
+  const env =
+    (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
   return {
     supabaseUrl: env.SUPABASE_URL || env.VITE_SUPABASE_URL,
     supabaseAnonKey: env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY,

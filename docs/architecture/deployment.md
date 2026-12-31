@@ -175,6 +175,6 @@ Vercel Hobby 플랜은 하루 100회 배포 한도(`api-deployments-free-per-day
 | hype-archive | `hype-archive` | `hype-archive/` | `hype`, `hype-archive` |
 | reportist-vault | `reportist-vault` | `reportist-vault/` | `vault`, `reportist-vault` |
 | seedtick-auth | `seedtick-auth` | `seedtick-auth/` | `auth`, `seedtick-auth` |
-| agent-board web | `web` | `agent-board/web/` | `web`, `agent-board` |
+| agent-board web | `agent-board` | `agent-board/web/` | `web`, `agent-board` |
 
 기존 프로젝트(`reportist-video`, `reportist-ai-gateway`, `reportist-chat`, `reportist-game`)는 `VERCEL_PROJECT_ID_*` 시크릿으로 프로젝트 ID를 지정해요.

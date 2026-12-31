@@ -210,7 +210,7 @@ jobs:
             targets: auth seedtick-auth
           - id: agent-board-web
             label: agent-board web
-            project: web
+            project: agent-board
             path: agent-board/web/
             targets: web agent-board agent-board-web
     steps:
