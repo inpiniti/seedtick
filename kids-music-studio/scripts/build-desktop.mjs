@@ -20,13 +20,24 @@ function exeName(name, platform) {
 }
 
 /**
+ * PATH 항목의 앞뒤 공백과 감싸는 큰따옴표(Windows `"C:\Program Files\..."` 형식)를 제거해요.
+ */
+function cleanPathEntry(entry) {
+  let value = String(entry ?? '').trim();
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+/**
  * PATH 문자열을 구분자로 나눠 빈 항목을 제거해요.
  */
 export function splitPathList(pathValue, platform = process.platform) {
   const sep = delimiterFor(platform);
   return String(pathValue ?? '')
     .split(sep)
-    .map((entry) => entry.trim())
+    .map(cleanPathEntry)
     .filter((entry) => entry.length > 0);
 }
 
@@ -39,7 +50,7 @@ export function prependPathEntries(pathValue, entries, platform = process.platfo
   const seen = new Set();
   const key = (entry) => (platform === 'win32' ? entry.toLowerCase() : entry);
   for (const entry of [...entries, ...splitPathList(pathValue, platform)]) {
-    const trimmed = String(entry ?? '').trim();
+    const trimmed = cleanPathEntry(entry);
     if (!trimmed) continue;
     const k = key(trimmed.replace(/[\\/]+$/, '') || trimmed);
     if (seen.has(k)) continue;
@@ -68,12 +79,24 @@ export function hasExecutableInPath(envPath, executable, platform = process.plat
   return findDirInPath(envPath, executable, platform, pathExists) !== null;
 }
 
+/**
+ * 환경 변수 키를 대소문자·밑줄 무시하고 찾아요(Windows는 `Path`/`PATH`, `CargoHome`/`CARGO_HOME` 혼용).
+ */
+function envFindKey(env, name) {
+  if (!env) return undefined;
+  const normalize = (value) => value.toLowerCase().replace(/_/g, '');
+  const target = normalize(name);
+  return Object.keys(env).find((key) => normalize(key) === target);
+}
+
+function envValue(env, name) {
+  const key = envFindKey(env, name);
+  return key === undefined ? undefined : env[key];
+}
+
 function envPathValue(env, platform) {
-  if (platform !== 'win32') return env.PATH ?? env.Path ?? env.path ?? '';
-  for (const key of Object.keys(env)) {
-    if (key.toLowerCase() === 'path') return env[key] ?? '';
-  }
-  return '';
+  if (platform === 'win32') return envValue(env, 'PATH') ?? '';
+  return env.PATH ?? env.Path ?? env.path ?? '';
 }
 
 /**
@@ -92,7 +115,7 @@ export function findCargoBinDir({
   if (fromPath) return fromPath;
 
   const candidates = [];
-  const cargoHome = env.CARGO_HOME ?? env.CargoHome;
+  const cargoHome = envValue(env, 'CARGO_HOME');
   if (cargoHome) candidates.push(join(cargoHome, 'bin'));
   if (homeDir) candidates.push(join(homeDir, '.cargo', 'bin'));
 
@@ -134,8 +157,8 @@ export function findMingwBinDir({
   const { join } = pathApi(platform);
   if (hasExecutableInPath(envPathValue(env, platform), 'gcc', platform, pathExists)) return null;
 
-  const localAppData = env.LOCALAPPDATA ?? env.LocalAppData ?? (homeDir ? join(homeDir, 'AppData', 'Local') : '');
-  const userProfile = env.USERPROFILE ?? env.UserProfile ?? homeDir ?? '';
+  const localAppData = envValue(env, 'LOCALAPPDATA') ?? (homeDir ? join(homeDir, 'AppData', 'Local') : '');
+  const userProfile = envValue(env, 'USERPROFILE') ?? homeDir ?? '';
   const wingetRoot = localAppData ? join(localAppData, 'Microsoft', 'WinGet', 'Packages') : '';
 
   const candidates = [];
@@ -154,7 +177,7 @@ export function findMingwBinDir({
   return null;
 }
 
-function resolveLocalBin(projectRoot, name, platform, pathExists = existsSync) {
+export function resolveLocalBin(projectRoot, name, platform, pathExists = existsSync) {
   const { join } = pathApi(platform);
   const binDir = join(projectRoot, 'node_modules', '.bin');
   const names = platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, name] : [name];
@@ -165,8 +188,40 @@ function resolveLocalBin(projectRoot, name, platform, pathExists = existsSync) {
   return null;
 }
 
-function run(command, args, { env, shell = false }) {
-  const result = spawnSync(command, args, { env, stdio: 'inherit', shell });
+/**
+ * cmd.exe `/d /s /c`에 넘길 명령줄을 만들어요. 공백·특수문자가 있는 인자는 큰따옴표로 감싸요.
+ */
+export function buildCmdCommandLine(command, args = []) {
+  const quote = (value) => {
+    const text = String(value ?? '');
+    if (text.length === 0) return '""';
+    if (/[\s"&<>|^()%!;,=]/.test(text)) return `"${text.replace(/"/g, '\\"')}"`;
+    return text;
+  };
+  return [quote(command), ...args.map(quote)].join(' ');
+}
+
+/**
+ * Node 22+에서 `shell: true`를 쓰지 않도록 Windows `.cmd`/`.bat`은 `cmd.exe /d /s /c`로 직접 실행해요.
+ * (DEP0190 경고 회피 + 공백 포함 경로에서도 동작)
+ */
+function spawnCommand(command, args, { env, cwd, platform = process.platform, spawn = spawnSync, ...spawnOptions } = {}) {
+  const isBatch = platform === 'win32' && /\.(cmd|bat)$/i.test(command);
+  if (isBatch) {
+    const comspec = envValue(env, 'ComSpec') || envValue(env, 'COMSPEC') || process.env.ComSpec || 'cmd.exe';
+    const line = buildCmdCommandLine(command, args);
+    return spawn(comspec, ['/d', '/s', '/c', `"${line}"`], {
+      env,
+      cwd,
+      windowsVerbatimArguments: true,
+      ...spawnOptions,
+    });
+  }
+  return spawn(command, args, { env, cwd, ...spawnOptions });
+}
+
+export function run(command, args, { env = process.env, cwd, platform = process.platform, spawn = spawnSync } = {}) {
+  const result = spawnCommand(command, args, { env, cwd, platform, spawn, stdio: 'inherit' });
   if (result.error) {
     console.error(`명령을 실행하지 못했어요: ${command} (${result.error.message})`);
     return 1;
@@ -175,17 +230,23 @@ function run(command, args, { env, shell = false }) {
   return result.signal ? 1 : 0;
 }
 
-function readActiveToolchain(cargoBinDir, env, platform) {
+function readActiveToolchain(cargoBinDir, env, platform, { pathExists = existsSync, spawn = spawnSync } = {}) {
   const { join } = pathApi(platform);
   const rustup = join(cargoBinDir, exeName('rustup', platform));
-  if (existsSync(rustup)) {
-    const result = spawnSync(rustup, ['show', 'active-toolchain'], { env, encoding: 'utf8' });
+  if (pathExists(rustup)) {
+    const result = spawnCommand(rustup, ['show', 'active-toolchain'], {
+      env,
+      platform,
+      spawn,
+      encoding: 'utf8',
+    });
     if (result.status === 0 && result.stdout) return result.stdout.trim();
   }
-  const fromPath = spawnSync('rustup', ['show', 'active-toolchain'], {
+  const fromPath = spawnCommand('rustup', ['show', 'active-toolchain'], {
     env,
+    platform,
+    spawn,
     encoding: 'utf8',
-    shell: platform === 'win32',
   });
   if (fromPath.status === 0 && fromPath.stdout) return fromPath.stdout.trim();
   return '';
@@ -200,24 +261,25 @@ export function prepareBuildEnv({
   homeDir = homedir(),
   pathExists = existsSync,
   listDirs,
+  spawn = spawnSync,
 } = {}) {
   const env = { ...baseEnv };
-  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
+  const pathKey = envFindKey(env, 'PATH') ?? 'PATH';
   const { join } = pathApi(platform);
 
   const cargoBin = findCargoBinDir({ env, platform, pathExists, homeDir });
   if (!cargoBin) return null;
 
   let nextPath = prependPathEntries(env[pathKey] ?? '', [cargoBin], platform);
-  const cargoHome = join(homeDir, '.cargo');
-  if (!env.CARGO_HOME && homeDir && pathExists(cargoHome)) {
-    env.CARGO_HOME = cargoHome;
+  const defaultCargoHome = join(homeDir, '.cargo');
+  if (!envValue(env, 'CARGO_HOME') && homeDir && pathExists(defaultCargoHome)) {
+    env.CARGO_HOME = defaultCargoHome;
   }
   env[pathKey] = nextPath;
 
   const addedMingw = [];
   if (platform === 'win32') {
-    const toolchain = readActiveToolchain(cargoBin, env, platform);
+    const toolchain = readActiveToolchain(cargoBin, env, platform, { pathExists, spawn });
     if (isGnuToolchain(toolchain)) {
       const mingw = findMingwBinDir({ env, platform, pathExists, listDirs, homeDir });
       if (mingw) {
@@ -253,14 +315,18 @@ export function main() {
 
   const viteBin = resolveLocalBin(projectRoot, 'vite', platform);
   const viteCode = viteBin
-    ? run(viteBin, ['build'], { env, shell: platform === 'win32' && /\.(cmd|bat)$/i.test(viteBin) })
-    : run(platform === 'win32' ? 'bunx.cmd' : 'bunx', ['vite', 'build'], { env, shell: platform === 'win32' });
+    ? run(viteBin, ['build'], { env, cwd: projectRoot, platform })
+    : run(platform === 'win32' ? 'bunx.cmd' : 'bunx', ['vite', 'build'], { env, cwd: projectRoot, platform });
   if (viteCode !== 0) return viteCode;
 
   const tauriBin = resolveLocalBin(projectRoot, 'tauri', platform);
   const tauriCode = tauriBin
-    ? run(tauriBin, ['build'], { env, shell: platform === 'win32' && /\.(cmd|bat)$/i.test(tauriBin) })
-    : run(platform === 'win32' ? 'bunx.cmd' : 'bunx', ['tauri', 'build'], { env, shell: platform === 'win32' });
+    ? run(tauriBin, ['build'], { env, cwd: projectRoot, platform })
+    : run(platform === 'win32' ? 'bunx.cmd' : 'bunx', ['@tauri-apps/cli', 'build'], {
+        env,
+        cwd: projectRoot,
+        platform,
+      });
   return tauriCode;
 }
 
