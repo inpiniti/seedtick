@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createDaemonApp } from '../src/app.ts';
+import { PM_CHIEF_SYSTEM_PROMPT } from '../src/bootstrap.ts';
 import { loadDaemonEnv } from '../src/config/env.ts';
 import {
   AgentFactory,
@@ -524,8 +525,11 @@ describe('BoardMcpHandler 권한 가드 및 도구 동작', () => {
     expect(prompt).toContain('agent_dispatch_task');
     expect(prompt).toContain('ts-implementer');
     expect(prompt).toContain('TypeScript 백엔드 구현 담당');
-    // 사람이 실행해야 할 일이 남으면 done 대신 needs_human으로 두도록 안내한다.
+    // 사람이 실행해야 할 일이 남으면 done 대신 needs_human으로 두고, PM이 최종 보고에서 한 번만 취합하도록 안내한다.
     expect(prompt).toContain('needs_human');
+    expect(prompt).toContain('## 사람이 해 주실 일');
+    expect(prompt).toContain('한 번만');
+    expect(prompt).toContain('중복');
 
     // 로스터가 비어 있으면 새 서브에이전트 생성 안내를 노출한다.
     const emptyRosterPrompt = buildPmPrompt(detail, [], []);
@@ -750,6 +754,11 @@ describe('게시글 사람 할 일 대기 상태(needs_human)', () => {
       'utf8'
     );
     expect(skill).toContain('needs_human');
+    expect(skill).toContain('## 사람이 해 주실 일');
+    expect(skill).toContain('한 번만');
+    expect(skill).toContain('중복');
+    expect(PM_CHIEF_SYSTEM_PROMPT).toContain('## 사람이 해 주실 일');
+    expect(PM_CHIEF_SYSTEM_PROMPT).toContain('단일 체크리스트');
   });
 });
 
@@ -2385,6 +2394,8 @@ describe('게시글·댓글 미디어 첨부 (이미지 다중 + 모델이 처�
     expect(subtaskPrompt).toContain('## 첨부 미디어');
     expect(subtaskPrompt).toContain('error-screen.png 내용 요약: 화면 내용: 오류 배너가 보입니다.');
     expect(subtaskPrompt).toContain('voice.mp3 내용 요약: 음성 내용: 버튼이 안 눌린다고 말합니다.');
+    expect(subtaskPrompt).toContain('체크리스트를 만들지 말고');
+    expect(subtaskPrompt).toContain('사람 조치:');
   });
 
   test('understandAttachments는 지정 모델을 이미지·오디오에만 적용하고 영상은 자동 라우팅을 유지한다', async () => {

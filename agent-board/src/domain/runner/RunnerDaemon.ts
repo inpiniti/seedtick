@@ -283,12 +283,13 @@ export function buildPmPrompt(
     '',
     '## 실행 및 소통 규칙 (무응답 금지)',
     '0. **즉시 소통 우선**: 코드 분석이나 파일 수정에 오래 들어가기 전에, 가장 먼저 `board_add_comment`로 2~3줄짜리 짧은 접수·계획 댓글(`plan` 또는 `normal`)을 남겨 사용자가 기다리지 않게 하세요.',
-    '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`). 단, 에이전트 작업은 끝났지만 사람이 추가로 실행해야 할 일(SQL 실행, 서버 재기동, 환경 변수 설정 등)이 남아 있으면 `done` 대신 `needs_human`으로 두고, 댓글에 사람이 할 일을 체크리스트로 적으세요. 사람은 그 일을 마친 뒤 게시글을 `done`으로 바꿉니다.',
+    '1. `board_update_post_status`로 작업 진행 상태를 갱신하세요 (`triaging` → `in_progress` → `done`). 단, 에이전트 작업은 끝났지만 사람이 추가로 실행해야 할 일(SQL 실행, 서버 재기동, 환경 변수 설정 등)이 남아 있으면 `done` 대신 `needs_human`으로 두세요. 사람은 그 일을 마친 뒤 게시글을 `done`으로 바꿉니다.',
     '2. 실제 작업은 위 오케스트레이션 원칙에 따라 서브태스크를 만들고 `agent_dispatch_task`로 서브에이전트에게 배정하세요. 서브태스크 없이 PM이 모든 구현을 직접 처리하지 마세요.',
     '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
     '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.',
     '5. **검증 증거 기반 완료**: 서브태스크가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록하고, 검증 명령이 실패하면 태스크를 `failed`로 처리합니다. PM은 `board_read_post`로 각 태스크의 `verification_json`(변경 파일·검증 명령 통과 여부)을 확인한 뒤 완료를 보고하세요. 검증 증거가 없거나 실패한 태스크를 완료로 보고하지 마세요.',
-    "6. **독립 리뷰 게이트**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 게시글을 곧바로 `done`으로 닫지 말고 `status='review'` 상태를 거치세요. `read_only` 권한의 reviewer 서브에이전트(예: specialty_role에 review 포함, 없으면 `agent_create_subagent`로 생성)에게 독립 리뷰 태스크를 만들고 `agent_dispatch_task`로 실행해 변경 diff·검증 증거·누락된 테스트·회귀 위험을 확인하게 하세요. 리뷰 태스크까지 `done`이 되고 결과 댓글을 남기면 게시글을 `done`으로 전환하세요."
+    "6. **독립 리뷰 게이트**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 게시글을 곧바로 `done`으로 닫지 말고 `status='review'` 상태를 거치세요. `read_only` 권한의 reviewer 서브에이전트(예: specialty_role에 review 포함, 없으면 `agent_create_subagent`로 생성)에게 독립 리뷰 태스크를 만들고 `agent_dispatch_task`로 실행해 변경 diff·검증 증거·누락된 테스트·회귀 위험을 확인하게 하세요. 리뷰 태스크까지 `done`이 되고 결과 댓글을 남기면 게시글을 `done`으로 전환하세요.",
+    '7. **사람 할 일 단일 보고(PM 최종 취합)**: 사람이 직접 실행해야 할 일(SQL 실행, 환경 변수·시크릿 설정, 서버 재기동, 배포, 수동 확인 등)은 서브에이전트별 댓글에 흩어 두지 말고, 모든 서브태스크의 `result_summary`·댓글·이전 라운드 보고를 확인해 중복·이미 처리된 항목을 제거한 뒤 최종 `result` 댓글의 `## 사람이 해 주실 일` 섹션에 체크리스트로 한 번만 정리하세요. 중간 `plan`·`status_update` 댓글에는 사람 할 일 체크리스트를 반복하지 말고, 서브에이전트가 별도 사용자용 체크리스트를 만들지 않도록 `board_update_task`의 `result_summary`에 `사람 조치: ...`로만 남기게 지시하세요.'
   );
 
   return lines.join('\n');
@@ -326,6 +327,7 @@ export function buildSubtaskPrompt(
     '2. 완료 후 `board_update_task`로 상태를 `done`(또는 실패 시 `failed`)으로 갱신하고 결과 요약을 기록하세요.',
     '3. 가능하면 변경 파일·검증 명령 결과를 `board_update_task`의 `verification_json`에 남기세요. 데몬도 서브태스크 종료 직후 워크스페이스에서 변경 파일 목록·diffstat(`git status`/`git diff --stat`)과 설정된 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `verification_json`에 기록합니다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed` 처리되니, 완료 전에 타입체크·테스트·린트를 직접 실행해 통과를 확인하세요.',
     '4. 핵심 변경·발견 사항을 `board_add_comment`로 짧고 명료하게 보고하세요.',
+    '5. 사람이 직접 해야 할 후속 조치(SQL 마이그레이션, 환경 변수·시크릿 설정, 서버 재기동 등)가 있으면 댓글에 별도 "사람 할 일" 체크리스트를 만들지 말고, `board_update_task`의 `result_summary`에 `사람 조치: ...`로 짧게 남겨 PM이 최종 보고에서 한 번만 취합하게 하세요.',
   ].join('\n');
 }
 

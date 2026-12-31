@@ -113,7 +113,7 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'board_update_post_status',
     description:
-      '[PM 전용] 게시글 상태를 전환하고 필요 시 PR URL을 기록합니다. 에이전트 작업은 끝났지만 사람이 추가로 해야 할 일(SQL 실행, 서버 재기동 등)이 남아 있으면 done 대신 needs_human을 사용하고, 댓글에 사람이 할 일을 체크리스트로 남기세요.',
+      '[PM 전용] 게시글 상태를 전환하고 필요 시 PR URL을 기록합니다. 에이전트 작업은 끝났지만 사람이 추가로 해야 할 일(SQL 실행, 서버 재기동 등)이 남아 있으면 done 대신 needs_human을 사용하고, 최종 result 댓글의 `## 사람이 해 주실 일` 섹션에 모든 태스크·댓글에서 취합해 중복 제거한 단일 체크리스트를 한 번만 남기세요.',
     pmOnly: true,
     inputSchema: {
       type: 'object',
