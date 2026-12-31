@@ -148,7 +148,7 @@ interface StoredVideo extends Record<string, unknown> {
   summary_core?: string | null;
 }
 
-function createHarness() {
+function createHarness(options: { brokenWatch?: boolean; failChat?: boolean } = {}) {
   const videos = new Map<string, StoredVideo>();
   const snapshots: Array<Record<string, unknown>> = [];
   const entries: Array<Record<string, unknown>> = [];
@@ -170,6 +170,7 @@ function createHarness() {
 
     if (parsed.pathname === '/v1/chat/completions') {
       chatBodies.push(JSON.parse(bodyText || '{}') as Record<string, unknown>);
+      if (options.failChat) return jsonResponse({ error: 'llm down' }, 500);
       return jsonResponse({
         choices: [
           {
@@ -197,6 +198,11 @@ function createHarness() {
       });
     }
     if (parsed.pathname === '/watch') {
+      if (options.brokenWatch) {
+        return new Response('<html><body>watch page parse failed</body></html>', {
+          headers: { 'content-type': 'text/html' },
+        });
+      }
       return new Response(
         `<script>var ytInitialPlayerResponse = ${JSON.stringify(watchPlayer)};</script>`,
         { headers: { 'content-type': 'text/html' } }
@@ -278,15 +284,23 @@ function createHarness() {
   return { app, videos, snapshots, entries, chatBodies };
 }
 
-async function executeCollect(app: ReturnType<typeof createApp>, input: Record<string, unknown>) {
+async function executeJob(
+  app: ReturnType<typeof createApp>,
+  jobId: string,
+  input: Record<string, unknown>
+) {
   const response = await app.handle(
-    new Request('http://localhost/jobs/youtube.hypeCollectDaily/execute', {
+    new Request(`http://localhost/jobs/${jobId}/execute`, {
       method: 'POST',
       headers: { authorization: 'Bearer test-secret', 'content-type': 'application/json' },
       body: JSON.stringify({ input }),
     })
   );
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+async function executeCollect(app: ReturnType<typeof createApp>, input: Record<string, unknown>) {
+  return executeJob(app, 'youtube.hypeCollectDaily', input);
 }
 
 describe('youtube.hypeCollectDaily', () => {
@@ -308,6 +322,37 @@ describe('youtube.hypeCollectDaily', () => {
     expect(videos.size).toBe(2);
     expect([...videos.values()].filter((video) => video.summary_core)).toHaveLength(1);
     expect(chatBodies).toHaveLength(1);
+  });
+
+  test('falls back to title/channel/description when transcript fetch fails', async () => {
+    const { app, videos, chatBodies } = createHarness({ brokenWatch: true });
+    const { status, body } = await executeCollect(app, { summaryLimit: 1 });
+    expect(status).toBe(200);
+    expect(body.output).toMatchObject({ summariesCreated: 1, summariesFailed: 0 });
+    expect((body.output as Record<string, unknown>).summariesFailedReasons).toEqual([]);
+    expect(chatBodies).toHaveLength(1);
+    const prompt = JSON.stringify(chatBodies[0]);
+    expect(prompt).toContain('영상 제목: 1위 영상');
+    expect(prompt).toContain('채널명: 채널A');
+    expect(prompt).toContain('자료 종류: 설명란');
+    const summarized = [...videos.values()].find((video) => video.video_id === 'aaaaaaaaaaa');
+    expect(summarized?.summary_core).toBe('핵심 요약입니다.');
+    expect(summarized?.summary_source).toBe('description');
+  });
+
+  test('records failure reasons and retries LLM once', async () => {
+    const { app, chatBodies } = createHarness({ failChat: true });
+    const { status, body } = await executeCollect(app, { summaryLimit: 1 });
+    expect(status).toBe(200);
+    const output = body.output as Record<string, unknown>;
+    expect(output).toMatchObject({ summariesCreated: 0, summariesFailed: 1 });
+    expect(chatBodies).toHaveLength(2);
+    const reasons = output.summariesFailedReasons as Array<Record<string, unknown>>;
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatchObject({ videoId: 'aaaaaaaaaaa', stage: 'llm' });
+    expect(typeof reasons[0]?.message).toBe('string');
+    expect(String(reasons[0]?.message).length).toBeGreaterThan(0);
+    expect(String(reasons[0]?.message).length).toBeLessThanOrEqual(300);
   });
 
   test('public hype routes serve dates and snapshot from gateway', async () => {
@@ -371,6 +416,39 @@ describe('youtube.hypeCollectDaily', () => {
     const body = (await response.json()) as { error: { code: string; message: string } };
     expect(body.error.code).toBe('CONFIG_MISSING');
     expect(body.error.message).toContain('snapshots');
+  });
+});
+
+describe('youtube.hypeSummarize', () => {
+  test('summarizes only videos without summary_core and writes no snapshot', async () => {
+    const { app, videos, snapshots, chatBodies } = createHarness();
+    videos.set('aaaaaaaaaaa', {
+      video_id: 'aaaaaaaaaaa',
+      title: '이미 요약된 영상',
+      channel_name: '채널A',
+      description: '설명 A',
+      summary_core: '기존 요약',
+    });
+    videos.set('bbbbbbbbbbb', {
+      video_id: 'bbbbbbbbbbb',
+      title: '요약 없는 영상',
+      channel_name: '채널B',
+      description: '설명 B',
+      summary_core: null,
+    });
+
+    const { status, body } = await executeJob(app, 'youtube.hypeSummarize', {});
+    expect(status).toBe(200);
+    expect(body.output).toMatchObject({
+      candidates: 1,
+      summariesCreated: 1,
+      summariesFailed: 0,
+      summariesFailedReasons: [],
+    });
+    expect(chatBodies).toHaveLength(1);
+    expect(snapshots).toHaveLength(0);
+    expect(videos.get('aaaaaaaaaaa')?.summary_core).toBe('기존 요약');
+    expect(videos.get('bbbbbbbbbbb')?.summary_core).toBe('핵심 요약입니다.');
   });
 });
 

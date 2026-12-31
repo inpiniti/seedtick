@@ -1,10 +1,17 @@
 import type { ApiGatewayEnv } from '../../config/env.ts';
 import { hypeSupabaseConfig } from '../../config/env.ts';
 import type { GatewayClient } from '../clients/GatewayClient.ts';
-import type { SupabaseClient } from '../clients/SupabaseClient.ts';
+import type { SupabaseClient, SupabaseOperation } from '../clients/SupabaseClient.ts';
 import { JobError } from '../errors.ts';
 import type { JobDefinition } from '../types.ts';
-import { optBoolean, optEnum, optInteger, optString, reqString } from '../validation.ts';
+import {
+  optBoolean,
+  optEnum,
+  optInteger,
+  optString,
+  optStringArray,
+  reqString,
+} from '../validation.ts';
 
 // 유튜브 하이프 리더보드 수집 잡.
 // Playwright 없이 일반 fetch로 받아 페이지의 ytInitialData / ytInitialPlayerResponse JSON을 파싱한다.
@@ -740,6 +747,227 @@ export function parseHypeSummaryJson(text: string): HypeVideoSummary {
   };
 }
 
+/** 요약 실패 사유가 기록되는 단계. */
+export type HypeSummaryStage = 'transcript' | 'llm' | 'parse' | 'db';
+
+export interface HypeSummaryFailureReason {
+  videoId: string;
+  stage: HypeSummaryStage;
+  message: string;
+}
+
+export const HYPE_SUMMARY_FAILURE_REASON_LIMIT = 5;
+const SUMMARY_FAILURE_MESSAGE_MAX = 300;
+
+/** 실패 메시지에서 토큰/키류를 마스킹하고 300자 이내로 자른다. */
+export function sanitizeSummaryFailureMessage(message: string): string {
+  return message
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***')
+    .replace(/\beyJ[A-Za-z0-9._-]{8,}/g, '***')
+    .replace(/\bsk[-_][A-Za-z0-9._-]{8,}/g, '***')
+    .replace(
+      /((?:api[_-]?key|apikey|service[_-]?key|key|token|secret|authorization)=)[^&\s"']+/gi,
+      '$1***'
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, SUMMARY_FAILURE_MESSAGE_MAX);
+}
+
+export type HypeCrudExtra = {
+  rows?: unknown;
+  values?: Record<string, unknown>;
+  filters?: Record<string, string | number | boolean | null>;
+  select?: string;
+  order?: string;
+  limit?: number;
+  onConflict?: string;
+  single?: boolean;
+};
+
+export type HypeCrud = (
+  operation: SupabaseOperation,
+  table: string,
+  extra?: HypeCrudExtra
+) => Promise<Record<string, unknown>>;
+
+export interface HypeSummaryTarget {
+  videoId: string;
+  title: string;
+  channelName: string | null;
+  description: string | null;
+}
+
+export interface HypeSummaryBatchResult {
+  created: number;
+  failed: number;
+  reasons: HypeSummaryFailureReason[];
+}
+
+/**
+ * 요약 대상 영상들을 자막/설명란 확보 → LLM 요약(1회 재시도) → videos 업로드 순서로 처리한다.
+ * 자막 수집이 실패해도 이미 가진 제목/채널/설명란(없으면 제목/채널만)으로 요약을 시도한다.
+ */
+export async function summarizeHypeVideos(params: {
+  fetchImpl: typeof fetch;
+  gateway: GatewayClient;
+  crud: HypeCrud;
+  targets: HypeSummaryTarget[];
+  locale: string;
+  model?: string;
+  signal?: AbortSignal;
+}): Promise<HypeSummaryBatchResult> {
+  const { fetchImpl, gateway, crud, targets, locale, model, signal } = params;
+  const MAX_CONCURRENCY = 3;
+  const result: HypeSummaryBatchResult = { created: 0, failed: 0, reasons: [] };
+
+  const recordFailure = (videoId: string, stage: HypeSummaryStage, err: unknown): void => {
+    result.failed += 1;
+    if (result.reasons.length >= HYPE_SUMMARY_FAILURE_REASON_LIMIT) return;
+    const raw = err instanceof Error ? err.message : String(err);
+    result.reasons.push({ videoId, stage, message: sanitizeSummaryFailureMessage(raw) });
+  };
+
+  let nextIndex = 0;
+  const summarizeNext = async (): Promise<void> => {
+    while (true) {
+      if (signal?.aborted) return;
+      const index = nextIndex;
+      nextIndex += 1;
+      const target = targets[index];
+      if (!target) return;
+      const videoId = target.videoId;
+
+      let transcript: VideoTranscriptResult | null = null;
+      try {
+        transcript = await fetchVideoTranscript(
+          fetchImpl,
+          { videoId, locale, maxCaptionChars: 12000 },
+          signal
+        );
+      } catch {
+        // 자막/영상 페이지 파싱 실패 시 제목·채널(과 기존 설명란)만으로 요약을 시도한다.
+        transcript = null;
+      }
+
+      const title = transcript?.title || target.title || '';
+      const channelName = transcript?.channelName ?? target.channelName;
+      const description = transcript?.description || target.description || '';
+      const captionText = transcript?.captionText ?? '';
+      const source: 'captions' | 'description' = transcript?.source ?? 'description';
+
+      let summary: HypeVideoSummary | null = null;
+      let lastStage: HypeSummaryStage = 'llm';
+      let lastError: unknown = new Error('요약 생성에 실패했어요');
+      for (let attempt = 1; attempt <= 2 && !summary; attempt += 1) {
+        let text: string;
+        try {
+          const llmResult = await gateway.postJson('/v1/chat/completions', {
+            messages: [
+              { role: 'system', content: HYPE_SUMMARY_SYSTEM_PROMPT },
+              {
+                role: 'user',
+                content: buildHypeSummaryPrompt({
+                  title,
+                  channelName,
+                  description,
+                  captionText,
+                  source,
+                }),
+              },
+            ],
+            ...(model ? { model } : {}),
+          });
+          const choice = asRecord(asArray(asRecord(llmResult)?.choices)[0]);
+          const message = asRecord(choice?.message);
+          text = typeof message?.content === 'string' ? message.content : '';
+          if (!text.trim()) {
+            lastStage = 'llm';
+            lastError = new Error('LLM 응답이 비어 있어요');
+            continue;
+          }
+        } catch (err) {
+          lastStage = 'llm';
+          lastError = err;
+          continue;
+        }
+        try {
+          summary = parseHypeSummaryJson(text);
+        } catch (err) {
+          lastStage = 'parse';
+          lastError = err;
+        }
+      }
+      if (!summary) {
+        recordFailure(videoId, lastStage, lastError);
+        continue;
+      }
+
+      try {
+        const now = new Date().toISOString();
+        await crud('update', 'videos', {
+          filters: { video_id: videoId },
+          values: {
+            description: description || null,
+            caption_language: transcript?.captionLanguage ?? null,
+            summary_source: source,
+            summary_core: summary.core,
+            summary_timeline: summary.timeline,
+            summary_hype_factors: summary.hypeFactors,
+            summary_keywords: summary.keywords,
+            summarized_at: now,
+            updated_at: now,
+          },
+        });
+        result.created += 1;
+      } catch (err) {
+        recordFailure(videoId, 'db', err);
+      }
+    }
+  };
+
+  const workerCount = Math.min(MAX_CONCURRENCY, targets.length);
+  await Promise.all(Array.from({ length: workerCount }, () => summarizeNext()));
+  return result;
+}
+
+function createHypeCrud(
+  supabase: SupabaseClient,
+  url: string,
+  key: string,
+  signal?: AbortSignal
+): HypeCrud {
+  return (operation, table, extra = {}) =>
+    supabase.crud({
+      url,
+      key,
+      table,
+      operation,
+      rows: extra.rows,
+      values: extra.values,
+      filters: extra.filters ?? {},
+      select: extra.select,
+      order: extra.order,
+      limit: extra.limit,
+      onConflict: extra.onConflict,
+      single: extra.single,
+      signal,
+    });
+}
+
+const HYPE_FAILURE_REASONS_SCHEMA = {
+  type: 'array',
+  description: '요약 실패 사유(최대 5건, 토큰/키 마스킹)',
+  items: {
+    type: 'object',
+    properties: {
+      videoId: { type: 'string' },
+      stage: { type: 'string', enum: ['transcript', 'llm', 'parse', 'db'] },
+      message: { type: 'string' },
+    },
+  },
+};
+
 export interface YoutubeJobsDeps {
   gateway?: GatewayClient;
   supabase?: SupabaseClient;
@@ -886,6 +1114,7 @@ export function createYoutubeJobs(
         summariesCreated: { type: 'integer' },
         summariesFailed: { type: 'integer' },
         summariesSkipped: { type: 'integer' },
+        summariesFailedReasons: HYPE_FAILURE_REASONS_SCHEMA,
         transport: { type: 'string', description: '사용한 유튜브 전송 방식 (direct/curl/relay)' },
       },
     },
@@ -911,35 +1140,7 @@ export function createYoutubeJobs(
       );
       const model = optString(input, 'model') ?? env?.hypeLlmModel;
 
-      const crud = (
-        operation: 'select' | 'insert' | 'upsert' | 'update' | 'delete',
-        table: string,
-        extra: {
-          rows?: unknown;
-          values?: Record<string, unknown>;
-          filters?: Record<string, string | number | boolean | null>;
-          select?: string;
-          order?: string;
-          limit?: number;
-          onConflict?: string;
-          single?: boolean;
-        } = {}
-      ) =>
-        supabase.crud({
-          url,
-          key,
-          table,
-          operation,
-          rows: extra.rows,
-          values: extra.values,
-          filters: extra.filters ?? {},
-          select: extra.select,
-          order: extra.order,
-          limit: extra.limit,
-          onConflict: extra.onConflict,
-          single: extra.single,
-          signal: ctx.signal,
-        });
+      const crud = createHypeCrud(supabase, url, key, ctx.signal);
 
       const leaderboard = await collectHypeLeaderboard(
         fetchImpl,
@@ -1002,88 +1203,48 @@ export function createYoutubeJobs(
       let summariesCreated = 0;
       let summariesFailed = 0;
       let summariesSkipped = 0;
+      let summariesFailedReasons: HypeSummaryFailureReason[] = [];
       if (summaryLimit > 0) {
         if (!deps.gateway) {
           summariesSkipped = Math.min(summaryLimit, videoRows.length);
         } else {
-          const gateway = deps.gateway;
           const existingResult = await crud('select', 'videos', {
-            select: 'video_id,summary_core',
+            select: 'video_id,summary_core,description',
             limit: 1000,
           });
           const summarizedIds = new Set<string>();
+          const existingDescription = new Map<string, string>();
           for (const row of asArray(existingResult.data)) {
             const rec = asRecord(row);
-            if (rec?.summary_core && typeof rec.video_id === 'string') {
-              summarizedIds.add(rec.video_id);
+            if (typeof rec?.video_id !== 'string') continue;
+            if (rec.summary_core) summarizedIds.add(rec.video_id);
+            if (typeof rec.description === 'string' && rec.description) {
+              existingDescription.set(rec.video_id, rec.description);
             }
           }
           const targets = videoRows
             .filter((row) => !summarizedIds.has(String(row.video_id)))
-            .slice(0, summaryLimit);
+            .slice(0, summaryLimit)
+            .map((row) => ({
+              videoId: String(row.video_id),
+              title: String(row.title ?? ''),
+              channelName: (row.channel_name as string | null) ?? null,
+              description: existingDescription.get(String(row.video_id)) ?? null,
+            }));
           summariesSkipped = videoRows.length - summarizedIds.size - targets.length;
 
-          // 영상별 요약은 서로 독립이라 소규모 워커 풀로 병렬 처리한다.
-          // (전송 계층의 릴레이 간격 제한과 LLM 호출 대기가 서로 겹쳐 전체 시간을 줄인다.)
-          const SUMMARY_CONCURRENCY = 3;
-          let nextTargetIndex = 0;
-          const summarizeNext = async (): Promise<void> => {
-            while (true) {
-              if (ctx.signal?.aborted) return;
-              const index = nextTargetIndex;
-              nextTargetIndex += 1;
-              const video = targets[index];
-              if (!video) return;
-              const videoId = String(video.video_id);
-              try {
-                const transcript = await fetchVideoTranscript(
-                  fetchImpl,
-                  { videoId, locale, maxCaptionChars: 12000 },
-                  ctx.signal
-                );
-                const llmResult = await gateway.postJson('/v1/chat/completions', {
-                  messages: [
-                    { role: 'system', content: HYPE_SUMMARY_SYSTEM_PROMPT },
-                    {
-                      role: 'user',
-                      content: buildHypeSummaryPrompt({
-                        title: transcript.title || String(video.title ?? ''),
-                        channelName:
-                          transcript.channelName ?? (video.channel_name as string | null),
-                        description: transcript.description,
-                        captionText: transcript.captionText,
-                        source: transcript.source,
-                      }),
-                    },
-                  ],
-                  ...(model ? { model } : {}),
-                });
-                const choice = asRecord(asArray(asRecord(llmResult)?.choices)[0]);
-                const message = asRecord(choice?.message);
-                const text = typeof message?.content === 'string' ? message.content : '';
-                const summary = parseHypeSummaryJson(text);
-                await crud('update', 'videos', {
-                  filters: { video_id: videoId },
-                  values: {
-                    description: transcript.description || null,
-                    caption_language: transcript.captionLanguage,
-                    summary_source: transcript.source,
-                    summary_core: summary.core,
-                    summary_timeline: summary.timeline,
-                    summary_hype_factors: summary.hypeFactors,
-                    summary_keywords: summary.keywords,
-                    summarized_at: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
-                  },
-                });
-                summariesCreated += 1;
-              } catch {
-                summariesFailed += 1;
-              }
-            }
-          };
-          const workerCount = Math.min(SUMMARY_CONCURRENCY, targets.length);
-          await Promise.all(Array.from({ length: workerCount }, () => summarizeNext()));
+          const batch = await summarizeHypeVideos({
+            fetchImpl,
+            gateway: deps.gateway,
+            crud,
+            targets,
+            locale,
+            model,
+            signal: ctx.signal,
+          });
+          summariesCreated = batch.created;
+          summariesFailed = batch.failed;
+          summariesFailedReasons = batch.reasons;
         }
       }
 
@@ -1097,10 +1258,101 @@ export function createYoutubeJobs(
         summariesCreated,
         summariesFailed,
         summariesSkipped: Math.max(0, summariesSkipped),
+        summariesFailedReasons,
         ...(deps.transportLabel ? { transport: deps.transportLabel() } : {}),
       };
     },
   };
 
-  return [hypeLeaderboard, videoTranscript, hypeCollectDaily];
+  const hypeSummarize: JobDefinition = {
+    id: 'youtube.hypeSummarize',
+    name: 'YouTube 하이프 요약 백필',
+    description:
+      '리더보드 재수집·스냅샷 쓰기 없이 videos 테이블의 요약 없는(summary_core is null) 영상만 골라 AI 요약을 생성·업데이트합니다. videoIds를 주면 해당 영상만 대상으로 합니다.',
+    version: 1,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: {
+          type: 'integer',
+          description: '이번 실행에서 요약할 최대 개수 (기본 20, 최대 200)',
+        },
+        model: { type: 'string', description: '요약 생성 LLM 모델 (기본값은 서버 env)' },
+        videoIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '특정 영상 ID만 대상으로 지정 (선택)',
+        },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        candidates: { type: 'integer', description: '요약 미보유 후보 수 (limit 적용 전)' },
+        summariesCreated: { type: 'integer' },
+        summariesFailed: { type: 'integer' },
+        summariesFailedReasons: HYPE_FAILURE_REASONS_SCHEMA,
+      },
+    },
+    async run(input, ctx) {
+      const supabase = deps.supabase;
+      if (!supabase) throw JobError.configMissing('Supabase client is not configured');
+      const gateway = deps.gateway;
+      if (!gateway) throw JobError.configMissing('LLM gateway is not configured');
+      const env = deps.env;
+      const config = env ? hypeSupabaseConfig(env) : { url: '', key: '' };
+      const url = config.url || undefined;
+      const key = config.key || undefined;
+      if (!url || !key) {
+        throw JobError.configMissing(
+          'Hype Supabase is not configured (set HYPE_SUPABASE_URL/HYPE_SUPABASE_SERVICE_ROLE_KEY or SUPABASE_*)'
+        );
+      }
+      const limit = Math.min(200, Math.max(1, optInteger(input, 'limit') ?? 20));
+      const model = optString(input, 'model') ?? env?.hypeLlmModel;
+      const locale = 'ko';
+      const videoIds = optStringArray(input, 'videoIds');
+      const videoIdFilter = videoIds ? new Set(videoIds) : undefined;
+
+      const crud = createHypeCrud(supabase, url, key, ctx.signal);
+      // SupabaseClient.crud는 eq/is.null 필터만 지원하므로 summary_core is null 조건은 조회 후 클라이언트에서 거른다.
+      const existingResult = await crud('select', 'videos', {
+        select: 'video_id,title,channel_name,description,summary_core',
+        limit: 1000,
+      });
+      const candidates: HypeSummaryTarget[] = [];
+      for (const row of asArray(existingResult.data)) {
+        const rec = asRecord(row);
+        if (!rec || typeof rec.video_id !== 'string') continue;
+        if (rec.summary_core) continue;
+        if (videoIdFilter && !videoIdFilter.has(rec.video_id)) continue;
+        candidates.push({
+          videoId: rec.video_id,
+          title: typeof rec.title === 'string' ? rec.title : '',
+          channelName: typeof rec.channel_name === 'string' ? rec.channel_name : null,
+          description: typeof rec.description === 'string' ? rec.description : null,
+        });
+      }
+
+      const batch = await summarizeHypeVideos({
+        fetchImpl,
+        gateway,
+        crud,
+        targets: candidates.slice(0, limit),
+        locale,
+        model,
+        signal: ctx.signal,
+      });
+
+      return {
+        candidates: candidates.length,
+        summariesCreated: batch.created,
+        summariesFailed: batch.failed,
+        summariesFailedReasons: batch.reasons,
+      };
+    },
+  };
+
+  return [hypeLeaderboard, videoTranscript, hypeCollectDaily, hypeSummarize];
 }

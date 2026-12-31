@@ -15,6 +15,7 @@
 | 프론트엔드 | `hype-archive/` (Vite + React 19) | `GET /hype/dates`, `GET /hype/snapshot` 조회. 게이트웨이가 닿지 않으면 `src/demoData.ts`(실제 수집 데모본)로 폴백 |
 | 수집 잡 | api-gateway `youtube.hypeLeaderboard` / `youtube.videoTranscript` | Playwright 없이 `ytInitialData` 파싱. 전체 Top 100은 "모두 보기" 플레이리스트 우선 |
 | 일괄 수집 잡 | api-gateway `youtube.hypeCollectDaily` | 리더보드 수집 → 전용 Supabase 저장 → 요약 없는 영상에 AI 요약 생성까지 서버에서 수행 |
+| 요약 백필 잡 | api-gateway `youtube.hypeSummarize` | 리더보드 재수집·스냅샷 쓰기 없이 `videos`의 `summary_core is null` 영상만 골라 AI 요약을 생성·업데이트 (`limit` 최대 200, `videoIds` 선택) |
 | 스케줄러 | api-gateway 프로세스 내 타이머 | 매일 23:50 KST. `HYPE_DAILY_COLLECT=1`일 때만 켜짐 (서버가 잠든 경우 누락될 수 있어 외부 cron이 잡을 호출하는 방식도 가능) |
 | DB | `supabase/schema.sql` | 전용 Supabase 프로젝트용 `videos` / `snapshots` / `snapshot_entries` |
 | 유튜브 릴레이 | `api/relay.js` (Vercel 서버리스 함수) | HF Space에서 YouTube 직접 접속이 차단될 때 `GET/POST /api/relay?url=<원본 URL>`로 대신 받아옵니다. 호스트·경로를 유튜브 수집 경로로만 제한해요 |
@@ -61,6 +62,7 @@ cd hype-archive
 API_GATEWAY_SECRET=... bun scripts/collect.mjs --dry-run   # 리더보드만 확인 (DB 쓰기 없음)
 API_GATEWAY_SECRET=... bun scripts/collect.mjs             # 일괄 수집 잡 실행
 API_GATEWAY_SECRET=... bun scripts/collect.mjs --summary-limit=5
+API_GATEWAY_SECRET=... bun scripts/collect.mjs --summarize-only --summary-limit=50   # 요약 백필만 실행
 ```
 
 외부 cron을 쓰려면 매일 23:50 KST에 아래를 호출하면 됩니다 (스케줄러와 중복 실행돼도 같은 날짜 스냅샷을 덮어쓰므로 안전해요).
@@ -69,6 +71,18 @@ API_GATEWAY_SECRET=... bun scripts/collect.mjs --summary-limit=5
 curl -X POST https://younginpiniti-api-gateway.hf.space/jobs/youtube.hypeCollectDaily/execute \
   -H "Authorization: Bearer $API_GATEWAY_SECRET" -H 'Content-Type: application/json' -d '{"input":{}}'
 ```
+
+기존 스냅샷은 그대로 두고 비어 있는 AI 요약만 채우려면 요약 전용 백필 잡을 호출해요.
+
+```bash
+curl -X POST https://younginpiniti-api-gateway.hf.space/jobs/youtube.hypeSummarize/execute \
+  -H "Authorization: Bearer $API_GATEWAY_SECRET" -H 'Content-Type: application/json' -d '{"input":{}}'
+
+curl -X POST https://younginpiniti-api-gateway.hf.space/jobs/youtube.hypeSummarize/execute \
+  -H "Authorization: Bearer $API_GATEWAY_SECRET" -H 'Content-Type: application/json' -d '{"input":{"limit":50}}'
+```
+
+응답의 `candidates`(요약 미보유 후보 수), `summariesCreated`/`summariesFailed`, `summariesFailedReasons`(최대 5건, `{videoId, stage, message}`)로 진행 상황과 실패 원인을 확인해요.
 
 ## 검증
 

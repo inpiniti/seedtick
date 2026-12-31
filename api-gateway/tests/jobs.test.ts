@@ -214,7 +214,7 @@ describe('catalog and health', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { service: string; jobs: string[] };
     expect(body.service).toBe('api-gateway');
-    expect(body.jobs).toHaveLength(41);
+    expect(body.jobs).toHaveLength(42);
   });
 
   test('lists all jobs without exposing secrets', async () => {
@@ -222,7 +222,7 @@ describe('catalog and health', () => {
     const health = await app.handle(new Request('http://localhost/health'));
     expect(health.status).toBe(200);
     const healthBody = (await health.json()) as Record<string, unknown>;
-    expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 41 });
+    expect(healthBody).toMatchObject({ ok: true, service: 'api-gateway', jobs: 42 });
     expect(healthBody.providersConfigured).toEqual({
       fred: false,
       eia: false,
@@ -277,6 +277,7 @@ describe('catalog and health', () => {
       'youtube.hypeLeaderboard',
       'youtube.videoTranscript',
       'youtube.hypeCollectDaily',
+      'youtube.hypeSummarize',
     ]);
   });
 });
