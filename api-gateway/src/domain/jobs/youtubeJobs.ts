@@ -443,7 +443,15 @@ export async function fetchPageText(
       });
       if (response.ok) return await response.text();
       lastStatus = response.status;
-      lastReason = `HTTP ${response.status}`;
+      let bodySnippet = '';
+      try {
+        bodySnippet = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 300);
+      } catch {
+        bodySnippet = '';
+      }
+      lastReason = bodySnippet
+        ? `HTTP ${response.status}: ${bodySnippet}`
+        : `HTTP ${response.status}`;
       retryable = RETRYABLE_STATUS_CODES.has(response.status);
     } catch (cause) {
       if (signal?.aborted) throw abortedFetchError(url, attempts);

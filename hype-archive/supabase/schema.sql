@@ -78,6 +78,13 @@ create policy "snapshot_entries public read"
   to anon, authenticated
   using (true);
 
+-- service_role은 RLS를 우회하지만, 테이블 GRANT가 없으면 PostgREST가 403(42501)을 돌려준다.
+-- (SQL Editor 권한/기본 권한 설정에 따라 빠질 수 있어 명시적으로 부여한다.)
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.videos, public.snapshots, public.snapshot_entries
+  to service_role;
+grant select on public.videos, public.snapshots, public.snapshot_entries to anon, authenticated;
+
 comment on table public.videos is '하이프 리더보드에 등장한 영상 마스터 (요약 포함)';
 comment on table public.snapshots is '일별 스냅샷 (날짜+국가당 1건)';
 comment on table public.snapshot_entries is '스냅샷별 순위 기록';

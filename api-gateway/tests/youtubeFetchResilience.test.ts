@@ -217,6 +217,25 @@ describe('fetchPageText resilience', () => {
   });
 });
 
+test('includes a response body snippet in the error reason for non-ok status', async () => {
+  const fetchImpl = (async () =>
+    new Response('{"error":"relay rejected request"}', {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch;
+  let caught: unknown;
+  try {
+    await fetchPageText(fetchImpl, 'https://www.youtube.com/feed/hype', undefined, {
+      retryDelaysMs: [],
+    });
+  } catch (error) {
+    caught = error;
+  }
+  const jobError = caught as JobError;
+  expect(jobError.message).toContain('HTTP 401');
+  expect(jobError.message).toContain('relay rejected request');
+});
+
 describe('collectHypeLeaderboard fallback', () => {
   test('falls back to InnerTube browse API when HTML feed fetch fails', async () => {
     const requests: Array<{ url: string; method: string; body: string }> = [];

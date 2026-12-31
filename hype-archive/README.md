@@ -36,6 +36,8 @@ npm run dev   # http://localhost:5188
 
 1. Supabase에서 새 프로젝트를 만들어요.
 2. SQL Editor에서 `supabase/schema.sql`을 통째로 실행해요.
+   이미 예전에 적용한 프로젝트에서 `/hype/dates`가 403(`permission denied for table snapshots`, 코드 42501)을
+   돌려주면 `supabase/grant_service_role.sql`을 한 번 실행해 service_role 권한을 보완해요.
 3. api-gateway(HF Space Secrets 또는 로컬 `.env`)에 전용 접속 정보를 넣어요. 기존 `SUPABASE_URL`은 다른 서비스용이므로 덮어쓰지 말고 `HYPE_` 변수를 따로 넣는 것을 권장해요.
 
 ```bash
