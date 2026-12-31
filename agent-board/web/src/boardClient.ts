@@ -66,7 +66,8 @@ function readLoginErrorPayload(data: unknown): string | null {
 export async function signInWithPassword(identifier: string, password: string): Promise<void> {
   const client = requireClient();
   const trimmedIdentifier = identifier.trim();
-  if (!trimmedIdentifier) throw new Error('아이디를 입력해 주세요.');
+  if (!trimmedIdentifier) throw new Error('아이디 또는 이메일을 입력해 주세요.');
+  if (!password) throw new Error('비밀번호를 입력해 주세요.');
 
   // 이메일 형식이면 기존 Supabase 비밀번호 로그인을 그대로 사용한다.
   if (isEmailIdentifier(trimmedIdentifier)) {

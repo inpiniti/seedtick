@@ -252,7 +252,7 @@ export function App() {
   if (isSupabaseConfigured && !session) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4">
-        <form onSubmit={handleLogin} className="ab-card w-full max-w-md space-y-5 p-7">
+        <form onSubmit={handleLogin} noValidate className="ab-card w-full max-w-md space-y-5 p-7">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]">
               <Lock className="h-5 w-5" />
@@ -283,6 +283,7 @@ export function App() {
                 required
                 autoComplete="username"
                 autoCapitalize="none"
+                autoCorrect="off"
                 spellCheck={false}
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}

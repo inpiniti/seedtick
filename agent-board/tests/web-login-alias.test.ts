@@ -1,17 +1,17 @@
 // web-login-alias.test.ts - 아이디(이메일 별칭) 로그인 서버리스 함수·클라이언트 식별자 판별 테스트
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   type LoginEnv,
   type LoginFetch,
   type LoginResponseLike,
   createLoginHandler,
-} from '../web/api/login.ts';
-import {
-  isEmailIdentifier,
   parseLoginAliases,
   resolveLoginEmail,
   resolveLoginIdentifier,
-} from '../web/src/loginIdentifier.ts';
+} from '../web/api/login.ts';
+import { isEmailIdentifier } from '../web/src/loginIdentifier.ts';
 
 const DUMMY_ENV: LoginEnv = {
   supabaseUrl: 'https://board-test.supabase.co',
@@ -316,5 +316,59 @@ describe('createLoginHandler', () => {
     await handler({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock.res);
 
     expect(mock.status()).toBe(502);
+  });
+
+  test('BOARD_LOGIN_ALIASES가 비어 있으면 아이디 요청은 503 안내를 돌려주고 이메일 요청은 통과한다', async () => {
+    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
+    const handler = createLoginHandler({
+      fetchImpl,
+      getEnv: () => ({
+        supabaseUrl: 'https://board-test.supabase.co',
+        supabaseAnonKey: 'dummy-anon-key',
+        aliases: '',
+      }),
+    });
+
+    const idRes = createMockRes();
+    await handler({ method: 'POST', body: { identifier: 'admin', password: 'pw' } }, idRes.res);
+    expect(idRes.status()).toBe(503);
+    expect(String(idRes.body().error)).toContain('BOARD_LOGIN_ALIASES');
+    expect(calls).toHaveLength(0);
+
+    const emailRes = createMockRes();
+    await handler(
+      { method: 'POST', body: { identifier: 'direct@example.com', password: 'pw' } },
+      emailRes.res
+    );
+    expect(emailRes.status()).toBe(200);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('req.body가 비어 있어도 AsyncIterable 스트림 요청 본문을 읽어 로그인을 처리한다', async () => {
+    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
+    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
+    const mock = createMockRes();
+    const chunks = [Buffer.from('{"identifier":"admin",'), Buffer.from('"password":"pw"}')];
+    const streamReq = {
+      method: 'POST',
+      async *[Symbol.asyncIterator]() {
+        for (const chunk of chunks) {
+          yield chunk;
+        }
+      },
+    };
+
+    await handler(streamReq, mock.res);
+
+    expect(mock.status()).toBe(200);
+    expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({
+      email: 'admin@example.com',
+      password: 'pw',
+    });
+  });
+
+  test('Vercel Function(api/login.ts)은 독립 번들을 위해 ../src/ 를 직접 import하지 않는다', () => {
+    const source = readFileSync(resolve(import.meta.dir, '../web/api/login.ts'), 'utf8');
+    expect(source).not.toMatch(/from\s+['"]\.\.\/src\//);
   });
 });
