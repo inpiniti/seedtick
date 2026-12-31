@@ -94,7 +94,7 @@ function toDraft(
       fallback_model_id: '',
       reasoning_effort: 'medium',
       max_budget_usd: 2.5,
-      max_turns: 20,
+      max_turns: 40,
       permission_mode: 'workspace_write',
       allowedToolsText: 'Read, Grep, Glob, Edit, Write, Bash',
       disallowedToolsText: '',
@@ -243,7 +243,7 @@ export function AgentsView({
           fallback_model_id: fallbackModelId,
           reasoning_effort: draft.reasoning_effort,
           max_budget_usd: Number(draft.max_budget_usd) || 2.5,
-          max_turns: Number(draft.max_turns) || 20,
+          max_turns: Number(draft.max_turns) || 40,
           permission_mode: draft.permission_mode,
           allowed_tools: allowedTools,
           disallowed_tools: disallowedTools,
@@ -672,11 +672,16 @@ export function AgentsView({
                       <input
                         type="number"
                         min="3"
-                        max="100"
+                        max="200"
                         value={draft.max_turns}
                         onChange={(e) => setDraft({ ...draft, max_turns: Number(e.target.value) })}
                         className="ab-input"
                       />
+                      {draft.execution_mode === 'opencode' ? (
+                        <p className="mt-1 text-[11px] leading-snug text-[#6d6d76]">
+                          OpenCode는 도구 호출 1건당 1스텝으로 계산돼 설정값의 5배(최대 250스텝)까지 허용해요.
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 </div>

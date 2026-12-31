@@ -47,7 +47,7 @@ const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
 const WORKSPACE_WRITE_TOOLS = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'];
 const RESTRICTED_TOOLS = new Set(['edit', 'write', 'bash', 'multiedit']);
 const MAX_SUBAGENT_BUDGET_USD = 15;
-const MAX_SUBAGENT_TURNS = 60;
+const MAX_SUBAGENT_TURNS = 200;
 
 const TOOL_NAME_MAP: Record<string, string> = {
   read: 'Read',
@@ -182,7 +182,7 @@ export function enforcePermissionCeiling(input: {
     MAX_SUBAGENT_BUDGET_USD,
     Math.max(0.25, Number(input.maxBudgetUsd ?? 2.5))
   );
-  const maxTurns = Math.min(MAX_SUBAGENT_TURNS, Math.max(3, Math.round(input.maxTurns ?? 20)));
+  const maxTurns = Math.min(MAX_SUBAGENT_TURNS, Math.max(3, Math.round(input.maxTurns ?? 40)));
   const worktreePolicy: WorktreePolicy =
     effectivePermission === 'read_only' ? 'inherit' : (input.worktreePolicy ?? 'isolate_on_write');
 

@@ -4,9 +4,10 @@
 // 게이트웨이 경유 시 shim이 텍스트 전용이라 도구 호출이 막히므로, 이 어댑터는
 // `opencode run`을 subprocess로 띄워 Zen에 직접 붙고, 키 로테이션은 어댑터가 담당한다.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DaemonEnv } from '../../config/env.ts';
 import { materializeAgentRunBundle } from '../agents/ProfileMaterializer.ts';
 import { buildChildProcessEnv } from '../security/childEnv.ts';
@@ -35,6 +36,39 @@ export const DEFAULT_OPENCODE_MODEL = OPENCODE_FREE_MODELS[0];
 
 const KEY_CACHE_TTL_MS = 5 * 60_000;
 const KEY_EXHAUSTED_TTL_MS = 6 * 60 * 60_000;
+const KEY_COOLDOWN_TTL_MS = 3 * 60_000;
+/** 비정상 종료·누수 시에도 유휴 판정이 영구 잠기지 않도록 두는 활성 리스 TTL */
+const KEY_ACTIVE_LEASE_TTL_MS = 30 * 60_000;
+
+/**
+ * OpenCode CLI는 도구 호출 1건마다 step_finish를 1회 발행한다.
+ * Claude 기준의 에이전트 max_turns(예: 서브에이전트 20, PM 35)를 그대로 스텝 수에 대입하면
+ * 정상 코딩·디버깅 작업(통상 35~90스텝)이 중간에 강제 중단되므로 도구 세분도 배수를 둔다.
+ */
+export const OPENCODE_STEPS_PER_TURN = 5;
+/** 무한 루프 방지를 위한 단일 OpenCode 실행의 절대 스텝 상한 */
+export const OPENCODE_MAX_STEPS_CAP = 250;
+
+/** 에이전트 max_turns 설정을 OpenCode step_finish 상한으로 환산한다. 0 이하면 제한 없음. */
+export function resolveOpenCodeMaxSteps(
+  maxTurns: number | null | undefined,
+  stepsPerTurn = OPENCODE_STEPS_PER_TURN
+): number {
+  if (typeof maxTurns !== 'number' || !Number.isFinite(maxTurns) || maxTurns <= 0) return 0;
+  const multiplier = Number.isFinite(stepsPerTurn) && stepsPerTurn > 0 ? stepsPerTurn : 1;
+  return Math.min(OPENCODE_MAX_STEPS_CAP, Math.max(1, Math.round(maxTurns * multiplier)));
+}
+
+/** OpenCode step_finish reason이 최종 응답 종료(도구 루프 종료)인지 판별한다. */
+export function isTerminalOpenCodeStepReason(reason: string | undefined): boolean {
+  const normalized = reason?.trim().toLowerCase();
+  return (
+    normalized === 'stop' ||
+    normalized === 'end_turn' ||
+    normalized === 'end-turn' ||
+    normalized === 'length'
+  );
+}
 
 export interface ResolveOpenCodeBinaryDeps {
   platform?: string;
@@ -89,6 +123,8 @@ interface StreamEventParsed {
   costUsd?: number;
   /** step_finish 이벤트의 토큰은 누적해야 한다 */
   accumulateTokens?: boolean;
+  /** step_finish의 종료 사유 (tool-calls, stop, error 등) */
+  stepReason?: string;
   finalText?: string;
   errorDetail?: string;
   raw?: Record<string, unknown>;
@@ -161,6 +197,7 @@ export function parseOpenCodeStreamLine(line: string): StreamEventParsed | null 
       outputTokens: asNumber(tokens.output) ?? 0,
       costUsd: asNumber(part.cost) ?? 0,
       accumulateTokens: true,
+      stepReason: reason,
       errorDetail: isError ? (reason ?? 'error') : undefined,
     };
   }
@@ -397,12 +434,45 @@ export function buildOpenCodeArgs(params: {
   return args;
 }
 
-/** Zen 무료 쿼터 소진 오류인지 판별한다 (키 로테이션 트리거). */
+/** Zen 무료 쿼터 소진 오류인지 판별한다 (키 로테이션 + 장기 소진 마킹 트리거). */
 export function isOpenCodeQuotaError(text: string): boolean {
   return /FreeUsageLimitError|free usage limit|provider\.free-limit|used today's free|used this period's free allowance|daily (?:limit|quota)/i.test(
     text
   );
 }
+
+/** 일시적 요청 제한(429·rate limit·동시성 과부하)인지 판별한다 (짧은 쿨다운 후 다른 유휴 키로 재시도). */
+export function isOpenCodeRateLimitError(text: string): boolean {
+  if (isOpenCodeQuotaError(text)) return false;
+  return /\b429\b|too many requests|rate[- ]?limit|requests per (?:minute|second)|concurrent(?:ly)?.*limit|temporarily overloaded|usage limit/i.test(
+    text
+  );
+}
+
+export interface OpenCodeKeyUsage {
+  requests: number;
+  steps: number;
+  tokens: number;
+  lastUsedAt: number;
+}
+
+interface PersistedKeyRotatorState {
+  version: 1;
+  day: string;
+  exhaustedUntil: Record<string, number>;
+  cooldownUntil: Record<string, number>;
+  usage: Record<string, OpenCodeKeyUsage>;
+}
+
+function hashApiKey(apiKey: string): string {
+  return createHash('sha256').update(apiKey).digest('hex').slice(0, 16);
+}
+
+function utcDayKey(timestampMs: number): string {
+  return new Date(timestampMs).toISOString().slice(0, 10);
+}
+
+const EMPTY_USAGE: OpenCodeKeyUsage = { requests: 0, steps: 0, tokens: 0, lastUsedAt: 0 };
 
 export interface OpenCodeKeyRotatorOptions {
   supabaseUrl: string;
@@ -411,23 +481,36 @@ export interface OpenCodeKeyRotatorOptions {
   now?: () => number;
   cacheTtlMs?: number;
   exhaustedTtlMs?: number;
+  cooldownTtlMs?: number;
+  activeLeaseTtlMs?: number;
+  /** 소진·쿨다운·당일 사용량(키 해시만 저장, 평문 키 미저장)을 재시작 간 유지할 파일 경로 */
+  stateFilePath?: string | null;
 }
 
 /**
  * Supabase gateway_api_keys의 opencode 키를 로테이션한다.
- * 게이트웨이를 거치지 않으므로 쿼터 소진 키를 이 클래스에서 직접 쉬게 한다.
+ * 단순 순환 대신 ① 소진·쿨다운 제외 → ② 현재 미실행(유휴) 키 우선 →
+ * ③ 당일 사용량(스텝·요청 수)이 적은 여유 키 우선 → ④ 모델별 라운드로빈 순서로 선택한다.
  */
 export class OpenCodeKeyRotator {
   private cache: string[] = [];
   private cachedAt = 0;
-  private cursor = 0;
+  private readonly cursorsByModel = new Map<string, number>();
   private readonly exhaustedUntil = new Map<string, number>();
+  private readonly cooldownUntil = new Map<string, number>();
+  private readonly activeLeases = new Map<string, number[]>();
+  private readonly usageByScope = new Map<string, OpenCodeKeyUsage>();
+  private usageDay: string;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
+  private readonly stateFilePath: string | null;
 
   constructor(private readonly options: OpenCodeKeyRotatorOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
+    this.stateFilePath = options.stateFilePath?.trim() || null;
+    this.usageDay = utcDayKey(this.now());
+    this.loadPersistedState();
   }
 
   async listKeys(forceRefresh = false): Promise<string[]> {
@@ -461,28 +544,168 @@ export class OpenCodeKeyRotator {
     return this.cache;
   }
 
-  private static modelExhaustionKey(modelId: string, key: string): string {
-    return `${modelId}\u0000${key}`;
+  private static scopeKey(modelId: string | undefined, keyHash: string): string {
+    const normalizedModel = modelId?.trim();
+    return normalizedModel ? `${normalizedModel}\u0000${keyHash}` : keyHash;
+  }
+
+  private ensureUsageDay(now: number): void {
+    const today = utcDayKey(now);
+    if (today !== this.usageDay) {
+      this.usageDay = today;
+      this.usageByScope.clear();
+    }
+  }
+
+  private pruneLeases(keyHash: string, now: number): number[] {
+    const list = this.activeLeases.get(keyHash);
+    if (!list || list.length === 0) return [];
+    const leaseTtl = this.options.activeLeaseTtlMs ?? KEY_ACTIVE_LEASE_TTL_MS;
+    const alive = list.filter((ts) => now - ts < leaseTtl);
+    if (alive.length === 0) {
+      this.activeLeases.delete(keyHash);
+      return [];
+    }
+    if (alive.length !== list.length) {
+      this.activeLeases.set(keyHash, alive);
+    }
+    return alive;
   }
 
   private isExhaustedAt(key: string, modelId: string | undefined, now: number): boolean {
-    if ((this.exhaustedUntil.get(key) ?? 0) > now) return true;
-    if (!modelId) return false;
-    return (
-      (this.exhaustedUntil.get(OpenCodeKeyRotator.modelExhaustionKey(modelId, key)) ?? 0) > now
-    );
+    const hash = hashApiKey(key);
+    if ((this.exhaustedUntil.get(hash) ?? 0) > now) return true;
+    const normalizedModel = modelId?.trim();
+    if (!normalizedModel) return false;
+    return (this.exhaustedUntil.get(OpenCodeKeyRotator.scopeKey(normalizedModel, hash)) ?? 0) > now;
   }
 
-  /** 소진 키를 제외하고 커서부터 순환하는 시도 순서를 반환한다. */
+  private isCoolingDownAt(key: string, modelId: string | undefined, now: number): boolean {
+    const hash = hashApiKey(key);
+    if ((this.cooldownUntil.get(hash) ?? 0) > now) return true;
+    const normalizedModel = modelId?.trim();
+    if (!normalizedModel) return false;
+    return (this.cooldownUntil.get(OpenCodeKeyRotator.scopeKey(normalizedModel, hash)) ?? 0) > now;
+  }
+
+  private getActiveCountAt(key: string, now: number): number {
+    return this.pruneLeases(hashApiKey(key), now).length;
+  }
+
+  private getUsageAt(key: string, modelId: string | undefined): OpenCodeKeyUsage {
+    const hash = hashApiKey(key);
+    return this.usageByScope.get(OpenCodeKeyRotator.scopeKey(modelId, hash)) ?? EMPTY_USAGE;
+  }
+
+  /** 키 실행 시작을 기록해 동시 실행 중인 다른 작업이 유휴 키를 우선 고르게 한다. */
+  acquireKey(key: string): void {
+    const now = this.now();
+    const hash = hashApiKey(key);
+    const alive = this.pruneLeases(hash, now);
+    alive.push(now);
+    this.activeLeases.set(hash, alive);
+  }
+
+  /** 키 실행 종료를 기록한다. */
+  releaseKey(key: string): void {
+    const now = this.now();
+    const hash = hashApiKey(key);
+    const alive = this.pruneLeases(hash, now);
+    if (alive.length > 0) alive.pop();
+    if (alive.length === 0) {
+      this.activeLeases.delete(hash);
+    } else {
+      this.activeLeases.set(hash, alive);
+    }
+  }
+
+  /** 현재 이 키에서 실행 중인 활성 작업 수를 반환한다. */
+  getActiveCount(key: string): number {
+    return this.getActiveCountAt(key, this.now());
+  }
+
+  /** 특정 키(또는 모델 조합)의 당일 누적 사용량을 반환한다. */
+  getUsage(key: string, modelId?: string): OpenCodeKeyUsage {
+    this.ensureUsageDay(this.now());
+    return { ...this.getUsageAt(key, modelId) };
+  }
+
+  /** 실행이 끝난 키의 당일 사용량(요청·스텝·토큰)을 누적한다. */
+  recordUsage(
+    key: string,
+    modelId: string | undefined,
+    usage: { steps?: number; inputTokens?: number; outputTokens?: number }
+  ): void {
+    const now = this.now();
+    this.ensureUsageDay(now);
+    const hash = hashApiKey(key);
+    const stepsDelta = Math.max(0, Math.round(usage.steps ?? 0));
+    const tokensDelta = Math.max(
+      0,
+      Math.round((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0))
+    );
+    const scopes = modelId?.trim() ? [OpenCodeKeyRotator.scopeKey(modelId, hash), hash] : [hash];
+    for (const scope of scopes) {
+      const prev = this.usageByScope.get(scope) ?? EMPTY_USAGE;
+      this.usageByScope.set(scope, {
+        requests: prev.requests + 1,
+        steps: prev.steps + stepsDelta,
+        tokens: prev.tokens + tokensDelta,
+        lastUsedAt: now,
+      });
+    }
+    this.savePersistedState();
+  }
+
+  /**
+   * 소진·쿨다운 키를 제외하고 ① 유휴(active 적은 순) → ② 당일 사용량이 적은 여유 키 →
+   * ③ 최근 덜 호출된 키 → ④ 모델별 라운드로빈 순서로 정렬한 시도 순서를 반환한다.
+   */
   async pickOrder(modelId?: string): Promise<string[]> {
     const keys = await this.listKeys();
     if (keys.length === 0) return [];
     const now = this.now();
-    const available = keys.filter((key) => !this.isExhaustedAt(key, modelId, now));
-    const pool = available.length > 0 ? available : keys;
-    const start = this.cursor % pool.length;
-    this.cursor = (start + 1) % pool.length;
-    return [...pool.slice(start), ...pool.slice(0, start)];
+    this.ensureUsageDay(now);
+
+    const nonExhausted = keys.filter((key) => !this.isExhaustedAt(key, modelId, now));
+    const fullyAvailable = nonExhausted.filter((key) => !this.isCoolingDownAt(key, modelId, now));
+    const pool =
+      fullyAvailable.length > 0 ? fullyAvailable : nonExhausted.length > 0 ? nonExhausted : keys;
+
+    const cursorKey = modelId?.trim() || '__default__';
+    const cursor = (this.cursorsByModel.get(cursorKey) ?? 0) % pool.length;
+
+    const ranked = pool
+      .map((key, index) => {
+        const modelUsage = this.getUsageAt(key, modelId);
+        const totalUsage = this.getUsageAt(key, undefined);
+        return {
+          key,
+          index,
+          offset: (index - cursor + pool.length) % pool.length,
+          active: this.getActiveCountAt(key, now),
+          modelSteps: modelUsage.steps,
+          modelRequests: modelUsage.requests,
+          totalSteps: totalUsage.steps,
+          totalRequests: totalUsage.requests,
+          lastUsedAt: modelUsage.lastUsedAt || totalUsage.lastUsedAt,
+        };
+      })
+      .sort((a, b) => {
+        if (a.active !== b.active) return a.active - b.active;
+        if (a.modelSteps !== b.modelSteps) return a.modelSteps - b.modelSteps;
+        if (a.modelRequests !== b.modelRequests) return a.modelRequests - b.modelRequests;
+        if (a.totalSteps !== b.totalSteps) return a.totalSteps - b.totalSteps;
+        if (a.totalRequests !== b.totalRequests) return a.totalRequests - b.totalRequests;
+        if (a.lastUsedAt !== b.lastUsedAt) return a.lastUsedAt - b.lastUsedAt;
+        return a.offset - b.offset;
+      });
+
+    const selected = ranked[0];
+    if (selected) {
+      this.cursorsByModel.set(cursorKey, (selected.index + 1) % pool.length);
+    }
+    return ranked.map((item) => item.key);
   }
 
   /** 특정 키(또는 모델 조합)가 TTL 동안 소진 처리됐는지 반환한다. */
@@ -490,13 +713,103 @@ export class OpenCodeKeyRotator {
     return this.isExhaustedAt(key, modelId, this.now());
   }
 
+  /** 특정 키(또는 모델 조합)가 일시적 429 쿨다운 중인지 반환한다. */
+  isCoolingDown(key: string, modelId?: string): boolean {
+    return this.isCoolingDownAt(key, modelId, this.now());
+  }
+
   markExhausted(key: string, modelId?: string): void {
     const ttl = this.options.exhaustedTtlMs ?? KEY_EXHAUSTED_TTL_MS;
-    const normalizedModel = modelId?.trim();
-    const mapKey = normalizedModel
-      ? OpenCodeKeyRotator.modelExhaustionKey(normalizedModel, key)
-      : key;
-    this.exhaustedUntil.set(mapKey, this.now() + ttl);
+    const scope = OpenCodeKeyRotator.scopeKey(modelId, hashApiKey(key));
+    this.exhaustedUntil.set(scope, this.now() + ttl);
+    this.savePersistedState();
+  }
+
+  markCooldown(key: string, modelId?: string, ttlMs?: number): void {
+    const ttl = ttlMs ?? this.options.cooldownTtlMs ?? KEY_COOLDOWN_TTL_MS;
+    const scope = OpenCodeKeyRotator.scopeKey(modelId, hashApiKey(key));
+    this.cooldownUntil.set(scope, this.now() + ttl);
+    this.savePersistedState();
+  }
+
+  private loadPersistedState(): void {
+    if (!this.stateFilePath || !existsSync(this.stateFilePath)) return;
+    try {
+      const raw = readFileSync(this.stateFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedKeyRotatorState>;
+      if (parsed.version !== 1) return;
+      const now = this.now();
+      if (parsed.exhaustedUntil && typeof parsed.exhaustedUntil === 'object') {
+        for (const [scope, until] of Object.entries(parsed.exhaustedUntil)) {
+          if (typeof until === 'number' && Number.isFinite(until) && until > now) {
+            this.exhaustedUntil.set(scope, until);
+          }
+        }
+      }
+      if (parsed.cooldownUntil && typeof parsed.cooldownUntil === 'object') {
+        for (const [scope, until] of Object.entries(parsed.cooldownUntil)) {
+          if (typeof until === 'number' && Number.isFinite(until) && until > now) {
+            this.cooldownUntil.set(scope, until);
+          }
+        }
+      }
+      if (parsed.day === utcDayKey(now) && parsed.usage && typeof parsed.usage === 'object') {
+        this.usageDay = parsed.day;
+        for (const [scope, item] of Object.entries(parsed.usage)) {
+          if (!item || typeof item !== 'object') continue;
+          this.usageByScope.set(scope, {
+            requests: Number.isFinite(item.requests) ? Math.max(0, item.requests) : 0,
+            steps: Number.isFinite(item.steps) ? Math.max(0, item.steps) : 0,
+            tokens: Number.isFinite(item.tokens) ? Math.max(0, item.tokens) : 0,
+            lastUsedAt: Number.isFinite(item.lastUsedAt) ? Math.max(0, item.lastUsedAt) : 0,
+          });
+        }
+      }
+    } catch {
+      // 손상되거나 읽기 불가한 상태 파일은 무시하고 깨끗한 상태로 시작한다.
+    }
+  }
+
+  private savePersistedState(): void {
+    if (!this.stateFilePath) return;
+    try {
+      const now = this.now();
+      this.ensureUsageDay(now);
+      const exhaustedUntil: Record<string, number> = {};
+      for (const [scope, until] of this.exhaustedUntil.entries()) {
+        if (until > now) exhaustedUntil[scope] = until;
+        else this.exhaustedUntil.delete(scope);
+      }
+      const cooldownUntil: Record<string, number> = {};
+      for (const [scope, until] of this.cooldownUntil.entries()) {
+        if (until > now) cooldownUntil[scope] = until;
+        else this.cooldownUntil.delete(scope);
+      }
+      const usage: Record<string, OpenCodeKeyUsage> = {};
+      for (const [scope, item] of this.usageByScope.entries()) {
+        usage[scope] = item;
+      }
+      const payload: PersistedKeyRotatorState = {
+        version: 1,
+        day: this.usageDay,
+        exhaustedUntil,
+        cooldownUntil,
+        usage,
+      };
+      mkdirSync(dirname(this.stateFilePath), { recursive: true });
+      const tmpPath = `${this.stateFilePath}.${process.pid}.tmp`;
+      writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try {
+        renameSync(tmpPath, this.stateFilePath);
+      } catch {
+        writeFileSync(this.stateFilePath, JSON.stringify(payload, null, 2), {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+      }
+    } catch {
+      // 상태 파일 저장 실패는 실행을 막지 않는다.
+    }
   }
 }
 
@@ -504,17 +817,24 @@ export interface OpenCodeAdapterOptions {
   keyRotator?: OpenCodeKeyRotator;
   /** 한 실행에서 시도할 최대 (키×무료 모델) 조합 수 (기본 0 = 제한 없음, 모든 조합 시도) */
   quotaRetryLimit?: number;
+  /** 에이전트 max_turns당 허용할 OpenCode step_finish 배수 (기본 OPENCODE_STEPS_PER_TURN) */
+  stepsPerTurn?: number;
+  /** 키 로테이터 상태 파일 경로 override (null이면 영속화 비활성) */
+  stateFilePath?: string | null;
 }
 
 interface AttemptOutcome {
   result: RunExecutionResult;
   quotaExhausted: boolean;
+  rateLimited?: boolean;
+  stepCount?: number;
 }
 
 export class OpenCodeAdapter implements ExecutionAdapter {
   readonly mode = 'opencode' as const;
   private readonly keyRotator: OpenCodeKeyRotator;
   private readonly quotaRetryLimit: number;
+  private readonly stepsPerTurn: number;
   private resolvedBinValue: string | null = null;
 
   /** Windows .cmd 심을 우회한 실제 exe 경로 (최초 1회 해석 후 캐시) */
@@ -529,13 +849,19 @@ export class OpenCodeAdapter implements ExecutionAdapter {
   ) {
     // opencode 키 원본은 게이트웨이 프로젝트의 gateway_api_keys 테이블에 있다.
     // agent-board 전용 프로젝트가 아니라 게이트웨이 Supabase를 읽어야 한다 (미설정 시 폴백).
+    const stateFilePath =
+      options.stateFilePath === undefined
+        ? join(env.openCodeDataDir, 'key-rotator-state.json')
+        : options.stateFilePath;
     this.keyRotator =
       options.keyRotator ??
       new OpenCodeKeyRotator({
         supabaseUrl: env.gatewaySupabaseUrl || env.supabaseUrl,
         serviceRoleKey: env.gatewaySupabaseServiceRoleKey || env.supabaseServiceRoleKey,
+        stateFilePath,
       });
     this.quotaRetryLimit = options.quotaRetryLimit ?? 0;
+    this.stepsPerTurn = options.stepsPerTurn ?? OPENCODE_STEPS_PER_TURN;
   }
 
   async isAvailable(): Promise<boolean> {
@@ -607,12 +933,9 @@ export class OpenCodeAdapter implements ExecutionAdapter {
         (agent.worktree_policy === 'always_worktree' ||
           (agent.worktree_policy === 'isolate_on_write' && agent.permission_mode !== 'read_only'));
 
-      let keys = await this.keyRotator.pickOrder();
-      if (keys.length === 0) {
-        const envKey = (process.env.OPENCODE_API_KEY ?? '').trim();
-        if (envKey) keys = [envKey];
-      }
-      if (keys.length === 0) {
+      const envKey = (process.env.OPENCODE_API_KEY ?? '').trim();
+      const allDbKeys = await this.keyRotator.listKeys();
+      if (allDbKeys.length === 0 && !envKey) {
         return {
           success: false,
           executionMode: 'opencode',
@@ -627,23 +950,55 @@ export class OpenCodeAdapter implements ExecutionAdapter {
       }
 
       const modelCandidates = buildOpenCodeModelCandidates(agent.model_id, agent.fallback_model_id);
+      const totalKeyCount = allDbKeys.length > 0 ? allDbKeys.length : 1;
       const maxAttempts =
-        this.quotaRetryLimit > 0 ? this.quotaRetryLimit : keys.length * modelCandidates.length;
+        this.quotaRetryLimit > 0 ? this.quotaRetryLimit : totalKeyCount * modelCandidates.length;
       let attempts = 0;
       let lastFailure: RunExecutionResult | null = null;
+      let activeResumeSessionId = request.resumeSessionId;
+      let activePrompt = request.prompt;
       outer: for (const modelId of modelCandidates) {
-        for (const apiKey of keys) {
+        let modelKeys = await this.keyRotator.pickOrder(modelId);
+        if (modelKeys.length === 0 && envKey) {
+          modelKeys = [envKey];
+        }
+        for (const apiKey of modelKeys) {
           if (this.keyRotator.isExhausted(apiKey, modelId)) continue;
           if (attempts >= maxAttempts) break outer;
           attempts += 1;
-          const outcome = await this.runOnce({
-            request,
-            materialized,
-            effectiveModelId: modelId,
-            shouldWorktree,
-            apiKey,
-            extraSecrets: [...baseSecrets, apiKey],
-          });
+          this.keyRotator.acquireKey(apiKey);
+          let outcome: AttemptOutcome;
+          try {
+            outcome = await this.runOnce({
+              request: {
+                ...request,
+                prompt: activePrompt,
+                resumeSessionId: activeResumeSessionId,
+              },
+              materialized,
+              effectiveModelId: modelId,
+              shouldWorktree,
+              apiKey,
+              extraSecrets: [...baseSecrets, apiKey],
+            });
+          } finally {
+            this.keyRotator.releaseKey(apiKey);
+          }
+
+          const steps = outcome.stepCount ?? 0;
+          if (
+            outcome.result.success ||
+            steps > 0 ||
+            outcome.result.inputTokens > 0 ||
+            outcome.result.outputTokens > 0
+          ) {
+            this.keyRotator.recordUsage(apiKey, modelId, {
+              steps,
+              inputTokens: outcome.result.inputTokens,
+              outputTokens: outcome.result.outputTokens,
+            });
+          }
+
           // 실제 작업 디렉터리(워크트리 격리 시 워크트리 경로)를 결과에 실어 검증기가
           // 루트 체크아웃을 기준으로 거짓 PASS하지 않게 한다.
           const resultWithDir = withExecutedWorkingDir(outcome.result, {
@@ -654,12 +1009,27 @@ export class OpenCodeAdapter implements ExecutionAdapter {
           });
           if (resultWithDir.success) return resultWithDir;
           lastFailure = resultWithDir;
-          if (!outcome.quotaExhausted) return resultWithDir;
-          this.keyRotator.markExhausted(apiKey, modelId);
+          if (!outcome.quotaExhausted && !outcome.rateLimited) return resultWithDir;
+
+          if (outcome.quotaExhausted) {
+            this.keyRotator.markExhausted(apiKey, modelId);
+          } else if (outcome.rateLimited) {
+            this.keyRotator.markCooldown(apiKey, modelId);
+          }
+
+          const resumableSession = normalizeOpenCodeResumeSessionId(outcome.result.sessionId);
+          if (resumableSession && steps > 0) {
+            activeResumeSessionId = resumableSession;
+            activePrompt =
+              '직전 OpenCode 키의 무료 한도 또는 요청 제한에 걸려 여유 있는 키로 전환했어요. 직전 세션의 맥락을 이어서 남은 작업을 끝까지 완료해 주세요.';
+          }
+
           try {
             await request.onEvent({
               eventType: 'status',
-              message: `${modelId.replace(/^opencode\//, '')} 무료 쿼터가 소진돼 다음 키 또는 무료 모델로 재시도해요.`,
+              message: outcome.quotaExhausted
+                ? `${modelId.replace(/^opencode\//, '')} 무료 쿼터가 소진돼 다음 키 또는 무료 모델로 재시도해요.`
+                : `${modelId.replace(/^opencode\//, '')} 요청 제한(429)이 감지돼 여유 있는 다음 키로 재시도해요.`,
             });
           } catch {
             // 로그 전송 실패는 재시도를 막지 않는다.
@@ -723,24 +1093,31 @@ export class OpenCodeAdapter implements ExecutionAdapter {
     let outputTokens = 0;
     let costUsd = 0;
     let stepCount = 0;
+    const effectiveMaxSteps = resolveOpenCodeMaxSteps(agent.max_turns, this.stepsPerTurn);
     const limitState: { message: string | null } = { message: null };
     let timeoutGuard: ReturnType<typeof createRunTimeoutGuard> | null = null;
     let onAbort: (() => void) | null = null;
 
-    const failure = (errorMessage: string, quotaText = ''): AttemptOutcome => ({
-      result: {
-        success: false,
-        executionMode: 'opencode',
-        sessionId,
-        modelUsed,
-        finalText: maskSecrets(finalText, extraSecrets),
-        inputTokens,
-        outputTokens,
-        costUsd,
-        errorMessage: maskSecrets(errorMessage, extraSecrets).slice(0, 1500),
-      },
-      quotaExhausted: isOpenCodeQuotaError(`${errorMessage}\n${quotaText}`),
-    });
+    const failure = (errorMessage: string, quotaText = ''): AttemptOutcome => {
+      const combined = `${errorMessage}\n${quotaText}`;
+      const quotaExhausted = isOpenCodeQuotaError(combined);
+      return {
+        result: {
+          success: false,
+          executionMode: 'opencode',
+          sessionId,
+          modelUsed,
+          finalText: maskSecrets(finalText, extraSecrets),
+          inputTokens,
+          outputTokens,
+          costUsd,
+          errorMessage: maskSecrets(errorMessage, extraSecrets).slice(0, 1500),
+        },
+        quotaExhausted,
+        rateLimited: !quotaExhausted && isOpenCodeRateLimitError(combined),
+        stepCount,
+      };
+    };
 
     try {
       const proc = Bun.spawn([this.binPath, ...args], {
@@ -815,8 +1192,14 @@ export class OpenCodeAdapter implements ExecutionAdapter {
           outputTokens += parsed.outputTokens ?? 0;
           costUsd += parsed.costUsd ?? 0;
           stepCount += 1;
-          if (limitState.message === null && agent.max_turns > 0 && stepCount > agent.max_turns) {
-            limitState.message = `최대 턴 한도(${agent.max_turns})에 도달해 실행을 중단했어요.`;
+          // 최종 응답으로 정상 종료된 단계(stop/end_turn/length)는 스텝 상한을 이유로 실패 처리하지 않는다.
+          if (
+            limitState.message === null &&
+            effectiveMaxSteps > 0 &&
+            stepCount > effectiveMaxSteps &&
+            !isTerminalOpenCodeStepReason(parsed.stepReason)
+          ) {
+            limitState.message = `최대 스텝 한도(${effectiveMaxSteps}스텝, 에이전트 설정 ${agent.max_turns}턴)에 도달해 실행을 중단했어요.`;
             killProc();
           } else if (
             limitState.message === null &&
@@ -907,6 +1290,8 @@ export class OpenCodeAdapter implements ExecutionAdapter {
           costUsd,
         },
         quotaExhausted: false,
+        rateLimited: false,
+        stepCount,
       };
     } finally {
       timeoutGuard?.clear();

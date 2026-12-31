@@ -112,7 +112,7 @@ create table if not exists public.ab_agents (
   reasoning_effort text not null default 'medium'
     check (reasoning_effort in ('low', 'medium', 'high', 'xhigh', 'max')),
   max_budget_usd numeric(8, 2) not null default 3.00 check (max_budget_usd > 0),
-  max_turns integer not null default 25 check (max_turns between 1 and 200),
+  max_turns integer not null default 40 check (max_turns between 1 and 200),
   permission_mode text not null default 'workspace_write'
     check (permission_mode in ('read_only', 'workspace_write', 'full_tools')),
   allowed_tools text[] not null default array['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
@@ -560,7 +560,7 @@ values (
   'opus',
   'high',
   5.00,
-  35,
+  60,
   'workspace_write',
   array['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
   'inherit',

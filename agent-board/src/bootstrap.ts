@@ -106,7 +106,7 @@ export async function runBootstrap(): Promise<void> {
       fallback_model_id: null,
       reasoning_effort: 'high',
       max_budget_usd: 5.0,
-      max_turns: 35,
+      max_turns: 60,
       permission_mode: 'workspace_write',
       allowed_tools: ['read', 'grep', 'glob', 'edit', 'write', 'bash'],
       disallowed_tools: [],
@@ -137,6 +137,9 @@ export async function runBootstrap(): Promise<void> {
       const safeFallback = normalizeOpenCodeFallbackModelId(pm.fallback_model_id);
       if (safeFallback !== (pm.fallback_model_id ?? null)) {
         patch.fallback_model_id = safeFallback;
+      }
+      if (pm.max_turns < 60) {
+        patch.max_turns = 60;
       }
     }
     if (
