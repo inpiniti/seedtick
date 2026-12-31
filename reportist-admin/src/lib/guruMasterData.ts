@@ -1,7 +1,7 @@
 import guruDataJson from "./guruMasterData.json";
 import { GURU_PERSONAS, GuruPersona } from "./guruPersonas";
 
-export interface GuruMasterDetail extends GuruPersona {
+interface GuruMasterDetail extends GuruPersona {
   agentMarkdown: string;
   bookMarkdown: string;
 }
@@ -19,6 +19,3 @@ export function getGuruDetail(slug: string): GuruMasterDetail | null {
   };
 }
 
-export function getAllGuruDetails(): GuruMasterDetail[] {
-  return Object.keys(GURU_PERSONAS).map((slug) => getGuruDetail(slug)!);
-}

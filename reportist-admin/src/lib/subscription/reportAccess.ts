@@ -12,7 +12,7 @@ import {
 import type { SubscriptionTier } from "@/lib/subscription/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export interface ReportAccess {
+interface ReportAccess {
   user: User | null;
   tier: SubscriptionTier;
   isTrialActive: boolean;

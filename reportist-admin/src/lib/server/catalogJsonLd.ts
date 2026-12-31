@@ -3,7 +3,7 @@
  * - ItemList 로 종목/거장 목록을 구조화해 검색엔진에 색인 힌트를 준다.
  */
 
-import { absoluteUrl, SITE_URL } from "@/lib/siteConfig";
+import { absoluteUrl } from "@/lib/siteConfig";
 import { GURU_PERSONAS } from "@/lib/guruPersonas";
 import type { TickerDirectoryEntry } from "@/lib/server/publicCatalog";
 
@@ -55,9 +55,7 @@ export function buildGuruListJsonLd(): object | null {
 }
 
 /** 웹사이트 검색 엔진용 WebSite + Organization 통합 JSON-LD (이미 layout 에서 제공) */
-export const SITE_JSON_LD_ID = `${SITE_URL}/#website`;
-
-export interface BreadcrumbItem {
+interface BreadcrumbItem {
   name: string;
   path: string;
 }

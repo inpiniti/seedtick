@@ -109,26 +109,6 @@ export function getSectionHref(id: SidebarSectionId, isEn = false): string {
 }
 
 /** pathname + ?tab=roma 조합에서 섹션 역추적 (새로고침/직접진입 폴백용, /en 경로 지원) */
-export function inferSectionFromLocation(
-  pathname: string | null | undefined,
-  tabParam: string | null | undefined
-): SidebarSectionId | null {
-  if (!pathname) return null;
-  // /en 접두사 정규화
-  const p = pathname.replace(/^\/en(\/|$)/, "$1") || "/";
-  if (p === "/") return "all";
-  if (p === "/stocks") return "sec-reports";
-  if (p.startsWith("/stocks/")) return null; // 상세는 출처(from)가 우선
-  if (p === "/screener") return tabParam === "roma" ? "sec-roma" : "sec-screener";
-  if (p === "/outcomes") return "sec-outcomes";
-  if (p === "/stats") return "sec-stats";
-  if (p === "/gurus" || p.startsWith("/gurus/")) return "sec-gurus";
-  if (p === "/feedback") return "sec-feedback";
-  if (p === "/pipeline") return "sec-pipeline";
-  if (p === "/admin") return "sec-audit";
-  return null;
-}
-
 const LAST_SECTION_KEY = "reportist_last_section_v1";
 
 /** 마지막으로 본 목록 섹션 (상세 직접진입 시 사이드바 선택 유지용, 새로고침에도 유지) */

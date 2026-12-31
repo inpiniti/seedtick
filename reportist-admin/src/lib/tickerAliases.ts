@@ -7,7 +7,7 @@
  * 2. 내부 검색 지원: 카탈로그나 검색창에서 '구글' 입력 시 'GOOGL'이 바로 검색되도록 지원.
  */
 
-export interface TickerAliasDef {
+interface TickerAliasDef {
   /** 대표 대중 통칭 (예: "구글") */
   primaryAlias: string;
   /** 정식 영문 기업명 (예: "Alphabet Inc.") */
@@ -16,7 +16,7 @@ export interface TickerAliasDef {
   aliases: string[];
 }
 
-export const TICKER_ALIAS_MAP: Record<string, TickerAliasDef> = {
+const TICKER_ALIAS_MAP: Record<string, TickerAliasDef> = {
   GOOGL: {
     primaryAlias: "구글",
     englishName: "Alphabet Inc. (Google)",

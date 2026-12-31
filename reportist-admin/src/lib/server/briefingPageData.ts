@@ -1,7 +1,7 @@
 import { getServerSupabaseClient } from "@/lib/subscription/supabaseServer";
 import type { MarketBriefing } from "@/types/api";
 
-export interface BriefingPageData {
+interface BriefingPageData {
   briefing: MarketBriefing | null;
   date: string;
   isLatest: boolean;

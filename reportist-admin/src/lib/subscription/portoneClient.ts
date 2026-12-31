@@ -3,7 +3,7 @@
  * 공식 V2 스크립트: https://cdn.portone.io/v2/browser-sdk.js
  */
 
-export interface PortOnePaymentParams {
+interface PortOnePaymentParams {
   merchantUid: string;
   orderName: string;
   amount: number;
@@ -13,7 +13,7 @@ export interface PortOnePaymentParams {
   payMethod?: "CARD" | "EASY_PAY" | "TRANSFER";
 }
 
-export interface PortOneBillingKeyParams {
+interface PortOneBillingKeyParams {
   issueName: string;
   customerId?: string;
   customerName?: string;
@@ -88,7 +88,7 @@ function simulationRejected(): PortOneResult {
 /**
  * PortOne V2 브라우저 SDK를 동적으로 로드합니다.
  */
-export async function loadPortOneSdk(): Promise<boolean> {
+async function loadPortOneSdk(): Promise<boolean> {
   if (typeof window === "undefined") return false;
   if (window.PortOne) return true;
 

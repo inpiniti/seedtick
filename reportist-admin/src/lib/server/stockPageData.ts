@@ -16,7 +16,7 @@ import {
 } from "@/lib/tickerAliases";
 import type { GuruReportRow } from "@/types/api";
 
-export interface StockPageData {
+interface StockPageData {
   ticker: string;
   /** 현재 언어 설정 ('ko' | 'en') */
   lang: "ko" | "en";

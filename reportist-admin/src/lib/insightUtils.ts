@@ -4,7 +4,7 @@ import {
 } from "@/types/api";
 import { formatPriceByNation } from "@/lib/utils";
 
-export type IntrinsicStabilityLevel =
+type IntrinsicStabilityLevel =
   | "stable"
   | "watch"
   | "unstable"
@@ -279,17 +279,3 @@ export function formatIntrinsicRatio(ratio: number | null): string | null {
   return `${Math.round(ratio)}%`;
 }
 
-export function normalizeVerdictTone(verdict?: string | null): "buy" | "hold" | "sell" | "neutral" {
-  if (!verdict) return "neutral";
-  const normalized = verdict.toLowerCase();
-  if (normalized.includes("매수") || normalized.includes("buy") || normalized.includes("강력")) {
-    return "buy";
-  }
-  if (normalized.includes("보유") || normalized.includes("중립") || normalized.includes("관망") || normalized.includes("hold")) {
-    return "hold";
-  }
-  if (normalized.includes("매도") || normalized.includes("비추천") || normalized.includes("sell")) {
-    return "sell";
-  }
-  return "neutral";
-}

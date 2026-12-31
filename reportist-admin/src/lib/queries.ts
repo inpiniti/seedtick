@@ -10,7 +10,7 @@ import { fetchHealth, fetchScreener, fetchRomaScreener } from "@/lib/api-client"
 import { GuruReportRow, HealthStatus, StockCandidate } from "@/types/api";
 import { DataCache } from "@/lib/dataCache";
 
-export const queryKeys = {
+const queryKeys = {
   dates: () => ["reports", "dates"] as const,
   reports: (dateKey: string, accessKey: string, prevDate?: string) =>
     ["reports", "list", dateKey, accessKey, prevDate ?? ""] as const,

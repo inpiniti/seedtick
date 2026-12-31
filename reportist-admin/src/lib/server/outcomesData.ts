@@ -17,7 +17,7 @@ import {
 } from "@/types/api";
 import { GURU_PERSONAS } from "@/lib/guruPersonas";
 
-export const HORIZON_LABELS: Record<number, string> = {
+const HORIZON_LABELS: Record<number, string> = {
   21: "1개월 (21거래일)",
   63: "3개월 (63거래일)",
   126: "6개월 (126거래일)",

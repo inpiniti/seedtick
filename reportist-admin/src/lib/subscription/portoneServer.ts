@@ -11,7 +11,7 @@
 
 const PORTONE_API_BASE = "https://api.portone.io";
 
-export interface VerifiedPaymentInfo {
+interface VerifiedPaymentInfo {
   paymentId: string;
   orderName: string;
   amount: number;
@@ -26,7 +26,7 @@ export interface VerifiedPaymentInfo {
   isSimulated?: boolean;
 }
 
-export interface BillingKeyInfoResult {
+interface BillingKeyInfoResult {
   success: boolean;
   message?: string;
   isSimulated?: boolean;
@@ -34,7 +34,7 @@ export interface BillingKeyInfoResult {
   cardLast4?: string | null;
 }
 
-export interface CancelResult {
+interface CancelResult {
   success: boolean;
   refundedAmount: number;
   isSimulated?: boolean;

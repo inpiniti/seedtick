@@ -220,26 +220,3 @@ export async function fetchMarketBriefings(limit = 30): Promise<MarketBriefing[]
   }
 }
 
-/**
- * 특정 일자의 마켓 브리핑 단건 조회
- */
-export async function fetchMarketBriefingByDate(date: string): Promise<MarketBriefing | null> {
-  if (!supabase) return null;
-  try {
-    const { data, error } = await supabase
-      .from("market_briefings")
-      .select("*")
-      .eq("d", date)
-      .maybeSingle();
-
-    if (error) {
-      console.warn("fetchMarketBriefingByDate error:", error.message);
-      return null;
-    }
-    return (data as MarketBriefing) || null;
-  } catch (err) {
-    console.warn("fetchMarketBriefingByDate exception:", err);
-    return null;
-  }
-}
-

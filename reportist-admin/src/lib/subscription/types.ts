@@ -2,7 +2,7 @@ export type SubscriptionTier = "free" | "pro";
 
 export type PlanType = "monthly" | "yearly" | "none";
 
-export type SubscriptionStatus = "active" | "canceled" | "past_due" | "expired";
+type SubscriptionStatus = "active" | "canceled" | "past_due" | "expired";
 
 export interface Subscription {
   id: string;
@@ -20,7 +20,7 @@ export interface Subscription {
   canceledAt?: string | null;
 }
 
-export type PaymentStatus = "paid" | "failed" | "refunded" | "partial_refunded";
+type PaymentStatus = "paid" | "failed" | "refunded" | "partial_refunded";
 
 export interface PaymentTransaction {
   id: string;
@@ -41,16 +41,7 @@ export interface PaymentTransaction {
   refundedAt?: string | null;
 }
 
-export interface UserProfile {
-  id: string;
-  email: string;
-  displayName?: string | null;
-  avatarUrl?: string | null;
-  authProvider: string;
-  createdAt: string;
-}
-
-export interface PlanPricingItem {
+interface PlanPricingItem {
   id: PlanType;
   name: string;
   price: number;

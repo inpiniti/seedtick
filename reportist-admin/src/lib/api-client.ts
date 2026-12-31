@@ -5,9 +5,7 @@ import {
   StockCandidate,
   StockChartResponse,
   TickerLogoBatchResponse,
-  TickerLogoResponse,
   TickerNameBatchResponse,
-  TickerNameResponse,
   OutcomesOverview,
   OnDemandProgress,
   OnDemandRequestResponse,
@@ -202,12 +200,6 @@ export async function fetchRomaScreener(
   };
 }
 
-/** 3-3. 티커별 로고 조회 (Supabase 캐시 + Toss 폴백) */
-export async function fetchTickerLogo(ticker: string): Promise<TickerLogoResponse> {
-  const normalized = ticker.trim().toUpperCase();
-  return request<TickerLogoResponse>(`/api/screener/logo/${encodeURIComponent(normalized)}`);
-}
-
 /** 3-4. 티커별 로고 일괄 조회 (1회 요청으로 여러 티커 조회) */
 export async function fetchTickerLogos(tickers: string[], maxCount = 12): Promise<TickerLogoBatchResponse> {
   return request<TickerLogoBatchResponse>("/api/screener/logos", {
@@ -217,12 +209,6 @@ export async function fetchTickerLogos(tickers: string[], maxCount = 12): Promis
       max_count: maxCount,
     }),
   });
-}
-
-/** 3-5. 티커별 한글명 조회 (Supabase 캐시 + Toss 폴백, 그림1 리포트명 보충용) */
-export async function fetchTickerName(ticker: string): Promise<TickerNameResponse> {
-  const normalized = ticker.trim().toUpperCase();
-  return request<TickerNameResponse>(`/api/screener/name/${encodeURIComponent(normalized)}`);
 }
 
 /** 3-6. 티커별 한글명 일괄 조회 (화면 표시분 대상, 1회 요청으로 여러 티커 조회) */
@@ -238,7 +224,7 @@ export async function fetchTickerNames(tickers: string[], maxCount = 30): Promis
 
 import { isValidChartTicker } from "@/lib/insightUtils";
 
-export function normalizeTickerForChart(ticker: string): string {
+function normalizeTickerForChart(ticker: string): string {
   return ticker.trim().toUpperCase().replace(/\./g, "-");
 }
 

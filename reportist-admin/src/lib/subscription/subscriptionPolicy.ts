@@ -1,9 +1,9 @@
 import { PlanType, SubscriptionTier } from "./types";
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
-export const RESTRICTED_PERIOD_DAYS = 30;
-export const WELCOME_TRIAL_HOURS = 24;
-export const WELCOME_TRIAL_MILLIS = WELCOME_TRIAL_HOURS * 60 * 60 * 1000;
+const RESTRICTED_PERIOD_DAYS = 30;
+const WELCOME_TRIAL_HOURS = 24;
+const WELCOME_TRIAL_MILLIS = WELCOME_TRIAL_HOURS * 60 * 60 * 1000;
 
 /**
  * 오픈 베타 모드 플래그
@@ -189,7 +189,7 @@ export function getRemainingDays(
   return diff > 0 ? Math.ceil(diff / MILLIS_PER_DAY) : 0;
 }
 
-export interface ProratedRefundResult {
+interface ProratedRefundResult {
   mode: "refund" | "end_of_period";
   refundAmount: number;
   usedAmount: number;
