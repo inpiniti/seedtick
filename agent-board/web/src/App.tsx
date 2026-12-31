@@ -77,7 +77,7 @@ const NAV_ITEMS = [
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -228,12 +228,12 @@ export function App() {
     setAuthError(null);
     setSigningIn(true);
     try {
-      await signInWithPassword(email.trim(), password);
+      await signInWithPassword(identifier.trim(), password);
     } catch (err) {
       setAuthError(
         err instanceof Error
           ? err.message
-          : '로그인하지 못했어요. 이메일과 비밀번호를 다시 확인해 주세요.'
+          : '아이디와 비밀번호를 다시 확인해 주세요.'
       );
     } finally {
       setSigningIn(false);
@@ -271,18 +271,27 @@ export function App() {
 
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]" htmlFor="login-email">
-                이메일
+              <label
+                className="mb-1 block text-xs font-semibold text-[#9a9aa3]"
+                htmlFor="login-identifier"
+              >
+                아이디 또는 이메일
               </label>
               <input
-                id="login-email"
-                type="email"
+                id="login-identifier"
+                type="text"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@example.com"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="owner 또는 owner@example.com"
                 className="ab-input"
               />
+              <p className="mt-1 text-[11px] text-[#6d6d76]">
+                등록된 아이디로도 로그인할 수 있어요.
+              </p>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]" htmlFor="login-pw">
@@ -292,6 +301,7 @@ export function App() {
                 id="login-pw"
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="ab-input"

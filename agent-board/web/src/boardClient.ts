@@ -2,6 +2,7 @@
 
 import { type Session, type SupabaseClient, createClient } from '@supabase/supabase-js';
 import { replaceInlineAttachmentIds } from './attachmentEditor';
+import { isEmailIdentifier } from './loginIdentifier';
 import {
   normalizeOpenCodeFallbackModelId,
   normalizeOpenCodeModelId,
@@ -54,10 +55,73 @@ export async function getSession(): Promise<Session | null> {
   return data.session;
 }
 
-export async function signInWithPassword(email: string, password: string): Promise<void> {
+function readLoginErrorPayload(data: unknown): string | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const value = (data as { error?: unknown }).error;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 200 ? trimmed : null;
+}
+
+export async function signInWithPassword(identifier: string, password: string): Promise<void> {
   const client = requireClient();
-  const { error } = await client.auth.signInWithPassword({ email, password });
-  if (error) throw new Error(error.message);
+  const trimmedIdentifier = identifier.trim();
+  if (!trimmedIdentifier) throw new Error('아이디를 입력해 주세요.');
+
+  // 이메일 형식이면 기존 Supabase 비밀번호 로그인을 그대로 사용한다.
+  if (isEmailIdentifier(trimmedIdentifier)) {
+    const { error } = await client.auth.signInWithPassword({
+      email: trimmedIdentifier,
+      password,
+    });
+    if (error) throw new Error('아이디와 비밀번호를 다시 확인해 주세요.');
+    return;
+  }
+
+  // 아이디(이메일 별칭)는 서버리스 함수가 이메일로 해석해 Supabase 토큰을 발급한다.
+  let response: Response;
+  try {
+    response = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: trimmedIdentifier, password }),
+    });
+  } catch {
+    throw new Error('로그인 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.');
+  }
+
+  if (response.status === 404) {
+    throw new Error('아이디 로그인은 배포 환경에서 사용할 수 있어요. 이메일로 로그인해 주세요.');
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      readLoginErrorPayload(payload) ?? '아이디와 비밀번호를 다시 확인해 주세요.'
+    );
+  }
+
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('로그인 응답을 확인하지 못했어요. 다시 시도해 주세요.');
+  }
+  const tokens = payload as { access_token?: unknown; refresh_token?: unknown };
+  if (typeof tokens.access_token !== 'string' || typeof tokens.refresh_token !== 'string') {
+    throw new Error('로그인 응답을 확인하지 못했어요. 다시 시도해 주세요.');
+  }
+
+  const { error } = await client.auth.setSession({
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token,
+  });
+  if (error) {
+    throw new Error('로그인 세션을 저장하지 못했어요. 다시 시도해 주세요.');
+  }
 }
 
 export async function signOut(): Promise<void> {
