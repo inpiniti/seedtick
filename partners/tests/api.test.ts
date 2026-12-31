@@ -31,14 +31,39 @@ async function getJson(url: URL): Promise<{ status: number; body: any }> {
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
 
-function startServer(fetch: typeof globalThis.fetch, env: Record<string, string | undefined>) {
+function startServer(
+  fetch: typeof globalThis.fetch,
+  env: Record<string, string | undefined>,
+  options: { retryDelaysMs?: number[]; sleep?: (ms: number) => Promise<void> } = {}
+) {
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch: createApiHandler({ env, fetcher: fetch }),
+    fetch: createApiHandler({
+      env,
+      fetcher: fetch,
+      sleep: async () => {},
+      ...options,
+    }),
   });
   servers.push(server);
   return server;
+}
+
+type NaverCategoryRequest = {
+  category: string;
+  keyword: Array<{ name: string; param: string[] }>;
+  startDate: string;
+};
+
+function naverTrendPayload(request: NaverCategoryRequest) {
+  return {
+    results: request.keyword.map(({ name, param }, index) => ({
+      title: name,
+      keyword: param,
+      data: [{ period: request.startDate, ratio: index === 0 ? 100 : 50 }],
+    })),
+  };
 }
 
 afterEach(() => {
@@ -103,6 +128,122 @@ describe('GET /api/keywords', () => {
     expect(requests.length).toBeGreaterThan(1);
     expect(requests.every((request) => request.keyword.length <= 5)).toBe(true);
     expect(requests.every((request) => request.category.length > 0)).toBe(true);
+  });
+
+  test('retries a transient 500 from Naver and still returns keywords', async () => {
+    let failedOnce = false;
+    let succeededAfterFailure = false;
+    const providerFetch = (async (_input: unknown, init?: { body?: unknown }) => {
+      const request = JSON.parse(String(init?.body)) as NaverCategoryRequest;
+      if (!failedOnce) {
+        failedOnce = true;
+        return new Response('temporary failure', { status: 500 });
+      }
+      succeededAfterFailure = true;
+      return Response.json(naverTrendPayload(request));
+    }) as unknown as typeof globalThis.fetch;
+    const server = startServer(providerFetch, {
+      NAVER_CLIENT_ID: 'test-client-id',
+      NAVER_CLIENT_SECRET: 'test-client-secret',
+    });
+
+    const { status: responseStatus, body } = await getJson(
+      new URL('/api/keywords', server.url)
+    );
+
+    expect(failedOnce).toBe(true);
+    expect(succeededAfterFailure).toBe(true);
+    expect(responseStatus).toBe(200);
+    expect(body.count).toBe(KEYWORD_COUNT);
+    expect(body.categories.every((category: { items: unknown[] }) => category.items.length > 0)).toBe(
+      true
+    );
+  });
+
+  test('skips batches that keep failing and returns the remaining categories', async () => {
+    let failingBatchCalls = 0;
+    const providerFetch = (async (_input: unknown, init?: { body?: unknown }) => {
+      const request = JSON.parse(String(init?.body)) as NaverCategoryRequest;
+      const terms = request.keyword.map((group) => group.param[0]);
+      if (terms.includes('프라이팬')) {
+        failingBatchCalls += 1;
+        return new Response('bad gateway', { status: 503 });
+      }
+      return Response.json(naverTrendPayload(request));
+    }) as unknown as typeof globalThis.fetch;
+    const server = startServer(providerFetch, {
+      NAVER_CLIENT_ID: 'test-client-id',
+      NAVER_CLIENT_SECRET: 'test-client-secret',
+    });
+
+    const { status: responseStatus, body } = await getJson(
+      new URL('/api/keywords', server.url)
+    );
+
+    expect(responseStatus).toBe(200);
+    expect(body.count).toBe(KEYWORD_COUNT);
+    expect(body.categories.every((category: { items: unknown[] }) => Array.isArray(category.items))).toBe(
+      true
+    );
+    const totalItems = body.categories.reduce(
+      (sum: number, category: { items: unknown[] }) => sum + category.items.length,
+      0
+    );
+    expect(totalItems).toBeGreaterThan(0);
+    expect(totalItems).toBeLessThan(KEYWORD_COUNT);
+    const returnedTerms = body.categories.flatMap((category: { items: Array<{ term: string }> }) =>
+      category.items.map((item) => item.term)
+    );
+    expect(returnedTerms).not.toContain('프라이팬');
+    expect(failingBatchCalls).toBe(3);
+  });
+
+  test('returns 502 after retries when every Naver request fails', async () => {
+    let providerCalls = 0;
+    const server = startServer(
+      (async () => {
+        providerCalls += 1;
+        return new Response('down', { status: 503 });
+      }) as unknown as typeof globalThis.fetch,
+      {
+        NAVER_CLIENT_ID: 'test-client-id',
+        NAVER_CLIENT_SECRET: 'test-client-secret',
+      }
+    );
+
+    const { status: responseStatus, body } = await getJson(
+      new URL('/api/keywords', server.url)
+    );
+
+    expect(responseStatus).toBe(502);
+    expect(body.error).toContain('네이버');
+    expect(providerCalls).toBeGreaterThan(1);
+  });
+
+  test('keeps concurrent Naver keyword requests capped at a small number', async () => {
+    let activeRequests = 0;
+    let maxActiveRequests = 0;
+    const providerFetch = (async (_input: unknown, init?: { body?: unknown }) => {
+      activeRequests += 1;
+      maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const request = JSON.parse(String(init?.body)) as NaverCategoryRequest;
+        return Response.json(naverTrendPayload(request));
+      } finally {
+        activeRequests -= 1;
+      }
+    }) as unknown as typeof globalThis.fetch;
+    const server = startServer(providerFetch, {
+      NAVER_CLIENT_ID: 'test-client-id',
+      NAVER_CLIENT_SECRET: 'test-client-secret',
+    });
+
+    const { status: responseStatus } = await getJson(new URL('/api/keywords', server.url));
+
+    expect(responseStatus).toBe(200);
+    expect(maxActiveRequests).toBeGreaterThan(1);
+    expect(maxActiveRequests).toBeLessThanOrEqual(3);
   });
 
   test('surfaces provider failures instead of returning an empty success response', async () => {

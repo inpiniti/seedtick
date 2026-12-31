@@ -94,11 +94,47 @@ function getRelativeScore(
   return comparableDays > 0 ? total / comparableDays : null;
 }
 
+function isRetriableNaverStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+async function fetchNaverTrendWithRetry(
+  init: RequestInit,
+  fetcher: ProviderFetch,
+  retryDelaysMs: number[],
+  sleep: (ms: number) => Promise<void>
+): Promise<Response> {
+  let lastError: ProviderError | null = null;
+  const url = 'https://openapi.naver.com/v1/datalab/shopping/category/keywords';
+
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      const response = await fetcher(url, init);
+      if (response.ok) return response;
+      if (!isRetriableNaverStatus(response.status)) {
+        throw new ProviderError('네이버', response.status);
+      }
+      lastError = new ProviderError('네이버', response.status);
+    } catch (error) {
+      if (error instanceof ProviderError && !isRetriableNaverStatus(error.status)) throw error;
+      lastError = error instanceof ProviderError ? error : new ProviderError('네이버', 502);
+    }
+
+    if (attempt < retryDelaysMs.length) {
+      await sleep(retryDelaysMs[attempt]);
+    }
+  }
+
+  throw lastError ?? new ProviderError('네이버', 502);
+}
+
 async function fetchNaverCategory(
   category: KeywordCategory,
   dateRange: ReturnType<typeof getTrendWindow>,
   env: Environment,
-  fetcher: ProviderFetch
+  fetcher: ProviderFetch,
+  retryDelaysMs: number[],
+  sleep: (ms: number) => Promise<void>
 ): Promise<TrendKeyword[]> {
   const results: TrendKeyword[] = [];
   const batches: KeywordCandidate[][] = [];
@@ -106,49 +142,59 @@ async function fetchNaverCategory(
     batches.push(category.candidates.slice(index, index + 4));
   }
 
+  let firstBatchError: ProviderError | null = null;
+
   for (const batch of batches) {
     const anchorTitle = `기준 키워드: ${category.comparisonTerm}`;
     const keywordGroups = [
       { name: anchorTitle, param: [category.comparisonTerm] },
       ...batch.map(({ term }) => ({ name: term, param: [term] })),
     ];
-    const response = await fetcher(
-      'https://openapi.naver.com/v1/datalab/shopping/category/keywords',
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'X-Naver-Client-Id': env.NAVER_CLIENT_ID ?? '',
-          'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET ?? '',
+
+    try {
+      const response = await fetchNaverTrendWithRetry(
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'X-Naver-Client-Id': env.NAVER_CLIENT_ID ?? '',
+            'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET ?? '',
+          },
+          body: JSON.stringify({
+            ...dateRange,
+            timeUnit: 'date',
+            category: category.naverCategoryCode,
+            keyword: keywordGroups,
+          }),
         },
-        body: JSON.stringify({
-          ...dateRange,
-          timeUnit: 'date',
-          category: category.naverCategoryCode,
-          keyword: keywordGroups,
-        }),
+        fetcher,
+        retryDelaysMs,
+        sleep
+      );
+
+      const payload = (await response.json()) as { results?: NaverTrendResult[] };
+      if (!Array.isArray(payload.results)) throw new ProviderError('네이버', 502);
+
+      const resultByTitle = new Map(payload.results.map((result) => [result.title, result]));
+      const anchorPoints = resultByTitle.get(anchorTitle)?.data;
+      for (const candidate of batch) {
+        results.push({
+          ...candidate,
+          categoryId: category.id,
+          categoryName: category.name,
+          parentId: category.parentId,
+          parentName: category.parentName,
+          score: getRelativeScore(resultByTitle.get(candidate.term)?.data, anchorPoints),
+        });
       }
-    );
-
-    if (!response.ok) throw new ProviderError('네이버', response.status);
-
-    const payload = (await response.json()) as { results?: NaverTrendResult[] };
-    if (!Array.isArray(payload.results)) throw new ProviderError('네이버', 502);
-
-    const resultByTitle = new Map(payload.results.map((result) => [result.title, result]));
-    const anchorPoints = resultByTitle.get(anchorTitle)?.data;
-    for (const candidate of batch) {
-      results.push({
-        ...candidate,
-        categoryId: category.id,
-        categoryName: category.name,
-        parentId: category.parentId,
-        parentName: category.parentName,
-        score: getRelativeScore(resultByTitle.get(candidate.term)?.data, anchorPoints),
-      });
+    } catch (error) {
+      const providerError =
+        error instanceof ProviderError ? error : new ProviderError('네이버', 502);
+      firstBatchError ??= providerError;
     }
   }
 
+  if (batches.length > 0 && results.length === 0 && firstBatchError) throw firstBatchError;
   return results;
 }
 
@@ -437,14 +483,21 @@ async function fetchCoupangProducts(
   return parseCoupangProducts(payload);
 }
 
+const DEFAULT_RETRY_DELAYS_MS = [300, 900];
+const KEYWORD_CATEGORY_CONCURRENCY = 3;
+
 export function createApiHandler({
   env,
   fetcher = fetch,
   now = () => new Date(),
+  retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
+  sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 }: {
   env: Environment;
   fetcher?: ProviderFetch;
   now?: () => Date;
+  retryDelaysMs?: number[];
+  sleep?: (ms: number) => Promise<void>;
 }): (request: Request) => Promise<Response> {
   return async (request) => {
     const url = new URL(request.url);
@@ -472,15 +525,40 @@ export function createApiHandler({
         const dateRange = getTrendWindow(now());
         const categoryResults = await mapWithConcurrency(
           KEYWORD_CATEGORIES,
-          6,
-          (category) => fetchNaverCategory(category, dateRange, env, fetcher)
+          KEYWORD_CATEGORY_CONCURRENCY,
+          async (category) => {
+            try {
+              return {
+                items: await fetchNaverCategory(
+                  category,
+                  dateRange,
+                  env,
+                  fetcher,
+                  retryDelaysMs,
+                  sleep
+                ),
+                error: null,
+              };
+            } catch (error) {
+              return {
+                items: [] as TrendKeyword[],
+                error: error instanceof ProviderError ? error : new ProviderError('네이버', 502),
+              };
+            }
+          }
         );
+        const failedCategories = categoryResults.flatMap((result) =>
+          result.error ? [result.error] : []
+        );
+        if (categoryResults.length > 0 && failedCategories.length === categoryResults.length) {
+          throw failedCategories[0];
+        }
         const categories = KEYWORD_CATEGORIES.map((category, index) => ({
           id: category.id,
           name: category.name,
           parentId: category.parentId,
           parentName: category.parentName,
-          items: categoryResults[index].sort((left, right) => {
+          items: categoryResults[index].items.sort((left, right) => {
             if (left.score === null) return right.score === null ? 0 : 1;
             if (right.score === null) return -1;
             return right.score - left.score || left.term.localeCompare(right.term, 'ko');
