@@ -7,7 +7,7 @@ import { buildTimeline } from '../../shared/timeline.ts';
 import type { EncoderPreference, OutputConfig, Project, RenderJob, Resolution } from '../../shared/types.ts';
 import { api, ApiError, fileUrl } from '../api.ts';
 import { Button, Card, Field, ProgressBar, SectionTitle, Segmented, StatusPill } from './ui.tsx';
-import { isDesktopApp, openOutputsDir } from '../desktop.ts';
+import { isDesktopApp, openOutputsDir, saveOutputFile } from '../desktop.ts';
 
 interface Props {
   project: Project;
@@ -217,6 +217,8 @@ function RenderItem({
   onProject: (project: Project) => void;
   onToast: (message: string) => void;
 }) {
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const active = ACTIVE.includes(job.status);
   const statusPill = (() => {
     switch (job.status) {
@@ -233,6 +235,39 @@ function RenderItem({
 
   const file = job.outputFile ?? '';
   const mp4Url = file ? fileUrl(project.id, 'outputs', file, true) : '';
+  const desktop = isDesktopApp();
+
+  const downloadMp4 = async () => {
+    if (!file) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      const savedPath = await saveOutputFile(project.id, file, project.name);
+      if (savedPath) {
+        onToast('영상을 선택한 위치에 저장했어요.');
+      } else {
+        onToast('저장을 취소했어요.');
+      }
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : '영상을 저장하지 못했어요.';
+      setActionError(message);
+      onToast('영상을 저장하지 못했어요.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openFolder = async () => {
+    setActionError(null);
+    try {
+      const opened = await openOutputsDir(project.id);
+      if (!opened) setActionError('출력 폴더는 데스크탑 앱에서만 열 수 있어요.');
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : '출력 폴더를 열지 못했어요.';
+      setActionError(message);
+      onToast('출력 폴더를 열지 못했어요.');
+    }
+  };
 
   return (
     <div className="render-item">
@@ -266,15 +301,22 @@ function RenderItem({
         <>
           <video controls preload="metadata" src={fileUrl(project.id, 'outputs', file)} style={{ width: '100%', borderRadius: 12, maxHeight: 320, background: '#000' }} />
           <div className="render-links">
-            <a className="btn btn-primary btn-small" href={mp4Url} download={`${project.name}.mp4`}>
-              MP4 다운로드
-            </a>
-            {isDesktopApp() && (
-              <Button variant="secondary" small onClick={() => void openOutputsDir(project.id)}>
+            {desktop ? (
+              <Button variant="primary" small loading={saving} onClick={() => void downloadMp4()}>
+                MP4 다운로드
+              </Button>
+            ) : (
+              <a className="btn btn-primary btn-small" href={mp4Url} download={`${project.name}.mp4`}>
+                MP4 다운로드
+              </a>
+            )}
+            {desktop && (
+              <Button variant="secondary" small onClick={() => void openFolder()}>
                 📁 출력 폴더 열기
               </Button>
             )}
           </div>
+          {actionError && <div className="track-error">{actionError}</div>}
         </>
       )}
     </div>

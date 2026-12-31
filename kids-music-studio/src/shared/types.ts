@@ -217,6 +217,7 @@ export interface SystemInfo {
     path: string;
     version: string | null;
     encoders: string[];
+    usableHardwareEncoders?: string[];
   };
   platform: string;
   settings?: PublicSettings;

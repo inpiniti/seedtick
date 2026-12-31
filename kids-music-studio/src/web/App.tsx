@@ -183,6 +183,23 @@ export function App() {
     }
   };
 
+  const hardwareEncoders = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox'];
+  const usableEncoders = system
+    ? [
+        ...system.ffmpeg.encoders.filter((name) => !hardwareEncoders.includes(name)),
+        ...(system.ffmpeg.usableHardwareEncoders ?? system.ffmpeg.encoders.filter((name) => hardwareEncoders.includes(name))),
+      ]
+    : [];
+
+  const openDataFolder = async () => {
+    try {
+      const opened = await openDataDir();
+      if (!opened) showToast('데이터 폴더는 데스크탑 앱에서만 열 수 있어요.');
+    } catch (error) {
+      showToast(error instanceof Error && error.message ? error.message : '데이터 폴더를 열지 못했어요.');
+    }
+  };
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -239,7 +256,7 @@ export function App() {
             <button
               type="button"
               className="settings-trigger"
-              onClick={() => void openDataDir()}
+              onClick={() => void openDataFolder()}
               title={system.dataDir}
             >
               <span aria-hidden="true">📁</span>
@@ -350,7 +367,7 @@ export function App() {
                 project={project}
                 onProject={setProject}
                 onToast={showToast}
-                encoders={system?.ffmpeg.encoders ?? []}
+                encoders={usableEncoders}
               />
             )}
           </>

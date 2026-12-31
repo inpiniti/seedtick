@@ -273,6 +273,8 @@ pub struct FfmpegInfo {
     pub path: String,
     pub version: Option<String>,
     pub encoders: Vec<String>,
+    #[serde(default)]
+    pub usable_hardware_encoders: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

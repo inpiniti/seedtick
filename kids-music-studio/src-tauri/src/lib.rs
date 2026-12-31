@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 use kids_music_backend::ffmpeg::FfmpegRunner;
 use kids_music_backend::gateway::GatewayClient;
@@ -88,8 +89,9 @@ fn get_data_dir(state: tauri::State<'_, Arc<AppState>>) -> String {
 #[tauri::command]
 fn open_data_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
     let dir = state.store.data_root.clone();
-    let _ = std::fs::create_dir_all(&dir);
-    tauri_plugin_opener::open_path(dir.to_string_lossy().to_string(), None::<&str>).map_err(|e| e.to_string())
+    std::fs::create_dir_all(&dir).map_err(|e| format!("데이터 폴더를 만들지 못했어요: {e}"))?;
+    tauri_plugin_opener::open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("데이터 폴더를 열지 못했어요: {e}"))
 }
 
 #[tauri::command]
@@ -97,8 +99,84 @@ fn open_outputs_dir(state: tauri::State<'_, Arc<AppState>>, project_id: String) 
     let dir = state
         .store
         .outputs_dir(&project_id)
-        .map_err(|e| e.to_string())?;
-    tauri_plugin_opener::open_path(dir.to_string_lossy().to_string(), None::<&str>).map_err(|e| e.to_string())
+        .map_err(|e| format!("출력 폴더를 찾지 못했어요: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("출력 폴더를 만들지 못했어요: {e}"))?;
+    tauri_plugin_opener::open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("출력 폴더를 열지 못했어요: {e}"))
+}
+
+/// 저장 대화상자에 기본 파일명으로 쓸 이름을 안전하게 다듬는다(경로 구분자·제어문자 제거, .mp4 보장).
+fn sanitize_suggested_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return "kids-music-video.mp4".to_string();
+    }
+    if trimmed.to_lowercase().ends_with(".mp4") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.mp4")
+    }
+}
+
+/// 완성된 MP4를 사용자가 고른 저장 위치로 복사한다.
+/// 사용자가 취소하면 Ok(None), 저장하면 저장한 경로를 Ok(Some(path))로 돌려준다.
+#[tauri::command]
+async fn save_output_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    project_id: String,
+    file_name: String,
+    suggested_name: String,
+) -> Result<Option<String>, String> {
+    // project_id/file_name은 store의 허용 규칙(하위 폴더·경로 탈출 차단)을 그대로 거쳐 outputs 안의 파일만 허용한다.
+    let source = state
+        .store
+        .resolve_file(&project_id, "outputs", &file_name)
+        .map_err(|e| format!("저장할 영상 파일을 찾지 못했어요: {e}"))?;
+    if !source.is_file() {
+        return Err("저장할 영상 파일이 아직 없어요. 영상이 완성됐는지 확인해 주세요.".into());
+    }
+    let start_dir = state
+        .store
+        .outputs_dir(&project_id)
+        .map_err(|e| format!("출력 폴더를 찾지 못했어요: {e}"))?;
+    let dialog_name = sanitize_suggested_name(&suggested_name);
+
+    let app_handle = app.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        let picked = app_handle
+            .dialog()
+            .file()
+            .set_title("MP4 영상 저장")
+            .set_file_name(dialog_name)
+            .add_filter("MP4 영상", &["mp4"])
+            .set_directory(&start_dir)
+            .blocking_save_file();
+        let Some(file_path) = picked else {
+            return Ok(None);
+        };
+        let target = file_path
+            .into_path()
+            .map_err(|e| format!("저장 경로를 사용할 수 없어요: {e}"))?;
+        if target != source {
+            if let Some(parent) = target.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("저장 폴더를 만들지 못했어요: {e}"))?;
+                }
+            }
+            std::fs::copy(&source, &target)
+                .map_err(|e| format!("영상 파일을 저장하지 못했어요: {e}"))?;
+        }
+        Ok(Some(target.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("저장 대화상자를 열지 못했어요: {e}"))??;
+    Ok(saved)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -150,7 +228,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_data_dir,
             open_data_dir,
-            open_outputs_dir
+            open_outputs_dir,
+            save_output_file
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 앱 실행 오류");

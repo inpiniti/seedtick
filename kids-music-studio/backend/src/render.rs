@@ -49,7 +49,20 @@ pub struct RenderResult {
     pub output_path: PathBuf,
     pub duration_sec: f64,
     pub size_bytes: u64,
+    /// 실제로 최종 영상을 인코딩한 인코더
     pub encoder_used: String,
+    /// 사용자가 요청한 인코더 설정(auto/libx264/h264_nvenc …)
+    pub encoder_requested: String,
+}
+
+/// 하드웨어 인코더 이름인지 판단한다.
+pub fn is_hardware_encoder(name: &str) -> bool {
+    matches!(name, "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_videotoolbox")
+}
+
+/// 요청한 하드웨어 인코더를 쓸 수 없어 다른 인코더로 대체됐는지 판단한다.
+pub fn encoder_fallback_used(requested: &str, used: &str) -> bool {
+    is_hardware_encoder(requested) && requested != used
 }
 
 pub struct RenderCancelled;
@@ -196,6 +209,7 @@ impl<'a> RenderPipeline<'a> {
         work_dir: &Path,
         report: &mut F,
     ) -> Result<RenderResult, RenderError> {
+        let requested_encoder = output_config.encoder.clone();
         let throw_if_cancelled = || {
             if options.cancel.load(Ordering::Relaxed) {
                 Err(RenderError::Cancelled)
@@ -266,7 +280,7 @@ impl<'a> RenderPipeline<'a> {
         // 2. 영상 1사이클
         throw_if_cancelled()?;
         let video_path = work_dir.join("cycle-video.mp4");
-        let encoders = self.ffmpeg.encoders().await;
+        let encoders = self.ffmpeg.usable_encoders().await;
         let initial_encoder_args = encoder_args_for(
             &output_config.encoder,
             &encoders,
@@ -337,12 +351,19 @@ impl<'a> RenderPipeline<'a> {
         )
         .await?;
         let size = std::fs::metadata(&output_path).map(|m| m.len()).unwrap_or(0);
-        report("done", 100, "영상이 완성됐어요");
+        let encoder_used = encoder_name_from_args(&encoder_args);
+        let done_message = if encoder_fallback_used(&requested_encoder, &encoder_used) {
+            "하드웨어 인코더를 쓸 수 없어 CPU 인코더로 완성됐어요"
+        } else {
+            "영상이 완성됐어요"
+        };
+        report("done", 100, done_message);
         Ok(RenderResult {
             output_path,
             duration_sec: timeline.total_duration_sec,
             size_bytes: size,
-            encoder_used: encoder_name_from_args(&encoder_args),
+            encoder_used,
+            encoder_requested: requested_encoder,
         })
     }
 
@@ -843,5 +864,13 @@ mod tests {
         let sw_args = encoder_args_for("libx264", &available(&["libx264"]), 20, 8000);
         let error = RenderError::Message("failed".into());
         assert!(fallback_encoder_args(&sw_args, &error, 20, 8000).is_none());
+    }
+
+    #[test]
+    fn encoder_fallback_used_only_when_hardware_request_falls_back() {
+        assert!(encoder_fallback_used("h264_nvenc", "libx264"));
+        assert!(!encoder_fallback_used("h264_nvenc", "h264_nvenc"));
+        assert!(!encoder_fallback_used("auto", "libx264"));
+        assert!(!encoder_fallback_used("libx264", "libx264"));
     }
 }

@@ -1,22 +1,31 @@
 // FFmpeg 실행 래퍼 — 번들 바이너리(리소스 폴더의 ffmpeg 또는 PATH)를 사용한다.
 // Windows·macOS 모두 shell 없이 spawn하며, -progress pipe:1 출력으로 진행률을 읽는다.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
+/// 하드웨어 인코더 후보. ffmpeg 빌드 목록(-encoders)에 있어도 드라이버/GPU가 없으면 실행에 실패한다.
+pub const HARDWARE_ENCODERS: [&str; 4] = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FfmpegInfo {
     pub available: bool,
     pub path: String,
     pub version: Option<String>,
     pub encoders: Vec<String>,
+    /// 짧은 테스트 인코딩을 실제로 통과한 하드웨어 인코더 목록
+    #[serde(default)]
+    pub usable_hardware_encoders: Vec<String>,
 }
 
 impl Default for FfmpegInfo {
@@ -26,6 +35,7 @@ impl Default for FfmpegInfo {
             path: String::new(),
             version: None,
             encoders: Vec::new(),
+            usable_hardware_encoders: Vec::new(),
         }
     }
 }
@@ -34,6 +44,8 @@ pub struct FfmpegRunner {
     configured: String,
     resolved: Mutex<Option<PathBuf>>,
     cached_encoders: Mutex<Option<Vec<String>>>,
+    /// 하드웨어 인코더별 실제 실행 가능 여부 캐시 (true/false)
+    probed_hardware: Mutex<HashMap<String, bool>>,
 }
 
 impl FfmpegRunner {
@@ -42,6 +54,7 @@ impl FfmpegRunner {
             configured: configured.trim().to_string(),
             resolved: Mutex::new(None),
             cached_encoders: Mutex::new(None),
+            probed_hardware: Mutex::new(HashMap::new()),
         }
     }
 
@@ -232,6 +245,7 @@ impl FfmpegRunner {
                 path: path.to_string_lossy().to_string(),
                 version: None,
                 encoders: Vec::new(),
+                usable_hardware_encoders: Vec::new(),
             };
         }
         let version_text = if !version_result.stdout.trim().is_empty() {
@@ -253,22 +267,14 @@ impl FfmpegRunner {
         } else {
             encoders_result.stderr
         };
-        let mut encoders = Vec::new();
-        for line in encoders_text.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                // " V..... libx264 ..." 형태
-                let candidate = parts[1];
-                if !candidate.starts_with('-') && candidate.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    encoders.push(candidate.to_string());
-                }
-            }
-        }
+        let encoders = parse_encoder_list(&encoders_text);
+        let usable_hardware_encoders = self.probe_usable_hardware(&encoders).await;
         let info = FfmpegInfo {
             available: true,
             path: path.to_string_lossy().to_string(),
             version,
             encoders,
+            usable_hardware_encoders,
         };
         *self.cached_encoders.lock().await = Some(info.encoders.clone());
         info
@@ -281,6 +287,42 @@ impl FfmpegRunner {
         }
         drop(guard);
         self.get_info().await.encoders
+    }
+
+    /// 렌더링에 실제로 쓸 수 있는 인코더 목록을 돌려준다.
+    /// 하드웨어 인코더는 짧은 테스트 인코딩을 통과한 것만 남긴다.
+    pub async fn usable_encoders(&self) -> Vec<String> {
+        let info = self.get_info().await;
+        filter_usable_encoders(info.encoders, &info.usable_hardware_encoders)
+    }
+
+    /// 빌드 목록에 있는 하드웨어 인코더를 실제로 짧게 인코딩해 보고 쓸 수 있는 것만 돌려준다.
+    /// 결과는 인코더별로 캐시한다.
+    async fn probe_usable_hardware(&self, build_encoders: &[String]) -> Vec<String> {
+        let candidates: Vec<String> = HARDWARE_ENCODERS
+            .iter()
+            .filter(|name| build_encoders.iter().any(|item| item == *name))
+            .map(|name| name.to_string())
+            .collect();
+        let results = join_all(candidates.iter().map(|name| self.probe_encoder(name))).await;
+        candidates
+            .into_iter()
+            .zip(results)
+            .filter_map(|(name, usable)| usable.then_some(name))
+            .collect()
+    }
+
+    async fn probe_encoder(&self, encoder: &str) -> bool {
+        {
+            let guard = self.probed_hardware.lock().await;
+            if let Some(value) = guard.get(encoder) {
+                return *value;
+            }
+        }
+        let result = self.run(probe_args(encoder), None).await;
+        let usable = result.ok;
+        self.probed_hardware.lock().await.insert(encoder.to_string(), usable);
+        usable
     }
 
     pub async fn probe_duration_sec(&self, file_path: &Path) -> Option<f64> {
@@ -296,6 +338,55 @@ impl FfmpegRunner {
             .await;
         parse_duration_from_stderr(&result.stderr)
     }
+}
+
+/// `ffmpeg -encoders` 출력에서 인코더 이름만 추출한다. (" V..... libx264 ..." 형태)
+pub fn parse_encoder_list(text: &str) -> Vec<String> {
+    let mut encoders = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 {
+            let candidate = parts[1];
+            if !candidate.starts_with('-') && candidate.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                encoders.push(candidate.to_string());
+            }
+        }
+    }
+    encoders
+}
+
+/// 빌드 목록에서 하드웨어 인코더 중 실제로 사용 가능한 것만 남긴 목록을 만든다.
+/// 소프트웨어 인코더(예: libx264)는 그대로 유지한다.
+pub fn filter_usable_encoders(encoders: Vec<String>, usable_hardware: &[String]) -> Vec<String> {
+    encoders
+        .into_iter()
+        .filter(|name| {
+            !HARDWARE_ENCODERS.contains(&name.as_str())
+                || usable_hardware.iter().any(|usable| usable == name)
+        })
+        .collect()
+}
+
+/// 하드웨어 인코더가 실제로 동작하는지 확인하는 짧은 테스트 인코딩 인자.
+pub fn probe_args(encoder: &str) -> Vec<String> {
+    vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        "color=c=black:s=128x72:r=10".into(),
+        "-frames:v".into(),
+        "3".into(),
+        "-c:v".into(),
+        encoder.to_string(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-f".into(),
+        "null".into(),
+        "-".into(),
+    ]
 }
 
 #[derive(Debug, Clone)]
@@ -380,4 +471,55 @@ pub async fn decode_pcm_mono(ffmpeg: &FfmpegRunner, file_path: &Path) -> Option<
         samples.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
     Some(samples)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_encoder_list_extracts_names_only() {
+        let text = "Encoders:\n V..... = Video\n ------\n V....D libx264              libx264 H.264\n V....D h264_nvenc           NVIDIA NVENC H.264\n";
+        let encoders = parse_encoder_list(text);
+        assert!(encoders.contains(&"libx264".to_string()));
+        assert!(encoders.contains(&"h264_nvenc".to_string()));
+        assert!(!encoders.contains(&"Encoders:".to_string()));
+        assert!(!encoders.contains(&"------".to_string()));
+    }
+
+    #[test]
+    fn probe_args_targets_requested_encoder_with_null_output() {
+        let args = probe_args("h264_nvenc");
+        let codec_index = args.iter().position(|a| a == "-c:v").expect("-c:v");
+        assert_eq!(args[codec_index + 1], "h264_nvenc");
+        assert_eq!(args[args.len() - 1], "-");
+        assert!(args.windows(2).any(|w| w[0] == "-f" && w[1] == "null"));
+    }
+
+    #[test]
+    fn filter_usable_encoders_drops_unusable_hardware_only() {
+        let encoders = vec![
+            "libx264".to_string(),
+            "h264_nvenc".to_string(),
+            "h264_qsv".to_string(),
+        ];
+        let usable_hw = vec!["h264_nvenc".to_string()];
+        let filtered = filter_usable_encoders(encoders, &usable_hw);
+        assert!(filtered.contains(&"libx264".to_string()));
+        assert!(filtered.contains(&"h264_nvenc".to_string()));
+        assert!(!filtered.contains(&"h264_qsv".to_string()));
+    }
+
+    #[test]
+    fn ffmpeg_info_serializes_usable_hardware_encoders_in_camel_case() {
+        let info = FfmpegInfo {
+            available: true,
+            path: "ffmpeg".into(),
+            version: Some("7.0".into()),
+            encoders: vec!["libx264".into()],
+            usable_hardware_encoders: vec!["h264_nvenc".into()],
+        };
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["usableHardwareEncoders"], serde_json::json!(["h264_nvenc"]));
+    }
 }
