@@ -104,7 +104,7 @@ claude mcp add agent-board -- bun C:/Users/user/repositories/seedtick/agent-boar
 
 - **검증 증거 (`AGENT_BOARD_VERIFY_COMMANDS`)**: 서브태스크가 끝나면 데몬이 어댑터가 실제로 작업한 디렉터리(워크트리 격리 실행이면 해당 워크트리 경로, 아니면 워크스페이스 루트)의 변경 파일·diffstat을 수집하고, 이 환경변수에 줄바꿈 또는 `;;`로 등록한 검증 명령을 실행해 결과를 `ab_tasks.verification_json`에 기록합니다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed` 처리됩니다. 워크트리 격리가 요청됐는데 실제 워크트리 경로를 확인하지 못하면 `worktree_dir_unresolved`로 표시하고 루트 기준 거짓 PASS를 막기 위해 `failed` 처리합니다. 예: `AGENT_BOARD_VERIFY_COMMANDS="bun run typecheck\nbun test"`.
 - **예산·실행 횟수 상한**: 시스템 설정의 `daily_budget_usd`(당일 누적 비용), `post_budget_usd`(게시글당 누적 비용), `max_subtask_runs_per_post`(게시글당 서브태스크 실행 횟수)가 설정되어 있으면 한도 도달 시 신규 큐 런을 차단하고 게시글에 안내 댓글을 남깁니다(`0`/`null`은 제한 없음). 마이그레이션은 `supabase/migrations/20261230_add_budget_guards.sql`입니다.
-- **독립 리뷰 게이트**: 파일 수정이 포함된 태스크가 완료되면 게시글을 바로 `done`으로 닫지 않고 `review` 상태를 거쳐, `read_only` 권한의 reviewer 서브에이전트가 변경 diff·검증 증거·누락 테스트를 확인한 뒤 완료 처리합니다. 리뷰 태스크는 쓰기 태스크 완료 이후 생성·완료되어야 하고, 담당 에이전트가 불명이면 쓰기 태스크로 보수적으로 판정합니다. 유효한 독립 리뷰 태스크 없이 `review` 상태에서 결과 보고만 오면 조용히 `done`으로 닫지 않고 `needs_human`으로 남겨 리뷰 태스크 생성을 요청합니다.
+- **독립 리뷰 게이트(내부 자동 처리)**: 파일 수정이 포함된 태스크가 완료되면 게시글을 바로 `done`으로 닫지 않고 `review` 상태를 거쳐, 데몬이 `read_only` 권한의 reviewer 서브에이전트를 자동 매칭(없으면 자동 생성)·큐잉해 변경 diff·검증 증거·누락 테스트를 검토한 뒤 통과 시 자동으로 `done`으로 전환합니다. 리뷰에서 결함이 발견되어 리뷰 태스크가 `failed`로 끝나면 사람(`needs_human`)에게 떠넘기지 않고 PM을 자동으로 깨워 후속 수정 → 재검토까지 내부에서 처리합니다. `needs_human`은 API 키·환경변수·SQL 등 사람이 직접 해야 하는 조치에만 사용합니다.
 - **Self-upgrade 회고**: 2주 주기 점검은 최근 14일 실행 데이터(실패 원인 top-N, 에이전트·모델별 성공률, 비용 추이, `verification_json` 기준 검증 실패 비율)를 멱등 회고 섹션으로 교체 갱신하며, 점검 자체는 tick 폴링을 막지 않도록 백그라운드에서 실행됩니다.
 
 ---

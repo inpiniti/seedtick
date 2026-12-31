@@ -2,6 +2,7 @@
 
 import { hostname, platform } from 'node:os';
 import type { DaemonEnv } from '../../config/env.ts';
+import { AgentFactory } from '../agents/AgentFactory.ts';
 import { purgeAgentRuntimeDir } from '../agents/ProfileMaterializer.ts';
 import {
   buildDefaultMcpServers,
@@ -28,6 +29,7 @@ import type {
   BoardTask,
   IBoardStore,
   PostDetailBundle,
+  PostStatus,
   SystemSettings,
   TaskVerificationEvidence,
 } from '../types.ts';
@@ -35,7 +37,13 @@ import { BiweeklyUpgradeService } from '../upgrade/BiweeklyUpgradeService.ts';
 import { ClaudeDirectAdapter } from './ClaudeDirectAdapter.ts';
 import type { ExecutionAdapter } from './ExecutionAdapter.ts';
 import { OpenCodeAdapter } from './OpenCodeAdapter.ts';
-import { type AutoCompletionDecision, decideAutoCompletion } from './ReviewGate.ts';
+import {
+  type AutoCompletionDecision,
+  areAllEffectiveTasksDone,
+  decideAutoCompletion,
+  isReadOnlyReviewTask,
+  isWriteCapableTask,
+} from './ReviewGate.ts';
 import { T3CodeAdapter } from './T3CodeAdapter.ts';
 import {
   type ShellCommandRunner,
@@ -293,7 +301,7 @@ export function buildPmPrompt(
     '3. 작업 단계가 바뀌거나 2~3분 이상 걸리면 `board_add_comment`(`status_update`)로 중간 진행 상황을 공유하고, 완료·질문·오류 시에도 반드시 한국어 해요체로 댓글을 남기세요.',
     '4. **실행 중 데몬 보호**: `agent-board/` 코드를 수정할 때는 현재 실행 중인 `main` 체크아웃을 직접 수정하지 말고 독립 Git 워크트리(`git worktree add` + `scripts/worktree-setup.ps1`)에서 작업·검증 후 머지하세요. 새 Supabase 테이블·컬럼을 조회하는 코드는 스키마 적용 전에도 기존 기능이 죽지 않도록 미적용 오류(`PGRST205`·`42P01`) 안전 폴백을 반드시 넣으세요.',
     '5. **검증 증거 기반 완료**: 서브태스크가 끝나면 데몬이 워크스페이스의 변경 파일·diffstat과 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `ab_tasks.verification_json`에 기록하고, 검증 명령이 실패하면 태스크를 `failed`로 처리합니다. PM은 `board_read_post`로 각 태스크의 `verification_json`(변경 파일·검증 명령 통과 여부)을 확인한 뒤 완료를 보고하세요. 검증 증거가 없거나 실패한 태스크를 완료로 보고하지 마세요.',
-    "6. **독립 리뷰 게이트**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 게시글을 곧바로 `done`으로 닫지 말고 `status='review'` 상태를 거치세요. `read_only` 권한의 reviewer 서브에이전트(예: specialty_role에 review 포함, 없으면 `agent_create_subagent`로 생성)에게 독립 리뷰 태스크를 만들고 `agent_dispatch_task`로 실행해 변경 diff·검증 증거·누락된 테스트·회귀 위험을 확인하게 하세요. 리뷰 태스크까지 `done`이 되고 결과 댓글을 남기면 게시글을 `done`으로 전환하세요.",
+    "6. **독립 리뷰 게이트(내부 자동 처리)**: 코드 변경(파일 수정)을 포함하는 태스크가 완료되면 내부 검토(`status='review'`)를 거쳐 최종 완료합니다. PM이 `read_only` reviewer 서브에이전트에게 리뷰 태스크를 직접 배정해도 되고, 모든 구현 태스크가 완료되고 결과 보고를 남기면 데몬이 자동으로 `read_only` 독립 리뷰 태스크를 생성·실행한 뒤 통과 시 `done`으로 마무리합니다. 리뷰 태스크가 결함을 발견해 `failed`로 끝나면 PM이 자동으로 수정 태스크로 보완하세요. **내부 검증·독립 리뷰는 절대 사용자에게 떠넘기지 말고(`needs_human`·`question` 금지), `needs_human`은 API 키·환경변수·시크릿·SQL·외부 설정처럼 사람이 직접 해야 하는 조치에만 사용하세요.**",
     '7. **사람 할 일 단일 보고(PM 최종 취합)**: 사람이 직접 실행해야 할 일(SQL 실행, 환경 변수·시크릿 설정, 서버 재기동, 배포, 수동 확인 등)은 서브에이전트별 댓글에 흩어 두지 말고, 모든 서브태스크의 `result_summary`·댓글·이전 라운드 보고를 확인해 중복·이미 처리된 항목을 제거한 뒤 최종 `result` 댓글의 `## 사람이 해 주실 일` 섹션에 체크리스트로 한 번만 정리하세요. 중간 `plan`·`status_update` 댓글에는 사람 할 일 체크리스트를 반복하지 말고, 서브에이전트가 별도 사용자용 체크리스트를 만들지 않도록 `board_update_task`의 `result_summary`에 `사람 조치: ...`로만 남기게 지시하세요.'
   );
 
@@ -309,7 +317,10 @@ export function buildSubtaskPrompt(
 ): string {
   const task = detail.tasks.find((t) => t.id === taskId);
   const safeTitle = detail.post.title.replace(/\s+/g, ' ').trim();
-  return [
+  const isInternalReviewer =
+    agent.permission_mode === 'read_only' &&
+    `${agent.specialty_role} ${agent.slug}`.toLowerCase().match(/review|리뷰/) !== null;
+  const lines = [
     `당신은 PM(pm-chief)의 지시를 받아 작업을 수행하는 전문 서브에이전트 '${agent.display_name}'(${agent.slug})입니다.`,
     UNTRUSTED_INPUT_RULE,
     '',
@@ -333,7 +344,13 @@ export function buildSubtaskPrompt(
     '3. 가능하면 변경 파일·검증 명령 결과를 `board_update_task`의 `verification_json`에 남기세요. 데몬도 서브태스크 종료 직후 워크스페이스에서 변경 파일 목록·diffstat(`git status`/`git diff --stat`)과 설정된 검증 명령(`AGENT_BOARD_VERIFY_COMMANDS`) 결과를 수집해 `verification_json`에 기록합니다. 검증 명령이 하나라도 실패하면 태스크는 자동으로 `failed` 처리되니, 완료 전에 타입체크·테스트·린트를 직접 실행해 통과를 확인하세요.',
     '4. 핵심 변경·발견 사항을 `board_add_comment`로 짧고 명료하게 보고하세요.',
     '5. 사람이 직접 해야 할 후속 조치(SQL 마이그레이션, 환경 변수·시크릿 설정, 서버 재기동 등)가 있으면 댓글에 별도 "사람 할 일" 체크리스트를 만들지 말고, `board_update_task`의 `result_summary`에 `사람 조치: ...`로 짧게 남겨 PM이 최종 보고에서 한 번만 취합하게 하세요.',
-  ].join('\n');
+  ];
+  if (isInternalReviewer) {
+    lines.push(
+      '6. 이 태스크는 PM을 위한 내부 자동 검토입니다. 사용자에게 내부 리뷰 절차를 묻는 `question` 댓글을 남기지 말고, 문제가 없으면 `status_update` 댓글과 함께 태스크를 `done`으로, 수정이 필요한 결함·회귀·테스트 누락이 있으면 구체적인 보완 사항을 `result_summary`와 `status_update` 댓글에 적어 태스크를 `failed`로 갱신하세요(PM이 자동으로 후속 수정합니다).'
+    );
+  }
+  return lines.join('\n');
 }
 
 export class RunnerDaemon {
@@ -341,12 +358,14 @@ export class RunnerDaemon {
   private readonly opencodeAdapter: ExecutionAdapter;
   private readonly t3Adapter: ExecutionAdapter;
   private readonly gatewayClient: GatewayModelClient;
+  private readonly agentFactory: AgentFactory;
   readonly upgradeService: BiweeklyUpgradeService;
   readonly radarService: RadarService;
   private readonly logger: Logger;
 
   private readonly activeControllers = new Map<string, AbortController>();
   private readonly activePostIds = new Set<string>();
+  private readonly reviewEnqueueInFlight = new Set<string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private capabilitySyncTimer: ReturnType<typeof setInterval> | null = null;
@@ -375,6 +394,7 @@ export class RunnerDaemon {
     this.t3Adapter = options.t3Adapter ?? new T3CodeAdapter(env);
     this.gatewayClient =
       options.gatewayClient ?? new GatewayModelClient(env.aiGatewayUrl, env.aiGatewaySecret);
+    this.agentFactory = new AgentFactory(store);
     this.logger = options.logger ?? createLogger('runner-daemon');
     this.ackFallbackDelayMs = options.ackFallbackDelayMs ?? 15_000;
     this.mediaFetchImpl = options.mediaFetchImpl;
@@ -1190,8 +1210,10 @@ export class RunnerDaemon {
         const lastClosingKind = lastAgentClosingCommentKind(newCommentsThisRun);
         const hasClosingComment = lastClosingKind !== null;
         const hasResultComment = lastClosingKind === 'result';
-        // 태스크가 없거나 모두 done이면 완료 조건을 만족한다(failed/blocked/todo/running/review 존재 시 false).
-        const allTasksDone = refreshed.tasks.every((t) => t.status === 'done');
+        // 태스크가 없거나 유효 태스크(대체된 과거 리뷰 실패 제외)가 모두 done이면 완료 조건을 만족한다.
+        const taskAgents =
+          refreshed.tasks.length > 0 ? await this.loadAgentMapForTasks(refreshed.tasks) : new Map();
+        const allTasksDone = areAllEffectiveTasksDone(refreshed.tasks, taskAgents);
         // 단순 todo 태스크만 등록되고 실제 큐/실행 중인 서브태스크 런이 없다면 가짜 '작업 중'으로 남기지 않는다.
         const hasActiveSubtaskRuns = refreshed.runs.some(
           (r) => r.id !== activeRunId && (r.status === 'queued' || r.status === 'running')
@@ -1200,6 +1222,7 @@ export class RunnerDaemon {
         // PM이 의도적으로 지정한 종료/대기 상태이므로 자동으로 덮어쓰지 않는다.
         const stillMarkedWorking =
           refreshed.post.status === 'triaging' || refreshed.post.status === 'in_progress';
+        const pmClosedAsDoneThisRun = refreshed.post.status === 'done' && post.status !== 'done';
 
         if (execResult.pending) {
           // 외부 런타임(T3 Code 등)에 위임만 접수된 경우 완료/실패로 단정하지 않고
@@ -1273,75 +1296,24 @@ export class RunnerDaemon {
           // 조기 중단된 세션은 다음 재실행 때 오염된 컨텍스트를 재사용하지 않도록 초기화한다.
           postPatch.pm_session_id = null;
         } else if (
-          stillMarkedWorking &&
+          (stillMarkedWorking || refreshed.post.status === 'review' || pmClosedAsDoneThisRun) &&
           hasResultComment &&
           allTasksDone &&
           !hasActiveSubtaskRuns
         ) {
           // PM이 result 댓글로 완료를 보고했고 남은 활성 서브태스크 런·미완료 태스크가 없으면
-          // 코드 변경 태스크 유무에 따라 done 또는 review 게이트로 정리한다.
-          const agentById = await this.loadAgentMapForTasks(refreshed.tasks);
-          const decision = decideAutoCompletion({
-            postStatus: refreshed.post.status,
-            tasks: refreshed.tasks,
-            agentById,
-            lastClosingKind,
-          });
-          if (decision.action === 'review') {
-            postPatch.status = 'review';
-            // 다음 tick에서 PM이 독립 리뷰 태스크를 만들도록 자동 디스패치 대상으로 표시한다.
-            postPatch.last_human_activity_at = new Date().toISOString();
-            await this.store.addComment({
-              post_id: post.id,
-              author_type: 'agent',
-              author_name: pm.slug,
-              author_agent_id: pm.id,
-              comment_kind: 'status_update',
-              body_md:
-                '모든 구현 서브태스크가 완료되어 독립 리뷰 게이트로 넘어갔어요. `read_only` reviewer 서브에이전트로 리뷰 태스크를 만들어 변경 diff와 검증 증거를 확인할게요.',
-              run_id: activeRunId,
-            });
-          } else if (decision.action === 'done' || refreshed.tasks.length === 0) {
-            postPatch.status = 'done';
-          } else if (decision.action === 'needs_human') {
-            postPatch.status = 'needs_human';
-            await this.store.addComment({
-              post_id: post.id,
-              author_type: 'agent',
-              author_name: pm.slug,
-              author_agent_id: pm.id,
-              comment_kind: 'question',
-              body_md: `독립 리뷰 게이트를 통과하지 못해 완료로 닫지 않았어요. ${decision.reason}`,
-              run_id: activeRunId,
-            });
-          }
-        } else if (
-          refreshed.post.status === 'review' &&
-          hasResultComment &&
-          allTasksDone &&
-          !hasActiveSubtaskRuns
-        ) {
-          // review 상태인데 유효한 독립 리뷰 태스크(쓰기 태스크 완료 후 생성·완료된 read_only reviewer 태스크)가
-          // 없으면 조용히 done으로 닫지 않고 needs_human으로 남겨 사람/PM이 리뷰 태스크를 만들게 한다.
-          const agentById = await this.loadAgentMapForTasks(refreshed.tasks);
-          const decision = decideAutoCompletion({
-            postStatus: refreshed.post.status,
-            tasks: refreshed.tasks,
-            agentById,
-            lastClosingKind,
-          });
-          if (decision.action === 'done') {
-            postPatch.status = 'done';
-          } else if (decision.action === 'needs_human') {
-            postPatch.status = 'needs_human';
-            await this.store.addComment({
-              post_id: post.id,
-              author_type: 'agent',
-              author_name: pm.slug,
-              author_agent_id: pm.id,
-              comment_kind: 'question',
-              body_md: `리뷰 게이트 미통과로 완료 처리하지 않았어요. ${decision.reason}\n\n\`read_only\` reviewer 서브에이전트로 독립 리뷰 태스크를 만들어 변경 diff·검증 증거를 확인한 뒤 다시 완료를 보고해 주세요.`,
-              run_id: activeRunId,
+          // 코드 변경 태스크 유무에 따라 done으로 닫거나 데몬이 내부 자동 독립 리뷰를 큐잉한다.
+          // PM이 리뷰 없이 직접 done으로 닫은 경우에도 쓰기 태스크가 있으면 내부 자동 리뷰를 먼저 거친다.
+          if (refreshed.tasks.length === 0) {
+            if (refreshed.post.status !== 'done') {
+              postPatch.status = 'done';
+            }
+          } else {
+            await this.applyAutoCompletionGate(refreshed, lastClosingKind, {
+              excludeRunId: activeRunId,
+              runIdForComment: activeRunId,
+              postStatusOverride: pmClosedAsDoneThisRun ? 'review' : refreshed.post.status,
+              agentById: taskAgents,
             });
           }
         }
@@ -1436,6 +1408,7 @@ export class RunnerDaemon {
     const controller = new AbortController();
     this.activeControllers.set(run.id, controller);
     let runCompleted = false;
+    let runPending = false;
 
     try {
       // agent_dispatch_task에서 지정한 실행 모드 override(run.execution_mode)를 우선 사용한다.
@@ -1573,6 +1546,7 @@ export class RunnerDaemon {
       }
 
       // 정상 성공한 런(중단·위임 대기 아님)일 때만 부모 게시글 자동 완료를 허용한다.
+      runPending = Boolean(result.pending);
       runCompleted = result.success && !result.pending && !controller.signal.aborted;
     } catch (error) {
       const extraSecrets = [
@@ -1613,6 +1587,11 @@ export class RunnerDaemon {
       // 실패·취소·예외 런은 자동 완료하지 않는다.
       if (runCompleted) {
         await this.autoCompletePostIfAllTasksDone(run.post_id, run.id);
+      }
+      // 내부 자동 리뷰 태스크가 결함 발견 또는 실행 실패로 failed 종료되면
+      // 사람에게 넘기지 않고 PM을 자동으로 깨워 후속 수정을 이어가게 한다.
+      if (!controller.signal.aborted && !runPending && run.post_id && run.task_id) {
+        await this.handleFailedReviewTaskIfNeeded(run.post_id, run.id, run.task_id, bundle.agent);
       }
     }
   }
@@ -1688,59 +1667,212 @@ export class RunnerDaemon {
   }
 
   /**
-   * 모든 태스크가 done일 때 게시글 자동 완료/리뷰 게이트 전환을 판정해 적용한다.
-   * - 코드 변경(write 권한) 태스크가 있고 독립 리뷰 태스크가 없으면 status='review'로 두고
-   *   PM이 리뷰 태스크를 만들도록 자동 디스패치 대상으로 표시한다(무한 대기 방지: auto_turn_count 상한).
+   * 쓰기 태스크와 독립된 read_only 리뷰어 서브에이전트를 찾거나 자동 생성한다.
+   * 기존 로스터에 적합한 리뷰어가 있으면 재사용하고, 없으면 AgentFactory로 생성한다.
+   */
+  private async ensureIndependentReviewerAgent(
+    writeAgentIds: ReadonlySet<string>
+  ): Promise<AgentProfile> {
+    const subagents = await this.store
+      .listAgents({ roleType: 'subagent', includeArchived: false })
+      .catch(() => []);
+    const candidates = subagents.filter((agent) => {
+      if (agent.permission_mode !== 'read_only') return false;
+      if (writeAgentIds.has(agent.id)) return false;
+      const role = `${agent.specialty_role} ${agent.slug}`.toLowerCase();
+      return role.includes('review') || role.includes('리뷰');
+    });
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => {
+        const aExact = a.specialty_role.toLowerCase() === 'review' ? 1 : 0;
+        const bExact = b.specialty_role.toLowerCase() === 'review' ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+        if (a.usage_count !== b.usage_count) return b.usage_count - a.usage_count;
+        return a.slug.localeCompare(b.slug);
+      });
+      const selected = candidates[0];
+      if (selected) return selected;
+    }
+
+    const { result } = await this.agentFactory.synthesizeSubagent(
+      {
+        slug: 'independent-code-reviewer',
+        display_name: '독립 코드 리뷰어',
+        specialty_role: 'review',
+        languages: ['typescript', 'javascript', 'python', 'sql'],
+        description:
+          '코드 변경 태스크 완료 후 변경 diff, 검증 증거, 테스트 누락 및 회귀 위험을 독립적으로 검토하는 읽기 전용 리뷰어입니다.',
+        system_prompt: [
+          '당신은 Agent Board의 읽기 전용 독립 코드 리뷰어입니다.',
+          '코드를 직접 수정하지 말고 변경된 파일·git diff·각 서브태스크의 verification_json(검증 명령 통과 여부)·테스트 누락·회귀/보안 위험을 독립적으로 검토하세요.',
+          '이 작업은 PM을 위한 내부 자동 검토이므로 사용자에게 리뷰 절차를 묻는 question 댓글을 남기지 마세요.',
+          '문제가 없으면 핵심 확인 사항을 짧게 한국어 해요체 status_update 댓글로 정리하고 태스크를 done으로 마치세요.',
+          '수정이 꼭 필요한 결함·회귀·검증 실패가 발견되면 구체적인 원인과 수정 포인트를 result_summary와 status_update 댓글에 남기고 태스크를 failed로 표시해 PM이 자동으로 후속 수정하게 하세요.',
+        ].join('\n'),
+        permission_mode: 'read_only',
+        lifecycle: 'reusable',
+      },
+      'pm'
+    );
+    return result.agent;
+  }
+
+  /** 자동 생성되는 내부 독립 리뷰 태스크의 지시 본문을 만든다. */
+  private buildAutoReviewTaskDescription(writeTasks: readonly BoardTask[]): string {
+    const lines = [
+      '구현 서브태스크의 변경 사항과 검증 증거를 읽기 전용으로 독립 검토해 주세요.',
+      '',
+      '### 검토 대상 구현 태스크',
+    ];
+    for (const t of writeTasks.slice(-10)) {
+      const outcome = t.verification_json?.outcome ?? '미기록';
+      const files = t.verification_json?.changedFiles ?? [];
+      const filesNote =
+        files.length > 0
+          ? ` | 변경 파일: ${files.slice(0, 12).join(', ')}${files.length > 12 ? ` 외 ${files.length - 12}건` : ''}`
+          : '';
+      lines.push(`- ${t.title} (검증: ${outcome}${filesNote})`);
+    }
+    lines.push(
+      '',
+      '### 검토 기준',
+      '1. 변경 diff와 각 태스크의 `verification_json`(타입체크·테스트·린트 통과 여부)을 확인하세요.',
+      '2. 명백한 버그·회귀·보안 취약점·누락된 테스트가 없는지 점검하세요.',
+      '3. 치명적인 문제가 없으면 `status_update` 댓글로 짧게 확인 결과를 남기고 태스크를 `done`으로 완료하세요.',
+      '4. 수정이 필요한 결함이 있으면 구체적인 수정 포인트를 `result_summary`와 `status_update` 댓글에 남기고 태스크를 `failed`로 표시하세요(사용자에게 `question`을 남기지 마세요).'
+    );
+    return lines.join('\n');
+  }
+
+  /**
+   * 코드 변경 태스크 완료 후 유효한 독립 리뷰가 없을 때 데몬이 직접
+   * read_only 리뷰 태스크와 queued 런을 생성해 내부 자동 검토를 수행한다.
+   * 사람(needs_human)에게 내부 리뷰 절차를 요구하지 않는다.
+   */
+  private async enqueueAutomaticIndependentReview(
+    detail: PostDetailBundle,
+    agentById: ReadonlyMap<string, AgentProfile>,
+    options: { excludeRunId?: string; runIdForComment?: string | null } = {}
+  ): Promise<boolean> {
+    if (this.reviewEnqueueInFlight.has(detail.post.id)) {
+      return false;
+    }
+    this.reviewEnqueueInFlight.add(detail.post.id);
+    try {
+      // 병렬 서브태스크가 거의 동시에 끝날 때 중복 리뷰 생성을 막기 위해 최신 상태를 재확인한다.
+      const latestDetail = (await this.store.getPostDetail(detail.post.id)) ?? detail;
+      const hasActiveRun = latestDetail.runs.some(
+        (r) => r.id !== options.excludeRunId && (r.status === 'queued' || r.status === 'running')
+      );
+      if (hasActiveRun) {
+        if (latestDetail.post.status !== 'review') {
+          await this.store.updatePost(latestDetail.post.id, { status: 'review' });
+        }
+        return false;
+      }
+
+      const writeTasks = latestDetail.tasks.filter((t) =>
+        isWriteCapableTask(t, t.assigned_agent_id ? agentById.get(t.assigned_agent_id) : null)
+      );
+      const writeAgentIds = new Set(
+        writeTasks.map((t) => t.assigned_agent_id).filter((id): id is string => Boolean(id))
+      );
+      const reviewer = await this.ensureIndependentReviewerAgent(writeAgentIds);
+      const nextOrderIndex =
+        latestDetail.tasks.reduce((max, t) => Math.max(max, t.order_index), -1) + 1;
+
+      const [reviewTask] = await this.store.createTasks([
+        {
+          post_id: latestDetail.post.id,
+          title: '변경 사항 자동 검토',
+          description_md: this.buildAutoReviewTaskDescription(writeTasks),
+          assigned_agent_id: reviewer.id,
+          execution_mode: reviewer.execution_mode,
+          order_index: nextOrderIndex,
+        },
+      ]);
+      if (!reviewTask) {
+        this.logger.warn('내부 자동 검토 태스크 생성에 실패했어요', {
+          postId: latestDetail.post.id,
+        });
+        return false;
+      }
+
+      const adapter = await this.pickAdapter(reviewer.execution_mode);
+      await this.store.createRun({
+        post_id: latestDetail.post.id,
+        task_id: reviewTask.id,
+        agent_id: reviewer.id,
+        trigger_source: 'pm_dispatch',
+        execution_mode: adapter.mode,
+        model_used: reviewer.model_id,
+        status: 'queued',
+      });
+
+      if (latestDetail.post.status !== 'review') {
+        await this.store.updatePost(latestDetail.post.id, { status: 'review' });
+      }
+
+      const pm = await this.store.getAgentBySlug('pm-chief');
+      await this.store.addComment({
+        post_id: latestDetail.post.id,
+        author_type: 'agent',
+        author_name: pm?.slug ?? 'pm-chief',
+        author_agent_id: pm?.id ?? null,
+        comment_kind: 'status_update',
+        body_md:
+          '구현을 마쳐서 내부 자동 검토를 진행하고 있어요. 변경 내용과 검증 결과를 확인한 뒤 바로 마무리할게요.',
+        run_id: options.runIdForComment ?? null,
+      });
+
+      if (this.running) {
+        queueMicrotask(() => {
+          void this.tick();
+        });
+      }
+      return true;
+    } finally {
+      this.reviewEnqueueInFlight.delete(detail.post.id);
+    }
+  }
+
+  /**
+   * 모든 유효 태스크가 done일 때 게시글 자동 완료/내부 자동 리뷰 전환을 판정해 적용한다.
+   * - 코드 변경(write 권한) 태스크가 있고 유효한 독립 리뷰가 없으면 사람에게 묻지 않고
+   *   데몬이 직접 read_only 리뷰 태스크·런을 생성해 내부 검토 후 done으로 닫는다.
    * - 조건 미달 시 아무 것도 하지 않는다.
    */
   private async applyAutoCompletionGate(
     detail: PostDetailBundle,
-    lastClosingKind: BoardComment['comment_kind'] | null
+    lastClosingKind: BoardComment['comment_kind'] | null,
+    options: {
+      excludeRunId?: string;
+      runIdForComment?: string | null;
+      postStatusOverride?: PostStatus;
+      agentById?: Map<string, AgentProfile>;
+    } = {}
   ): Promise<AutoCompletionDecision | null> {
     if (detail.tasks.length === 0) return null;
-    if (!detail.tasks.every((t) => t.status === 'done')) return null;
     if (lastClosingKind !== 'result') return null;
 
-    const agentById = await this.loadAgentMapForTasks(detail.tasks);
+    const agentById = options.agentById ?? (await this.loadAgentMapForTasks(detail.tasks));
     const decision = decideAutoCompletion({
-      postStatus: detail.post.status,
+      postStatus: options.postStatusOverride ?? detail.post.status,
       tasks: detail.tasks,
       agentById,
       lastClosingKind,
     });
 
     if (decision.action === 'done') {
-      await this.store.updatePost(detail.post.id, { status: 'done' });
+      if (detail.post.status !== 'done') {
+        await this.store.updatePost(detail.post.id, { status: 'done' });
+      }
       return decision;
     }
     if (decision.action === 'review') {
-      const pm = await this.store.getAgentBySlug('pm-chief');
-      await this.store.updatePost(detail.post.id, {
-        status: 'review',
-        // 다음 tick에서 PM이 자동 디스패치되어 독립 리뷰 태스크를 만들도록 활동 시각을 갱신한다.
-        last_human_activity_at: new Date().toISOString(),
-      });
-      await this.store.addComment({
-        post_id: detail.post.id,
-        author_type: 'agent',
-        author_name: pm?.slug ?? 'pm-chief',
-        author_agent_id: pm?.id ?? null,
-        comment_kind: 'status_update',
-        body_md:
-          '모든 구현 서브태스크가 완료되어 독립 리뷰 게이트로 넘어갔어요. `read_only` reviewer 서브에이전트로 리뷰 태스크를 만들어 변경 diff와 검증 증거를 확인한 뒤 최종 완료로 전환할게요.',
-      });
-      return decision;
-    }
-    if (decision.action === 'needs_human') {
-      const pm = await this.store.getAgentBySlug('pm-chief');
-      await this.store.updatePost(detail.post.id, { status: 'needs_human' });
-      await this.store.addComment({
-        post_id: detail.post.id,
-        author_type: 'agent',
-        author_name: pm?.slug ?? 'pm-chief',
-        author_agent_id: pm?.id ?? null,
-        comment_kind: 'question',
-        body_md: `독립 리뷰 게이트를 통과하지 못해 완료로 닫지 않았어요. ${decision.reason}\n\n\`read_only\` reviewer 서브에이전트로 독립 리뷰 태스크를 만들어 변경 diff·검증 증거를 확인한 뒤 완료 처리해 주세요.`,
+      await this.enqueueAutomaticIndependentReview(detail, agentById, {
+        excludeRunId: options.excludeRunId,
+        runIdForComment: options.runIdForComment,
       });
       return decision;
     }
@@ -1748,12 +1880,66 @@ export class RunnerDaemon {
   }
 
   /**
+   * 내부 자동 리뷰 태스크가 결함 발견·실행 오류 등으로 failed 종료됐을 때
+   * review 상태에 멈추거나 사람에게 넘기지 않고 PM을 자동으로 깨워 후속 수정하게 한다.
+   */
+  private async handleFailedReviewTaskIfNeeded(
+    postId: string,
+    finishedRunId: string,
+    taskId: string,
+    agent: AgentProfile
+  ): Promise<void> {
+    try {
+      const finishedTask = await this.store.getTask(taskId);
+      if (!finishedTask || finishedTask.status !== 'failed') return;
+      if (!isReadOnlyReviewTask(finishedTask, agent)) return;
+
+      const detail = await this.store.getPostDetail(postId);
+      if (!detail || detail.post.status !== 'review') return;
+
+      const hasActiveRun = detail.runs.some(
+        (r) => r.id !== finishedRunId && (r.status === 'queued' || r.status === 'running')
+      );
+      if (hasActiveRun) return;
+
+      const pm = await this.store.getAgentBySlug('pm-chief');
+      await this.store.updatePost(postId, {
+        status: 'in_progress',
+        ...(detail.post.auto_dispatch_pm
+          ? { last_human_activity_at: new Date().toISOString() }
+          : {}),
+      });
+      await this.store.addComment({
+        post_id: postId,
+        author_type: 'agent',
+        author_name: pm?.slug ?? 'pm-chief',
+        author_agent_id: pm?.id ?? null,
+        comment_kind: 'status_update',
+        body_md:
+          '내부 자동 검토에서 보완이 필요한 항목이 확인되어 PM이 자동으로 이어서 수정할게요.',
+      });
+
+      if (this.running && detail.post.auto_dispatch_pm) {
+        queueMicrotask(() => {
+          void this.tick();
+        });
+      }
+    } catch (error) {
+      this.logger.warn('실패한 내부 리뷰 태스크 PM 자동 복구 실패', {
+        postId,
+        taskId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
    * 서브태스크 런 종료 후 부모 게시글이 '작업 중'으로 방치되지 않도록 자동 정리한다.
-   * - 게시글이 triaging/in_progress (needs_human/done/blocked는 보존)
+   * - 게시글이 triaging/in_progress/review (needs_human/done/blocked는 보존)
    * - 다른 queued/running 런이 없음
-   * - 태스크가 1개 이상이고 모두 done
+   * - 태스크가 1개 이상이고 유효 태스크가 모두 done
    * - 마지막 에이전트 종결 댓글(result|question)이 result
-   * - 코드 변경 태스크가 있으면 독립 리뷰 태스크 완료 전까지 review 상태를 경유한다
+   * - 코드 변경 태스크가 있으면 데몬이 자동으로 read_only 독립 리뷰를 실행한 뒤 done으로 전환한다
    * 위 조건을 모두 만족할 때만 전환하며, 조건 미달 시 기존 상태를 유지한다.
    */
   private async autoCompletePostIfAllTasksDone(
@@ -1764,8 +1950,6 @@ export class RunnerDaemon {
     try {
       const detail = await this.store.getPostDetail(postId);
       if (!detail) return;
-      // review 상태도 포함한다: 유효한 독립 리뷰 태스크가 완료되면 done으로 닫고,
-      // 유효하지 않으면 리뷰 게이트가 needs_human으로 전환한다.
       if (
         detail.post.status !== 'triaging' &&
         detail.post.status !== 'in_progress' &&
@@ -1781,7 +1965,7 @@ export class RunnerDaemon {
       // 과거 라운드의 result 댓글이 최신 question 댓글을 덮지 않도록 마지막 종결 댓글이 result일 때만 전환한다.
       const closingKind = lastAgentClosingCommentKind(detail.comments);
       if (closingKind !== 'result') return;
-      await this.applyAutoCompletionGate(detail, closingKind);
+      await this.applyAutoCompletionGate(detail, closingKind, { excludeRunId: finishedRunId });
     } catch (error) {
       this.logger.warn('서브태스크 완료 후 게시글 자동 정리 실패', {
         postId,

@@ -383,7 +383,7 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
     ).toBe('review');
   });
 
-  test('이미 review 상태인데 유효한 리뷰 태스크가 없으면 조용히 done으로 닫지 않고 needs_human으로 남긴다', () => {
+  test('이미 review 상태인데 유효한 리뷰 태스크가 없으면 needs_human이 아니라 자동 독립 리뷰(review)를 요청한다', () => {
     const agents = new Map([['a1', agent('workspace_write', 'implementation')]]);
     const decision = decideAutoCompletion({
       postStatus: 'review',
@@ -391,7 +391,7 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
       agentById: agents,
       lastClosingKind: 'result',
     });
-    expect(decision.action).toBe('needs_human');
+    expect(decision.action).toBe('review');
     expect(decision.reason).toContain('독립 리뷰');
   });
 
@@ -407,12 +407,12 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
     ).toBe('wait');
   });
 
-  test('쓰기 태스크 완료 전에 만들어진 리뷰 태스크나 같은 에이전트가 수행한 리뷰는 인정하지 않는다', () => {
+  test('쓰기 태스크 완료 전에 만들어진 리뷰 태스크나 같은 에이전트가 수행한 리뷰는 인정하지 않고 다시 review를 요청한다', () => {
     const agents = new Map<string, AgentProfile>([
       ['a1', agent('workspace_write', 'implementation')],
       ['a2', agent('read_only', 'review')],
     ]);
-    // 쓰기 태스크가 02:00에 완료됐는데 리뷰 태스크는 01:00에 생성·완료됨 → 무효
+    // 쓰기 태스크가 02:00에 완료됐는데 리뷰 태스크는 01:00에 생성·완료됨 → 무효 → 재리뷰 필요
     const staleReview = task({
       id: 't2',
       assigned_agent_id: 'a2',
@@ -431,9 +431,9 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
         agentById: agents,
         lastClosingKind: 'result',
       }).action
-    ).toBe('needs_human');
+    ).toBe('review');
 
-    // 쓰기 담당 에이전트가 직접 수행한 "리뷰" 태스크도 독립성이 없어 무효
+    // 쓰기 담당 에이전트가 직접 수행한 "리뷰" 태스크도 독립성이 없어 무효 → 재리뷰 필요
     const selfReview = task({
       id: 't3',
       assigned_agent_id: 'a1',
@@ -448,7 +448,92 @@ describe('ReviewGate 자동 완료/리뷰 전환 판정', () => {
         agentById: agents,
         lastClosingKind: 'result',
       }).action
-    ).toBe('needs_human');
+    ).toBe('review');
+  });
+
+  test('이전 리뷰 실패 태스크는 후속 수정 쓰기 태스크가 완료되면 대체된 것으로 보고 새 독립 리뷰(review)로 진행한다', () => {
+    const agents = new Map<string, AgentProfile>([
+      ['a1', agent('workspace_write', 'implementation')],
+      ['a2', agent('read_only', 'review')],
+    ]);
+    const initialWrite = task({
+      id: 'w1',
+      assigned_agent_id: 'a1',
+      status: 'done',
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T01:00:00.000Z',
+    });
+    const failedReview = task({
+      id: 'r1',
+      assigned_agent_id: 'a2',
+      title: '변경 사항 자동 검토',
+      status: 'failed',
+      created_at: '2026-01-01T01:05:00.000Z',
+      updated_at: '2026-01-01T01:10:00.000Z',
+    });
+    // 수정 태스크가 아직 없으면 최신 리뷰 실패가 완료를 차단한다(wait)
+    expect(
+      decideAutoCompletion({
+        postStatus: 'review',
+        tasks: [initialWrite, failedReview],
+        agentById: agents,
+        lastClosingKind: 'result',
+      }).action
+    ).toBe('wait');
+
+    // 후속 수정 쓰기 태스크가 02:00에 완료되면 이전 failed 리뷰는 대체되고 새 리뷰(review)로 진행
+    const fixWrite = task({
+      id: 'w2',
+      assigned_agent_id: 'a1',
+      title: '리뷰 피드백 수정',
+      status: 'done',
+      created_at: '2026-01-01T01:20:00.000Z',
+      updated_at: '2026-01-01T02:00:00.000Z',
+    });
+    expect(
+      decideAutoCompletion({
+        postStatus: 'in_progress',
+        tasks: [initialWrite, failedReview, fixWrite],
+        agentById: agents,
+        lastClosingKind: 'result',
+      }).action
+    ).toBe('review');
+
+    // 쓰기 태스크 자체가 failed이면 절대 대체되지 않고 wait를 유지한다
+    const failedWrite = task({
+      id: 'w3',
+      assigned_agent_id: 'a1',
+      title: '실패한 구현',
+      status: 'failed',
+      created_at: '2026-01-01T00:10:00.000Z',
+      updated_at: '2026-01-01T00:20:00.000Z',
+    });
+    expect(
+      decideAutoCompletion({
+        postStatus: 'in_progress',
+        tasks: [initialWrite, failedWrite, fixWrite],
+        agentById: agents,
+        lastClosingKind: 'result',
+      }).action
+    ).toBe('wait');
+
+    // 후속 재시도 독립 리뷰가 통과(done)하면 이전 failed 리뷰를 대체하고 done으로 닫는다
+    const retriedReview = task({
+      id: 'r2',
+      assigned_agent_id: 'a2',
+      title: '변경 사항 자동 검토',
+      status: 'done',
+      created_at: '2026-01-01T01:15:00.000Z',
+      updated_at: '2026-01-01T01:20:00.000Z',
+    });
+    expect(
+      decideAutoCompletion({
+        postStatus: 'review',
+        tasks: [initialWrite, failedReview, retriedReview],
+        agentById: agents,
+        lastClosingKind: 'result',
+      }).action
+    ).toBe('done');
   });
 });
 
@@ -600,8 +685,8 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
     expect(detail?.tasks[0]?.result_summary).toContain('자동 검증 미실행');
   });
 
-  test('코드 변경 태스크가 모두 완료되면 게시글을 곧바로 done이 아니라 review로 둔다', async () => {
-    const { store, writer } = await seedBoardStore();
+  test('코드 변경 태스크가 모두 완료되면 데몬이 자동으로 독립 리뷰 태스크·런을 생성해 검토 후 done으로 마무리한다', async () => {
+    const { store, writer, reviewer } = await seedBoardStore();
     const daemon = new RunnerDaemon(env, store, {
       claudeAdapter: successAdapter,
       ackFallbackDelayMs: 0,
@@ -640,12 +725,160 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
     });
     await daemon.executeQueuedSubtaskRun(run);
 
-    const detail = await store.getPostDetail(post.id);
-    expect(detail?.tasks[0]?.status).toBe('done');
-    expect(detail?.post.status).toBe('review');
-    const lastComment = detail?.comments[detail.comments.length - 1];
+    const detailAfterWrite = await store.getPostDetail(post.id);
+    expect(detailAfterWrite?.tasks[0]?.status).toBe('done');
+    expect(detailAfterWrite?.post.status).toBe('review');
+    // 데몬이 read_only reviewer 태스크와 queued 런을 자동 생성했는지 확인한다.
+    const reviewTask = detailAfterWrite?.tasks.find((t) => t.id !== task.id);
+    expect(reviewTask).toBeTruthy();
+    expect(reviewTask?.assigned_agent_id).toBe(reviewer.id);
+    const queuedReviewRun = detailAfterWrite?.runs.find(
+      (r) => r.task_id === reviewTask?.id && r.status === 'queued'
+    );
+    expect(queuedReviewRun).toBeTruthy();
+    const lastComment = detailAfterWrite?.comments[detailAfterWrite.comments.length - 1];
     expect(lastComment?.comment_kind).toBe('status_update');
-    expect(lastComment?.body_md).toContain('독립 리뷰 게이트');
+    expect(lastComment?.body_md).toContain('내부 자동 검토');
+    expect(lastComment?.body_md).not.toContain('read_only');
+
+    // 자동 큐잉된 리뷰 런이 정상 완료되면 사람 개입 없이 자동으로 done이 된다.
+    if (!queuedReviewRun) throw new Error('자동 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(queuedReviewRun);
+    const detailAfterReview = await store.getPostDetail(post.id);
+    expect(detailAfterReview?.tasks.every((t) => t.status === 'done')).toBe(true);
+    expect(detailAfterReview?.post.status).toBe('done');
+  });
+
+  test('로스터에 read_only 리뷰어가 없어도 데몬이 독립 리뷰어를 자동 생성해 리뷰를 완료한다', async () => {
+    const { store, writer, reviewer } = await seedBoardStore();
+    // 기존 리뷰어를 비활성(archived) 처리해 로스터에 리뷰어가 없는 상태를 만든다.
+    await store.updateAgent(reviewer.id, { status: 'archived' });
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: successAdapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: [],
+      verificationRunner: stubRunner({
+        'git status --porcelain': okResult({ output: ' M src/a.ts\n' }),
+        'git diff HEAD --stat': okResult({ output: ' 1 file changed' }),
+      }),
+    });
+
+    const post = await store.createPost({ title: '리뷰어 자동 생성', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 태스크',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    await store.addComment({
+      post_id: post.id,
+      author_type: 'agent',
+      author_name: writer.slug,
+      comment_kind: 'result',
+      body_md: '구현 완료',
+    });
+    const run = await store.createRun({
+      post_id: post.id,
+      task_id: task.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(run);
+
+    const detail = await store.getPostDetail(post.id);
+    expect(detail?.post.status).toBe('review');
+    const autoReviewTask = detail?.tasks.find((t) => t.id !== task.id);
+    expect(autoReviewTask).toBeTruthy();
+    const createdReviewer = autoReviewTask?.assigned_agent_id
+      ? await store.getAgentById(autoReviewTask.assigned_agent_id)
+      : null;
+    expect(createdReviewer?.permission_mode).toBe('read_only');
+    expect(createdReviewer?.specialty_role).toContain('review');
+
+    const queuedReviewRun = detail?.runs.find(
+      (r) => r.task_id === autoReviewTask?.id && r.status === 'queued'
+    );
+    expect(queuedReviewRun).toBeTruthy();
+    if (!queuedReviewRun) throw new Error('자동 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(queuedReviewRun);
+    expect((await store.getPostDetail(post.id))?.post.status).toBe('done');
+  });
+
+  test('review 상태에서 후속 쓰기 태스크가 완료되어도 needs_human으로 넘기지 않고 새 독립 리뷰를 자동 실행해 done으로 닫는다', async () => {
+    const { store, writer, reviewer } = await seedBoardStore();
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: successAdapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: [],
+      verificationRunner: stubRunner({
+        'git status --porcelain': okResult({ output: ' M src/vault.ts\n' }),
+        'git diff HEAD --stat': okResult({ output: ' 1 file changed' }),
+      }),
+    });
+
+    const post = await store.createPost({ title: 'auth 서비스가 필요하다', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'review' });
+    const [oldReview] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '이전 리뷰',
+        description_md: '이전 라운드 리뷰',
+        assigned_agent_id: reviewer.id,
+      },
+    ]);
+    if (!oldReview) throw new Error('이전 리뷰 생성 실패');
+    await store.updateTask(oldReview.id, { status: 'done' });
+    // 이전 리뷰보다 확실히 이후 시각에 후속 수정 태스크가 완료되도록 5ms 대기한다.
+    await Bun.sleep(5);
+
+    const [fixTask] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: 'reportist-vault Auth URL 기본값 갱신',
+        description_md: 'URL 기본값 갱신',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!fixTask) throw new Error('수정 태스크 생성 실패');
+    await store.addComment({
+      post_id: post.id,
+      author_type: 'agent',
+      author_name: writer.slug,
+      comment_kind: 'result',
+      body_md: '검증 통과, 사람 조치: 없음',
+    });
+    const fixRun = await store.createRun({
+      post_id: post.id,
+      task_id: fixTask.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(fixRun);
+
+    const detailAfterFix = await store.getPostDetail(post.id);
+    // 사람에게 needs_human·질문 댓글을 남기지 않고 review 상태에서 새 자동 리뷰를 큐잉한다.
+    expect(detailAfterFix?.post.status).toBe('review');
+    expect(detailAfterFix?.comments.some((c) => c.comment_kind === 'question')).toBe(false);
+    const freshReviewTask = detailAfterFix?.tasks.find(
+      (t) => t.id !== oldReview.id && t.id !== fixTask.id
+    );
+    expect(freshReviewTask?.assigned_agent_id).toBe(reviewer.id);
+    const queuedRun = detailAfterFix?.runs.find(
+      (r) => r.task_id === freshReviewTask?.id && r.status === 'queued'
+    );
+    expect(queuedRun).toBeTruthy();
+
+    if (!queuedRun) throw new Error('새 자동 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(queuedRun);
+    expect((await store.getPostDetail(post.id))?.post.status).toBe('done');
   });
 
   test('독립 리뷰 태스크까지 done이면 게시글을 done으로 전환한다', async () => {
@@ -704,13 +937,13 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
     expect(detail?.post.status).toBe('done');
   });
 
-  test('review 상태에서 PM이 리뷰 태스크 없이 결과 보고로 종료해도 조용히 done으로 닫지 않고 needs_human으로 남긴다', async () => {
-    const { store, pm, writer } = await seedBoardStore();
+  test('review 상태에서 PM이 리뷰 태스크 없이 결과 보고로 종료해도 needs_human으로 넘기지 않고 데몬이 자동으로 독립 리뷰를 큐잉한다', async () => {
+    const { store, pm, writer, reviewer } = await seedBoardStore();
     const pmAdapter: ExecutionAdapter = {
       mode: 'claude_direct',
       isAvailable: async () => true,
       execute: async (req) => {
-        if (req.postId) {
+        if (req.postId && !req.taskId) {
           await store.addComment({
             post_id: req.postId,
             author_type: 'agent',
@@ -738,7 +971,7 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
       verificationRunner: stubRunner({}),
     });
 
-    const post = await store.createPost({ title: '리뷰 폴백', body_md: '확인' });
+    const post = await store.createPost({ title: '리뷰 자동 보완', body_md: '확인' });
     await store.updatePost(post.id, { status: 'review' });
     const [task] = await store.createTasks([
       {
@@ -754,17 +987,272 @@ describe('RunnerDaemon 하네스 검증 증거 + 리뷰 게이트 통합', () =>
     const refreshed = await store.getPostDetail(post.id);
     if (!refreshed) throw new Error('게시글 상세 없음');
     await daemon.dispatchPostToPm(refreshed.post, 'command');
+
     const detail = await store.getPostDetail(post.id);
-    expect(detail?.post.status).toBe('needs_human');
-    const lastComment = detail?.comments[detail.comments.length - 1];
-    expect(lastComment?.comment_kind).toBe('question');
-    expect(lastComment?.body_md).toContain('독립 리뷰');
+    expect(detail?.post.status).toBe('review');
+    expect(detail?.comments.some((c) => c.comment_kind === 'question')).toBe(false);
+    const reviewTask = detail?.tasks.find((t) => t.id !== task.id);
+    expect(reviewTask?.assigned_agent_id).toBe(reviewer.id);
+    const queuedRun = detail?.runs.find(
+      (r) => r.task_id === reviewTask?.id && r.status === 'queued'
+    );
+    expect(queuedRun).toBeTruthy();
+
+    if (!queuedRun) throw new Error('자동 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(queuedRun);
+    expect((await store.getPostDetail(post.id))?.post.status).toBe('done');
+  });
+
+  test('PM이 독립 리뷰 없이 직접 status를 done으로 닫아도 데몬이 내부 자동 리뷰를 먼저 실행한 뒤 done으로 마무리한다', async () => {
+    const { store, pm, writer, reviewer } = await seedBoardStore();
+    const pmAdapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        if (req.postId && !req.taskId) {
+          await store.addComment({
+            post_id: req.postId,
+            author_type: 'agent',
+            author_name: pm.slug,
+            author_agent_id: pm.id,
+            comment_kind: 'result',
+            body_md: '구현 완료했습니다.',
+          });
+          await store.updatePost(req.postId, { status: 'done' });
+        }
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          modelUsed: 'sonnet',
+          finalText: '완료',
+          inputTokens: 1,
+          outputTokens: 1,
+          costUsd: 0,
+        };
+      },
+    };
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: pmAdapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: [],
+      verificationRunner: stubRunner({}),
+    });
+
+    const post = await store.createPost({ title: '직접 완료 가로채기', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 태스크',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task) throw new Error('태스크 생성 실패');
+    await store.updateTask(task.id, { status: 'done' });
+
+    const before = await store.getPostDetail(post.id);
+    if (!before) throw new Error('게시글 없음');
+    await daemon.dispatchPostToPm(before.post, 'command');
+
+    const afterPm = await store.getPostDetail(post.id);
+    expect(afterPm?.post.status).toBe('review');
+    const reviewTask = afterPm?.tasks.find((t) => t.id !== task.id);
+    expect(reviewTask?.assigned_agent_id).toBe(reviewer.id);
+    const queuedRun = afterPm?.runs.find(
+      (r) => r.task_id === reviewTask?.id && r.status === 'queued'
+    );
+    expect(queuedRun).toBeTruthy();
+
+    if (!queuedRun) throw new Error('자동 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(queuedRun);
+    expect((await store.getPostDetail(post.id))?.post.status).toBe('done');
+  });
+
+  test('자동 리뷰 태스크가 결함을 발견해 failed로 끝나면 needs_human이 아니라 PM을 자동 재호출하고, 수정 후 재리뷰로 done까지 닫는다', async () => {
+    const { store, writer, reviewer } = await seedBoardStore();
+    let reviewRuns = 0;
+    const adapter: ExecutionAdapter = {
+      mode: 'claude_direct',
+      isAvailable: async () => true,
+      execute: async (req) => {
+        if (req.bundle.agent.id === reviewer.id && req.taskId) {
+          reviewRuns += 1;
+          if (reviewRuns === 1) {
+            await store.updateTask(req.taskId, {
+              status: 'failed',
+              result_summary: '수정 필요: 엣지 케이스 누락',
+            });
+            return {
+              success: true,
+              executionMode: 'claude_direct',
+              modelUsed: 'sonnet',
+              finalText: '엣지 케이스 수정이 필요해요.',
+              inputTokens: 1,
+              outputTokens: 1,
+              costUsd: 0,
+            };
+          }
+        }
+        return {
+          success: true,
+          executionMode: 'claude_direct',
+          modelUsed: 'sonnet',
+          finalText: '완료',
+          inputTokens: 1,
+          outputTokens: 1,
+          costUsd: 0,
+        };
+      },
+    };
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: adapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: [],
+      verificationRunner: stubRunner({}),
+    });
+
+    const post = await store.createPost({ title: '리뷰 실패 자동 보완', body_md: '확인' });
+    await store.updatePost(post.id, {
+      status: 'in_progress',
+      last_dispatched_at: '2026-01-01T00:00:00.000Z',
+    });
+    const [writeTask] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '1차 구현',
+        description_md: '코드 수정',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!writeTask) throw new Error('태스크 생성 실패');
+    await store.addComment({
+      post_id: post.id,
+      author_type: 'agent',
+      author_name: writer.slug,
+      comment_kind: 'result',
+      body_md: '1차 구현 완료',
+    });
+    const writeRun = await store.createRun({
+      post_id: post.id,
+      task_id: writeTask.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(writeRun);
+
+    // 1차 자동 리뷰 실행 → reviewer가 결함을 발견해 failed 처리
+    const firstReviewRun = (await store.getPostDetail(post.id))?.runs.find(
+      (r) => r.agent_id === reviewer.id && r.status === 'queued'
+    );
+    expect(firstReviewRun).toBeTruthy();
+    if (!firstReviewRun) throw new Error('1차 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(firstReviewRun);
+
+    const afterFailedReview = await store.getPostDetail(post.id);
+    // 사람에게 넘기지 않고 in_progress로 되돌리며 PM 재디스패치 대상에 올린다.
+    expect(afterFailedReview?.post.status).toBe('in_progress');
+    expect(afterFailedReview?.comments.some((c) => c.comment_kind === 'question')).toBe(false);
+    const pendingPosts = await store.listPendingDispatchPosts();
+    expect(pendingPosts.some((p) => p.id === post.id)).toBe(true);
+
+    // PM이 수정 태스크를 만들어 실행한 시나리오 (이전 실패 리뷰보다 이후 시각 보장)
+    await Bun.sleep(5);
+    const [fixTask] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '리뷰 피드백 반영',
+        description_md: '엣지 케이스 보완',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!fixTask) throw new Error('수정 태스크 생성 실패');
+    const fixRun = await store.createRun({
+      post_id: post.id,
+      task_id: fixTask.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    await daemon.executeQueuedSubtaskRun(fixRun);
+
+    // 수정 태스크 완료 후 새 자동 리뷰 런이 생성되고, 통과 시 자동으로 done으로 닫힌다.
+    const secondReviewRun = (await store.getPostDetail(post.id))?.runs.find(
+      (r) => r.agent_id === reviewer.id && r.id !== firstReviewRun.id && r.status === 'queued'
+    );
+    expect(secondReviewRun).toBeTruthy();
+    if (!secondReviewRun) throw new Error('2차 리뷰 런 누락');
+    await daemon.executeQueuedSubtaskRun(secondReviewRun);
+    expect((await store.getPostDetail(post.id))?.post.status).toBe('done');
+  });
+
+  test('병렬 쓰기 서브태스크가 동시에 끝나도 자동 리뷰 태스크와 런은 1건만 생성된다', async () => {
+    const { store, writer, reviewer } = await seedBoardStore();
+    const daemon = new RunnerDaemon(env, store, {
+      claudeAdapter: successAdapter,
+      ackFallbackDelayMs: 0,
+      verifyCommands: [],
+      verificationRunner: stubRunner({}),
+    });
+
+    const post = await store.createPost({ title: '병렬 완료 중복 방지', body_md: '확인' });
+    await store.updatePost(post.id, { status: 'in_progress' });
+    const [task1, task2] = await store.createTasks([
+      {
+        post_id: post.id,
+        title: '구현 A',
+        description_md: '수정 A',
+        assigned_agent_id: writer.id,
+      },
+      {
+        post_id: post.id,
+        title: '구현 B',
+        description_md: '수정 B',
+        assigned_agent_id: writer.id,
+      },
+    ]);
+    if (!task1 || !task2) throw new Error('태스크 생성 실패');
+    await store.addComment({
+      post_id: post.id,
+      author_type: 'agent',
+      author_name: writer.slug,
+      comment_kind: 'result',
+      body_md: '구현 완료',
+    });
+    const run1 = await store.createRun({
+      post_id: post.id,
+      task_id: task1.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+    const run2 = await store.createRun({
+      post_id: post.id,
+      task_id: task2.id,
+      agent_id: writer.id,
+      trigger_source: 'pm_dispatch',
+      execution_mode: 'claude_direct',
+      status: 'queued',
+    });
+
+    await Promise.all([daemon.executeQueuedSubtaskRun(run1), daemon.executeQueuedSubtaskRun(run2)]);
+
+    const detail = await store.getPostDetail(post.id);
+    const reviewTasks = detail?.tasks.filter((t) => t.assigned_agent_id === reviewer.id) ?? [];
+    const queuedReviewRuns =
+      detail?.runs.filter((r) => r.agent_id === reviewer.id && r.status === 'queued') ?? [];
+    expect(reviewTasks).toHaveLength(1);
+    expect(queuedReviewRuns).toHaveLength(1);
   });
 });
 
 describe('프롬프트·스키마·MCP 검증 증거 노출', () => {
   test('PM/서브태스크 프롬프트에 검증 증거와 독립 리뷰 게이트 규칙이 포함된다', async () => {
-    const { store } = await seedBoardStore();
+    const { store, reviewer } = await seedBoardStore();
     const post = await store.createPost({ title: '프롬프트 확인', body_md: '본문' });
     const [task] = await store.createTasks([
       { post_id: post.id, title: '태스크', description_md: '지시' },
@@ -779,10 +1267,15 @@ describe('프롬프트·스키마·MCP 검증 증거 노출', () => {
     expect(pmPrompt).toContain('검증 증거 기반 완료');
     expect(pmPrompt).toContain('독립 리뷰 게이트');
     expect(pmPrompt).toContain('verification_json');
+    expect(pmPrompt).toContain('내부 검증·독립 리뷰는 절대 사용자에게 떠넘기지 말고');
 
     const subtaskPrompt = buildSubtaskPrompt(detail, task.id, pmAgent);
     expect(subtaskPrompt).toContain('verification_json');
     expect(subtaskPrompt).toContain('AGENT_BOARD_VERIFY_COMMANDS');
+
+    const reviewerPrompt = buildSubtaskPrompt(detail, task.id, reviewer);
+    expect(reviewerPrompt).toContain('내부 자동 검토');
+    expect(reviewerPrompt).toContain('question');
   });
 
   test('스키마·마이그레이션 SQL에 verification_json 컬럼이 반영되어 있다', () => {
