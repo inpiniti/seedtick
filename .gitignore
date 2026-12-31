@@ -41,7 +41,7 @@ coverage/
 __pycache__/
 */__pycache__/
 *.pyc
-.*_token_cache.json
+.*_token_cache*.json
 .pending_orders.json
 *.csv
 
@@ -52,11 +52,11 @@ post/
 promo-penguincut/
 .playwright-cli
 
-# Local marketing log (contains credential notes — never commit)
-docs/marketing/activity-log.md
+# Local marketing logs & follow-up plans (contains credential notes / local ops — never commit)
+docs/marketing/
 
 # Local-only token caches
-*/.*_token_cache.json
+*/.*_token_cache*.json
 */.calendar_cache.json
 
 # kids-music-studio local data
