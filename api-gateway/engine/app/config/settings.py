@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     # 관리자 JWT 검증용 anon 키 (Auth /auth/v1/user 호출 시 apikey 헤더에 사용)
     SUPABASE_ANON_KEY: str = ""
+    # seedtick-auth 중앙 로그인 v1 서명 토큰 검증 시크릿 (다른 서비스와 공유)
+    AUTH_TOKEN_SECRET: str = ""
     # 타이밍 드릴 무로그인 게임 세션 HMAC 서명 키 (미설정 시 개발용 기본값)
     TIMING_GAME_SECRET: str = ""
 

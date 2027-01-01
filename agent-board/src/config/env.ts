@@ -24,6 +24,8 @@ export interface DaemonEnv {
   port: number;
   host: string;
   apiToken: string;
+  /** seedtick-auth v1 토큰 검증 시크릿 (선택, 설정 시 로컬 데몬 API도 Auth 토큰 수용) */
+  authTokenSecret: string;
   runnerKey: string;
   workspaceRoot: string;
   agentBoardRoot: string;
@@ -108,6 +110,7 @@ export function loadDaemonEnv(
     port: parseIntOrDefault(source.AGENT_BOARD_PORT, 4100, 1024, 65535),
     host: (source.AGENT_BOARD_HOST ?? '127.0.0.1').trim() || '127.0.0.1',
     apiToken: (source.AGENT_BOARD_API_TOKEN ?? '').trim(),
+    authTokenSecret: (source.AUTH_TOKEN_SECRET ?? '').trim(),
     runnerKey: (source.RUNNER_KEY ?? 'local-desktop-main').trim() || 'local-desktop-main',
     workspaceRoot: (source.WORKSPACE_ROOT ?? defaultWorkspaceRoot).trim(),
     agentBoardRoot,

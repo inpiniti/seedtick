@@ -9,7 +9,8 @@ function readLoginEnv(source: EnvSource) {
   return {
     supabaseUrl: source.SUPABASE_URL || source.VITE_SUPABASE_URL,
     supabaseAnonKey: source.SUPABASE_ANON_KEY || source.VITE_SUPABASE_ANON_KEY,
-    aliases: source.BOARD_LOGIN_ALIASES,
+    supabaseServiceRoleKey: source.SUPABASE_SERVICE_ROLE_KEY,
+    authTokenSecret: source.AUTH_TOKEN_SECRET,
   };
 }
 

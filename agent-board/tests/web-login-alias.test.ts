@@ -1,5 +1,6 @@
-// web-login-alias.test.ts - 아이디(이메일 별칭) 로그인 서버리스 함수·클라이언트 식별자 판별 테스트
+// web-login-alias.test.ts - Agent Board Seedtick Auth OAuth 세션 브리지 서버리스 함수 테스트
 import { describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
@@ -7,24 +8,49 @@ import {
   type LoginFetch,
   type LoginResponseLike,
   createLoginHandler,
-  parseLoginAliases,
-  resolveLoginEmail,
-  resolveLoginIdentifier,
+  deriveInternalAuthEmail,
+  verifySeedtickAuthCode,
+  verifySeedtickAuthToken,
 } from '../web/api/login.ts';
-import { isEmailIdentifier } from '../web/src/loginIdentifier.ts';
 
+const TEST_SECRET = 'shared-seedtick-auth-secret';
 const DUMMY_ENV: LoginEnv = {
   supabaseUrl: 'https://board-test.supabase.co',
   supabaseAnonKey: 'dummy-anon-key',
-  aliases: 'owner:owner@example.com, admin : admin@example.com',
+  supabaseServiceRoleKey: 'dummy-service-role-key',
+  authTokenSecret: TEST_SECRET,
 };
+
+function toBase64Url(value: string | Buffer): string {
+  const buf = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
+  return buf.toString('base64').replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
+}
+
+function signV1Token(sub: string, secret = TEST_SECRET, exp = 2000, iat = 1000): string {
+  const payload = toBase64Url(JSON.stringify({ iss: 'seedtick-auth', sub, iat, exp, ver: 1 }));
+  const sig = toBase64Url(createHmac('sha256', secret).update(`v1.${payload}`).digest());
+  return `v1.${payload}.${sig}`;
+}
+
+function signC1Code(
+  sub: string,
+  redirectUri: string,
+  secret = TEST_SECRET,
+  exp = 1060,
+  iat = 1000
+): string {
+  const payload = toBase64Url(
+    JSON.stringify({ iss: 'seedtick-auth', typ: 'code', sub, redirectUri, iat, exp, ver: 1 })
+  );
+  const sig = toBase64Url(createHmac('sha256', secret).update(`c1.${payload}`).digest());
+  return `c1.${payload}.${sig}`;
+}
 
 function createMockRes(): {
   res: LoginResponseLike;
   headers: Record<string, string>;
   status: () => number;
   body: () => Record<string, unknown>;
-  raw: () => string;
 } {
   const headers: Record<string, string> = {};
   let statusCode = 0;
@@ -48,323 +74,264 @@ function createMockRes(): {
     headers,
     status: () => statusCode,
     body: () => JSON.parse(raw || '{}') as Record<string, unknown>,
-    raw: () => raw,
   };
 }
 
-function createFetchStub(
-  responder: (url: string, init: Parameters<LoginFetch>[1]) => Promise<unknown> | unknown
-): { fetchImpl: LoginFetch; calls: Array<{ url: string; init: Parameters<LoginFetch>[1] }> } {
+function createSupabaseBridgeStub(options?: {
+  createUserStatus?: number;
+  linkResponse?: { ok: boolean; status: number; body: Record<string, unknown> };
+  verifyResponse?: { ok: boolean; status: number; body: Record<string, unknown> };
+  throwOnUrl?: string;
+}): {
+  fetchImpl: LoginFetch;
+  calls: Array<{ url: string; init: Parameters<LoginFetch>[1] }>;
+} {
   const calls: Array<{ url: string; init: Parameters<LoginFetch>[1] }> = [];
   const fetchImpl: LoginFetch = async (url, init) => {
     calls.push({ url, init });
-    const result = await responder(url, init);
-    if (result instanceof Error) throw result;
-    return result as Awaited<ReturnType<LoginFetch>>;
+    if (options?.throwOnUrl && url.includes(options.throwOnUrl)) {
+      throw new Error('network down');
+    }
+    if (url.endsWith('/auth/v1/admin/users')) {
+      const status = options?.createUserStatus ?? 200;
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => ({ id: 'user-1' }),
+      };
+    }
+    if (url.endsWith('/auth/v1/admin/generate_link')) {
+      const res = options?.linkResponse ?? {
+        ok: true,
+        status: 200,
+        body: { properties: { hashed_token: 'dummy-hashed-token' } },
+      };
+      return { ok: res.ok, status: res.status, json: async () => res.body };
+    }
+    if (url.endsWith('/auth/v1/verify')) {
+      const res = options?.verifyResponse ?? {
+        ok: true,
+        status: 200,
+        body: {
+          access_token: 'dummy-access-token',
+          refresh_token: 'dummy-refresh-token',
+          token_type: 'bearer',
+          expires_in: 3600,
+        },
+      };
+      return { ok: res.ok, status: res.status, json: async () => res.body };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
   };
   return { fetchImpl, calls };
 }
 
-function okAuthResponse(overrides: Record<string, unknown> = {}) {
-  return {
-    ok: true,
-    status: 200,
-    json: async () => ({
-      access_token: 'dummy-access-token',
-      refresh_token: 'dummy-refresh-token',
-      token_type: 'bearer',
-      ...overrides,
-    }),
-  };
-}
-
-function errorResponse(status: number, body: Record<string, unknown> = {}) {
-  return {
-    ok: false,
-    status,
-    json: async () => body,
-  };
-}
-
-describe('parseLoginAliases / resolveLoginEmail / isEmailIdentifier', () => {
-  test('쉼표·줄바꿈으로 구분한 여러 항목을 파싱하고 공백을 정리한다', () => {
-    const raw = 'owner:owner@example.com,\n  Admin : Admin@Example.com \n\n dev : dev@example.com';
-    expect(parseLoginAliases(raw)).toEqual({
-      owner: 'owner@example.com',
-      admin: 'admin@example.com',
-      dev: 'dev@example.com',
+describe('Seedtick Auth 토큰·코드 검증 및 내부 이메일 매핑', () => {
+  test('유효한 v1 토큰을 검증하고 만료·위조 토큰은 거부한다', async () => {
+    const token = signV1Token('admin', TEST_SECRET, 2000, 1000);
+    expect(await verifySeedtickAuthToken(token, TEST_SECRET, 1500)).toEqual({
+      valid: true,
+      sub: 'admin',
+      iat: 1000,
+      exp: 2000,
     });
+    expect((await verifySeedtickAuthToken(token, TEST_SECRET, 2000)).valid).toBe(false);
+    expect((await verifySeedtickAuthToken(token, 'wrong-secret', 1500)).valid).toBe(false);
+    expect((await verifySeedtickAuthToken('v1.bad.sig', TEST_SECRET, 1500)).valid).toBe(false);
   });
 
-  test('형식이 잘못된 항목(빈 값·콜론 없음·이메일 아님·아이디에 @/공백)은 무시한다', () => {
-    const raw = [
-      'owner:owner@example.com',
-      '',
-      'no-colon',
-      ':missing-id@example.com',
-      'no-email:',
-      'bad-email:not-an-email',
-      'user@example.com:user@example.com',
-      'has space:space@example.com',
-      'id:has space@example.com',
-      '   ',
-    ].join('\n');
-    expect(parseLoginAliases(raw)).toEqual({ owner: 'owner@example.com' });
+  test('OAuth 인가 코드(c1)는 redirectUri 일치와 만료·서명을 검증한다', async () => {
+    const redirectUri = 'https://agent-board.vercel.app/';
+    const code = signC1Code('owner', redirectUri, TEST_SECRET, 1060, 1000);
+    expect(await verifySeedtickAuthCode(code, TEST_SECRET, redirectUri, 1030)).toEqual({
+      valid: true,
+      sub: 'owner',
+      iat: 1000,
+      exp: 1060,
+    });
+    expect(
+      (await verifySeedtickAuthCode(code, TEST_SECRET, 'https://other.example/', 1030)).valid
+    ).toBe(false);
+    expect((await verifySeedtickAuthCode(code, TEST_SECRET, redirectUri, 1060)).valid).toBe(false);
   });
 
-  test('이메일 식별자는 별칭과 관계없이 그대로 통과시킨다', () => {
-    expect(resolveLoginEmail(' Owner@Example.com ', undefined)).toBe('Owner@Example.com');
-    expect(resolveLoginEmail('owner@example.com', '')).toBe('owner@example.com');
-    expect(resolveLoginIdentifier(' someone@example.com ', {})).toBe('someone@example.com');
-  });
-
-  test('아이디는 대소문자 구분 없이 별칭에서 이메일을 찾고, 미등록 아이디는 null이다', () => {
-    const raw = 'owner:owner@example.com,\nadmin:admin@example.com';
-    expect(resolveLoginEmail('OWNER', raw)).toBe('owner@example.com');
-    expect(resolveLoginEmail(' admin ', raw)).toBe('admin@example.com');
-    expect(resolveLoginEmail('unknown', raw)).toBeNull();
-    expect(resolveLoginEmail('   ', raw)).toBeNull();
-  });
-
-  test('@ 포함 여부로 이메일과 아이디를 구분한다', () => {
-    expect(isEmailIdentifier('owner@example.com')).toBe(true);
-    expect(isEmailIdentifier(' owner@example.com ')).toBe(true);
-    expect(isEmailIdentifier('owner')).toBe(false);
-    expect(isEmailIdentifier('')).toBe(false);
+  test('동일한 sub는 대소문자와 무관하게 같은 내부 Supabase 이메일로 결정적 매핑된다', async () => {
+    const email1 = await deriveInternalAuthEmail('Admin');
+    const email2 = await deriveInternalAuthEmail(' admin ');
+    expect(email1).toBe(email2);
+    expect(email1).toMatch(/^seedtick-[0-9a-f]{16}@auth\.seedtick\.app$/u);
   });
 });
 
-describe('createLoginHandler', () => {
-  test('아이디를 이메일로 해석해 Supabase 토큰 엔드포인트에 비밀번호 그랜트를 요청하고 응답을 그대로 돌려준다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
+describe('createLoginHandler (Seedtick Auth → Supabase 세션 브리지)', () => {
+  test('유효한 v1 토큰으로 Supabase 내부 계정을 자동 준비하고 세션을 발급한다', async () => {
+    const { fetchImpl, calls } = createSupabaseBridgeStub();
+    const handler = createLoginHandler({
+      fetchImpl,
+      getEnv: () => DUMMY_ENV,
+      nowSeconds: () => 1500,
+    });
     const mock = createMockRes();
+    const token = signV1Token('admin');
 
-    await handler(
-      { method: 'POST', body: { identifier: ' owner ', password: 'dummy-password' } },
-      mock.res
-    );
+    await handler({ method: 'POST', body: { token } }, mock.res);
 
     expect(mock.status()).toBe(200);
+    expect(mock.headers['cache-control']).toBe('no-store');
     expect(mock.body()).toEqual({
       access_token: 'dummy-access-token',
       refresh_token: 'dummy-refresh-token',
       token_type: 'bearer',
+      expires_in: 3600,
+      sub: 'admin',
     });
-    expect(mock.headers['cache-control']).toBe('no-store');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe('https://board-test.supabase.co/auth/v1/token?grant_type=password');
-    expect(calls[0]?.init.method).toBe('POST');
-    expect(calls[0]?.init.headers.apikey).toBe('dummy-anon-key');
-    expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({
-      email: 'owner@example.com',
-      password: 'dummy-password',
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.url).toBe('https://board-test.supabase.co/auth/v1/admin/users');
+    expect(calls[0]?.init.headers.apikey).toBe('dummy-service-role-key');
+    expect(calls[1]?.url).toBe('https://board-test.supabase.co/auth/v1/admin/generate_link');
+    expect(calls[2]?.url).toBe('https://board-test.supabase.co/auth/v1/verify');
+    expect(JSON.parse(calls[2]?.init.body ?? '{}')).toEqual({
+      type: 'magiclink',
+      token_hash: 'dummy-hashed-token',
     });
   });
 
-  test('이메일 식별자는 파싱 없이 그대로 Supabase에 전달한다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
+  test('이미 생성된 내부 계정(admin/users 422)도 정상적으로 magiclink 세션을 발급한다', async () => {
+    const { fetchImpl } = createSupabaseBridgeStub({ createUserStatus: 422 });
+    const handler = createLoginHandler({
+      fetchImpl,
+      getEnv: () => DUMMY_ENV,
+      nowSeconds: () => 1500,
+    });
     const mock = createMockRes();
 
+    await handler({ method: 'POST', body: { token: signV1Token('owner') } }, mock.res);
+
+    expect(mock.status()).toBe(200);
+    expect(mock.body().sub).toBe('owner');
+  });
+
+  test('OAuth 리다이렉트 인가 코드(c1) + redirectUri로도 세션을 발급한다', async () => {
+    const { fetchImpl } = createSupabaseBridgeStub({ createUserStatus: 422 });
+    const handler = createLoginHandler({
+      fetchImpl,
+      getEnv: () => DUMMY_ENV,
+      nowSeconds: () => 1030,
+    });
+    const redirectUri = 'https://web-alpha-silk-vpgst9ht7z.vercel.app/';
+    const code = signC1Code('owner', redirectUri);
+    const mock = createMockRes();
+
+    await handler({ method: 'POST', body: { code, redirectUri } }, mock.res);
+
+    expect(mock.status()).toBe(200);
+    expect(mock.body().access_token).toBe('dummy-access-token');
+    expect(mock.body().sub).toBe('owner');
+  });
+
+  test('만료·위조된 토큰이나 redirectUri 불일치 코드는 Supabase를 호출하지 않고 401을 반환한다', async () => {
+    const { fetchImpl, calls } = createSupabaseBridgeStub();
+    const handler = createLoginHandler({
+      fetchImpl,
+      getEnv: () => DUMMY_ENV,
+      nowSeconds: () => 2500,
+    });
+
+    const expiredRes = createMockRes();
+    await handler(
+      { method: 'POST', body: { token: signV1Token('admin', TEST_SECRET, 2000) } },
+      expiredRes.res
+    );
+    expect(expiredRes.status()).toBe(401);
+
+    const wrongSecretRes = createMockRes();
+    await handler(
+      { method: 'POST', body: { token: signV1Token('admin', 'other-secret', 9999) } },
+      wrongSecretRes.res
+    );
+    expect(wrongSecretRes.status()).toBe(401);
+
+    const mismatchCodeRes = createMockRes();
     await handler(
       {
         method: 'POST',
-        body: JSON.stringify({ identifier: 'direct@example.com', password: 'pw' }),
+        body: {
+          code: signC1Code('admin', 'https://agent-board.vercel.app/', TEST_SECRET, 9999, 1000),
+          redirectUri: 'https://evil.example/',
+        },
       },
-      mock.res
+      mismatchCodeRes.res
     );
-
-    expect(mock.status()).toBe(200);
-    expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({
-      email: 'direct@example.com',
-      password: 'pw',
-    });
-  });
-
-  test('잘못된 자격증명(400/401)은 401과 일반화된 한국어 메시지로 응답한다', async () => {
-    for (const upstreamStatus of [400, 401]) {
-      const { fetchImpl } = createFetchStub(() =>
-        errorResponse(upstreamStatus, { error_description: 'invalid login credentials' })
-      );
-      const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
-      const mock = createMockRes();
-
-      await handler({ method: 'POST', body: { identifier: 'owner', password: 'wrong' } }, mock.res);
-
-      expect(mock.status()).toBe(401);
-      expect(mock.body().error).toBe('아이디와 비밀번호를 다시 확인해 주세요.');
-      expect(mock.headers['cache-control']).toBe('no-store');
-    }
-  });
-
-  test('매핑되지 않은 아이디는 Supabase를 호출하지 않고 401을 돌려준다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
-    const mock = createMockRes();
-
-    await handler({ method: 'POST', body: { identifier: 'nobody', password: 'pw' } }, mock.res);
-
-    expect(mock.status()).toBe(401);
-    expect(mock.body().error).toBe('아이디와 비밀번호를 다시 확인해 주세요.');
+    expect(mismatchCodeRes.status()).toBe(401);
     expect(calls).toHaveLength(0);
   });
 
-  test('Supabase 환경변수가 없으면 503과 명확한 안내를 돌려준다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
+  test('AUTH_TOKEN_SECRET 또는 Supabase 서버 환경변수가 없으면 503을 반환한다', async () => {
+    const { fetchImpl, calls } = createSupabaseBridgeStub();
+
+    const noAuthSecret = createLoginHandler({
+      fetchImpl,
+      getEnv: () => ({ ...DUMMY_ENV, authTokenSecret: '' }),
+      nowSeconds: () => 1500,
+    });
+    const r1 = createMockRes();
+    await noAuthSecret({ method: 'POST', body: { token: signV1Token('admin') } }, r1.res);
+    expect(r1.status()).toBe(503);
+    expect(String(r1.body().error)).toContain('AUTH_TOKEN_SECRET');
+
+    const noServiceKey = createLoginHandler({
+      fetchImpl,
+      getEnv: () => ({ ...DUMMY_ENV, supabaseServiceRoleKey: '[SENSITIVE]' }),
+      nowSeconds: () => 1500,
+    });
+    const r2 = createMockRes();
+    await noServiceKey({ method: 'POST', body: { token: signV1Token('admin') } }, r2.res);
+    expect(r2.status()).toBe(503);
+    expect(String(r2.body().error)).toContain('SUPABASE_SERVICE_ROLE_KEY');
+    expect(calls).toHaveLength(0);
+  });
+
+  test('POST 외 메서드는 405, 잘못된 입력은 400, 업스트림 실패는 502를 반환한다', async () => {
+    const { fetchImpl } = createSupabaseBridgeStub({ throwOnUrl: '/auth/v1/verify' });
     const handler = createLoginHandler({
       fetchImpl,
-      getEnv: () => ({ supabaseUrl: '', supabaseAnonKey: '', aliases: 'owner:owner@example.com' }),
-    });
-    const mock = createMockRes();
-
-    await handler({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock.res);
-
-    expect(mock.status()).toBe(503);
-    expect(String(mock.body().error)).toContain('환경변수');
-    expect(calls).toHaveLength(0);
-  });
-
-  test('Vercel Sensitive placeholder는 미설정으로 취급한다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({
-      fetchImpl,
-      getEnv: () => ({
-        supabaseUrl: '[SENSITIVE]',
-        supabaseAnonKey: 'dummy-anon-key',
-        aliases: 'owner:owner@example.com',
-      }),
-    });
-    const mock = createMockRes();
-
-    await handler({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock.res);
-
-    expect(mock.status()).toBe(503);
-    expect(calls).toHaveLength(0);
-  });
-
-  test('POST 외 메서드는 405와 Allow 헤더를 돌려준다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
-    const mock = createMockRes();
-
-    await handler({ method: 'GET' }, mock.res);
-
-    expect(mock.status()).toBe(405);
-    expect(mock.headers.allow).toBe('POST');
-    expect(mock.headers['cache-control']).toBe('no-store');
-    expect(calls).toHaveLength(0);
-  });
-
-  test('입력 검증: 누락·비문자열·과도한 길이·잘못된 JSON은 400을 돌려준다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
-    const cases: Array<unknown> = [
-      undefined,
-      '{not-json',
-      { identifier: 'owner' },
-      { identifier: 123, password: 'pw' },
-      { identifier: '   ', password: 'pw' },
-      { identifier: 'owner', password: '' },
-      { identifier: 'a'.repeat(201), password: 'pw' },
-      { identifier: 'owner', password: 'p'.repeat(201) },
-    ];
-    for (const body of cases) {
-      const mock = createMockRes();
-      await handler({ method: 'POST', body }, mock.res);
-      expect(mock.status()).toBe(400);
-    }
-    expect(calls).toHaveLength(0);
-  });
-
-  test('업스트림 오류(429/500)나 응답 형식 오류는 502로 일반화하고 내부 오류를 노출하지 않는다', async () => {
-    const rateLimited = createFetchStub(() =>
-      errorResponse(429, { error_description: 'rate limit exceeded' })
-    );
-    const handler = createLoginHandler({
-      fetchImpl: rateLimited.fetchImpl,
       getEnv: () => DUMMY_ENV,
+      nowSeconds: () => 1500,
     });
-    const mock = createMockRes();
-    await handler({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock.res);
-    expect(mock.status()).toBe(502);
-    expect(mock.raw()).not.toContain('rate limit');
 
-    const badShape = createFetchStub(() => ({ ok: true, status: 200, json: async () => ({}) }));
-    const handler2 = createLoginHandler({ fetchImpl: badShape.fetchImpl, getEnv: () => DUMMY_ENV });
-    const mock2 = createMockRes();
-    await handler2({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock2.res);
-    expect(mock2.status()).toBe(502);
-    expect(mock2.headers['cache-control']).toBe('no-store');
+    const getRes = createMockRes();
+    await handler({ method: 'GET' }, getRes.res);
+    expect(getRes.status()).toBe(405);
+    expect(getRes.headers.allow).toBe('POST');
 
-    const networkError = createFetchStub(() => new Error('network down'));
-    const handler3 = createLoginHandler({
-      fetchImpl: networkError.fetchImpl,
-      getEnv: () => DUMMY_ENV,
-    });
-    const mock3 = createMockRes();
-    await handler3({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock3.res);
-    expect(mock3.status()).toBe(502);
-    expect(mock3.raw()).not.toContain('network down');
+    const badBody = createMockRes();
+    await handler({ method: 'POST', body: { identifier: 'admin' } }, badBody.res);
+    expect(badBody.status()).toBe(400);
+
+    const upstreamErr = createMockRes();
+    await handler({ method: 'POST', body: { token: signV1Token('admin') } }, upstreamErr.res);
+    expect(upstreamErr.status()).toBe(502);
   });
 
-  test('성공 응답에서 토큰이 빠져 있으면 502를 돌려준다', async () => {
-    const { fetchImpl } = createFetchStub(() => okAuthResponse({ refresh_token: undefined }));
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
-    const mock = createMockRes();
-
-    await handler({ method: 'POST', body: { identifier: 'owner', password: 'pw' } }, mock.res);
-
-    expect(mock.status()).toBe(502);
-  });
-
-  test('BOARD_LOGIN_ALIASES가 비어 있으면 아이디 요청은 503 안내를 돌려주고 이메일 요청은 통과한다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
+  test('req.body가 비어 있어도 AsyncIterable 스트림 요청 본문을 읽어 처리한다', async () => {
+    const { fetchImpl } = createSupabaseBridgeStub({ createUserStatus: 422 });
     const handler = createLoginHandler({
       fetchImpl,
-      getEnv: () => ({
-        supabaseUrl: 'https://board-test.supabase.co',
-        supabaseAnonKey: 'dummy-anon-key',
-        aliases: '',
-      }),
+      getEnv: () => DUMMY_ENV,
+      nowSeconds: () => 1500,
     });
-
-    const idRes = createMockRes();
-    await handler({ method: 'POST', body: { identifier: 'admin', password: 'pw' } }, idRes.res);
-    expect(idRes.status()).toBe(503);
-    expect(String(idRes.body().error)).toContain('BOARD_LOGIN_ALIASES');
-    expect(calls).toHaveLength(0);
-
-    const emailRes = createMockRes();
-    await handler(
-      { method: 'POST', body: { identifier: 'direct@example.com', password: 'pw' } },
-      emailRes.res
-    );
-    expect(emailRes.status()).toBe(200);
-    expect(calls).toHaveLength(1);
-  });
-
-  test('req.body가 비어 있어도 AsyncIterable 스트림 요청 본문을 읽어 로그인을 처리한다', async () => {
-    const { fetchImpl, calls } = createFetchStub(() => okAuthResponse());
-    const handler = createLoginHandler({ fetchImpl, getEnv: () => DUMMY_ENV });
-    const mock = createMockRes();
-    const chunks = [Buffer.from('{"identifier":"admin",'), Buffer.from('"password":"pw"}')];
+    const payloadStr = JSON.stringify({ token: signV1Token('admin') });
     const streamReq = {
       method: 'POST',
       async *[Symbol.asyncIterator]() {
-        for (const chunk of chunks) {
-          yield chunk;
-        }
+        yield Buffer.from(payloadStr.slice(0, 15));
+        yield Buffer.from(payloadStr.slice(15));
       },
     };
-
+    const mock = createMockRes();
     await handler(streamReq, mock.res);
-
     expect(mock.status()).toBe(200);
-    expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({
-      email: 'admin@example.com',
-      password: 'pw',
-    });
+    expect(mock.body().sub).toBe('admin');
   });
 
   test('Vercel Function(api/login.ts)은 독립 번들을 위해 ../src/ 를 직접 import하지 않는다', () => {

@@ -943,3 +943,65 @@ body {
 .save-btn:hover {
   background-color: #1d4ed8;
 }
+
+.auth-panel {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: #f8fafc;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.auth-status {
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.auth-login-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #3182f6;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.auth-login-btn:hover:not(:disabled) {
+  background-color: #1b64da;
+}
+
+.auth-login-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.auth-actions .cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.auth-message {
+  font-size: 12px;
+  color: #047857;
+}
+
+.auth-message.error {
+  color: #dc2626;
+}

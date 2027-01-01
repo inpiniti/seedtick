@@ -7,6 +7,7 @@ import { GameCanvas } from './components/GameCanvas.tsx';
 import { BattleArena } from './components/BattleArena.tsx';
 import { TelemetryPanel } from './components/TelemetryPanel.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
+import { consumeOAuthCallbackIfPresent } from './services/decisionsApi.ts';
 import { sounds } from './game/SoundEffects.ts';
 import type {
   GameMode,
@@ -23,6 +24,11 @@ export function App() {
   );
   const [isMuted, setIsMuted] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+
+  // Seedtick Auth OAuth 2.0 리다이렉트 콜백(`?code=...&state=...`) 자동 처리
+  useEffect(() => {
+    void consumeOAuthCallbackIfPresent();
+  }, []);
 
   // 최고 점수 관리
   const [highScore, setHighScore] = useState<number>(() => {

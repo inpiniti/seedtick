@@ -629,14 +629,78 @@ function syncAuthUi() {
   if (loginBtn) loginBtn.hidden = loggedIn;
   if (logoutBtn) logoutBtn.hidden = !hasCredential();
 }
+var OAUTH_STATE_KEY = 'vault_oauth_state';
+function currentOAuthRedirectUri() {
+  var u = new URL(window.location.href);
+  u.searchParams.delete('code');
+  u.searchParams.delete('state');
+  u.hash = '';
+  return u.toString();
+}
+function buildAuthRedirectUrl(base) {
+  var stateVal = '';
+  if (window.crypto && window.crypto.getRandomValues) {
+    var bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    stateVal = Array.from(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+  try { sessionStorage.setItem(OAUTH_STATE_KEY, stateVal); } catch (e) {}
+  return base + '/login?redirect_uri=' + encodeURIComponent(currentOAuthRedirectUri()) + '&state=' + encodeURIComponent(stateVal);
+}
+function consumeAuthOAuthCallback() {
+  var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
+  if (!base) return Promise.resolve(false);
+  var u;
+  try { u = new URL(window.location.href); } catch (e) { return Promise.resolve(false); }
+  var code = (u.searchParams.get('code') || '').trim();
+  var stateParam = (u.searchParams.get('state') || '').trim();
+  if (!code) return Promise.resolve(false);
+  var redirectUri = currentOAuthRedirectUri();
+  u.searchParams.delete('code');
+  u.searchParams.delete('state');
+  try { window.history.replaceState(null, '', u.toString()); } catch (e) {}
+  var expectedState = null;
+  try {
+    expectedState = sessionStorage.getItem(OAUTH_STATE_KEY);
+    sessionStorage.removeItem(OAUTH_STATE_KEY);
+  } catch (e) {}
+  if (expectedState && stateParam !== expectedState) {
+    toast('\uB85C\uADF8\uC778 \uBCF4\uC548 \uC0C1\uD0DC\uAC12\uC774 \uC77C\uCE58\uD558\uC9C0 \uC54A\uC544\uC694. \uB2E4\uC2DC \uB85C\uADF8\uC778\uD574 \uC8FC\uC138\uC694.', true);
+    return Promise.resolve(false);
+  }
+  return fetch(base + '/auth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: code, redirectUri: redirectUri })
+  })
+    .then(function (res) { return res.json().catch(function () { return {}; }).then(function (json) { return { ok: res.ok, json: json }; }); })
+    .then(function (result) {
+      if (!result.ok || !result.json || typeof result.json.token !== 'string' || result.json.token.indexOf('v1.') !== 0) {
+        toast('\uB85C\uADF8\uC778 \uCF54\uB4DC \uD655\uC778\uC5D0 \uC2E4\uD328\uD588\uC5B4\uC694. \uB2E4\uC2DC \uB85C\uADF8\uC778\uD574 \uC8FC\uC138\uC694.', true);
+        return false;
+      }
+      state.authToken = result.json.token;
+      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, result.json.token);
+      syncAuthUi();
+      toast('Auth\uB85C \uB85C\uADF8\uC778\uD588\uC5B4\uC694');
+      return true;
+    })
+    .catch(function () {
+      toast('Auth \uC11C\uBC84\uC5D0 \uC5F0\uACB0\uD558\uC9C0 \uBABB\uD588\uC5B4\uC694. \uC7A0\uC2DC \uB4A4\uC5D0 \uB2E4\uC2DC \uC2DC\uB3C4\uD574 \uC8FC\uC138\uC694.', true);
+      return false;
+    });
+}
 function openAuthLogin() {
   var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
   if (!base) { toast('Auth \uC11C\uBE44\uC2A4 \uC8FC\uC18C\uAC00 \uC124\uC815\uB418\uC9C0 \uC54A\uC558\uC5B4\uC694.', true); return; }
   var url = base + '/login?popup=1&origin=' + encodeURIComponent(window.location.origin);
   var popup = window.open(url, 'seedtick-auth', 'width=480,height=680');
-  if (!popup) toast('\uD31D\uC5C5\uC774 \uCC28\uB2E8\uB410\uC5B4\uC694. \uBE0C\uB77C\uC6B0\uC800 \uD31D\uC5C5\uC744 \uD5C8\uC6A9\uD574 \uC8FC\uC138\uC694.', true);
+  if (!popup) {
+    window.location.assign(buildAuthRedirectUrl(base));
+  }
 }
 function logoutAuth() {
+  var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
   state.authToken = '';
   state.secret = '';
   sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
@@ -646,6 +710,9 @@ function logoutAuth() {
   syncAuthUi();
   renderAll();
   toast('\uB85C\uADF8\uC544\uC6C3\uD588\uC5B4\uC694');
+  if (base) {
+    fetch(base + '/auth/logout', { method: 'POST', credentials: 'include' }).catch(function () {});
+  }
   loadState();
 }
 function handleAuthMessage(event) {
@@ -1183,7 +1250,7 @@ el('secretInput').addEventListener('keydown', function (ev) {
 el('accPickerBtn').addEventListener('click', openSheet);
 el('accSheetScrim').addEventListener('click', closeSheet);
 renderAll();
-loadState();
+consumeAuthOAuthCallback().then(function () { loadState(); });
 </script>
 </body>
 </html>`;function lk(e){let t=Et.vaultAccessSecret;if(!t||!e?.startsWith("Bearer "))return!1;let r=e.slice(7),n=Buffer.from(r),o=Buffer.from(t);return n.length===o.length&&dk(n,o)}function pk(e){if(lk(e))return!0;if(!Et.authTokenSecret)return!1;let t=hy(e);return Boolean(t&&my(t,Et.authTokenSecret).valid)}var xd=new mf().onBeforeHandle({as:"global"},({request:e,headers:t,set:r})=>{if(e.method==="OPTIONS")return;let{pathname:n}=new URL(e.url);if(n==="/vault"||n==="/health")return;if(pk(t.authorization))return;return r.status=401,{error:{code:"UNAUTHORIZED",message:"Auth\uB85C \uB85C\uADF8\uC778\uD558\uAC70\uB098 Vault \uC811\uC18D \uC2DC\uD06C\uB9BF\uC744 \uD655\uC778\uD574 \uC8FC\uC138\uC694."}}}).options("/*",({set:e})=>(e.status=204,"")).get("/health",()=>({status:"ok"})).use(Sy);if(import.meta.main){let e=Number.parseInt(process.env.PORT??"3000",10),t=Bun.serve({fetch:xd.fetch,port:e});console.info(`[Vault] Server running on http://localhost:${t.port}`)}var s6=xd;export{s6 as default};

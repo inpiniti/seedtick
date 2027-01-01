@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { KEYWORD_CATEGORIES, KEYWORD_COUNT } from '../data/keywords';
 import type { KeywordCategory, KeywordCandidate } from '../data/keywords';
+import { extractBearerToken, verifySeedtickAuthToken } from './authToken';
 
 type Environment = Record<string, string | undefined>;
 type ProviderFetch = typeof globalThis.fetch;
@@ -501,8 +502,48 @@ export function createApiHandler({
 }): (request: Request) => Promise<Response> {
   return async (request) => {
     const url = new URL(request.url);
+    const authSecret = env.AUTH_TOKEN_SECRET?.trim() ?? '';
+
+    const checkAuth = (): { ok: true; sub?: string; exp?: number } | { ok: false } => {
+      if (!authSecret) return { ok: true };
+      const bearer = extractBearerToken(request);
+      if (!bearer) return { ok: false };
+      const verified = verifySeedtickAuthToken(bearer, authSecret, Math.floor(now().getTime() / 1000));
+      if (!verified.valid) return { ok: false };
+      return { ok: true, sub: verified.sub, exp: verified.exp };
+    };
 
     try {
+      if (request.method === 'GET' && url.pathname === '/api/auth/status') {
+        const auth = checkAuth();
+        if (!authSecret) {
+          return jsonResponse({ authRequired: false, authenticated: true });
+        }
+        return jsonResponse({
+          authRequired: true,
+          authenticated: auth.ok,
+          ...(auth.ok && auth.sub ? { sub: auth.sub, exp: auth.exp } : {}),
+        });
+      }
+
+      if (
+        request.method === 'GET' &&
+        (url.pathname === '/api/keywords' ||
+          url.pathname === '/api/products' ||
+          url.pathname === '/api/naver-products')
+      ) {
+        const auth = checkAuth();
+        if (!auth.ok) {
+          return jsonResponse(
+            {
+              error: 'Seedtick Auth로 로그인해 주세요.',
+              code: 'UNAUTHORIZED',
+            },
+            401
+          );
+        }
+      }
+
       if (request.method === 'GET' && url.pathname === '/api/keywords') {
         const cacheConfig = getSupabaseCacheConfig(env);
         const today = cacheDateString(now());

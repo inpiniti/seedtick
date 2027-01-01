@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import {
+  AUTH_CODE_PREFIX,
   AUTH_TOKEN_ISSUER,
   AUTH_TOKEN_VERSION,
+  signAuthCode,
   signAuthToken,
+  verifyAuthCode,
   verifyAuthToken,
 } from '../src/domain/auth/AuthToken.ts';
 
@@ -167,5 +170,37 @@ describe('AuthToken', () => {
   test('시크릿이나 subject가 비어 있으면 서명할 수 없다', () => {
     expect(() => signAuthToken({ sub: 'owner', ttlSeconds: 60, secret: '' })).toThrow();
     expect(() => signAuthToken({ sub: '   ', ttlSeconds: 60, secret: SECRET })).toThrow();
+  });
+
+  test('OAuth 인가 코드(c1)는 redirectUri 일치와 만료·서명을 검증한다', () => {
+    const redirectUri = 'https://agent-board.vercel.app/';
+    const issued = signAuthCode({
+      sub: 'owner',
+      redirectUri,
+      secret: SECRET,
+      ttlSeconds: 60,
+      nowSeconds: 1000,
+    });
+    expect(issued.code.startsWith(`${AUTH_CODE_PREFIX}.`)).toBe(true);
+
+    expect(verifyAuthCode(issued.code, SECRET, redirectUri, 1059)).toEqual({
+      valid: true,
+      sub: 'owner',
+      redirectUri,
+      iat: 1000,
+      exp: 1060,
+    });
+    expect(verifyAuthCode(issued.code, SECRET, redirectUri, 1060)).toEqual({
+      valid: false,
+      reason: 'EXPIRED',
+    });
+    expect(verifyAuthCode(issued.code, SECRET, 'https://other.example/', 1010)).toEqual({
+      valid: false,
+      reason: 'REDIRECT_MISMATCH',
+    });
+    expect(verifyAuthCode(issued.code, 'wrong-secret', redirectUri, 1010)).toEqual({
+      valid: false,
+      reason: 'BAD_SIGNATURE',
+    });
   });
 });

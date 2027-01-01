@@ -53,6 +53,7 @@ export const DEFAULT_CONFIG: GatewayConfig = {
 
 const STORAGE_KEY_CONFIG = 'reportist_chat_gateway_config';
 const STORAGE_KEY_AUTH_TOKEN = 'reportist_chat_auth_token';
+const OAUTH_STATE_STORAGE_KEY = 'reportist_chat_oauth_state';
 
 const AUTH_TOKEN_PREFIX = 'v1';
 const AUTH_TOKEN_ISSUER = 'seedtick-auth';
@@ -151,6 +152,67 @@ export function clearAuthToken(): void {
   } catch {
     // 저장소 접근 불가 시 무시
   }
+}
+
+export function currentOAuthRedirectUri(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  url.hash = '';
+  return url.toString();
+}
+
+export function buildAuthRedirectUrl(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const state = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    sessionStorage.setItem(OAUTH_STATE_STORAGE_KEY, state);
+  } catch {
+    // 저장소 제한 환경은 무시
+  }
+  return `${AUTH_SERVICE_URL}/login?redirect_uri=${encodeURIComponent(currentOAuthRedirectUri())}&state=${encodeURIComponent(state)}`;
+}
+
+export async function consumeOAuthCallbackIfPresent(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get('code')?.trim() ?? '';
+  const state = url.searchParams.get('state')?.trim() ?? '';
+  if (!code) return false;
+
+  const redirectUri = currentOAuthRedirectUri();
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  try {
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // history API 제한 시 무시
+  }
+
+  let expectedState: string | null = null;
+  try {
+    expectedState = sessionStorage.getItem(OAUTH_STATE_STORAGE_KEY);
+    sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
+  } catch {
+    expectedState = null;
+  }
+  if (expectedState && state !== expectedState) return false;
+
+  try {
+    const res = await fetch(`${AUTH_SERVICE_URL}/auth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, redirectUri }),
+    });
+    const data = (await res.json().catch(() => null)) as { token?: unknown } | null;
+    if (res.ok && typeof data?.token === 'string') {
+      return saveAuthToken(data.token);
+    }
+  } catch {
+    // 네트워크 실패 시 설정 모달에서 다시 로그인할 수 있어요
+  }
+  return false;
 }
 
 // 유효한 Auth 토큰이 있으면 우선 사용하고, 없으면 직접 입력한 시크릿을 사용

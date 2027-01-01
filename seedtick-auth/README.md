@@ -36,16 +36,19 @@ https://seedtick-auth.vercel.app
 https://reportist-vault-sigma.vercel.app
 https://younginpiniti-ai-gateway.hf.space
 https://seedtick-ai-gateway.vercel.app
+https://younginpiniti-api-gateway.hf.space
+https://web-alpha-silk-vpgst9ht7z.vercel.app
+https://agent-board.vercel.app
+https://seedtick.vercel.app
+https://www.reportist.kr
+https://reportist.kr
+https://reportist-admin.vercel.app
 https://chat.reportist.kr
 https://reportist-chat.vercel.app
 https://game.reportist.kr
 https://reportist-game.vercel.app
 https://service-hub-delta-six.vercel.app
-http://localhost:5173
-http://localhost:5174
-http://localhost:3000
-http://localhost:4173
-http://localhost:5190
+http://localhost:3000 (외 주요 로컬 개발 포트)
 ```
 
 ## 엔드포인트
@@ -54,8 +57,9 @@ http://localhost:5190
 | :--- | :--- | :--- |
 | `GET` | `/` | 한국어 Auth 홈(로그인 상태·로그인 폼·토큰 발급 안내). 토큰 원문은 표시하지 않아요 |
 | `GET` | `/health` | `{ "status": "ok" }` |
-| `GET` | `/login` | 로그인 페이지. `popup=1&origin=<origin>`·`next=<상대경로>` 지원 |
-| `POST` | `/auth/login` | `{ loginId, password }` → `{ token, sub, expiresAt }` + `seedtick_auth` HttpOnly 쿠키. 실패 시 `401 INVALID_CREDENTIALS`, 미설정 시 `503 AUTH_NOT_CONFIGURED` |
+| `GET` | `/login` | 로그인 페이지. 팝업(`popup=1&origin=<origin>`)·OAuth 리다이렉트(`redirect_uri=<url>&state=<state>`)·`next=<상대경로>` 지원 |
+| `POST` | `/auth/login` | `{ loginId, password, redirectUri?, state? }` → `{ token, sub, expiresAt, redirectUrl? }` + `seedtick_auth` HttpOnly 쿠키. 실패 시 `401 INVALID_CREDENTIALS`, 미설정 시 `503 AUTH_NOT_CONFIGURED` |
+| `POST` | `/auth/token` | OAuth 2.0 리다이렉트 콜백 코드(`{ code, redirectUri }`)를 검증해 `v1` 토큰(`{ token, sub, expiresAt }`)으로 교환 (허용 origin CORS 지원) |
 | `GET` | `/auth/session` | `{ authenticated, sub?, expiresAt? }` (쿠키 또는 Bearer) |
 | `POST` | `/auth/logout` | 쿠키 삭제 + `{ ok: true }` |
 | `GET` | `/auth/verify` | `Authorization: Bearer <token>` → `{ valid, sub?, exp? }`. 형식·서명 오류도 `200 { valid: false }` |

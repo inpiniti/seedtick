@@ -6,10 +6,22 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export const AUTH_TOKEN_ISSUER = 'seedtick-auth';
 export const AUTH_TOKEN_VERSION = 1;
 export const AUTH_TOKEN_PREFIX = 'v1';
+export const AUTH_CODE_PREFIX = 'c1';
+export const DEFAULT_AUTH_CODE_TTL_SECONDS = 60;
 
 export interface AuthTokenPayload {
   iss: typeof AUTH_TOKEN_ISSUER;
   sub: string;
+  iat: number;
+  exp: number;
+  ver: typeof AUTH_TOKEN_VERSION;
+}
+
+export interface AuthCodePayload {
+  iss: typeof AUTH_TOKEN_ISSUER;
+  typ: 'code';
+  sub: string;
+  redirectUri: string;
   iat: number;
   exp: number;
   ver: typeof AUTH_TOKEN_VERSION;
@@ -28,15 +40,33 @@ export interface SignedAuthToken {
   payload: AuthTokenPayload;
 }
 
+export interface SignAuthCodeInput {
+  sub: string;
+  redirectUri: string;
+  secret: string;
+  ttlSeconds?: number;
+  nowSeconds?: number;
+}
+
+export interface SignedAuthCode {
+  code: string;
+  payload: AuthCodePayload;
+}
+
 export type AuthTokenFailureReason =
   | 'NOT_CONFIGURED'
   | 'MALFORMED'
   | 'BAD_SIGNATURE'
   | 'INVALID_PAYLOAD'
-  | 'EXPIRED';
+  | 'EXPIRED'
+  | 'REDIRECT_MISMATCH';
 
 export type AuthTokenVerification =
   | { valid: true; sub: string; exp: number; iat: number }
+  | { valid: false; reason: AuthTokenFailureReason };
+
+export type AuthCodeVerification =
+  | { valid: true; sub: string; redirectUri: string; exp: number; iat: number }
   | { valid: false; reason: AuthTokenFailureReason };
 
 function toBase64Url(input: Buffer | string): string {
@@ -51,8 +81,8 @@ function fromBase64Url(value: string): Buffer | null {
   return Buffer.from(padded, 'base64');
 }
 
-function signPayloadPart(secret: string, payloadPart: string): Buffer {
-  return createHmac('sha256', secret).update(`${AUTH_TOKEN_PREFIX}.${payloadPart}`).digest();
+function signPrefixedPayload(secret: string, prefix: string, payloadPart: string): Buffer {
+  return createHmac('sha256', secret).update(`${prefix}.${payloadPart}`).digest();
 }
 
 function isAuthTokenPayload(value: unknown): value is AuthTokenPayload {
@@ -63,6 +93,24 @@ function isAuthTokenPayload(value: unknown): value is AuthTokenPayload {
     record.ver === AUTH_TOKEN_VERSION &&
     typeof record.sub === 'string' &&
     record.sub.trim().length > 0 &&
+    typeof record.iat === 'number' &&
+    Number.isFinite(record.iat) &&
+    typeof record.exp === 'number' &&
+    Number.isFinite(record.exp)
+  );
+}
+
+function isAuthCodePayload(value: unknown): value is AuthCodePayload {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record.iss === AUTH_TOKEN_ISSUER &&
+    record.typ === 'code' &&
+    record.ver === AUTH_TOKEN_VERSION &&
+    typeof record.sub === 'string' &&
+    record.sub.trim().length > 0 &&
+    typeof record.redirectUri === 'string' &&
+    record.redirectUri.trim().length > 0 &&
     typeof record.iat === 'number' &&
     Number.isFinite(record.iat) &&
     typeof record.exp === 'number' &&
@@ -86,7 +134,9 @@ export function signAuthToken(input: SignAuthTokenInput): SignedAuthToken {
     ver: AUTH_TOKEN_VERSION,
   };
   const payloadPart = toBase64Url(JSON.stringify(payload));
-  const signaturePart = toBase64Url(signPayloadPart(input.secret, payloadPart));
+  const signaturePart = toBase64Url(
+    signPrefixedPayload(input.secret, AUTH_TOKEN_PREFIX, payloadPart)
+  );
   return { token: `${AUTH_TOKEN_PREFIX}.${payloadPart}.${signaturePart}`, payload };
 }
 
@@ -109,7 +159,7 @@ export function verifyAuthToken(
   const providedSignature = fromBase64Url(signaturePart);
   if (!providedSignature) return { valid: false, reason: 'MALFORMED' };
 
-  const expectedSignature = signPayloadPart(secret, payloadPart);
+  const expectedSignature = signPrefixedPayload(secret, AUTH_TOKEN_PREFIX, payloadPart);
   if (
     providedSignature.length !== expectedSignature.length ||
     !timingSafeEqual(providedSignature, expectedSignature)
@@ -130,6 +180,88 @@ export function verifyAuthToken(
   if (parsed.exp <= nowSeconds) return { valid: false, reason: 'EXPIRED' };
 
   return { valid: true, sub: parsed.sub, exp: parsed.exp, iat: parsed.iat };
+}
+
+/** OAuth 2.0 리다이렉트 콜백용 단기(기본 60초) 서명 인가 코드를 발급한다. */
+export function signAuthCode(input: SignAuthCodeInput): SignedAuthCode {
+  if (!input.secret) {
+    throw new Error('AUTH_TOKEN_SECRET이 없어 Auth 인가 코드를 서명할 수 없어요.');
+  }
+  if (!input.sub.trim()) {
+    throw new Error('Auth 인가 코드 subject가 비어 있어요.');
+  }
+  if (!input.redirectUri.trim()) {
+    throw new Error('Auth 인가 코드 redirectUri가 비어 있어요.');
+  }
+  const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const ttl = Math.max(1, Math.floor(input.ttlSeconds ?? DEFAULT_AUTH_CODE_TTL_SECONDS));
+  const payload: AuthCodePayload = {
+    iss: AUTH_TOKEN_ISSUER,
+    typ: 'code',
+    sub: input.sub,
+    redirectUri: input.redirectUri,
+    iat: now,
+    exp: now + ttl,
+    ver: AUTH_TOKEN_VERSION,
+  };
+  const payloadPart = toBase64Url(JSON.stringify(payload));
+  const signaturePart = toBase64Url(
+    signPrefixedPayload(input.secret, AUTH_CODE_PREFIX, payloadPart)
+  );
+  return { code: `${AUTH_CODE_PREFIX}.${payloadPart}.${signaturePart}`, payload };
+}
+
+/** OAuth 2.0 인가 코드(c1)를 검증하고 redirectUri 일치 여부를 확인한다. */
+export function verifyAuthCode(
+  code: string,
+  secret: string,
+  expectedRedirectUri: string,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): AuthCodeVerification {
+  if (!secret) return { valid: false, reason: 'NOT_CONFIGURED' };
+
+  const parts = code.split('.');
+  if (parts.length !== 3) return { valid: false, reason: 'MALFORMED' };
+  const prefix = parts[0];
+  const payloadPart = parts[1];
+  const signaturePart = parts[2];
+  if (prefix !== AUTH_CODE_PREFIX || !payloadPart || !signaturePart) {
+    return { valid: false, reason: 'MALFORMED' };
+  }
+
+  const providedSignature = fromBase64Url(signaturePart);
+  if (!providedSignature) return { valid: false, reason: 'MALFORMED' };
+
+  const expectedSignature = signPrefixedPayload(secret, AUTH_CODE_PREFIX, payloadPart);
+  if (
+    providedSignature.length !== expectedSignature.length ||
+    !timingSafeEqual(providedSignature, expectedSignature)
+  ) {
+    return { valid: false, reason: 'BAD_SIGNATURE' };
+  }
+
+  const payloadBytes = fromBase64Url(payloadPart);
+  if (!payloadBytes) return { valid: false, reason: 'INVALID_PAYLOAD' };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payloadBytes.toString('utf8'));
+  } catch {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  if (!isAuthCodePayload(parsed)) return { valid: false, reason: 'INVALID_PAYLOAD' };
+  if (parsed.exp <= nowSeconds) return { valid: false, reason: 'EXPIRED' };
+  if (parsed.redirectUri !== expectedRedirectUri) {
+    return { valid: false, reason: 'REDIRECT_MISMATCH' };
+  }
+
+  return {
+    valid: true,
+    sub: parsed.sub,
+    redirectUri: parsed.redirectUri,
+    exp: parsed.exp,
+    iat: parsed.iat,
+  };
 }
 
 export function extractBearerToken(authorization: string | null | undefined): string | undefined {

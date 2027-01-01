@@ -29,6 +29,7 @@ import { SettingsModal } from './components/SettingsModal.tsx';
 import {
   FALLBACK_FREE_MODELS,
   checkGatewayHealth,
+  consumeOAuthCallbackIfPresent,
   fetchFreeModels,
   generateImage,
   loadGatewayConfig,
@@ -92,6 +93,16 @@ export function App() {
   // 게이트웨이 설정
   const [gatewayConfig, setGatewayConfig] = useState<GatewayConfig>(loadGatewayConfig);
   const [isGatewayOnline, setIsGatewayOnline] = useState<boolean>(true);
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
+
+  // Seedtick Auth OAuth 2.0 리다이렉트 콜백(`?code=...&state=...`) 자동 처리
+  useEffect(() => {
+    void consumeOAuthCallbackIfPresent().then((saved) => {
+      if (saved) {
+        setAuthRefreshTick((n) => n + 1);
+      }
+    });
+  }, []);
 
   // 모달 상태
   const [isModelModalOpen, setIsModelModalOpen] = useState(false);
@@ -197,7 +208,7 @@ export function App() {
     };
 
     initGateway();
-  }, [gatewayConfig]);
+  }, [gatewayConfig, authRefreshTick]);
 
   // 세션 목록 로컬스토리지 저장
   useEffect(() => {

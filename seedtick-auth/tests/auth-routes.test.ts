@@ -322,4 +322,87 @@ describe('seedtick-auth routes', () => {
     });
     expect(await session.json()).toEqual({ authenticated: false });
   });
+
+  test('OAuth 리다이렉트 흐름: 로그인 완료 시 허용된 redirect_uri로 인가 코드를 발급하고 /auth/token으로 교환한다', async () => {
+    const redirectUri = 'https://service-hub-delta-six.vercel.app/';
+
+    // 1. 로그인 POST에서 redirectUrl(code+state 포함)을 돌려준다
+    const loginRes = await jsonRequest('/auth/login', {
+      loginId: 'owner',
+      password: 'correct-password',
+      redirectUri,
+      state: 'csrf-state-123',
+    });
+    expect(loginRes.status).toBe(200);
+    const loginJson = (await loginRes.json()) as { redirectUrl?: string; token: string };
+    expect(loginJson.redirectUrl).toBeDefined();
+    const callbackUrl = new URL(loginJson.redirectUrl as string);
+    expect(callbackUrl.origin).toBe('https://service-hub-delta-six.vercel.app');
+    expect(callbackUrl.searchParams.get('state')).toBe('csrf-state-123');
+    const code = callbackUrl.searchParams.get('code') ?? '';
+    expect(code.startsWith('c1.')).toBe(true);
+
+    // 2. /auth/token은 허용 Origin CORS 헤더와 함께 v1 토큰으로 교환한다
+    const tokenRes = await jsonRequest(
+      '/auth/token',
+      { code, redirectUri },
+      { origin: 'https://service-hub-delta-six.vercel.app' }
+    );
+    expect(tokenRes.status).toBe(200);
+    expect(tokenRes.headers.get('access-control-allow-origin')).toBe(
+      'https://service-hub-delta-six.vercel.app'
+    );
+    const tokenJson = (await tokenRes.json()) as { token: string; sub: string; expiresAt: string };
+    expect(tokenJson.sub).toBe('owner');
+    expect(verifyAuthToken(tokenJson.token, TEST_AUTH_SECRET).valid).toBe(true);
+
+    // 3. 다른 redirectUri로 교환하면 401 INVALID_CODE로 거부된다
+    const mismatch = await jsonRequest('/auth/token', {
+      code,
+      redirectUri: 'http://localhost:5173/',
+    });
+    expect(mismatch.status).toBe(401);
+    expect(((await mismatch.json()) as { error?: { code?: string } }).error?.code).toBe(
+      'INVALID_CODE'
+    );
+  });
+
+  test('OAuth 리다이렉트 흐름: 이미 쿠키 세션이 있으면 GET /login이 즉시 302 콜백으로 이동하고 미허용 origin은 무시한다', async () => {
+    const { cookie } = await login();
+    const allowedCallback = 'https://service-hub-delta-six.vercel.app/board';
+    const ssoRes = await req(
+      `/login?redirect_uri=${encodeURIComponent(allowedCallback)}&state=s1`,
+      { headers: { cookie } }
+    );
+    expect(ssoRes.status).toBe(302);
+    const loc = new URL(ssoRes.headers.get('location') ?? '');
+    expect(`${loc.origin}${loc.pathname}`).toBe(allowedCallback);
+    expect(loc.searchParams.get('state')).toBe('s1');
+    expect((loc.searchParams.get('code') ?? '').startsWith('c1.')).toBe(true);
+
+    const denied = await req(
+      `/login?redirect_uri=${encodeURIComponent('https://evil.example/steal')}&state=s2`,
+      { headers: { cookie } }
+    );
+    expect(denied.status).toBe(302);
+    expect(denied.headers.get('location')).toBe('/');
+  });
+
+  test('OPTIONS /*는 허용된 Origin에만 정확한 CORS 헤더를 붙이고 미허용 Origin은 차단한다', async () => {
+    const allowed = await req('/auth/token', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://service-hub-delta-six.vercel.app' },
+    });
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(
+      'https://service-hub-delta-six.vercel.app'
+    );
+
+    const denied = await req('/auth/token', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(denied.status).toBe(204);
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+  });
 });

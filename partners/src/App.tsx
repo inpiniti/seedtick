@@ -8,16 +8,25 @@ import {
   Folder,
   FolderOpen,
   LoaderCircle,
+  LogIn,
+  LogOut,
   MousePointerClick,
   PackageSearch,
   RefreshCw,
   Rocket,
   Search,
+  ShieldCheck,
   ShoppingBag,
   TrendingUp,
   Truck,
 } from 'lucide-react';
-import { fetchKeywords, fetchNaverProducts, fetchProducts } from './api';
+import {
+  UnauthorizedError,
+  fetchAuthStatus,
+  fetchKeywords,
+  fetchNaverProducts,
+  fetchProducts,
+} from './api';
 import type {
   CoupangProduct,
   DisplayProduct,
@@ -26,6 +35,19 @@ import type {
   KeywordsResponse,
   NaverProduct,
 } from './api';
+import {
+  AUTH_SERVICE_URL,
+  authServiceOrigin,
+  buildAuthPopupUrl,
+  buildAuthRedirectUrl,
+  clearStoredAuthToken,
+  consumeOAuthCallback,
+  exchangeOAuthCode,
+  isTrustedAuthMessage,
+  readStoredAuthSession,
+  writeStoredAuthToken,
+  type AuthSession,
+} from './auth';
 
 type LoadState = 'idle' | 'loading' | 'success' | 'error';
 type ProductState = 'idle' | 'loading' | 'success' | 'error';
@@ -212,17 +234,141 @@ export default function App() {
   const [naverProductError, setNaverProductError] = useState<string | null>(null);
   const [manualTerm, setManualTerm] = useState('');
 
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => readStoredAuthSession());
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authPending, setAuthPending] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
   const keywordAbortRef = useRef<AbortController | null>(null);
   const productAbortRef = useRef<AbortController | null>(null);
   const naverProductAbortRef = useRef<AbortController | null>(null);
+  const popupRef = useRef<Window | null>(null);
+  const popupPollRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const authStatusController = new AbortController();
+    void fetchAuthStatus(authStatusController.signal).then((status) => {
+      if (status.authRequired) {
+        setAuthRequired(true);
+        if (!status.authenticated) {
+          clearStoredAuthToken();
+          setAuthSession(null);
+        }
+      }
+    });
+
+    const callback = consumeOAuthCallback();
+    if (callback.kind === 'error') {
+      setAuthNotice(callback.message);
+    } else if (callback.kind === 'code') {
+      setAuthPending(true);
+      void exchangeOAuthCode(callback.code, callback.redirectUri)
+        .then((token) => {
+          const next = writeStoredAuthToken(token);
+          if (!next) {
+            setAuthNotice('로그인 토큰이 만료됐거나 올바르지 않아요. 다시 로그인해 주세요.');
+            return;
+          }
+          setAuthSession(next);
+          setAuthNotice(null);
+        })
+        .catch((error) => {
+          setAuthNotice(
+            error instanceof Error ? error.message : '로그인에 실패했어요. 다시 시도해 주세요.'
+          );
+        })
+        .finally(() => {
+          setAuthPending(false);
+        });
+    }
+
+    const onMessage = (event: MessageEvent) => {
+      if (!isTrustedAuthMessage(event, authServiceOrigin())) return;
+      if (popupPollRef.current !== null) {
+        window.clearInterval(popupPollRef.current);
+        popupPollRef.current = null;
+      }
+      if (popupRef.current && !popupRef.current.closed) {
+        try {
+          popupRef.current.close();
+        } catch {
+          // 무시해요
+        }
+      }
+      popupRef.current = null;
+      setAuthPending(false);
+      const next = writeStoredAuthToken(event.data.token);
+      if (!next) {
+        setAuthNotice('로그인 토큰이 만료됐거나 올바르지 않아요. 다시 로그인해 주세요.');
+        return;
+      }
+      setAuthSession(next);
+      setAuthNotice(null);
+    };
+    window.addEventListener('message', onMessage);
+
     return () => {
+      authStatusController.abort();
+      window.removeEventListener('message', onMessage);
+      if (popupPollRef.current !== null) {
+        window.clearInterval(popupPollRef.current);
+        popupPollRef.current = null;
+      }
       keywordAbortRef.current?.abort();
       productAbortRef.current?.abort();
       naverProductAbortRef.current?.abort();
     };
   }, []);
+
+  const handleAuthLogin = () => {
+    setAuthNotice(null);
+    if (popupPollRef.current !== null) {
+      window.clearInterval(popupPollRef.current);
+      popupPollRef.current = null;
+    }
+    const popup = window.open(
+      buildAuthPopupUrl(),
+      'seedtick-auth',
+      'popup=1,width=480,height=680'
+    );
+    if (!popup) {
+      window.location.assign(buildAuthRedirectUrl());
+      return;
+    }
+    popupRef.current = popup;
+    setAuthPending(true);
+    try {
+      popup.focus();
+    } catch {
+      // 무시해요
+    }
+    popupPollRef.current = window.setInterval(() => {
+      if (!popup.closed) return;
+      if (popupPollRef.current !== null) {
+        window.clearInterval(popupPollRef.current);
+        popupPollRef.current = null;
+      }
+      popupRef.current = null;
+      setAuthPending(false);
+    }, 500);
+  };
+
+  const handleAuthLogout = () => {
+    clearStoredAuthToken();
+    setAuthSession(null);
+    setAuthNotice(null);
+    fetch(`${AUTH_SERVICE_URL}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(
+      () => {
+        // 원격 세션 정리에 실패해도 로컬 토큰은 이미 삭제했어요
+      }
+    );
+  };
+
+  const handleUnauthorized = () => {
+    setAuthRequired(true);
+    clearStoredAuthToken();
+    setAuthSession(null);
+  };
 
   const loadKeywords = async () => {
     keywordAbortRef.current?.abort();
@@ -237,6 +383,7 @@ export default function App() {
       setKeywordState('success');
     } catch (error) {
       if (isAbortError(error)) return;
+      if (error instanceof UnauthorizedError) handleUnauthorized();
       setKeywordState('error');
       setKeywordError(error instanceof Error ? error.message : '데이터를 불러오지 못했어요.');
     }
@@ -256,6 +403,7 @@ export default function App() {
       setProductState('success');
     } catch (error) {
       if (isAbortError(error)) return;
+      if (error instanceof UnauthorizedError) handleUnauthorized();
       setProductState('error');
       setProductError(error instanceof Error ? error.message : '상품을 불러오지 못했어요.');
     }
@@ -275,6 +423,7 @@ export default function App() {
       setNaverProductState('success');
     } catch (error) {
       if (isAbortError(error)) return;
+      if (error instanceof UnauthorizedError) handleUnauthorized();
       setNaverProductState('error');
       setNaverProductError(error instanceof Error ? error.message : '상품을 불러오지 못했어요.');
     }
@@ -444,6 +593,32 @@ export default function App() {
             <ExternalLink size={13} aria-hidden="true" />
           </a>
         </nav>
+        {authSession ? (
+          <div className="top-auth">
+            <span className="auth-pill">
+              <ShieldCheck size={13} aria-hidden="true" />
+              {authSession.payload.sub}
+            </span>
+            <button
+              type="button"
+              className="btn oghost top-link"
+              onClick={handleAuthLogout}
+            >
+              <LogOut size={13} aria-hidden="true" />
+              로그아웃
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={authRequired ? 'btn blue top-link' : 'btn oghost top-link'}
+            onClick={handleAuthLogin}
+            disabled={authPending}
+          >
+            <LogIn size={13} aria-hidden="true" />
+            {authPending ? '로그인 중...' : authRequired ? 'Seedtick Auth로 로그인' : 'Auth 로그인'}
+          </button>
+        )}
         <button
           type="button"
           className="btn blue top-cta"
@@ -479,13 +654,37 @@ export default function App() {
             {keywordData ? <span className="count-badge">{keywordData.count}개</span> : null}
           </div>
 
+          {authNotice ? (
+            <div className="inline-error" role="alert">
+              <CircleAlert size={16} aria-hidden="true" />
+              <span>{authNotice}</span>
+            </div>
+          ) : null}
+
           {keywordState === 'idle' ? (
             <div className="empty-state">
               <MousePointerClick size={32} aria-hidden="true" className="empty-state-icon" />
-              <p className="empty-state-title">아직 조회하지 않았어요</p>
-              <p className="empty-state-text">
-                위 버튼을 누르면 카테고리별 인기 키워드가 여기에 나타나요.
+              <p className="empty-state-title">
+                {authRequired && !authSession
+                  ? 'Seedtick Auth로 로그인해 주세요'
+                  : '아직 조회하지 않았어요'}
               </p>
+              <p className="empty-state-text">
+                {authRequired && !authSession
+                  ? '한 번 로그인하면 인기 키워드와 연관 상품을 바로 조회할 수 있어요.'
+                  : '위 버튼을 누르면 카테고리별 인기 키워드가 여기에 나타나요.'}
+              </p>
+              {authRequired && !authSession ? (
+                <button
+                  type="button"
+                  className="btn blue"
+                  onClick={handleAuthLogin}
+                  disabled={authPending}
+                >
+                  <LogIn size={15} aria-hidden="true" />
+                  {authPending ? '로그인 창을 여는 중...' : 'Seedtick Auth로 로그인'}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -501,13 +700,26 @@ export default function App() {
               <p className="empty-state-title">키워드를 불러오지 못했어요</p>
               <p className="error-message">{keywordError}</p>
               {keywordHint ? <p className="error-hint">{keywordHint}</p> : null}
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => void loadKeywords()}
-              >
-                다시 시도하기
-              </button>
+              <div className="error-actions">
+                {authRequired && !authSession ? (
+                  <button
+                    type="button"
+                    className="btn blue"
+                    onClick={handleAuthLogin}
+                    disabled={authPending}
+                  >
+                    <LogIn size={15} aria-hidden="true" />
+                    Seedtick Auth로 로그인
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void loadKeywords()}
+                >
+                  다시 시도하기
+                </button>
+              </div>
             </div>
           ) : null}
 

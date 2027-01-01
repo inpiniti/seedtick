@@ -8,7 +8,13 @@ import {
   buildClearedAuthCookieHeader,
   parseAuthCookieToken,
 } from '../domain/auth/AuthCookie.ts';
-import { extractBearerToken, signAuthToken, verifyAuthToken } from '../domain/auth/AuthToken.ts';
+import {
+  extractBearerToken,
+  signAuthCode,
+  signAuthToken,
+  verifyAuthCode,
+  verifyAuthToken,
+} from '../domain/auth/AuthToken.ts';
 
 export function isAuthConfigured(): boolean {
   return Boolean(env.authLoginId && env.authLoginPassword && env.authTokenSecret);
@@ -61,7 +67,10 @@ function constantTimeTextEquals(provided: string, expected: string): boolean {
   return timingSafeEqual(providedDigest, expectedDigest);
 }
 
-function readCredential(body: unknown, key: 'loginId' | 'password'): string {
+function readBodyField(
+  body: unknown,
+  key: 'loginId' | 'password' | 'redirectUri' | 'state' | 'code'
+): string {
   if (typeof body !== 'object' || body === null) return '';
   const value = (body as Record<string, unknown>)[key];
   return typeof value === 'string' ? value : '';
@@ -88,13 +97,68 @@ function resolvePopupOrigin(rawOrigin: string | undefined): string | null {
   return env.authAllowedOrigins.includes(normalized) ? normalized : null;
 }
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** OAuth 2.0 리다이렉트 콜백 URL을 검증한다(허용된 origin + http/https만 통과). */
+function resolveRedirectUri(rawRedirectUri: string | undefined): string | null {
+  if (!rawRedirectUri) return null;
+  const trimmed = rawRedirectUri.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  if (hasControlChars(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (!env.authAllowedOrigins.includes(parsed.origin)) return null;
+  parsed.hash = '';
+  return parsed.toString();
+}
+
+function sanitizeState(rawState: string | undefined): string | null {
+  if (!rawState) return null;
+  const trimmed = rawState.trim();
+  if (!trimmed || trimmed.length > 200) return null;
+  if (hasControlChars(trimmed)) return null;
+  return trimmed;
+}
+
+function buildOAuthCallbackUrl(redirectUri: string, code: string, state: string | null): string {
+  const target = new URL(redirectUri);
+  target.searchParams.set('code', code);
+  if (state) target.searchParams.set('state', state);
+  return target.toString();
+}
+
+/** 요청 Origin이 허용목록에 있을 때만 정확한 Origin CORS 헤더를 생성한다(와일드카드 금지). */
+export function buildAllowedCorsHeaders(request: Request): Record<string, string> {
+  const allowedOrigin = resolvePopupOrigin(request.headers.get('origin') ?? undefined);
+  if (!allowedOrigin) return {};
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    Vary: 'Origin',
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  };
+}
+
 function sanitizeNextPath(rawNext: string | undefined): string {
   const fallback = '/';
   if (!rawNext) return fallback;
   const value = rawNext.trim();
   if (!value.startsWith('/') || value.startsWith('//')) return fallback;
   if (value.includes('\\')) return fallback;
-  if (/[\u0000-\u001f\u007f]/u.test(value)) return fallback;
+  if (hasControlChars(value)) return fallback;
   try {
     const parsed = new URL(value, 'https://auth.local');
     if (parsed.origin !== 'https://auth.local') return fallback;
@@ -195,11 +259,15 @@ function renderLoginFormMarkup(): string {
 function buildLoginScript(options: {
   popup: boolean;
   popupOrigin: string | null;
+  redirectUri: string | null;
+  state: string | null;
   nextPath: string;
 }): string {
   const config = serializeForInlineScript({
     popup: options.popup && Boolean(options.popupOrigin),
     popupOrigin: options.popupOrigin,
+    redirectUri: options.redirectUri,
+    state: options.state,
     nextPath: options.nextPath,
   });
   return `<script>
@@ -237,11 +305,14 @@ function buildLoginScript(options: {
     submitBtn.disabled = true;
     submitBtn.setAttribute('aria-busy', 'true');
     submitBtn.textContent = '로그인 중…';
+    var payload = { loginId: loginId, password: password };
+    if (config.redirectUri) payload.redirectUri = config.redirectUri;
+    if (config.state) payload.state = config.state;
     fetch('/auth/login', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ loginId: loginId, password: password })
+      body: JSON.stringify(payload)
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         return { ok: res.ok, data: data };
@@ -264,6 +335,10 @@ function buildLoginScript(options: {
           );
         }
         window.close();
+        return;
+      }
+      if (data.redirectUrl) {
+        window.location.replace(data.redirectUrl);
         return;
       }
       window.location.replace(config.nextPath || '/');
@@ -315,7 +390,13 @@ function renderHomePage(options: {
 </script>`;
   } else if (options.configured) {
     mainContent = renderLoginFormMarkup();
-    script = buildLoginScript({ popup: false, popupOrigin: null, nextPath: '/' });
+    script = buildLoginScript({
+      popup: false,
+      popupOrigin: null,
+      redirectUri: null,
+      state: null,
+      nextPath: '/',
+    });
   } else {
     mainContent = renderNotConfiguredNotice();
   }
@@ -348,15 +429,17 @@ function renderLoginPage(options: {
   configured: boolean;
   popup: boolean;
   popupOrigin: string | null;
+  redirectUri: string | null;
+  state: string | null;
   nextPath: string;
 }): string {
-  const bodyContent = options.configured
-    ? renderLoginFormMarkup()
-    : renderNotConfiguredNotice();
+  const bodyContent = options.configured ? renderLoginFormMarkup() : renderNotConfiguredNotice();
   const script = options.configured
     ? buildLoginScript({
         popup: options.popup,
         popupOrigin: options.popupOrigin,
+        redirectUri: options.redirectUri,
+        state: options.state,
         nextPath: options.nextPath,
       })
     : '';
@@ -439,6 +522,8 @@ export const authRoute = new Elysia()
     const popupOrigin = wantsPopup
       ? resolvePopupOrigin(url.searchParams.get('origin') ?? undefined)
       : null;
+    const redirectUri = resolveRedirectUri(url.searchParams.get('redirect_uri') ?? undefined);
+    const state = sanitizeState(url.searchParams.get('state') ?? undefined);
     const nextPath = sanitizeNextPath(url.searchParams.get('next') ?? undefined);
     const configured = isAuthConfigured();
 
@@ -455,6 +540,14 @@ export const authRoute = new Elysia()
             })
           );
         }
+        if (redirectUri) {
+          const issued = signAuthCode({
+            sub: session.sub,
+            redirectUri,
+            secret: env.authTokenSecret,
+          });
+          return redirectResponse(buildOAuthCallbackUrl(redirectUri, issued.code, state));
+        }
         return redirectResponse(nextPath);
       }
     }
@@ -464,6 +557,8 @@ export const authRoute = new Elysia()
         configured,
         popup: wantsPopup && Boolean(popupOrigin),
         popupOrigin,
+        redirectUri,
+        state,
         nextPath,
       })
     );
@@ -481,8 +576,8 @@ export const authRoute = new Elysia()
       );
     }
 
-    const loginId = readCredential(body, 'loginId').trim();
-    const password = readCredential(body, 'password');
+    const loginId = readBodyField(body, 'loginId').trim();
+    const password = readBodyField(body, 'password');
     const loginIdMatches = constantTimeTextEquals(loginId, env.authLoginId);
     const passwordMatches = constantTimeTextEquals(password, env.authLoginPassword);
     if (!loginIdMatches || !passwordMatches) {
@@ -504,30 +599,117 @@ export const authRoute = new Elysia()
       secret: env.authTokenSecret,
     });
     const expiresAt = new Date(signed.payload.exp * 1000).toISOString();
-    return jsonResponse({ token: signed.token, sub: signed.payload.sub, expiresAt }, 200, {
-      'Set-Cookie': buildAuthCookieHeader(signed.token, ttlSeconds),
+
+    const redirectUri = resolveRedirectUri(readBodyField(body, 'redirectUri'));
+    const state = sanitizeState(readBodyField(body, 'state'));
+    let redirectUrl: string | undefined;
+    if (redirectUri) {
+      const issued = signAuthCode({
+        sub: env.authLoginId,
+        redirectUri,
+        secret: env.authTokenSecret,
+      });
+      redirectUrl = buildOAuthCallbackUrl(redirectUri, issued.code, state);
+    }
+
+    return jsonResponse(
+      {
+        token: signed.token,
+        sub: signed.payload.sub,
+        expiresAt,
+        ...(redirectUrl ? { redirectUrl } : {}),
+      },
+      200,
+      {
+        'Set-Cookie': buildAuthCookieHeader(signed.token, ttlSeconds),
+      }
+    );
+  })
+  .post('/auth/token', ({ body, request }) => {
+    const corsHeaders = buildAllowedCorsHeaders(request);
+    if (!env.authTokenSecret) {
+      return jsonResponse(
+        {
+          error: {
+            code: 'AUTH_NOT_CONFIGURED',
+            message: 'Auth 설정이 필요해요. 서버 환경변수를 확인해 주세요.',
+          },
+        },
+        503,
+        corsHeaders
+      );
+    }
+
+    const code = readBodyField(body, 'code').trim();
+    const redirectUri = resolveRedirectUri(readBodyField(body, 'redirectUri'));
+    if (!code || !redirectUri) {
+      return jsonResponse(
+        {
+          error: {
+            code: 'INVALID_REQUEST',
+            message: '유효한 인가 코드와 콜백 주소가 필요해요.',
+          },
+        },
+        400,
+        corsHeaders
+      );
+    }
+
+    const verified = verifyAuthCode(code, env.authTokenSecret, redirectUri);
+    if (!verified.valid) {
+      return jsonResponse(
+        {
+          error: {
+            code: 'INVALID_CODE',
+            message: '로그인 코드가 만료되었거나 올바르지 않아요. 다시 로그인해 주세요.',
+          },
+        },
+        401,
+        corsHeaders
+      );
+    }
+
+    const ttlSeconds = authTokenTtlSeconds();
+    const signed = signAuthToken({
+      sub: verified.sub,
+      ttlSeconds,
+      secret: env.authTokenSecret,
     });
+    const expiresAt = new Date(signed.payload.exp * 1000).toISOString();
+    return jsonResponse(
+      { token: signed.token, sub: signed.payload.sub, expiresAt },
+      200,
+      corsHeaders
+    );
   })
   .get('/auth/session', ({ request }) => {
+    const corsHeaders = buildAllowedCorsHeaders(request);
     const verification = verifySessionFromRequest(request);
-    if (!verification) return jsonResponse({ authenticated: false });
-    return jsonResponse({
-      authenticated: true,
-      sub: verification.sub,
-      expiresAt: new Date(verification.exp * 1000).toISOString(),
-    });
+    if (!verification) return jsonResponse({ authenticated: false }, 200, corsHeaders);
+    return jsonResponse(
+      {
+        authenticated: true,
+        sub: verification.sub,
+        expiresAt: new Date(verification.exp * 1000).toISOString(),
+      },
+      200,
+      corsHeaders
+    );
   })
-  .post('/auth/logout', () => {
+  .post('/auth/logout', ({ request }) => {
+    const corsHeaders = buildAllowedCorsHeaders(request);
     return jsonResponse({ ok: true }, 200, {
+      ...corsHeaders,
       'Set-Cookie': buildClearedAuthCookieHeader(),
     });
   })
   .get('/auth/verify', ({ request }) => {
+    const corsHeaders = buildAllowedCorsHeaders(request);
     const bearer = extractBearerToken(request.headers.get('authorization'));
-    if (!bearer || !env.authTokenSecret) return jsonResponse({ valid: false });
+    if (!bearer || !env.authTokenSecret) return jsonResponse({ valid: false }, 200, corsHeaders);
     const result = verifyAuthToken(bearer, env.authTokenSecret);
-    if (!result.valid) return jsonResponse({ valid: false });
-    return jsonResponse({ valid: true, sub: result.sub, exp: result.exp });
+    if (!result.valid) return jsonResponse({ valid: false }, 200, corsHeaders);
+    return jsonResponse({ valid: true, sub: result.sub, exp: result.exp }, 200, corsHeaders);
   });
 
 export { AUTH_COOKIE_NAME };

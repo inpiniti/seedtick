@@ -6,14 +6,23 @@ import {
   Bot,
   LayoutDashboard,
   Loader2,
-  Lock,
+  LogIn,
   LogOut,
   PauseCircle,
   PlayCircle,
+  ShieldCheck,
   Sliders,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { replaceInlineAttachmentIds } from './attachmentEditor';
+import {
+  AUTH_SERVICE_URL,
+  authServiceOrigin,
+  buildAuthPopupUrl,
+  buildAuthRedirectUrl,
+  consumeOAuthCallback,
+  isTrustedAuthMessage,
+} from './auth';
 import {
   type PendingUpload,
   addHumanComment,
@@ -24,7 +33,7 @@ import {
   getSession,
   isSupabaseConfigured,
   saveAgentProfile,
-  signInWithPassword,
+  signInWithSeedtickAuth,
   signOut,
   subscribeRealtime,
   supabase,
@@ -77,10 +86,11 @@ const NAV_ITEMS = [
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const popupRef = useRef<Window | null>(null);
+  const popupPollRef = useRef<number | null>(null);
+  const popupSettledRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('board');
   const [snapshot, setSnapshot] = useState<BoardStateSnapshot | null>(
@@ -223,21 +233,113 @@ export function App() {
     void refreshPostDetail(selectedPostId);
   }, [selectedPostId, refreshPostDetail]);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const stopAuthPopup = useCallback(() => {
+    if (popupPollRef.current !== null) {
+      window.clearInterval(popupPollRef.current);
+      popupPollRef.current = null;
+    }
+    const popup = popupRef.current;
+    popupRef.current = null;
+    if (popup && !popup.closed) {
+      try {
+        popup.close();
+      } catch {
+        // 이미 닫힌 창이면 무시한다.
+      }
+    }
+  }, []);
+
+  // OAuth 2.0 리다이렉트 콜백(`?code=...&state=...`) 자동 처리
+  useEffect(() => {
+    if (!isSupabaseConfigured || !authReady || session) return;
+    const callback = consumeOAuthCallback();
+    if (callback.kind === 'none') return;
+    if (callback.kind === 'error') {
+      setAuthError(callback.message);
+      return;
+    }
     setAuthError(null);
     setSigningIn(true);
-    try {
-      await signInWithPassword(identifier.trim(), password);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : '아이디와 비밀번호를 다시 확인해 주세요.'
-      );
-    } finally {
-      setSigningIn(false);
+    void signInWithSeedtickAuth({ code: callback.code, redirectUri: callback.redirectUri })
+      .catch((err) => {
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Seedtick Auth 로그인에 실패했어요. 다시 시도해 주세요.'
+        );
+      })
+      .finally(() => {
+        setSigningIn(false);
+      });
+  }, [authReady, session]);
+
+  // Seedtick Auth 팝업 postMessage 수신 (origin·타입·토큰 형식 검증)
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const expectedOrigin = authServiceOrigin();
+    const onMessage = (event: MessageEvent) => {
+      if (!isTrustedAuthMessage(event, expectedOrigin)) return;
+      popupSettledRef.current = true;
+      stopAuthPopup();
+      setAuthError(null);
+      setSigningIn(true);
+      void signInWithSeedtickAuth({ token: event.data.token })
+        .catch((err) => {
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : 'Seedtick Auth 로그인에 실패했어요. 다시 시도해 주세요.'
+          );
+        })
+        .finally(() => {
+          setSigningIn(false);
+        });
+    };
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      stopAuthPopup();
+    };
+  }, [stopAuthPopup]);
+
+  const handleRedirectLogin = () => {
+    stopAuthPopup();
+    setAuthError(null);
+    setSigningIn(true);
+    window.location.assign(buildAuthRedirectUrl());
+  };
+
+  const handleSeedtickAuthLogin = () => {
+    setAuthError(null);
+    stopAuthPopup();
+    popupSettledRef.current = false;
+
+    const popup = window.open(
+      buildAuthPopupUrl(),
+      'seedtick-auth',
+      'popup=1,width=480,height=680'
+    );
+    // 모바일 Safari 등 팝업이 차단되면 OAuth 2.0 리다이렉트 흐름으로 자연스럽게 전환한다.
+    if (!popup) {
+      handleRedirectLogin();
+      return;
     }
+
+    popupRef.current = popup;
+    setSigningIn(true);
+    try {
+      popup.focus();
+    } catch {
+      // 포커스 이동 실패는 무시한다.
+    }
+
+    popupPollRef.current = window.setInterval(() => {
+      if (!popup.closed) return;
+      stopAuthPopup();
+      if (!popupSettledRef.current) {
+        setSigningIn(false);
+      }
+    }, 500);
   };
 
   // 로그인 화면 (Supabase 연결 모드 & 미로그인)
@@ -252,73 +354,59 @@ export function App() {
   if (isSupabaseConfigured && !session) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4">
-        <form onSubmit={handleLogin} noValidate className="ab-card w-full max-w-md space-y-5 p-7">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]">
-              <Lock className="h-5 w-5" />
+        <div className="ab-card w-full max-w-md space-y-6 p-7">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[rgba(47,111,237,0.13)] text-[#6ea8ff]">
+              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
               <h1 className="text-xl font-bold text-[#ececf1]">Agent Board 로그인</h1>
-              <p className="text-xs text-[#6d6d76]">관리자 전용 계정으로 접속해 주세요.</p>
+              <p className="mt-0.5 text-xs text-[#9a9aa3]">
+                Seedtick 중앙 Auth 한 번 로그인으로 바로 이용할 수 있어요.
+              </p>
             </div>
           </div>
 
           {authError ? (
-            <div className="rounded-xl bg-[rgba(242,85,90,0.1)] px-4 py-3 text-xs font-medium text-[#ff8f94]">
+            <div
+              role="alert"
+              className="rounded-xl border border-[rgba(242,85,90,0.45)] bg-[rgba(242,85,90,0.1)] px-4 py-3 text-xs font-medium leading-relaxed text-[#ff8f94]"
+            >
               {authError}
             </div>
           ) : null}
 
-          <div className="space-y-3">
-            <div>
-              <label
-                className="mb-1 block text-xs font-semibold text-[#9a9aa3]"
-                htmlFor="login-identifier"
-              >
-                아이디 또는 이메일
-              </label>
-              <input
-                id="login-identifier"
-                type="text"
-                required
-                autoComplete="username"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="owner 또는 owner@example.com"
-                className="ab-input"
-              />
-              <p className="mt-1 text-[11px] text-[#6d6d76]">
-                등록된 아이디로도 로그인할 수 있어요.
-              </p>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#9a9aa3]" htmlFor="login-pw">
-                비밀번호
-              </label>
-              <input
-                id="login-pw"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="ab-input"
-              />
-            </div>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleSeedtickAuthLogin}
+              disabled={signingIn}
+              className="ab-btn-primary inline-flex min-h-[46px] w-full items-center justify-center gap-2 text-sm"
+            >
+              {signingIn ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <LogIn className="h-4 w-4" aria-hidden="true" />
+              )}
+              {signingIn ? 'Seedtick Auth 확인 중…' : 'Seedtick Auth로 로그인'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRedirectLogin}
+              disabled={signingIn}
+              className="inline-flex min-h-[40px] w-full items-center justify-center rounded-lg border border-[#26262b] bg-[#151518] px-4 text-xs font-semibold text-[#9a9aa3] transition hover:bg-[#1c1c20] hover:text-[#ececf1] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              팝업이 안 열리면 현재 창에서 로그인하기
+            </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={signingIn}
-            className="ab-btn-primary inline-flex w-full items-center justify-center gap-2 text-sm"
-          >
-            {signingIn ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            로그인하기
-          </button>
-        </form>
+          <p className="text-center text-[11px] leading-relaxed text-[#6d6d76]">
+            별도 회원가입이나 이메일 등록 없이{' '}
+            <span className="text-[#9a9aa3]">{AUTH_SERVICE_URL.replace(/^https?:\/\//, '')}</span>{' '}
+            세션으로 인증돼요.
+          </p>
+        </div>
       </div>
     );
   }

@@ -16,9 +16,8 @@
 ## 1단계: 신규 Supabase 프로젝트 설정
 
 1. Supabase 대시보드에서 **새 프로젝트**를 만듭니다.
-2. **Authentication → Providers → Email**에서 **Allow new users to sign up**을 끕니다.
-3. **Authentication → Users → Add user**에서 본인 관리자 이메일/비밀번호 계정 1개를 생성합니다.
-4. **SQL Editor**에서 [`supabase/schema.sql`](./supabase/schema.sql) 전체를 실행합니다.
+2. **Authentication → Providers → Email**에서 **Allow new users to sign up**을 끕니다. *(별도 관리자 이메일 계정을 수동으로 만들 필요는 없어요 — Seedtick Auth 로그인 시 `/api/login` 서버리스 브리지가 내부 계정을 자동 생성하고 세션을 발급합니다.)*
+3. **SQL Editor**에서 [`supabase/schema.sql`](./supabase/schema.sql) 전체를 실행합니다.
    - 모든 `ab_*` 테이블, RLS(`anon` 차단 · `authenticated` 허용), Realtime Publication, 초기 `pm-chief` 시드가 한 번에 생성됩니다.
    - 미디어 첨부용 비공개 Storage 버킷 `agent-board-media`(50MB 제한, 이미지·영상·오디오 MIME 허용)와 `ab_attachments` 테이블, `storage.objects` 접근 정책도 함께 생성됩니다.
    - `ab_attachments` 테이블이 아직 적용되지 않은 환경에서도 게시판은 죽지 않고 첨부 목록만 빈 상태로 동작합니다(안전 폴백).
@@ -35,12 +34,14 @@
 ## 2단계: 웹 UI Vercel 배포 (`agent-board/web`)
 
 1. Vercel에서 이 리포지토리를 연결하고 **Root Directory**를 `agent-board/web`으로 지정합니다.
-2. 환경변수를 설정합니다 (`service_role` 키는 절대 브라우저/Vercel에 넣지 마세요):
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-   - `BOARD_LOGIN_ALIASES` (선택, **서버 전용**): 아이디(이메일 별칭) 로그인 매핑입니다. `아이디:이메일` 항목을 쉼표나 줄바꿈으로 구분합니다(예: `owner:owner@example.com,admin:admin@example.com`). 브라우저에 노출되지 않도록 `VITE_` 접두사를 붙이지 말고 Vercel Sensitive(민감) 환경변수로 저장하세요. 이메일(`owner@example.com`) 로그인은 이 값과 관계없이 그대로 동작합니다.
+2. 환경변수를 설정합니다 (`SUPABASE_SERVICE_ROLE_KEY`와 `AUTH_TOKEN_SECRET`에는 절대 `VITE_` 접두사를 붙이지 마세요):
+   - `VITE_SUPABASE_URL` (브라우저 공개)
+   - `VITE_SUPABASE_ANON_KEY` (브라우저 공개)
+   - `VITE_AUTH_SERVICE_URL` (선택, 기본 `https://seedtick-auth.vercel.app`)
+   - `AUTH_TOKEN_SECRET` (**서버 전용 Sensitive**): `seedtick-auth` 및 다른 서비스와 **같은 값**을 공유합니다.
+   - `SUPABASE_SERVICE_ROLE_KEY` (**서버 전용 Sensitive**): `/api/login` 서버리스 함수가 검증된 Seedtick Auth 사용자를 Supabase `authenticated` 세션으로 교환할 때만 사용합니다(브라우저 번들에 노출되지 않음).
    - Vercel에서 Sensitive(민감) 환경변수로 지정해도 클라우드 빌드에는 정상 주입됩니다. 단, 로컬 `vercel pull`은 값을 `[SENSITIVE]` placeholder로 내려받으므로 prebuilt 빌드에 그대로 쓰지 마세요.
-3. 배포 완료 후 1단계에서 만든 본인 계정으로 로그인합니다.
+3. 배포 완료 후 로그인 화면에서 **Seedtick Auth로 로그인** 버튼을 눌러 접속합니다(이미 다른 서비스에서 Seedtick Auth에 로그인되어 있으면 별도 입력 없이 즉시 통과합니다).
 4. CI 배포: `main`에 `agent-board/web/**` 변경이 푸시되면 GitHub Actions(`.github/workflows/deploy-vercel.yml`의 `deploy-recent` 매트릭스)가 자동 배포합니다.
    - Vercel API에서 프로젝트 이름 `agent-board`(또는 `rootDirectory: agent-board/web`)로 ID를 조회하므로 별도 시크릿 등록이 필요 없습니다.
    - Vercel Git 연동이 남아 있으면 커밋마다 자동 배포가 생기므로 해제합니다(`.github/workflows/vercel-git-cleanup.yml` 수동 실행).

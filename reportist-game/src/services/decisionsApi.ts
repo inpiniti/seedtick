@@ -1,16 +1,156 @@
-// services/decisionsApi.ts - Gateway Decisions API 호출 및 상태 질의 서비스
+// services/decisionsApi.ts - Gateway Decisions API 호출 및 Seedtick Auth 연동
 
 import type { DecisionModelId, DecisionsApiResponse } from '../types/game.ts';
 
-export const DEFAULT_GATEWAY_URL = 'https://seedtick-ai-gateway.vercel.app';
+export const DEFAULT_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
+export const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
 export const DEFAULT_GATEWAY_SECRET =
-  '377d4fa71b90fdbbd6eab6765f3050598de8c259ed86e615c9b18ae4ed63e8bd';
+  (import.meta.env.VITE_GATEWAY_SECRET as string | undefined)?.trim() || '';
+
+export const AUTH_SERVICE_URL = (
+  (import.meta.env.VITE_AUTH_SERVICE_URL as string | undefined)?.trim() || DEFAULT_AUTH_SERVICE_URL
+).replace(/\/+$/, '');
 
 const STORAGE_KEY_GATEWAY_CONFIG = 'reportist_game_gateway_config';
+const STORAGE_KEY_AUTH_TOKEN = 'reportist_game_auth_token';
+const OAUTH_STATE_STORAGE_KEY = 'reportist_game_oauth_state';
 
 export interface GatewayConfig {
   baseUrl: string;
   gatewaySecret: string;
+}
+
+export interface AuthTokenInfo {
+  sub: string;
+  exp: number;
+}
+
+function decodeBase64UrlUtf8(segment: string): string {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+export function parseAuthToken(token: string | null | undefined): AuthTokenInfo | null {
+  if (!token) return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1' || !parts[1] || !parts[2]) return null;
+  try {
+    const parsed: unknown = JSON.parse(decodeBase64UrlUtf8(parts[1]));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (record.iss !== 'seedtick-auth' || record.ver !== 1) return null;
+    if (typeof record.sub !== 'string' || !record.sub.trim()) return null;
+    if (typeof record.exp !== 'number' || !Number.isFinite(record.exp)) return null;
+    if (record.exp <= Math.floor(Date.now() / 1000)) return null;
+    return { sub: record.sub.trim(), exp: record.exp };
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthToken(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = localStorage.getItem(STORAGE_KEY_AUTH_TOKEN);
+    if (!raw) return null;
+    if (!parseAuthToken(raw)) {
+      localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
+      return null;
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthTokenInfo(): AuthTokenInfo | null {
+  return parseAuthToken(getAuthToken());
+}
+
+export function saveAuthToken(token: string): boolean {
+  if (!parseAuthToken(token)) return false;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      localStorage.setItem(STORAGE_KEY_AUTH_TOKEN, token.trim());
+      return true;
+    }
+  } catch {
+    // 저장소 제한 환경은 무시
+  }
+  return false;
+}
+
+export function clearAuthToken(): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
+    }
+  } catch {
+    // 저장소 제한 환경은 무시
+  }
+}
+
+export function currentOAuthRedirectUri(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  url.hash = '';
+  return url.toString();
+}
+
+export function buildAuthRedirectUrl(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const state = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    sessionStorage.setItem(OAUTH_STATE_STORAGE_KEY, state);
+  } catch {
+    // 저장소 제한 환경은 무시
+  }
+  return `${AUTH_SERVICE_URL}/login?redirect_uri=${encodeURIComponent(currentOAuthRedirectUri())}&state=${encodeURIComponent(state)}`;
+}
+
+export async function consumeOAuthCallbackIfPresent(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get('code')?.trim() ?? '';
+  const state = url.searchParams.get('state')?.trim() ?? '';
+  if (!code) return;
+
+  const redirectUri = currentOAuthRedirectUri();
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  try {
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // 무시
+  }
+
+  let expectedState: string | null = null;
+  try {
+    expectedState = sessionStorage.getItem(OAUTH_STATE_STORAGE_KEY);
+    sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
+  } catch {
+    expectedState = null;
+  }
+  if (expectedState && state !== expectedState) return;
+
+  try {
+    const res = await fetch(`${AUTH_SERVICE_URL}/auth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, redirectUri }),
+    });
+    const data = (await res.json().catch(() => null)) as { token?: unknown } | null;
+    if (res.ok && typeof data?.token === 'string') {
+      saveAuthToken(data.token);
+    }
+  } catch {
+    // 네트워크 실패 시 설정 모달에서 다시 로그인할 수 있다.
+  }
 }
 
 export function loadGatewayConfig(): GatewayConfig {
@@ -18,7 +158,7 @@ export function loadGatewayConfig(): GatewayConfig {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = localStorage.getItem(STORAGE_KEY_GATEWAY_CONFIG);
       if (raw) {
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(raw) as Partial<GatewayConfig>;
         return {
           baseUrl: parsed.baseUrl?.trim() || DEFAULT_GATEWAY_URL,
           gatewaySecret: parsed.gatewaySecret?.trim() || DEFAULT_GATEWAY_SECRET,
@@ -77,6 +217,7 @@ export async function queryDecision(
   config?: GatewayConfig
 ): Promise<DecisionQueryResult> {
   const cfg = config || loadGatewayConfig();
+  const bearer = getAuthToken() || cfg.gatewaySecret;
   const startTime = performance.now();
 
   const isBird = state.obstacleType === 'pterodactyl';
@@ -129,16 +270,19 @@ export async function queryDecision(
   };
 
   const endpoint = `${cfg.baseUrl.replace(/\/+$/, '')}/v1/decisions`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'HTTP-Referer': 'https://game.reportist.kr',
+    'X-Title': 'Reportist Game',
+  };
+  if (bearer) {
+    headers.Authorization = `Bearer ${bearer}`;
+  }
 
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.gatewaySecret}`,
-        'HTTP-Referer': 'https://game.reportist.kr',
-        'X-Title': 'Reportist Game',
-      },
+      headers,
       body: JSON.stringify(payload),
     });
 

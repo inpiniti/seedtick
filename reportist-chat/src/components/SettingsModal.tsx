@@ -17,6 +17,7 @@ import {
   AUTH_SERVICE_URL,
   DEFAULT_CONFIG,
   MISSING_CREDENTIAL_MESSAGE,
+  buildAuthRedirectUrl,
   checkGatewayHealth,
   clearAuthToken,
   getAuthTokenInfo,
@@ -149,8 +150,8 @@ const SettingsModalContent: React.FC<SettingsModalContentProps> = ({
     const loginUrl = `${AUTH_SERVICE_URL}/login?popup=1&origin=${encodeURIComponent(window.location.origin)}`;
     const popup = window.open(loginUrl, 'seedtick-auth-login', 'popup=yes,width=480,height=720');
     if (!popup) {
-      setAuthError(true);
-      setAuthMessage('팝업이 차단되어 로그인 창을 열지 못했어요. 브라우저에서 팝업을 허용해 주세요.');
+      // 팝업이 차단되면 OAuth 2.0 리다이렉트 방식으로 자동 전환해요
+      window.location.assign(buildAuthRedirectUrl());
       return;
     }
     popupRef.current = popup;

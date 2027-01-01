@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { createHmac } from 'node:crypto';
 import { get } from 'node:http';
 import { KEYWORD_COUNT } from '../src/data/keywords';
 import { createApiHandler } from '../src/server/app';
@@ -16,9 +17,12 @@ afterAll(() => {
 
 // happy-dom preload이 전역 fetch를 교체하므로,
 // API 테스트는 실제 TCP 클라이언트(node:http)로 서버를 호출해요.
-async function getJson(url: URL): Promise<{ status: number; body: any }> {
+async function getJson(
+  url: URL,
+  headers?: Record<string, string>
+): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
-    get(url, (response) => {
+    get(url, { headers }, (response) => {
       const chunks: Buffer[] = [];
       response.on('data', (chunk: Buffer) => chunks.push(chunk));
       response.on('end', () => {
@@ -27,6 +31,21 @@ async function getJson(url: URL): Promise<{ status: number; body: any }> {
       });
     }).on('error', reject);
   });
+}
+
+function signTestAuthToken(sub: string, secret: string, expOffsetSec = 3600): string {
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = (buf: Buffer | string) =>
+    (typeof buf === 'string' ? Buffer.from(buf, 'utf8') : buf)
+      .toString('base64')
+      .replace(/\+/gu, '-')
+      .replace(/\//gu, '_')
+      .replace(/=+$/u, '');
+  const payloadPart = b64(
+    JSON.stringify({ iss: 'seedtick-auth', sub, iat: now - 10, exp: now + expOffsetSec, ver: 1 })
+  );
+  const sig = b64(createHmac('sha256', secret).update(`v1.${payloadPart}`).digest());
+  return `v1.${payloadPart}.${sig}`;
 }
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
@@ -451,5 +470,62 @@ describe('GET /api/naver-products', () => {
 
     expect(status).toBe(502);
     expect(body.error).toContain('네이버');
+  });
+});
+
+describe('Seedtick Auth 인증 게이트', () => {
+  const AUTH_SECRET = 'partners-shared-auth-secret';
+
+  test('AUTH_TOKEN_SECRET이 설정되면 미인증 요청을 401로 막고 유효한 v1 토큰은 통과시킨다', async () => {
+    const providerFetch = (async () =>
+      Response.json({
+        items: [
+          {
+            title: '텀블러',
+            link: 'https://search.shopping.naver.com/catalog/3001',
+            image: 'https://example.com/t.jpg',
+            lprice: 12000,
+            mallName: '테스트몰',
+            productId: 3001,
+          },
+        ],
+      })) as unknown as typeof globalThis.fetch;
+
+    const server = startServer(providerFetch, {
+      AUTH_TOKEN_SECRET: AUTH_SECRET,
+      NAVER_CLIENT_ID: 'id',
+      NAVER_CLIENT_SECRET: 'secret',
+    });
+
+    const unauthStatus = await getJson(new URL('/api/auth/status', server.url));
+    expect(unauthStatus.status).toBe(200);
+    expect(unauthStatus.body).toEqual({ authRequired: true, authenticated: false });
+
+    const unauthKeywords = await getJson(new URL('/api/keywords', server.url));
+    expect(unauthKeywords.status).toBe(401);
+    expect(unauthKeywords.body.code).toBe('UNAUTHORIZED');
+
+    const badToken = signTestAuthToken('owner', 'wrong-secret');
+    const badRes = await getJson(
+      new URL('/api/naver-products?keyword=%ED%85%80%EB%B8%94%EB%9F%AC', server.url),
+      { Authorization: `Bearer ${badToken}` }
+    );
+    expect(badRes.status).toBe(401);
+
+    const validToken = signTestAuthToken('owner', AUTH_SECRET);
+    const authStatus = await getJson(new URL('/api/auth/status', server.url), {
+      Authorization: `Bearer ${validToken}`,
+    });
+    expect(authStatus.status).toBe(200);
+    expect(authStatus.body.authRequired).toBe(true);
+    expect(authStatus.body.authenticated).toBe(true);
+    expect(authStatus.body.sub).toBe('owner');
+
+    const okRes = await getJson(
+      new URL('/api/naver-products?keyword=%ED%85%80%EB%B8%94%EB%9F%AC', server.url),
+      { Authorization: `Bearer ${validToken}` }
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.count).toBe(1);
   });
 });

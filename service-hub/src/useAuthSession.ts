@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AUTH_SERVICE_URL,
   AUTH_TOKEN_STORAGE_KEY,
   authServiceOrigin,
   buildAuthPopupUrl,
+  buildAuthRedirectUrl,
   clearStoredAuthToken,
+  consumeOAuthCallback,
+  exchangeOAuthCode,
   formatAuthExpiry,
   isTrustedAuthMessage,
   readStoredAuthSession,
@@ -84,6 +88,39 @@ export function useAuthSession(): AuthController {
     }
   }, [stopPopupPoll]);
 
+  // OAuth 2.0 리다이렉트 콜백(`?code=...&state=...`) 자동 처리
+  useEffect(() => {
+    const callback = consumeOAuthCallback();
+    if (callback.kind === 'none') return;
+    if (callback.kind === 'error') {
+      showMessage({ kind: 'error', text: callback.message });
+      return;
+    }
+    setPending(true);
+    void exchangeOAuthCode(callback.code, callback.redirectUri)
+      .then((token) => {
+        const next = writeStoredAuthToken(token);
+        if (!next) {
+          showMessage({
+            kind: 'error',
+            text: '로그인 토큰이 만료됐거나 올바르지 않아요. 다시 로그인해 주세요.',
+          });
+          return;
+        }
+        setSession(next);
+        showMessage({ kind: 'info', text: `${next.payload.sub} 계정으로 로그인했어요.` });
+      })
+      .catch((err) => {
+        showMessage({
+          kind: 'error',
+          text: err instanceof Error ? err.message : '로그인에 실패했어요. 다시 시도해 주세요.',
+        });
+      })
+      .finally(() => {
+        setPending(false);
+      });
+  }, [showMessage]);
+
   // 팝업에서 전달된 Auth 토큰을 origin·타입·형식까지 확인해 저장한다.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -157,11 +194,7 @@ export function useAuthSession(): AuthController {
       'popup=1,width=480,height=680'
     );
     if (!popup) {
-      setPending(false);
-      setMessage({
-        kind: 'error',
-        text: '로그인 창을 차단했어요. 주소창의 팝업 차단을 풀고 다시 시도해 주세요.',
-      });
+      window.location.assign(buildAuthRedirectUrl());
       return;
     }
 
@@ -192,6 +225,11 @@ export function useAuthSession(): AuthController {
     setSession(null);
     setPending(false);
     showMessage({ kind: 'info', text: '로그아웃했어요.' });
+    fetch(`${AUTH_SERVICE_URL}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(
+      () => {
+        // 원격 세션 정리에 실패해도 로컬 토큰은 이미 삭제했어요
+      }
+    );
   }, [closePopup, showMessage]);
 
   return {

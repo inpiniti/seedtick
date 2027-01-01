@@ -2247,19 +2247,87 @@ function syncAuthUi() {
   if (loginBtn) loginBtn.hidden = loggedIn;
   if (logoutBtn) logoutBtn.hidden = !loggedIn;
 }
+var OAUTH_STATE_KEY = 'gw_oauth_state';
+function currentOAuthRedirectUri() {
+  var u = new URL(window.location.href);
+  u.searchParams.delete('code');
+  u.searchParams.delete('state');
+  u.hash = '';
+  return u.toString();
+}
+function buildAuthRedirectUrl(base) {
+  var stateVal = '';
+  if (window.crypto && window.crypto.getRandomValues) {
+    var bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    stateVal = Array.from(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+  try { sessionStorage.setItem(OAUTH_STATE_KEY, stateVal); } catch (e) {}
+  return base + '/login?redirect_uri=' + encodeURIComponent(currentOAuthRedirectUri()) + '&state=' + encodeURIComponent(stateVal);
+}
+function consumeAuthOAuthCallback() {
+  var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
+  if (!base) return Promise.resolve(false);
+  var u;
+  try { u = new URL(window.location.href); } catch (e) { return Promise.resolve(false); }
+  var code = (u.searchParams.get('code') || '').trim();
+  var stateParam = (u.searchParams.get('state') || '').trim();
+  if (!code) return Promise.resolve(false);
+  var redirectUri = currentOAuthRedirectUri();
+  u.searchParams.delete('code');
+  u.searchParams.delete('state');
+  try { window.history.replaceState(null, '', u.toString()); } catch (e) {}
+  var expectedState = null;
+  try {
+    expectedState = sessionStorage.getItem(OAUTH_STATE_KEY);
+    sessionStorage.removeItem(OAUTH_STATE_KEY);
+  } catch (e) {}
+  if (expectedState && stateParam !== expectedState) {
+    toast('로그인 보안 상태값이 일치하지 않아요. 다시 로그인해 주세요.', true);
+    return Promise.resolve(false);
+  }
+  return fetch(base + '/auth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: code, redirectUri: redirectUri })
+  })
+    .then(function (res) { return res.json().catch(function () { return {}; }).then(function (json) { return { ok: res.ok, json: json }; }); })
+    .then(function (result) {
+      if (!result.ok || !result.json || typeof result.json.token !== 'string' || result.json.token.indexOf('v1.') !== 0) {
+        toast('로그인 코드 확인에 실패했어요. 다시 로그인해 주세요.', true);
+        return false;
+      }
+      state.authToken = result.json.token;
+      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, result.json.token);
+      syncAuthUi();
+      syncSecretToggleState();
+      toast('Auth로 로그인했어요');
+      return true;
+    })
+    .catch(function () {
+      toast('Auth 서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.', true);
+      return false;
+    });
+}
 function openAuthLogin() {
   var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
   if (!base) { toast('Auth 서비스 주소가 설정되지 않았어요.', true); return; }
   var url = base + '/login?popup=1&origin=' + encodeURIComponent(window.location.origin);
   var popup = window.open(url, 'seedtick-auth', 'width=480,height=680');
-  if (!popup) toast('팝업이 차단됐어요. 브라우저 팝업을 허용해 주세요.', true);
+  if (!popup) {
+    window.location.assign(buildAuthRedirectUrl(base));
+  }
 }
 function logoutAuth() {
+  var base = String(AUTH_SERVICE_URL || '').replace(/\\/+$/, '');
   state.authToken = '';
   sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
   syncAuthUi();
   syncSecretToggleState();
   toast('Auth에서 로그아웃했어요');
+  if (base) {
+    fetch(base + '/auth/logout', { method: 'POST', credentials: 'include' }).catch(function () {});
+  }
   loadKeys().then(function () { syncSecretToggleState(); });
 }
 function handleAuthMessage(event) {
@@ -5000,7 +5068,10 @@ function init() {
   resizeChatInput();
   renderProviders();
   renderContext();
-  loadKeys().then(function () { return loadModels(false); }).then(function () { return loadMatrix(); });
+  consumeAuthOAuthCallback()
+    .then(function () { return loadKeys(); })
+    .then(function () { return loadModels(false); })
+    .then(function () { return loadMatrix(); });
 }
 init();
 </script>

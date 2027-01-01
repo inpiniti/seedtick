@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AUTH_TOKEN_STORAGE_KEY,
+  type AuthSession,
   authServiceOrigin,
   buildAuthPopupUrl,
+  buildAuthRedirectUrl,
   clearStoredAuthToken,
+  consumeOAuthCallback,
+  exchangeOAuthCode,
   formatAuthExpiry,
   isTrustedAuthMessage,
   readStoredAuthSession,
   writeStoredAuthToken,
-  type AuthSession,
 } from './auth';
 
 export interface AuthStatusMessage {
@@ -84,6 +87,39 @@ export function useAuthSession(): AuthController {
     }
   }, [stopPopupPoll]);
 
+  // OAuth 2.0 리다이렉트 콜백(`?code=...&state=...`) 자동 처리
+  useEffect(() => {
+    const callback = consumeOAuthCallback();
+    if (callback.kind === 'none') return;
+    if (callback.kind === 'error') {
+      showMessage({ kind: 'error', text: callback.message });
+      return;
+    }
+    setPending(true);
+    void exchangeOAuthCode(callback.code, callback.redirectUri)
+      .then((token) => {
+        const next = writeStoredAuthToken(token);
+        if (!next) {
+          showMessage({
+            kind: 'error',
+            text: '로그인 토큰이 만료됐거나 올바르지 않아요. 다시 로그인해 주세요.',
+          });
+          return;
+        }
+        setSession(next);
+        showMessage({ kind: 'info', text: `${next.payload.sub} 계정으로 로그인했어요.` });
+      })
+      .catch((err) => {
+        showMessage({
+          kind: 'error',
+          text: err instanceof Error ? err.message : '로그인에 실패했어요. 다시 시도해 주세요.',
+        });
+      })
+      .finally(() => {
+        setPending(false);
+      });
+  }, [showMessage]);
+
   // 팝업에서 전달된 Auth 토큰을 origin·타입·형식까지 확인해 저장한다.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -151,17 +187,9 @@ export function useAuthSession(): AuthController {
     stopPopupPoll();
     settledRef.current = false;
 
-    const popup = window.open(
-      buildAuthPopupUrl(),
-      'seedtick-auth',
-      'popup=1,width=480,height=680'
-    );
+    const popup = window.open(buildAuthPopupUrl(), 'seedtick-auth', 'popup=1,width=480,height=680');
     if (!popup) {
-      setPending(false);
-      setMessage({
-        kind: 'error',
-        text: '로그인 창을 차단했어요. 주소창의 팝업 차단을 풀고 다시 시도해 주세요.',
-      });
+      window.location.assign(buildAuthRedirectUrl());
       return;
     }
 

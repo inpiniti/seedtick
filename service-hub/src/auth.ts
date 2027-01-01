@@ -121,8 +121,82 @@ export function authServiceOrigin(): string | null {
   }
 }
 
+const OAUTH_STATE_STORAGE_KEY = 'seedtick_hub_oauth_state';
+
+export function currentOAuthRedirectUri(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  url.hash = '';
+  return url.toString();
+}
+
 export function buildAuthPopupUrl(): string {
   return `${AUTH_SERVICE_URL}/login?popup=1&origin=${encodeURIComponent(window.location.origin)}`;
+}
+
+export function buildAuthRedirectUrl(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const state = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    sessionStorage.setItem(OAUTH_STATE_STORAGE_KEY, state);
+  } catch {
+    // 저장소 제한 환경은 무시한다.
+  }
+  return `${AUTH_SERVICE_URL}/login?redirect_uri=${encodeURIComponent(currentOAuthRedirectUri())}&state=${encodeURIComponent(state)}`;
+}
+
+export function consumeOAuthCallback():
+  | { kind: 'none' }
+  | { kind: 'code'; code: string; redirectUri: string }
+  | { kind: 'error'; message: string } {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get('code')?.trim() ?? '';
+  const state = url.searchParams.get('state')?.trim() ?? '';
+  if (!code) return { kind: 'none' };
+
+  const redirectUri = currentOAuthRedirectUri();
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  try {
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // history API 제한 시 무시
+  }
+
+  let expectedState: string | null = null;
+  try {
+    expectedState = sessionStorage.getItem(OAUTH_STATE_STORAGE_KEY);
+    sessionStorage.removeItem(OAUTH_STATE_STORAGE_KEY);
+  } catch {
+    expectedState = null;
+  }
+
+  if (expectedState && state !== expectedState) {
+    return { kind: 'error', message: '로그인 보안 상태값이 일치하지 않아요. 다시 로그인해 주세요.' };
+  }
+  return { kind: 'code', code, redirectUri };
+}
+
+export async function exchangeOAuthCode(code: string, redirectUri: string): Promise<string> {
+  const res = await fetch(`${AUTH_SERVICE_URL}/auth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, redirectUri }),
+  });
+  const data = (await res.json().catch(() => null)) as {
+    token?: unknown;
+    error?: { message?: unknown };
+  } | null;
+  if (!res.ok || typeof data?.token !== 'string') {
+    const msg =
+      typeof data?.error?.message === 'string'
+        ? data.error.message
+        : '로그인 코드 확인에 실패했어요. 다시 로그인해 주세요.';
+    throw new Error(msg);
+  }
+  return data.token;
 }
 
 /** Auth 서비스 origin과 `seedtick-auth` 메시지 타입·토큰 문자열을 모두 확인한다. */
