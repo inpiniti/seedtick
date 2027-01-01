@@ -1,4 +1,4 @@
-export const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
+export const DEFAULT_AUTH_SERVICE_URL = 'https://auth-lilac-sigma.vercel.app';
 
 export interface EnvConfig {
   gatewaySecret: string;

@@ -6,7 +6,7 @@ AI Gateway와 독립적으로 배포하는 개인 계정·프로젝트·비밀�
 
 1. Supabase SQL Editor에서 `supabase/migration_vault_accounts.sql`을 실행합니다. 기존 테이블이 이미 있으면 `create table if not exists`로 보존합니다. 이전 버전을 이미 실행했다면 권한 부여를 반영하도록 파일을 다시 실행하세요.
 2. `VAULT_ACCESS_SECRET`, `VAULT_ENCRYPTION_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`를 Vercel 환경변수로 설정합니다.
-3. 로그인은 별도 `seedtick-auth` 서비스(`https://seedtick-auth.vercel.app`)가 담당합니다. Auth와 같은 시크릿을 `AUTH_TOKEN_SECRET`에 설정하면 `/vault` 상단의 `Auth로 로그인` 팝업 버튼으로 받은 Auth v1 토큰을 Vault 접속 시크릿 대신 사용할 수 있어요. 필요하면 `AUTH_SERVICE_URL`로 Auth 서비스 주소를 바꿀 수 있으며 기본값은 `https://seedtick-auth.vercel.app`입니다.
+3. 로그인은 별도 `seedtick-auth` 서비스(`https://auth-lilac-sigma.vercel.app`)가 담당합니다. Auth와 같은 시크릿을 `AUTH_TOKEN_SECRET`에 설정하면 `/vault` 상단의 `Auth로 로그인` 팝업 버튼으로 받은 Auth v1 토큰을 Vault 접속 시크릿 대신 사용할 수 있어요. 필요하면 `AUTH_SERVICE_URL`로 Auth 서비스 주소를 바꿀 수 있으며 기본값은 `https://auth-lilac-sigma.vercel.app`입니다.
    - `AUTH_TOKEN_SECRET`을 비워 두면 기존 `VAULT_ACCESS_SECRET` 인증만 동작하고, `Auth로 로그인` 버튼으로 받은 토큰은 거부됩니다.
    - Vault는 자체 로그인 페이지를 제공하지 않습니다. 이미 로그인된 Auth 세션이 있으면 팝업이 토큰을 전달하고 바로 닫혀요.
 4. 이미 암호화된 계정 데이터를 계속 사용한다면 기존 `VAULT_ENCRYPTION_KEY`를 그대로 설정하세요. 기존 `GATEWAY_SECRET`은 Vault 인증에 사용되지 않습니다.

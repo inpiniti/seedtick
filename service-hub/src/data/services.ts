@@ -180,7 +180,7 @@ export const SERVICES: Service[] = [
     runtime: 'vercel',
     icon: 'shield',
     accent: '#3182f6',
-    url: 'https://seedtick-auth.vercel.app',
+    url: 'https://auth-lilac-sigma.vercel.app',
     repoPath: 'seedtick-auth',
     stack: ['Bun', 'Elysia', 'Vercel', 'HMAC-SHA256', 'OAuth 2.0'],
     tags: ['Auth', '로그인', '토큰', 'SSO'],

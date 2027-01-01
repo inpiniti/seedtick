@@ -3,7 +3,7 @@
  * 토큰 서명 검증은 서버 몫이고, 브라우저에서는 payload를 디코드해 만료·로그인 상태 표시에만 사용한다.
  */
 
-const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
+const DEFAULT_AUTH_SERVICE_URL = 'https://auth-lilac-sigma.vercel.app';
 
 export const AUTH_SERVICE_URL = (
   import.meta.env.VITE_AUTH_SERVICE_URL?.trim() || DEFAULT_AUTH_SERVICE_URL

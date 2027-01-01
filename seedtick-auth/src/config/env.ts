@@ -1,6 +1,7 @@
 // env.ts - seedtick-auth 환경변수 로더
 // 시크릿 값은 응답/로그에 절대 출력하지 않고 이름만 사용한다.
 export const DEFAULT_AUTH_ALLOWED_ORIGINS = [
+  'https://auth-lilac-sigma.vercel.app',
   'https://seedtick-auth.vercel.app',
   'https://reportist-vault-sigma.vercel.app',
   'https://younginpiniti-ai-gateway.hf.space',

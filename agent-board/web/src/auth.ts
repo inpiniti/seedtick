@@ -1,6 +1,6 @@
 // auth.ts - Agent Board용 Seedtick Auth OAuth(팝업 + 리다이렉트 코드) 클라이언트 헬퍼
 
-const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
+const DEFAULT_AUTH_SERVICE_URL = 'https://auth-lilac-sigma.vercel.app';
 const OAUTH_STATE_STORAGE_KEY = 'agent_board_seedtick_oauth_state';
 
 export const AUTH_SERVICE_URL = (

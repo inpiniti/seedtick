@@ -37,7 +37,7 @@
 2. 환경변수를 설정합니다 (`SUPABASE_SERVICE_ROLE_KEY`와 `AUTH_TOKEN_SECRET`에는 절대 `VITE_` 접두사를 붙이지 마세요):
    - `VITE_SUPABASE_URL` (브라우저 공개)
    - `VITE_SUPABASE_ANON_KEY` (브라우저 공개)
-   - `VITE_AUTH_SERVICE_URL` (선택, 기본 `https://seedtick-auth.vercel.app`)
+   - `VITE_AUTH_SERVICE_URL` (선택, 기본 `https://auth-lilac-sigma.vercel.app`)
    - `AUTH_TOKEN_SECRET` (**서버 전용 Sensitive**): `seedtick-auth` 및 다른 서비스와 **같은 값**을 공유합니다.
    - `SUPABASE_SERVICE_ROLE_KEY` (**서버 전용 Sensitive**): `/api/login` 서버리스 함수가 검증된 Seedtick Auth 사용자를 Supabase `authenticated` 세션으로 교환할 때만 사용합니다(브라우저 번들에 노출되지 않음).
    - Vercel에서 Sensitive(민감) 환경변수로 지정해도 클라우드 빌드에는 정상 주입됩니다. 단, 로컬 `vercel pull`은 값을 `[SENSITIVE]` placeholder로 내려받으므로 prebuilt 빌드에 그대로 쓰지 마세요.

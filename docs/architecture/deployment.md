@@ -149,7 +149,7 @@ Region: ap-northeast-1 (Tokyo)
 
 Seedtick 서비스들의 중앙 로그인·토큰 발급 서비스예요. `reportist-vault`에서 분리한 별도 Vercel 프로젝트로 배포해요.
 
-- **배포 URL**: https://seedtick-auth.vercel.app
+- **배포 URL**: https://auth-lilac-sigma.vercel.app
 - **Vercel 프로젝트 이름**: `seedtick-auth` (Root Directory `seedtick-auth`)
 - **런타임**: Bun (`vercel.json`의 `bunVersion: "1.4.x"`), Elysia
 - **서버리스 함수**: `api/index.js` — `src/index.ts`를 bun build한 번들 산출물을 커밋해요.

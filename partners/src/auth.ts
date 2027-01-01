@@ -2,7 +2,7 @@
  * Seedtick Auth v1 클라이언트 헬퍼 (팝업 + OAuth 2.0 리다이렉트 코드 교환 지원).
  */
 
-const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
+const DEFAULT_AUTH_SERVICE_URL = 'https://auth-lilac-sigma.vercel.app';
 
 export const AUTH_SERVICE_URL = (
   (import.meta.env.VITE_AUTH_SERVICE_URL as string | undefined)?.trim() || DEFAULT_AUTH_SERVICE_URL

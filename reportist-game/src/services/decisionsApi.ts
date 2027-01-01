@@ -3,7 +3,7 @@
 import type { DecisionModelId, DecisionsApiResponse } from '../types/game.ts';
 
 export const DEFAULT_GATEWAY_URL = 'https://younginpiniti-ai-gateway.hf.space';
-export const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
+export const DEFAULT_AUTH_SERVICE_URL = 'https://auth-lilac-sigma.vercel.app';
 export const DEFAULT_GATEWAY_SECRET =
   (import.meta.env.VITE_GATEWAY_SECRET as string | undefined)?.trim() || '';
 

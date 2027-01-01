@@ -9,7 +9,7 @@ import type {
 } from '../types/chat.ts';
 
 export const DEFAULT_GATEWAY_URL = 'https://seedtick-ai-gateway.vercel.app';
-export const DEFAULT_AUTH_SERVICE_URL = 'https://seedtick-auth.vercel.app';
+export const DEFAULT_AUTH_SERVICE_URL = 'https://auth-lilac-sigma.vercel.app';
 
 const rawAuthServiceUrl = import.meta.env.VITE_AUTH_SERVICE_URL;
 export const AUTH_SERVICE_URL =

@@ -2,7 +2,7 @@
 
 Seedtick 서비스들의 **중앙 로그인·토큰 발급 서비스**예요. 한 번 로그인하면 시크릿 인증이 필요한 서비스(볼트, AI 게이트웨이, 서비스 허브, 채팅 등)가 이 서비스가 발급한 Auth v1 토큰을 검증해서 사용해요.
 
-- 배포 URL(기본값): `https://seedtick-auth.vercel.app`
+- 배포 URL(기본값): `https://auth-lilac-sigma.vercel.app`
 - Vercel 프로젝트 이름: `seedtick-auth`
 - **Root Directory**: `seedtick-auth`
 - 런타임: Bun (`vercel.json`의 `bunVersion: "1.4.x"`), 프레임워크: Elysia
@@ -32,6 +32,7 @@ Seedtick 서비스들의 **중앙 로그인·토큰 발급 서비스**예요. �
 기본 허용 origin 목록:
 
 ```text
+https://auth-lilac-sigma.vercel.app
 https://seedtick-auth.vercel.app
 https://reportist-vault-sigma.vercel.app
 https://younginpiniti-ai-gateway.hf.space
@@ -70,7 +71,7 @@ http://localhost:3000 (외 주요 로컬 개발 포트)
 1. **팝업 로그인**: 서비스가 아래 URL을 `window.open`으로 열고, `message` 이벤트에서 `type === 'seedtick-auth'`인 `token`·`expiresAt`을 받아요.
 
    ```text
-   https://seedtick-auth.vercel.app/login?popup=1&origin=<encodeURIComponent(location.origin)>
+   https://auth-lilac-sigma.vercel.app/login?popup=1&origin=<encodeURIComponent(location.origin)>
    ```
 
    Auth 페이지는 `origin`이 허용목록에 있을 때만 `window.opener.postMessage({ type: 'seedtick-auth', token, expiresAt }, origin)`를 보내고 창을 닫아요. 허용목록 외 origin은 무시해요.
